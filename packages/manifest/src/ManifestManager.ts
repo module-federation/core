@@ -65,6 +65,8 @@ class ManifestManager {
         path: cur.path,
         ...(cur.layer !== undefined ? { layer: cur.layer } : {}),
         ...(cur.requiredShared ? { requiredShared: cur.requiredShared } : {}),
+        ...(cur.render !== undefined && { render: cur.render }),
+        ...(cur.isService !== undefined && { isService: cur.isService }),
       };
       sum.push(expose);
       return sum;
