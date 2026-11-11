@@ -21,4 +21,5 @@ export * from './dom';
 export * from './node';
 export * from './normalizeOptions';
 export { disambiguateSharedScopes } from './disambiguateSharedScopes';
+export { getServiceUrl } from './getServiceUrl';
 export { createModuleFederationConfig } from './createModuleFederationConfig';
