@@ -41,7 +41,7 @@ export type ManifestExpose = Pick<
   | 'layer'
   | 'requiredShared'
   | 'render'
-  | 'isService'
+  | 'servicePath'
 >;
 
 export interface Manifest<
