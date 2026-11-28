@@ -61,9 +61,10 @@ export class StatsPlugin implements WebpackPluginInstance {
             );
             // new rspack should hit
             if (existedStats) {
-              let updatedStats = this._statsManager.updateStats(
+              let updatedStats = await this._statsManager.completeNativeStats(
                 JSON.parse(existedStats.source.source().toString()),
                 compiler,
+                compilation,
               );
               if (
                 typeof this._options.manifest === 'object' &&

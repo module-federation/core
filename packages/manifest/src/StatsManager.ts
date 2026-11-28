@@ -25,6 +25,8 @@ import {
   findChunk,
   getAssetsByChunkIDs,
   getSharedModules,
+  getSharedIdentityKey,
+  matchesSharedKey,
   assert,
   getTypesMetaInfo,
 } from './utils';
@@ -41,6 +43,41 @@ import { HOT_UPDATE_SUFFIX } from './constants';
 import { ModuleHandler, getExposeItem, getShareItem } from './ModuleHandler';
 import { StatsInfo } from './types';
 import { collectGraph } from './collectGraph';
+
+function shareIdentity(
+  share: Pick<StatsShared, 'name' | 'shareScope' | 'layer'>,
+) {
+  return getSharedIdentityKey(
+    share.name,
+    share.shareScope ?? 'default',
+    share.layer,
+  );
+}
+
+function getUsedInExposePaths(
+  shared: StatsShared,
+  exposesByFile: Map<string, Stats['exposes']>,
+): string[] {
+  const paths = shared.usedIn.flatMap((file) => {
+    const aliases = exposesByFile.get(file);
+    if (!aliases) return [file];
+    if (aliases.length === 1) return [aliases[0].path ?? file];
+    return aliases
+      .filter((expose) => {
+        const requirements = expose.requiredShared?.filter(
+          (item) => item.name === shared.name,
+        );
+        return (
+          !requirements?.length ||
+          requirements.some(
+            (item) => shareIdentity(item) === shareIdentity(shared),
+          )
+        );
+      })
+      .map((expose) => expose.path ?? file);
+  });
+  return [...new Set(paths)];
+}
 
 class StatsManager {
   private _options: moduleFederationPlugin.ModuleFederationPluginOptions = {};
@@ -535,6 +572,64 @@ class StatsManager {
     this._sharedManager.init(options);
   }
 
+  private hasMissingShareScope(shared: StatsShared[]): boolean {
+    const configured = Object.values(
+      this._sharedManager.normalizedOptions,
+    ).filter(
+      (option) =>
+        option.shareScope !== undefined && option.shareScope !== 'default',
+    );
+    if (!configured.length) return false;
+    const emitted = new Set(shared.map(shareIdentity));
+    return shared.some(
+      (share) =>
+        share.shareScope === undefined &&
+        configured.some(
+          (option) =>
+            matchesSharedKey(option.shareKey ?? option.name, share.name) &&
+            !emitted.has(
+              shareIdentity({
+                name: share.name,
+                shareScope: option.shareScope,
+                layer: option.layer,
+              }),
+            ),
+        ),
+    );
+  }
+
+  async completeNativeStats(
+    stats: Stats,
+    compiler: Compiler,
+    compilation: Compilation,
+  ): Promise<Stats> {
+    if (this._bundler !== 'rspack') return this.updateStats(stats, compiler);
+    const exposedPaths = new Set(stats.exposes.map((expose) => expose.path));
+    const missingExpose = Object.keys(
+      this._containerManager.manifestModuleInfos,
+    ).some((key) => !exposedPaths.has(key));
+    // Released Rspack can collapse public aliases and omit share identities.
+    // The compilation still has the information the JS collector needs.
+    if (missingExpose || this.hasMissingShareScope(stats.shared)) {
+      return this.generateStats(compiler, compilation);
+    }
+    if (stats.shared.some((share) => share.version === '')) {
+      // Keep native layer and asset metadata for the other shares in the build.
+      const legacy = await this.generateStats(compiler, compilation);
+      const byIdentity = new Map(
+        legacy.shared.map((share) => [shareIdentity(share), share]),
+      );
+      stats.shared = stats.shared.map((share) => {
+        if (share.version !== '') return share;
+        const original = byIdentity.get(shareIdentity(share));
+        return original
+          ? { ...original, ...share, version: original.version }
+          : share;
+      });
+    }
+    return this.updateStats(stats, compiler);
+  }
+
   updateStats(stats: Stats, compiler: Compiler): Stats {
     const { metaData } = stats;
     const configuredRemoteEntryType = this._options.library?.type;
@@ -560,9 +655,12 @@ class StatsManager {
     metaData.type ??= this._pkgJsonManager.getExposeGarfishModuleType(
       compiler.options.context || process.cwd(),
     );
-    const exposeKeys = new Map(
-      stats.exposes.map((expose) => [expose.file, expose.path]),
-    );
+    const exposesByFile = new Map<string, Stats['exposes']>();
+    for (const expose of stats.exposes) {
+      const aliases = exposesByFile.get(expose.file);
+      if (aliases) aliases.push(expose);
+      else exposesByFile.set(expose.file, [expose]);
+    }
     const findSharedOptions = createSharedOptionsLookup(
       this._sharedManager.normalizedOptions,
     );
@@ -583,9 +681,7 @@ class StatsManager {
         requiredVersion:
           shared.requiredVersion ??
           (normalized?.requiredVersion === false ? false : null),
-        usedIn: [
-          ...new Set(shared.usedIn.map((file) => exposeKeys.get(file) ?? file)),
-        ],
+        usedIn: getUsedInExposePaths(shared, exposesByFile),
       };
     });
     return stats;

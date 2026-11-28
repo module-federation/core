@@ -57,6 +57,10 @@ export function splitSharedIdentifier(
   };
 }
 
+export function matchesSharedKey(key: string, name: string): boolean {
+  return key === name || (key.endsWith('/') && name.startsWith(key));
+}
+
 export function createSharedOptionsLookup(
   shared: SharedManager['normalizedOptions'],
 ) {
@@ -70,10 +74,7 @@ export function createSharedOptionsLookup(
   return (name: string, shareScope: string | string[], layer?: string) => {
     const scope = JSON.stringify(shareScope);
     const matches = entries.filter(
-      (entry) =>
-        entry.scope === scope &&
-        (entry.key === name ||
-          (entry.key.endsWith('/') && name.startsWith(entry.key))),
+      (entry) => entry.scope === scope && matchesSharedKey(entry.key, name),
     );
     return (
       matches.find((entry) => entry.options.layer === layer) ??
