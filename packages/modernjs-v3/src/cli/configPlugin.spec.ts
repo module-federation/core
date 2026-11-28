@@ -73,6 +73,14 @@ describe('patchMFConfig', async () => {
           eager: true,
           singleton: true,
         },
+        'react/jsx-runtime': {
+          eager: true,
+          singleton: true,
+        },
+        'react/jsx-dev-runtime': {
+          eager: true,
+          singleton: true,
+        },
         'react-dom': {
           eager: true,
           singleton: true,
@@ -97,6 +105,14 @@ describe('patchMFConfig', async () => {
       ],
       shared: {
         react: {
+          eager: true,
+          singleton: true,
+        },
+        'react/jsx-runtime': {
+          eager: true,
+          singleton: true,
+        },
+        'react/jsx-dev-runtime': {
           eager: true,
           singleton: true,
         },
