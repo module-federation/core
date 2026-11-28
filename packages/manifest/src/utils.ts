@@ -31,17 +31,12 @@ const collectAssets = (
   jsTargetSet: Set<string>,
   cssTargetSet: Set<string>,
 ) => {
+  const dev = isDev();
   assets.forEach((file) => {
     if (file.endsWith('.css')) {
       cssTargetSet.add(file);
-    } else {
-      if (isDev()) {
-        if (!isHotFile(file)) {
-          jsTargetSet.add(file);
-        }
-      } else {
-        jsTargetSet.add(file);
-      }
+    } else if (!dev || !isHotFile(file)) {
+      jsTargetSet.add(file);
     }
   });
 };

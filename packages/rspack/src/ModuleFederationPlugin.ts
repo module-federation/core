@@ -100,6 +100,19 @@ export function resolveRspackRuntimeAlias(
   );
 }
 
+const NATIVE_MANIFEST_MIN_VERSION = [2, 3, 0];
+
+export function hasNativeManifest(rspackVersion?: string): boolean {
+  const version = rspackVersion?.split('.').map((part) => parseInt(part, 10));
+  if (!version || version.some(Number.isNaN)) return false;
+  for (let i = 0; i < NATIVE_MANIFEST_MIN_VERSION.length; i++) {
+    const part = version[i] ?? 0;
+    if (part !== NATIVE_MANIFEST_MIN_VERSION[i])
+      return part > NATIVE_MANIFEST_MIN_VERSION[i];
+  }
+  return true;
+}
+
 export class ModuleFederationPlugin implements RspackPluginInstance {
   readonly name = PLUGIN_NAME;
   private _options: moduleFederationPlugin.ModuleFederationPluginOptions;
@@ -230,6 +243,16 @@ export class ModuleFederationPlugin implements RspackPluginInstance {
         logger.warn(err);
         disableManifest = true;
       }
+    }
+
+    // Rspack writes stats and manifest natively from its own module graph, so the
+    // JS side only has to complete them instead of serializing every module.
+    if (
+      !disableManifest &&
+      options.manifest === undefined &&
+      hasNativeManifest(compiler.webpack?.rspackVersion)
+    ) {
+      options.manifest = true;
     }
 
     new compiler.webpack.container.ModuleFederationPlugin(

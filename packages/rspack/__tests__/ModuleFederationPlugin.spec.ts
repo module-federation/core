@@ -1,4 +1,5 @@
 import {
+  hasNativeManifest,
   ModuleFederationPlugin,
   resolveRspackRuntimeAlias,
   resolveRspackRuntimeImplementation,
@@ -131,5 +132,22 @@ describe('runtime capability optimization defines', () => {
       FEDERATION_OPTIMIZE_NO_REMOTE: true,
       FEDERATION_OPTIMIZE_NO_SHARED: true,
     });
+  });
+});
+
+describe('native manifest support', () => {
+  it.each([
+    ['2.3.0', true],
+    ['2.3.4', true],
+    ['2.10.0', true],
+    ['3.0.0', true],
+    ['2.2.9', false],
+    ['1.7.11', false],
+    ['2.3.0-canary.1', true],
+    ['', false],
+    [undefined, false],
+    ['next', false],
+  ])('rspack %s -> %s', (version, expected) => {
+    expect(hasNativeManifest(version)).toBe(expected);
   });
 });

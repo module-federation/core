@@ -20,6 +20,7 @@ import { Compilation, Compiler } from 'webpack';
 import type { StatsCompilation } from 'webpack/lib/stats/DefaultStatsFactoryPlugin';
 import {
   isDev,
+  createSharedOptionsLookup,
   getAssetsByChunk,
   findChunk,
   getAssetsByChunkIDs,
@@ -198,15 +199,19 @@ class StatsManager {
     }
     const assets: Record<string, StatsAssets> = {};
 
-    const matchExpose = (name?: string | null) =>
-      typeof name !== 'string'
-        ? undefined
-        : exposeKeysByChunk.has(name)
-          ? name
-          : // Split chunks retain the expose name followed by a hash suffix.
-            [...exposeKeysByChunk.keys()].find((key) =>
-              name.startsWith(key + '-'),
-            );
+    const exposeNamesList = [...exposeKeysByChunk.keys()];
+    const matched = new Map<string, string | undefined>();
+    const matchExpose = (name?: string | null) => {
+      if (typeof name !== 'string') return undefined;
+      if (exposeKeysByChunk.has(name)) return name;
+      if (!matched.has(name))
+        // Split chunks retain the expose name followed by a hash suffix.
+        matched.set(
+          name,
+          exposeNamesList.find((key) => name.startsWith(key + '-')),
+        );
+      return matched.get(name);
+    };
 
     chunks.forEach((chunk) => {
       // Optimizers can merge equal expose chunks under just one chunk name.
@@ -546,6 +551,43 @@ class StatsManager {
       metaData.pluginVersion = this._pluginVersion;
     }
     this.setMetaDataPublicPath(metaData, compiler);
+    // Rspack's native plugin leaves out some fields the JS collector fills in,
+    // so a manifest looks the same whichever of the two made the stats.
+    const { buildVersion, buildName } = this.getBuildInfo(
+      compiler.options.context,
+    );
+    metaData.buildInfo = { ...metaData.buildInfo, buildVersion, buildName };
+    metaData.type ??= this._pkgJsonManager.getExposeGarfishModuleType(
+      compiler.options.context || process.cwd(),
+    );
+    const exposeKeys = new Map(
+      stats.exposes.map((expose) => [expose.file, expose.path]),
+    );
+    const findSharedOptions = createSharedOptionsLookup(
+      this._sharedManager.normalizedOptions,
+    );
+    stats.shared = stats.shared.map((shared) => {
+      const normalized = findSharedOptions(
+        shared.name,
+        shared.shareScope ?? 'default',
+        shared.layer,
+      );
+      const defaults = {
+        eager: normalized?.eager ?? false,
+        fallback: '',
+        shareScope: normalized?.shareScope ?? 'default',
+      };
+      return {
+        ...defaults,
+        ...shared,
+        requiredVersion:
+          shared.requiredVersion ??
+          (normalized?.requiredVersion === false ? false : null),
+        usedIn: [
+          ...new Set(shared.usedIn.map((file) => exposeKeys.get(file) ?? file)),
+        ],
+      };
+    });
     return stats;
   }
 
