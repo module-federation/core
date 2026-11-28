@@ -247,16 +247,16 @@ export class ModuleFederationPlugin implements RspackPluginInstance {
 
     // Rspack writes stats and manifest natively from its own module graph, so the
     // JS side only has to complete them instead of serializing every module.
-    if (
+    const useNativeManifest =
       !disableManifest &&
       options.manifest === undefined &&
-      hasNativeManifest(compiler.webpack?.rspackVersion)
-    ) {
-      options.manifest = true;
-    }
+      typeof compiler.options.output.publicPath === 'string' &&
+      hasNativeManifest(compiler.webpack?.rspackVersion);
 
     new compiler.webpack.container.ModuleFederationPlugin(
-      options as unknown as ModuleFederationPluginOptions,
+      (useNativeManifest
+        ? { ...options, manifest: true }
+        : options) as unknown as ModuleFederationPluginOptions,
     ).apply(compiler);
 
     let runtimePath: string;

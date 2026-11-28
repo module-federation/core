@@ -14,7 +14,9 @@ const { rspack } = nativeRequire(
   '@rspack/core',
 ) as typeof import('@rspack/core');
 
-it('preserves native Rspack identities for the same source in two layers', async () => {
+async function checkLayeredManifest(distinctKeys: boolean) {
+  const shareKey = (layer: string) =>
+    distinctKeys ? layer + '-value' : 'shared-value';
   const output = await mkdtemp(path.join(tmpdir(), 'mf-manifest-layers-'));
   const component = path.join(output, 'component.js');
   const shared = path.join(output, 'shared.js');
@@ -37,7 +39,7 @@ it('preserves native Rspack identities for the same source in two layers', async
           {
             request: 'shared-value',
             import: shared,
-            shareKey: 'shared-value',
+            shareKey: shareKey(layer),
             layer,
             issuerLayer: layer,
             shareScope: [layer, 'default'],
@@ -92,7 +94,7 @@ it('preserves native Rspack identities for the same source in two layers', async
       const expose = manifest.exposes.find((item) => item.layer === layer);
       expect(expose).toMatchObject({
         requiredShared: [
-          { name: 'shared-value', layer, shareScope: [layer, 'default'] },
+          { name: shareKey(layer), layer, shareScope: [layer, 'default'] },
         ],
       });
       expect(
@@ -102,7 +104,7 @@ it('preserves native Rspack identities for the same source in two layers', async
       expect(manifest.shared).toEqual(
         expect.arrayContaining([
           expect.objectContaining({
-            name: 'shared-value',
+            name: shareKey(layer),
             layer,
             shareScope: [layer, 'default'],
           }),
@@ -115,7 +117,7 @@ it('preserves native Rspack identities for the same source in two layers', async
     expect(
       new Set(
         manifest.shared
-          .filter((item) => item.name === 'shared-value')
+          .filter((item) => item.layer !== undefined)
           .map((item) =>
             JSON.stringify([item.name, item.shareScope, item.layer]),
           ),
@@ -124,4 +126,9 @@ it('preserves native Rspack identities for the same source in two layers', async
   } finally {
     await rm(output, { recursive: true, force: true });
   }
-});
+}
+
+it.each([false, true])(
+  'preserves share usage for layered aliases (distinct share keys %s)',
+  checkLayeredManifest,
+);

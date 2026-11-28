@@ -3,6 +3,8 @@
 "@module-federation/rspack": patch
 ---
 
-On Rspack 2.3 and later, builds with the default manifest setting use native federation stats. This avoids serializing every module on ordinary rebuilds. If Rspack omits an expose alias, custom share scopes, or a consume-only version, the plugin recovers the missing information from the compilation. A share with no inferred version can now report `requiredVersion: null` instead of `^undefined`. These metadata fixes also apply to builds that explicitly enable native manifests.
+On Rspack 2.3 and later, builds with the default manifest setting use native federation stats when the public path supports manifest generation. Ordinary rebuilds, including those with an unambiguous custom share scope, avoid serializing every module.
 
-Read `process.env.NODE_ENV` once per asset list instead of once per file, and look up each expose chunk name once.
+The manifest uses the container's library type and lists each expose's scripts and styles in chunk loading order. The plugin preserves configured and inferred share metadata, identifies which exposes use each share, and recovers aliases, ambiguous scopes, and missing versions from the compilation. A share with no inferred version can report `requiredVersion: null`. These metadata fixes also apply when native manifests are explicitly enabled.
+
+Asset collection now reads `process.env.NODE_ENV` once per asset list and looks up each expose chunk name once.

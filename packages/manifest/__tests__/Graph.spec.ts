@@ -129,6 +129,9 @@ it.each([
             type: 'filesystem',
             cacheDirectory: path.join(directory, 'cache'),
           },
+          // These sources are created immediately before the first build.
+          // Content hashes make cache reuse independent of filesystem timestamp precision.
+          snapshot: { module: { hash: true, timestamp: false } },
           entry: { first: './entry.js', second: './entry.js' },
           optimization: { runtimeChunk: 'multiple' },
           output: { path: directory, publicPath: '/', filename: '[name].js' },

@@ -22,10 +22,13 @@ import {
   isDev,
   createSharedOptionsLookup,
   getAssetsByChunk,
+  getSharedAssetFiles,
   findChunk,
   getAssetsByChunkIDs,
   getSharedModules,
-  getSharedIdentityKey,
+  getSharedIdentity,
+  getStatsSharedIdentity,
+  exposeAcceptsShare,
   matchesSharedKey,
   assert,
   getTypesMetaInfo,
@@ -43,37 +46,18 @@ import { HOT_UPDATE_SUFFIX } from './constants';
 import { ModuleHandler, getExposeItem, getShareItem } from './ModuleHandler';
 import { StatsInfo } from './types';
 import { collectGraph } from './collectGraph';
-
-function shareIdentity(
-  share: Pick<StatsShared, 'name' | 'shareScope' | 'layer'>,
-) {
-  return getSharedIdentityKey(
-    share.name,
-    share.shareScope ?? 'default',
-    share.layer,
-  );
-}
+import { completeRspackExposes, rspackSharingModules } from './rspackGraph';
 
 function getUsedInExposePaths(
   shared: StatsShared,
   exposesByFile: Map<string, Stats['exposes']>,
 ): string[] {
+  const identity = getStatsSharedIdentity(shared);
   const paths = shared.usedIn.flatMap((file) => {
     const aliases = exposesByFile.get(file);
     if (!aliases) return [file];
-    if (aliases.length === 1) return [aliases[0].path ?? file];
     return aliases
-      .filter((expose) => {
-        const requirements = expose.requiredShared?.filter(
-          (item) => item.name === shared.name,
-        );
-        return (
-          !requirements?.length ||
-          requirements.some(
-            (item) => shareIdentity(item) === shareIdentity(shared),
-          )
-        );
-      })
+      .filter((expose) => exposeAcceptsShare(expose, identity))
       .map((expose) => expose.path ?? file);
   });
   return [...new Set(paths)];
@@ -505,14 +489,7 @@ class StatsManager {
         ...shared,
         usedIn: Array.from(shared.usedIn),
       }));
-      const sharedAssets = new Set<string>(
-        stats.shared.flatMap(({ assets: { js, css } }) => [
-          ...js.sync,
-          ...js.async,
-          ...css.async,
-          ...css.sync,
-        ]),
-      );
+      const sharedAssets = getSharedAssetFiles(stats.shared);
       stats.exposes = stats.exposes.map((expose) => {
         const { js, css } = expose.assets;
         return {
@@ -572,23 +549,26 @@ class StatsManager {
     this._sharedManager.init(options);
   }
 
-  private hasMissingShareScope(shared: StatsShared[]): boolean {
+  private recoverShareScopes(
+    shared: StatsShared[],
+    compilation: Compilation,
+  ): boolean {
     const configured = Object.values(
       this._sharedManager.normalizedOptions,
     ).filter(
       (option) =>
         option.shareScope !== undefined && option.shareScope !== 'default',
     );
-    if (!configured.length) return false;
-    const emitted = new Set(shared.map(shareIdentity));
-    return shared.some(
+    if (!configured.length) return true;
+    const emitted = new Set(shared.map(getStatsSharedIdentity));
+    const missing = shared.filter(
       (share) =>
         share.shareScope === undefined &&
         configured.some(
           (option) =>
             matchesSharedKey(option.shareKey ?? option.name, share.name) &&
             !emitted.has(
-              shareIdentity({
+              getStatsSharedIdentity({
                 name: share.name,
                 shareScope: option.shareScope,
                 layer: option.layer,
@@ -596,6 +576,50 @@ class StatsManager {
             ),
         ),
     );
+    if (!missing.length) return true;
+
+    // Older emitters key shared rows by name alone. Inspect the federation
+    // modules in each chunk to distinguish a missing scope from merged rows.
+    const scopes = new Map<string, string | undefined>(
+      missing.map(({ name }) => [name, undefined]),
+    );
+    for (const type of ['share-init', 'consume-shared'] as const) {
+      for (const module of rspackSharingModules(compilation, type)) {
+        if (
+          module.type !== 'provide-module' &&
+          module.type !== 'consume-shared-module'
+        )
+          continue;
+        const { name, layer, shareScope } = getSharedIdentity(
+          module.identifier(),
+          3,
+          module.layer,
+        );
+        if (!scopes.has(name)) continue;
+        const previous = scopes.get(name);
+        if (
+          layer !== undefined ||
+          typeof shareScope !== 'string' ||
+          (previous !== undefined && previous !== shareScope)
+        )
+          return false;
+        scopes.set(name, shareScope);
+      }
+    }
+    for (const share of missing) {
+      const scope = scopes.get(share.name);
+      if (
+        !scope ||
+        !configured.some(
+          (option) =>
+            option.shareScope === scope &&
+            matchesSharedKey(option.shareKey ?? option.name, share.name),
+        )
+      )
+        return false;
+      share.shareScope = scope;
+    }
+    return true;
   }
 
   async completeNativeStats(
@@ -605,29 +629,41 @@ class StatsManager {
   ): Promise<Stats> {
     if (this._bundler !== 'rspack') return this.updateStats(stats, compiler);
     const exposedPaths = new Set(stats.exposes.map((expose) => expose.path));
-    const missingExpose = Object.keys(
-      this._containerManager.manifestModuleInfos,
-    ).some((key) => !exposedPaths.has(key));
-    // Released Rspack can collapse public aliases and omit share identities.
-    // The compilation still has the information the JS collector needs.
-    if (missingExpose || this.hasMissingShareScope(stats.shared)) {
-      return this.generateStats(compiler, compilation);
+    const exposes = this._containerManager.containerPluginExposesOptions;
+    // Some releases collapse aliases of the same source into a single row.
+    const missingExpose = Object.keys(exposes).some(
+      (key) => !exposedPaths.has(key),
+    );
+    if (missingExpose || !this.recoverShareScopes(stats.shared, compilation)) {
+      stats = await this.generateStats(compiler, compilation);
+      for (const share of stats.shared) share.usedIn = Array.from(share.usedIn);
+    } else {
+      if (stats.shared.some((share) => share.version === '')) {
+        // Keep native layer and asset metadata for the other shares in the build.
+        const legacy = await this.generateStats(compiler, compilation);
+        const byIdentity = new Map(
+          legacy.shared.map((share) => [getStatsSharedIdentity(share), share]),
+        );
+        for (const share of stats.shared) {
+          if (share.version !== '') continue;
+          const original = byIdentity.get(getStatsSharedIdentity(share));
+          if (original) share.version = original.version;
+        }
+      }
+      this.updateStats(stats, compiler);
     }
-    if (stats.shared.some((share) => share.version === '')) {
-      // Keep native layer and asset metadata for the other shares in the build.
-      const legacy = await this.generateStats(compiler, compilation);
-      const byIdentity = new Map(
-        legacy.shared.map((share) => [shareIdentity(share), share]),
-      );
-      stats.shared = stats.shared.map((share) => {
-        if (share.version !== '') return share;
-        const original = byIdentity.get(shareIdentity(share));
-        return original
-          ? { ...original, ...share, version: original.version }
-          : share;
-      });
+    // The application's output library and entrypoint may be unrelated to
+    // the container, including in a consumer whose entry has the same name.
+    stats.metaData.remoteEntry.type = this._options.library?.type ?? 'global';
+    if (!this._containerManager.enable) stats.metaData.remoteEntry.name = '';
+
+    if (
+      typeof this._options.manifest !== 'object' ||
+      !this._options.manifest.disableAssetsAnalyze
+    ) {
+      completeRspackExposes(stats, compilation, exposes);
     }
-    return this.updateStats(stats, compiler);
+    return stats;
   }
 
   updateStats(stats: Stats, compiler: Compiler): Stats {
@@ -646,12 +682,16 @@ class StatsManager {
       metaData.pluginVersion = this._pluginVersion;
     }
     this.setMetaDataPublicPath(metaData, compiler);
+    if (this._bundler !== 'rspack') return stats;
     // Rspack's native plugin leaves out some fields the JS collector fills in,
     // so a manifest looks the same whichever of the two made the stats.
-    const { buildVersion, buildName } = this.getBuildInfo(
-      compiler.options.context,
-    );
-    metaData.buildInfo = { ...metaData.buildInfo, buildVersion, buildName };
+    metaData.buildInfo = {
+      ...metaData.buildInfo,
+      ...this.getBuildInfo(
+        compiler.options.context,
+        compiler.options.target || undefined,
+      ),
+    };
     metaData.type ??= this._pkgJsonManager.getExposeGarfishModuleType(
       compiler.options.context || process.cwd(),
     );
@@ -671,6 +711,7 @@ class StatsManager {
         shared.layer,
       );
       const defaults = {
+        ...normalized,
         eager: normalized?.eager ?? false,
         fallback: '',
         shareScope: normalized?.shareScope ?? 'default',
@@ -678,12 +719,25 @@ class StatsManager {
       return {
         ...defaults,
         ...shared,
+        singleton: normalized?.singleton ?? shared.singleton,
         requiredVersion:
+          (normalized?.requiredVersion === '^undefined'
+            ? undefined
+            : normalized?.requiredVersion) ??
           shared.requiredVersion ??
-          (normalized?.requiredVersion === false ? false : null),
+          null,
         usedIn: getUsedInExposePaths(shared, exposesByFile),
       };
     });
+    for (const remote of stats.remotes) {
+      // Rspack marks configured but unused remotes with a placeholder importer.
+      if (
+        remote.moduleName === '.' &&
+        remote.usedIn.length === 1 &&
+        remote.usedIn[0] === UNKNOWN_MODULE_NAME
+      )
+        remote.moduleName = UNKNOWN_MODULE_NAME;
+    }
     return stats;
   }
 

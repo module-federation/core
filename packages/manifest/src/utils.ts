@@ -8,6 +8,9 @@ import type { SharedManager } from '@module-federation/managers';
 import fs from 'fs';
 import {
   StatsAssets,
+  type StatsShared,
+  type StatsSharedRequirement,
+  type StatsExpose,
   moduleFederationPlugin,
   simpleJoinRemoteEntry,
   ManifestFileName,
@@ -93,6 +96,28 @@ export function getSharedIdentityKey(
     ? `m${shareScope.length}:${shareScope.map(component).join('')}`
     : `s${component(shareScope)}`;
   return `${component(scope)}${layer === undefined ? 'n' : `l${component(layer)}`}${component(name)}`;
+}
+
+export function getStatsSharedIdentity(share: StatsSharedRequirement): string {
+  return getSharedIdentityKey(
+    share.name,
+    share.shareScope ?? 'default',
+    share.layer,
+  );
+}
+
+// Native emitters that supply requiredShared distinguish aliases by both
+// share scope and layer. Earlier emitters only report the backing file.
+export function exposeAcceptsShare(
+  expose: StatsExpose,
+  identity: string,
+): boolean {
+  return (
+    expose.requiredShared === undefined ||
+    expose.requiredShared.some(
+      (requirement) => getStatsSharedIdentity(requirement) === identity,
+    )
+  );
 }
 
 export function getSharedIdentity(
@@ -198,6 +223,17 @@ function getSharedModuleName(name: string, identifier?: string): string {
   return identity.layer !== undefined || identity.shareScope !== 'default'
     ? identity.key
     : identity.name;
+}
+
+export function getSharedAssetFiles(shared: StatsShared[]): Set<string> {
+  return new Set(
+    shared.flatMap(({ assets: { js, css } }) => [
+      ...js.sync,
+      ...js.async,
+      ...css.sync,
+      ...css.async,
+    ]),
+  );
 }
 
 export function getAssetsByChunkIDs(
