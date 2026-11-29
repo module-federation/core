@@ -1,5 +1,6 @@
 import { createRequire } from 'node:module';
-import { describe, expect, it } from '@rstest/core';
+import { runInNewContext } from 'node:vm';
+import { describe, expect, it, rs } from '@rstest/core';
 
 const require = createRequire(import.meta.url);
 const { transformSync } = require('@babel/core');
@@ -27,6 +28,56 @@ function transform(filename: string) {
   );
 
   return result?.code ?? '';
+}
+
+// These are the already-prefixed operations in Expo CLI's require runtime.
+// Execute the transformed contract to catch double-prefixing and global
+// replacement, rather than depending on the formatting of Babel's output.
+function installExpoRuntime(
+  global: Record<string, unknown>,
+  prefix: string,
+  filename: string,
+  refresh: { register: ReturnType<typeof rs.fn> },
+) {
+  const metroRequire = Object.assign(() => prefix, { Refresh: refresh });
+  const runtime = {
+    global,
+    __METRO_GLOBAL_PREFIX__: prefix,
+    metroRequire,
+    define: () => prefix,
+    clear: () => prefix,
+    registerSegment: () => prefix,
+    metroHotUpdateModule: () => prefix,
+    RefreshRuntime: refresh,
+  };
+  const { code } = transformSync(
+    `
+      global.__r = metroRequire;
+      global[\`\${__METRO_GLOBAL_PREFIX__}__d\`] = define;
+      global.__c = clear;
+      global.__registerSegment = registerSegment;
+      global.__accept = metroHotUpdateModule;
+      global.$RefreshReg$ = global.$RefreshReg$ ?? (() => {});
+      global.$RefreshSig$ = global.$RefreshSig$ ?? (() => type => type);
+      var requireRefresh = function requireRefresh() {
+        return global[__METRO_GLOBAL_PREFIX__ + '__ReactRefresh'] ||
+          global[global.__METRO_GLOBAL_PREFIX__ + '__ReactRefresh'] ||
+          metroRequire.Refresh;
+      };
+      function registerFamily(type, moduleId, id) {
+        const prefixedModuleId = __METRO_GLOBAL_PREFIX__ + ' ' + moduleId + ' ' + id;
+        RefreshRuntime.register(type, prefixedModuleId);
+      }
+    `,
+    { babelrc: false, configFile: false, filename, plugins: [patchRequire] },
+  );
+  return {
+    ...runtime,
+    ...runInNewContext(
+      code + '\n({ requireRefresh, registerFamily });',
+      runtime,
+    ),
+  };
 }
 
 // What each patch other than the global names leaves in the output
@@ -74,6 +125,80 @@ describe('patch-require babel plugin', () => {
     }
     // Expo's copy defaults the refresh symbols, prefixes module IDs and
     // patches requireRefresh itself
+    for (const patched of Object.values(otherPatches)) {
+      expect(code).not.toContain(patched);
+    }
+  });
+
+  it.each([
+    '/repo/node_modules/@expo/cli/build/metro-require/require.js',
+    'C:\\repo\\node_modules\\@expo\\cli\\build\\metro-require\\require.js',
+  ])(
+    'isolates Expo runtimes without replacing Refresh hooks: %s',
+    (filename) => {
+      const refreshReg = rs.fn();
+      const refreshSig = rs.fn();
+      const refresh = { register: rs.fn() };
+      const unprefixedRequire = rs.fn();
+      const global: Record<string, unknown> = {
+        __METRO_GLOBAL_PREFIX__: 'host',
+        __r: unprefixedRequire,
+        $RefreshReg$: refreshReg,
+        $RefreshSig$: refreshSig,
+      };
+      const runtimes = ['host', 'remoteA', 'remoteB'].map((prefix) =>
+        installExpoRuntime(global, prefix, filename, refresh),
+      );
+
+      for (const runtime of runtimes) {
+        const prefix = runtime.__METRO_GLOBAL_PREFIX__;
+        expect(global[prefix + '__r']).toBe(runtime.metroRequire);
+        expect(global[prefix + '__d']).toBe(runtime.define);
+        expect(global[prefix + '__c']).toBe(runtime.clear);
+        expect(global[prefix + '__registerSegment']).toBe(
+          runtime.registerSegment,
+        );
+        expect(global[prefix + '__accept']).toBe(runtime.metroHotUpdateModule);
+        runtime.registerFamily(() => null, 7, 'Card');
+      }
+      expect(global.__r).toBe(unprefixedRequire);
+      expect(global.$RefreshReg$).toBe(refreshReg);
+      expect(global.$RefreshSig$).toBe(refreshSig);
+      expect(refresh.register.mock.calls.map(([, id]) => id)).toEqual([
+        'host 7 Card',
+        'remoteA 7 Card',
+        'remoteB 7 Card',
+      ]);
+    },
+  );
+
+  it("preserves Expo's local, host, and require Refresh lookup order", () => {
+    const localRefresh = { register: rs.fn() };
+    const hostRefresh = { register: rs.fn() };
+    const fallbackRefresh = { register: rs.fn() };
+    const global: Record<string, unknown> = {
+      __METRO_GLOBAL_PREFIX__: 'host',
+      remote__ReactRefresh: localRefresh,
+      host__ReactRefresh: hostRefresh,
+    };
+    const runtime = installExpoRuntime(
+      global,
+      'remote',
+      '/repo/node_modules/@expo/cli/build/metro-require/require.js',
+      fallbackRefresh,
+    );
+
+    expect(runtime.requireRefresh()).toBe(localRefresh);
+    delete global.remote__ReactRefresh;
+    expect(runtime.requireRefresh()).toBe(hostRefresh);
+    delete global.host__ReactRefresh;
+    expect(runtime.requireRefresh()).toBe(fallbackRefresh);
+  });
+
+  it('leaves unrelated require modules unchanged', () => {
+    const code = transform('/repo/src/require.js');
+    expect(code).toContain('global.__r = metroRequire');
+    expect(code).toContain('global.__accept = metroHotUpdateModule');
     for (const patched of Object.values(otherPatches)) {
       expect(code).not.toContain(patched);
     }
