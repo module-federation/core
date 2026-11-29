@@ -2,4 +2,4 @@
 '@module-federation/metro': patch
 ---
 
-Allow failed remote and asynchronous shared module loads to be retried while preserving existing imported placeholders and deduplicating concurrent attempts. Keep a successfully loaded synchronous shared provider when an older asynchronous lookup fails or completes later.
+Allow later calls to retry a rejected remote load while preserving imported placeholders and deduplicating concurrent or reentrant attempts. Keep failures during namespace copying cached so a partially populated placeholder cannot mix exports from different loads. Shared-provider loading behavior is unchanged.
