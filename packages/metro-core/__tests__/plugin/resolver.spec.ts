@@ -270,4 +270,79 @@ describe('createResolveRequest', () => {
       ),
     });
   });
+
+  it.each([
+    {
+      label: 'the host native dev server',
+      isRemote: false,
+      platform: 'ios',
+      filePath: '/project/node_modules/expo/src/utils/getDevServer.native.ts',
+      replace: false,
+    },
+    {
+      label: 'the remote web dev server',
+      isRemote: true,
+      platform: 'web',
+      filePath: '/project/node_modules/expo/src/utils/getDevServer.web.ts',
+      replace: false,
+    },
+    {
+      label: 'an unrelated package with the same module name',
+      isRemote: true,
+      platform: 'android',
+      filePath: '/project/node_modules/other/src/utils/getDevServer.native.ts',
+      replace: false,
+    },
+    {
+      label: 'an application module with the same name',
+      isRemote: true,
+      platform: 'android',
+      filePath: '/project/src/utils/getDevServer.native.ts',
+      replace: false,
+    },
+    {
+      label: 'the remote native dev server with Windows pnpm paths',
+      isRemote: true,
+      platform: 'android',
+      filePath:
+        'C:\\project\\node_modules\\.pnpm\\expo@58.1.0\\node_modules\\expo\\build\\utils\\getDevServer.native.js',
+      replace: true,
+    },
+  ])(
+    'keeps the replacement scoped for $label',
+    ({ isRemote, platform, filePath, replace }) => {
+      const projectDir = '/project';
+      const tmpDir = path.join(projectDir, 'node_modules', '.mf-metro');
+      const fallbackResolver = rs.fn<CustomResolver>(() => ({
+        type: 'sourceFile',
+        filePath,
+      }));
+      const context = createResolverContext(
+        path.join(projectDir, 'src', 'App.tsx'),
+        fallbackResolver,
+      );
+      const resolveRequest = createResolveRequest({
+        isRemote,
+        hacks: { patchHMRClient: false, patchInitializeCore: false },
+        options: createBaseConfig(),
+        paths: createPaths(projectDir, tmpDir),
+        vmManager: { registerVirtualModule: rs.fn() },
+        customResolver: fallbackResolver,
+      });
+
+      expect(
+        resolveRequest(context, '../utils/getDevServer', platform),
+      ).toEqual({
+        type: 'sourceFile',
+        filePath: replace
+          ? expect.stringContaining(path.join('modules', 'getDevServer.ts'))
+          : filePath,
+      });
+      expect(fallbackResolver).toHaveBeenCalledExactlyOnceWith(
+        context,
+        '../utils/getDevServer',
+        platform,
+      );
+    },
+  );
 });
