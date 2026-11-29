@@ -1,3 +1,10 @@
+/**
+ * Exercise public ModuleFederation sharing behavior with controlled barriers.
+ * Factory acquisition and consumer execution are separate stages.
+ * Named current-policy characterizations document today's behavior.
+ * Intentional retry or negotiation changes must replace those expectations
+ * with explicit tests for the new policy and its concurrency guarantees.
+ */
 import { describe, expect, it, rs } from '@rstest/core';
 import { ModuleFederation } from '../src/core';
 import { getSharedVersions } from '../src/utils/share';
@@ -87,6 +94,77 @@ const policies = [
 describe.each(policies)(
   'shared acquisition: $strategy, singleton=$singleton',
   ({ strategy, singleton }) => {
+    it.each(['success', 'failure'] as const)(
+      'coalesces the same provider across two joined instances on %s',
+      async (outcome) => {
+        const acquisition = deferred<Factory>();
+        const providerSelected = selections(1);
+        const consumerSelected = selections(1);
+        const get = rs.fn(() => acquisition.promise);
+        const providerHost = host(strategy, singleton, get, [
+          providerSelected.plugin,
+        ]);
+        const consumer = new ModuleFederation({
+          name: 'sharing-second-consumer',
+          shareStrategy: strategy,
+          remotes: [],
+          plugins: [consumerSelected.plugin],
+        });
+        consumer.initShareScopeMap(
+          'default',
+          providerHost.shareScopeMap.default,
+        );
+        const pending = Promise.allSettled([
+          providerHost.loadShare<SharedValue>('pkg'),
+          consumer.loadShare<SharedValue>('pkg', {
+            customShareInfo: {
+              scope: ['default'],
+              strategy,
+              shareConfig: { singleton, requiredVersion: false },
+            },
+          }),
+        ]);
+        await Promise.all([providerSelected.reached, consumerSelected.reached]);
+        const record = providerHost.shareScopeMap.default.pkg['1.0.0'];
+        const loading = record.loading;
+        expect(consumer.shareScopeMap.default.pkg['1.0.0']).toBe(record);
+        expect(get).toHaveBeenCalledTimes(1);
+        expect(record.lib).toBeUndefined();
+        const value = { provider: 'shared', state: { count: 1 } };
+        const factory = () => value;
+        const failure = new Error('shared acquisition failed');
+
+        if (outcome === 'success') acquisition.resolve(factory);
+        else acquisition.reject(failure);
+
+        for (const result of await pending) {
+          if (outcome === 'success') {
+            expect(result.status).toBe('fulfilled');
+            if (result.status === 'fulfilled') {
+              expect(result.value).toBe(factory);
+              expect(result.value && result.value()).toBe(value);
+            }
+          } else {
+            expect(result.status).toBe('rejected');
+            if (result.status === 'rejected')
+              expect(result.reason).toBe(failure);
+          }
+        }
+        expect(get).toHaveBeenCalledTimes(1);
+        if (outcome === 'success') {
+          expect(record.loading).toBe(loading);
+          expect(record.lib).toBe(factory);
+          expect(record.loaded).toBe(true);
+          expect(record.useIn).toEqual(
+            expect.arrayContaining([providerHost.name, consumer.name]),
+          );
+        } else {
+          expect(record.lib).toBeUndefined();
+          expect(record.loaded).toBeFalsy();
+        }
+      },
+    );
+
     it('coalesces pending consumers and keeps their selected factory when another host consumes v2', async () => {
       const acquisition = deferred<Factory>();
       const selected = selections(2);
