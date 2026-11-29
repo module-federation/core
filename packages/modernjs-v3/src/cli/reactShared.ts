@@ -33,6 +33,10 @@ export function withReactSharedDefaults(
         ? { requiredVersion: react }
         : { import: react }
       : react;
+  // A host that provides React need not provide either JSX runtime.
+  if (reactConfig.import === false) {
+    return shared;
+  }
   // A replacement module or entry file need not expose React's JSX subpaths.
   if (reactConfig.import && reactConfig.import !== 'react') {
     return shared;
@@ -49,9 +53,6 @@ export function withReactSharedDefaults(
     delete config.import;
     delete config.request;
     delete config.shareKey;
-    if (reactConfig.import === false) {
-      config.import = false;
-    }
     defaults[name] = config;
   }
 

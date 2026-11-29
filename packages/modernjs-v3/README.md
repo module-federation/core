@@ -14,3 +14,7 @@ React-specific behavior to the core federation plugins.
 
 If React's `import` points to a replacement package or entry file, configure
 the JSX subpaths explicitly; the integration does not infer their locations.
+
+React configured with `import: false` receives no implicit JSX entries. Its host
+can continue to share only `react` while the remote bundles its local JSX
+runtimes. Explicit JSX entries remain unchanged.

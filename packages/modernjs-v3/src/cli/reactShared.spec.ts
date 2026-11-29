@@ -74,15 +74,27 @@ describe('Modern.js React shared defaults', () => {
     });
   });
 
-  it('preserves consume-only React sharing', () => {
-    expect(
-      withReactSharedDefaults({ react: { singleton: true, import: false } }),
-    ).toEqual({
+  const consumeOnlyCases: Shared[] = [
+    { react: { singleton: true, import: false } },
+    [{ react: { singleton: true, import: false } }],
+    {
       react: { singleton: true, import: false },
       'react/jsx-runtime': { singleton: true, import: false },
-      'react/jsx-dev-runtime': { singleton: true, import: false },
-    });
-  });
+    },
+    [
+      'react-dom',
+      {
+        react: { singleton: true, import: false },
+        'react/jsx-dev-runtime': '^18.3.0',
+      },
+    ],
+  ];
+  it.each(consumeOnlyCases.map((shared) => ({ shared })))(
+    'does not add implicit JSX requirements for consume-only React: %j',
+    ({ shared }) => {
+      expect(withReactSharedDefaults(shared)).toBe(shared);
+    },
+  );
 
   it.each([
     { react: 'react-alias' },
