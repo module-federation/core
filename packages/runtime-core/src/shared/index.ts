@@ -807,7 +807,16 @@ export class SharedHandler {
         treeShaking ? shared.treeShaking! : shared
       ) as TreeShakingArgs;
       merge(targetShared, 'loaded', loaded);
-      merge(targetShared, 'loading', loading);
+      if (loading && !targetShared.loading) {
+        targetShared.loading = loading;
+        // Preserve the cached promise identity and allow a later call to retry.
+        // An older failure must not clear a newer load or reset a loaded factory.
+        loading.then(undefined, () => {
+          if (targetShared.loading === loading) {
+            targetShared.loading = null;
+          }
+        });
+      }
       merge(targetShared, 'get', get);
       merge(targetShared, 'lib', lib);
     };
