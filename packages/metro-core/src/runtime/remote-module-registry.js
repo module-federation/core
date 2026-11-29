@@ -19,37 +19,6 @@ function cloneModule(module, target) {
   }
 }
 
-function startLoading(id, load) {
-  if (loading[id]) {
-    return loading[id];
-  }
-
-  let resolveLoad;
-  let rejectLoad;
-  const promise = new Promise((resolve, reject) => {
-    resolveLoad = resolve;
-    rejectLoad = reject;
-  });
-  // Runtime hooks can reenter the registry synchronously. Publish the attempt
-  // before invoking them, without deferring shared-provider registration.
-  loading[id] = promise;
-  void (async () => {
-    try {
-      await load();
-      resolveLoad();
-    } catch (error) {
-      // A synchronous load may already have replaced this attempt with a
-      // successful result. Its provider and placeholder must stay registered.
-      if (loading[id] === promise) {
-        delete loading[id];
-        pendingShared.delete(id);
-      }
-      rejectLoad(error);
-    }
-  })();
-  return promise;
-}
-
 export async function loadAndGetShared(id) {
   await loadSharedToRegistry(id);
   return getModuleFromRegistry(id);
@@ -61,13 +30,38 @@ export async function loadAndGetRemote(id) {
 }
 
 export async function loadRemoteToRegistry(id) {
-  await startLoading(id, async () => {
+  const promise = loading[id];
+  if (promise) {
+    await promise;
+  } else {
     // A previous attempt may have exported this placeholder before it failed.
     // Fill the same object on retry so existing imports and cycles see it.
     const registeredModule = (registry[id] ??= {});
-    const remoteModule = await loadRemote(id);
-    cloneModule(remoteModule, registeredModule);
-  });
+    let resolveLoad;
+    let rejectLoad;
+    const loadPromise = new Promise((resolve, reject) => {
+      resolveLoad = resolve;
+      rejectLoad = reject;
+    });
+    // Publish the attempt before runtime hooks can synchronously reenter it.
+    loading[id] = loadPromise;
+    const load = async () => {
+      let remoteModule;
+      try {
+        remoteModule = await loadRemote(id);
+      } catch (error) {
+        if (loading[id] === loadPromise) {
+          delete loading[id];
+        }
+        throw error;
+      }
+      // A failed copy may have published non-configurable exports. Keep that
+      // failure cached instead of mixing them with a later namespace.
+      cloneModule(remoteModule, registeredModule);
+    };
+    void load().then(resolveLoad, rejectLoad);
+    await loadPromise;
+  }
 }
 
 export function loadSharedToRegistry(id) {
@@ -78,22 +72,23 @@ export function loadSharedToRegistry(id) {
 }
 
 export async function loadSharedToRegistryAsync(id) {
-  await startLoading(id, async () => {
-    const registeredModule = (registry[id] ??= {});
+  const promise = loading[id];
+  if (promise) {
+    await promise;
+  } else {
+    registry[id] = {};
     pendingShared.add(id);
-    const factory = await loadShare(id);
-    // a synchronous require may have loaded it in the meantime
-    if (!pendingShared.has(id)) {
-      return;
-    }
-    const module = factory();
-    // A require cycle can also finish it while the factory is running.
-    if (!pendingShared.has(id)) {
-      return;
-    }
-    cloneModule(module, registeredModule);
-    pendingShared.delete(id);
-  });
+    loading[id] = (async () => {
+      const factory = await loadShare(id);
+      // a synchronous require may have loaded it in the meantime
+      if (!pendingShared.has(id)) {
+        return;
+      }
+      cloneModule(factory(), registry[id]);
+      pendingShared.delete(id);
+    })();
+    await loading[id];
+  }
 }
 
 export function loadSharedToRegistrySync(id) {
@@ -134,15 +129,8 @@ export function loadPendingSharedToRegistrySync(id) {
   }
   // the flag is cleared once the module is cloned, so a module that throws
   // while it loads isn't taken as loaded, and its async load fails as well
-  const module = loadShareSync(id)();
-  if (!pendingShared.has(id)) {
-    return;
-  }
-  cloneModule(module, registry[id]);
+  cloneModule(loadShareSync(id)(), registry[id]);
   pendingShared.delete(id);
-  // Existing waiters still observe their async attempt, including its errors.
-  // Later callers can reuse this success even if that older attempt rejects.
-  loading[id] = Promise.resolve();
 }
 
 export function getModuleFromRegistry(id) {
