@@ -6,7 +6,7 @@ Thank you for your interest in contributing to Module Federation! Before startin
 
 1. [Fork](https://help.github.com/articles/fork-a-repo/) the Module Federation repository into your own GitHub account.
 2. [Clone](https://help.github.com/articles/cloning-a-repository/) the repository to your local machine.
-3. Checkout a new branch from `main` or `canary`.
+3. Check out a new branch from `main`.
 4. Set up the development environment. Refer to the "Setup Development Environment" section below for guidance.
 5. If you've fixed a bug or added code that should be tested, add some tests.
 6. Ensure all tests pass. See the "Testing" section below for more information.
@@ -144,49 +144,57 @@ feat(plugin-swc): Add `xxx` config
 |____________ Type
 ```
 
-
 ## Releasing
 
-Repository maintainers can publish a new version of changed packages to npm.
+Maintainers publish through the [Release workflow](https://github.com/module-federation/core/actions/workflows/release.yml). The npm environment requires reviewer approval for both channels. Before dispatching, check the workflow history and npm versions for the intended source so you do not duplicate a release.
 
-1. Checkout a new release branch, for example `release-v0.19.0`.
-2. Run `pnpm changeset version` in the package directory to update the version of each package.
-3. Create a pull request, the title should be `release v0.19.1`.
-4. Run the [release action](https://github.com/module-federation/core/actions/workflows/release.yml) to publish packages to npm.
-5. Select `latest` as the release version.
-6. Wait reviewers to approve. 
-7. Merge the release pull request to `main`.
-8. Open the GitHub Release **draft** linked in the workflow summary. Review the generated notes and the Browser extension ZIP, then click **Publish release**. The optional `previous_tag` workflow input selects the baseline for GitHub's generated notes; leave it empty for automatic selection.
+### Stable release (`latest`)
 
-The workflow builds `module-federation-devtools-browser.zip` before publishing npm packages, then creates the draft only after npm publishing succeeds. The ZIP has `manifest.json` at its root and is attached to the draft's Assets. Notes use `.github/release.yml` and include an installation-guide link and archive checksum. Release tags use `v` plus the published runtime version and target the actual checked-out release commit.
+1. Start from current `main` and record the source commit.
 
-The separate `Prepare GitHub Release draft` job uses the automatically issued `GITHUB_TOKEN` with `contents: write`; no personal token is required. If that job fails after npm publishing, rerun **failed jobs only** within the artifact's 30-day retention period. Matching drafts and attachments are reused, manual notes are preserved, and published releases or mismatching commits/assets are not overwritten. Inspect conflicting drafts rather than deleting or moving published tags.
+   ```sh
+   git switch main
+   git pull --ff-only origin main
+   git rev-parse HEAD
+   ```
 
-Merge changes to `.github/workflows/` into the default branch before cutting a release branch. GitHub may require `Workflows: write` when creating a release whose target commit changes workflow files relative to the default branch; `GITHUB_TOKEN` cannot hold that permission. If a separate workflow change is unavoidable, use an appropriately scoped GitHub App installation token instead of a personal token. See [GitHub's release API permissions](https://docs.github.com/en/rest/releases/releases#create-a-release).
+2. Run the [Release Pull Request workflow](https://github.com/module-federation/core/actions/workflows/release-pull-request.yml) on `main` with `version: latest`. It uses Changesets to consume pending changesets, update package versions and changelogs, and open a release PR against `main`.
 
-## Release preview version
+   If the workflow cannot create the branch or PR, first check whether it already created either. To generate the same version changes locally, use Node.js 24 and the pnpm version pinned in `package.json`. From the repository root, create a release branch and run:
 
-1. Make sure your branch has added changeset files before releasing the preview version.
-2. Run the [release action](https://github.com/module-federation/core/actions/workflows/release.yml) to publish packages to npm.
-3. Select `next` as the release version.
-4. Wait reviewers to approve.
+   ```sh
+   git switch -c release-vX.Y.Z
+   pnpm install --frozen-lockfile --ignore-scripts
+   pnpm exec turbo run build --filter=@changesets/assemble-release-plan
+   pnpm changeset version
+   ```
 
-Preview releases publish packages to the npm `next` channel only. They do not create GitHub Release drafts or Browser extension assets.
+   Replace `X.Y.Z` with the planned release version. Review the generated manifests, changelogs, and consumed changesets. Confirm the runtime version in `packages/runtime/package.json`, then commit the generated changes, push the branch, and open the release PR against `main`.
 
-## Release the official version
+3. Once the release PR is ready, dispatch **Release** with `version: latest`, `package: all`, and the release PR's branch in the **branch** input. This input determines which commit gets published. Leave `previous_tag` empty for GitHub's automatic release-note baseline. Keep the release branch at the reviewed commit while the run awaits approval. The workflow builds the packages, prepares the browser extension ZIP, and publishes the versions already committed to the branch.
+4. After the run succeeds, compare the version and commit in its summary with the release PR head and check npm:
 
-1. Use the release pull request to release an official version
-    * It will create a pull request that includes the changed version
-  
-![image](https://github.com/module-federation/core/assets/27547179/b5ed83f3-4cf8-4a95-859b-729e3ad0e7eb)
-![image](https://github.com/module-federation/core/assets/27547179/1cfc2e71-dbf9-41d8-84f8-3948eb636c7c)
+   ```sh
+   npm view @module-federation/runtime@latest version
+   npm view @module-federation/runtime@X.Y.Z dist.integrity
+   ```
 
+   Check the other packages listed in the publish logs the same way, then merge the release PR.
+5. Open the GitHub Release draft linked in the workflow summary. Confirm that its target is the published commit, review the generated notes, and verify that `module-federation-devtools-browser.zip` is attached. Publish the draft and verify that `vX.Y.Z` points to the commit recorded in the workflow summary.
 
+If npm publication succeeds and the **Prepare GitHub Release draft** job fails, rerun **failed jobs only** within the artifact's 30-day retention period. Matching drafts and attachments are reused. Investigate any conflicting draft, tag, or asset before retrying.
 
-2. If the version is normal, release it using release workflow and then a branch of pull request
-![image](https://github.com/module-federation/core/assets/27547179/5c66e9e5-7bd7-4466-a1aa-38420f1dac82)
+Merge workflow changes to `main` before cutting the release branch. The draft job uses `GITHUB_TOKEN` with `contents: write`. If a release target must change workflow files relative to the default branch, GitHub may require a GitHub App installation token with `Workflows: write`. See [GitHub's release API permissions](https://docs.github.com/en/rest/releases/releases#create-a-release).
 
+### Canary release (`next`)
 
-4. Review the automatically prepared Release draft after npm publication. You can regenerate notes with a different previous tag in GitHub; the Browser ZIP remains in Assets. Publish the draft when ready.
+1. Push the source branch with its pending changesets. Dispatch **Release** with `version: next`, `package: all`, and that branch in the **branch** input.
+2. After npm environment approval, Actions runs Changesets in snapshot mode using the sanitized branch name and publishes the resulting packages under npm's `next` dist-tag. Snapshot versions are generated inside the run. A preview needs no local version commit, release PR, GitHub Release draft, or browser extension ZIP.
+3. Compare the version and source commit in the workflow summary with the intended source. Check the npm dist-tag and the exact version from the summary:
 
-![image](https://github.com/module-federation/core/assets/27547179/accc9626-9ffd-4074-8d47-14372ae77400)
+   ```sh
+   npm view @module-federation/runtime@next version
+   npm view @module-federation/runtime@SNAPSHOT_VERSION dist.integrity
+   ```
+
+   Replace `SNAPSHOT_VERSION` with the version from the run. A later preview can move `next`, so use the exact version to verify a specific run.
