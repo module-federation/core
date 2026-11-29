@@ -1,0 +1,10 @@
+appId: com.modulefederation.expoe2e
+---
+# A full reload or remount loses either counter and must fail this gate.
+- extendedWaitUntil:
+    visible: 'Remote revision B'
+    timeout: 60000
+- assertVisible: 'Host count: 1'
+- assertVisible: 'Remote count: 1'
+- assertVisible: 'Remote Refresh: host'
+- assertVisible: 'Remote split loaded'

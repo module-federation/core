@@ -19,6 +19,15 @@ export const E2E_SUITE_DEFINITIONS = {
       'tools/scripts/run-metro-e2e.mjs',
     ],
   },
+  metroExpo: {
+    appNames: ['metro-expo-host', 'metro-expo-remote'],
+    inputs: [
+      '.github/workflows/e2e-metro-expo.yml',
+      'tools/scripts/run-metro-expo-e2e.mjs',
+      'tools/scripts/metro-expo-fixture.test.mjs',
+    ],
+    parentWorkflow: false,
+  },
   modern: {
     appNames: [
       '@module-federation/modern-js',

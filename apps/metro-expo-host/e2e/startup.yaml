@@ -1,0 +1,20 @@
+appId: com.modulefederation.expoe2e
+---
+- launchApp:
+    clearState: true
+- extendedWaitUntil:
+    visible: 'Host Refresh: ready'
+    timeout: 120000
+- extendedWaitUntil:
+    visible: 'Remote revision A'
+    timeout: 120000
+- assertVisible: 'Remote Refresh: host'
+- extendedWaitUntil:
+    visible: 'Remote split loaded'
+    timeout: 60000
+- assertVisible: 'Host count: 0'
+- assertVisible: 'Remote count: 0'
+- tapOn: 'Increment host'
+- tapOn: 'Increment remote'
+- assertVisible: 'Host count: 1'
+- assertVisible: 'Remote count: 1'

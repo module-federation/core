@@ -196,6 +196,32 @@ const jobs = [
     ],
   },
   {
+    name: 'e2e-metro-expo',
+    env: SKIP_DEVTOOLS_POSTINSTALL_ENV,
+    steps: [
+      installDependenciesStep(),
+      checkAffectedStep(null, 'metroExpo'),
+      step('Test Expo fixture transport control', (ctx) =>
+        runWhenAffected(ctx, () =>
+          runCommand(
+            'node',
+            ['--test', 'tools/scripts/metro-expo-fixture.test.mjs'],
+            ctx,
+          ),
+        ),
+      ),
+      step('Build and check real Expo development bundles', (ctx) =>
+        runWhenAffected(ctx, () =>
+          runCommand(
+            'node',
+            ['tools/scripts/run-metro-expo-e2e.mjs', '--bundles'],
+            ctx,
+          ),
+        ),
+      ),
+    ],
+  },
+  {
     name: 'e2e-modern',
     env: SKIP_DEVTOOLS_POSTINSTALL_ENV,
     steps: [

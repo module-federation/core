@@ -1,0 +1,8 @@
+appId: com.modulefederation.expoe2e
+---
+- tapOn: 'Load retry remote'
+- extendedWaitUntil:
+    visible: 'Retry import failed'
+    timeout: 60000
+- assertVisible: 'Host count: 1'
+- assertVisible: 'Remote count: 1'

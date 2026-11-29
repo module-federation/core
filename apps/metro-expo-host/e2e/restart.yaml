@@ -1,0 +1,15 @@
+appId: com.modulefederation.expoe2e
+---
+# This is an explicit native cold restart, separate from the Refresh gate.
+- stopApp
+- launchApp
+- extendedWaitUntil:
+    visible: 'Remote revision B'
+    timeout: 120000
+- assertVisible: 'Host count: 0'
+- assertVisible: 'Remote count: 0'
+- assertVisible: 'Host Refresh: ready'
+- assertVisible: 'Remote Refresh: host'
+- extendedWaitUntil:
+    visible: 'Remote split loaded'
+    timeout: 60000

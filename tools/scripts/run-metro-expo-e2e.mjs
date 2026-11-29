@@ -1,0 +1,675 @@
+#!/usr/bin/env node
+import { createHash } from 'node:crypto';
+import { createWriteStream } from 'node:fs';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { createRequire } from 'node:module';
+import { createServer } from 'node:net';
+import { dirname, join, resolve } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
+import { fileURLToPath } from 'node:url';
+import { Script } from 'node:vm';
+import {
+  runGuardedCommand,
+  shutdownServe,
+  spawnWithPromise,
+} from './e2e-process-utils.mjs';
+
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
+const HOST = join(ROOT, 'apps/metro-expo-host');
+const REMOTE = join(ROOT, 'apps/metro-expo-remote');
+const CARD = join(REMOTE, 'src/Card.js');
+const EXPECTED = {
+  expo: '58.1.0',
+  '@expo/cli': '58.1.22',
+  '@expo/metro-config': '58.0.24',
+  'expo-modules-core': '58.2.0',
+  react: '19.3.0',
+  'react-native': '0.88.1',
+  metro: '0.87.1',
+  'metro-config': '0.87.1',
+  'metro-file-map': '0.87.1',
+  'metro-resolver': '0.87.1',
+  'metro-source-map': '0.87.1',
+};
+const children = [];
+const servers = [];
+const abort = new AbortController();
+let artifacts;
+let originalCard;
+let originalHostManifest;
+
+process.once('SIGINT', () => abort.abort(new Error('Interrupted by SIGINT')));
+process.once('SIGTERM', () => abort.abort(new Error('Interrupted by SIGTERM')));
+
+main().catch(async (error) => {
+  console.error('[metro-expo-e2e]', error);
+  if (artifacts) {
+    await writeFile(
+      join(artifacts, 'failure.json'),
+      JSON.stringify(
+        { passed: false, error: String(error), stack: error.stack },
+        null,
+        2,
+      ) + '\n',
+    );
+  }
+  process.exitCode = 1;
+});
+
+async function main() {
+  const options = parseArgs(process.argv.slice(2));
+  if (options.help) {
+    console.log(
+      'Usage: node tools/scripts/run-metro-expo-e2e.mjs ' +
+        '--platform=android [--device=emulator-5554]\n' +
+        '       --check verifies installed packages and built source only.\n' +
+        '       --bundles compiles real Expo bundles and verifies remote file watching.\n' +
+        '       --serve runs the two real Expo dev servers until interrupted.\n' +
+        'Set MF_EXPO_SHARE_EXPO=1 to also share expo and expo-modules-core.',
+    );
+    return;
+  }
+  const native = !options.check && !options.serve && !options.bundles;
+  if (native && options.platform !== 'android') {
+    throw new Error('This native lane requires --platform=android.');
+  }
+
+  const mode =
+    process.env.MF_EXPO_SHARE_EXPO === '1' ? 'shared-expo' : 'shared-react';
+  artifacts = join(
+    HOST,
+    'e2e/artifacts',
+    `${new Date().toISOString().replaceAll(':', '-')}-${mode}`,
+  );
+  await mkdir(artifacts, { recursive: true });
+  let device;
+
+  try {
+    if (native) {
+      await run('maestro', ['--version']);
+      device = await selectEmulator(options.device);
+    }
+    if (!options.check) {
+      // Build the checkout, then let pnpm sync the injected workspace dependency.
+      await pnpm([
+        'exec',
+        'turbo',
+        'run',
+        'build',
+        '--filter=@module-federation/metro...',
+      ]);
+    }
+    const versions = await verifyFixture();
+    await writeFile(
+      join(artifacts, 'versions.json'),
+      JSON.stringify({ mode, device, versions }, null, 2) + '\n',
+    );
+    if (options.check) {
+      console.log(
+        '[metro-expo-e2e] Package/source preflight passed; no native test ran.',
+      );
+      return;
+    }
+
+    await assertPortFree(8081);
+    await assertPortFree(8082);
+    if (native) {
+      for (const port of [8081, 8082]) {
+        await run('adb', [
+          '-s',
+          device,
+          'reverse',
+          `tcp:${port}`,
+          `tcp:${port}`,
+        ]);
+      }
+      start('adb', ['-s', device, 'logcat', '-v', 'threadtime'], {
+        log: 'android-logcat.log',
+        quiet: true,
+      });
+      originalHostManifest = await readFile(join(HOST, 'package.json'), 'utf8');
+      // run:android launches after installing, even with --no-bundler. Build
+      // before starting Metro, then stop that launch so Maestro makes the first
+      // request to fresh host/remote graphs. --no-install preserves the lock.
+      await pnpm(
+        [
+          'exec',
+          'expo',
+          'run:android',
+          '--no-install',
+          '--no-bundler',
+          '--variant',
+          'debug',
+          '--device',
+          device,
+        ],
+        { cwd: HOST, log: 'native-build.log' },
+      );
+      await run('adb', [
+        '-s',
+        device,
+        'shell',
+        'am',
+        'force-stop',
+        'com.modulefederation.expoe2e',
+      ]);
+    }
+    const metroEnv = {
+      ...process.env,
+      EXPO_NO_TELEMETRY: '1',
+      REACT_NATIVE_PACKAGER_HOSTNAME: '127.0.0.1',
+    };
+    // Expo deliberately disables Metro file watching when CI=true. Keep the
+    // outer job noninteractive, but enable actual HMR in these child servers.
+    delete metroEnv.CI;
+    for (const [name, cwd, port] of [
+      ['remote', REMOTE, 8082],
+      ['host', HOST, 8081],
+    ]) {
+      const process = start(
+        'corepack',
+        [
+          'pnpm',
+          'exec',
+          'expo',
+          'start',
+          '--localhost',
+          '--port',
+          String(port),
+          '--clear',
+        ],
+        {
+          cwd,
+          env: metroEnv,
+          log: `${name}-metro.log`,
+        },
+      );
+      servers.push(process);
+      // /status verifies the server without compiling/warming any entry graph.
+      await until(
+        async () => {
+          try {
+            const response = await fetch(`http://127.0.0.1:${port}/status`, {
+              signal: AbortSignal.timeout(2000),
+            });
+            return (
+              response.ok &&
+              (await response.text()).includes('packager-status:running')
+            );
+          } catch {
+            return false;
+          }
+        },
+        120_000,
+        `${name} Metro startup`,
+      );
+    }
+
+    if (options.serve) {
+      console.log(
+        '[metro-expo-e2e] Dev servers ready on 8081/8082; no native test ran.',
+      );
+      await withAbort(
+        Promise.race(servers.map(({ exited }) => exited)).then(() => {
+          throw new Error('An Expo development server exited.');
+        }),
+      );
+      return;
+    }
+
+    originalCard = await readFile(CARD, 'utf8');
+    if (originalCard.split('Remote revision A').length !== 2) {
+      throw new Error(
+        'Card.js must contain exactly one baseline revision marker.',
+      );
+    }
+    const revisionB = originalCard.replace(
+      'Remote revision A',
+      'Remote revision B',
+    );
+    if (options.bundles) {
+      await checkBundles(revisionB);
+      await writeResult({
+        kind: 'bundle-contract',
+        mode,
+        gates: [
+          'host-bundle',
+          'remote-entry',
+          'remote-component',
+          'nested-split',
+          'file-watching',
+        ],
+        nativeRuntimeExecuted: false,
+      });
+      console.log(
+        `[metro-expo-e2e] Expo bundle/watcher contract passed; native runtime was not executed. Artifacts: ${artifacts}`,
+      );
+      return;
+    }
+
+    await flow('startup', device);
+
+    // Real source edit through the remote's Metro watcher. A full reload would
+    // reset either counter and fail the flow, even if the new text appears.
+    await writeFile(CARD, revisionB);
+    await flow('refresh', device);
+
+    const armedRetry = await requestControl('POST');
+    if (
+      !armedRetry.armed ||
+      armedRetry.rejected !== 0 ||
+      armedRetry.requests !== 0
+    ) {
+      throw new Error(
+        `Remote split retry requires a fresh request: ${JSON.stringify(armedRetry)}`,
+      );
+    }
+    await flow('retry-failure', device);
+    const failedRetry = await requestControl('GET');
+    if (
+      failedRetry.armed ||
+      failedRetry.rejected !== 1 ||
+      failedRetry.requests !== 1
+    ) {
+      throw new Error(
+        `Expected exactly one rejected remote split request before retry: ${JSON.stringify(failedRetry)}`,
+      );
+    }
+    await flow('retry-success', device);
+    const retry = await requestControl('GET');
+    if (retry.armed || retry.rejected !== 1 || retry.requests < 2) {
+      throw new Error(
+        `Transient failure was not exercised correctly: ${JSON.stringify(retry)}`,
+      );
+    }
+    await writeFile(
+      join(artifacts, 'retry.json'),
+      JSON.stringify(retry, null, 2) + '\n',
+    );
+
+    // Prove that Metro observed the invalid source, then repair it. Merely
+    // toggling the file quickly could otherwise produce a false green.
+    const remoteLog = join(artifacts, 'remote-metro.log');
+    const logOffset = (await readFile(remoteLog, 'utf8')).length;
+    await writeFile(
+      CARD,
+      revisionB + '\nconst MF_E2E_EXPECTED_SYNTAX_FAILURE = ;\n',
+    );
+    await until(
+      async () => {
+        const output = (await readFile(remoteLog, 'utf8')).slice(logOffset);
+        return /MF_E2E_EXPECTED_SYNTAX_FAILURE|SyntaxError|Unexpected token/.test(
+          output,
+        );
+      },
+      60_000,
+      'remote syntax-error report',
+    );
+    await writeFile(CARD, revisionB);
+    await flow('refresh', device, 'syntax-recovery');
+    await flow('restart', device);
+
+    await writeResult({
+      kind: 'native-development',
+      platform: 'android',
+      build: 'Debug native application',
+      mode,
+      gates: [
+        'cold-start',
+        'nested-import',
+        'shared-refresh-adapter',
+        'state-preserving-edit',
+        'remote-split-http-retry',
+        'syntax-recovery',
+        'native-restart',
+      ],
+      nativeRuntimeExecuted: true,
+    });
+    console.log(
+      `[metro-expo-e2e] Native development gates passed. Artifacts: ${artifacts}`,
+    );
+  } finally {
+    await Promise.allSettled(
+      children.map(({ child, exited }) => shutdownServe(child, exited)),
+    );
+    if (originalCard !== undefined) await writeFile(CARD, originalCard);
+    if (originalHostManifest !== undefined)
+      await writeFile(join(HOST, 'package.json'), originalHostManifest);
+  }
+}
+
+async function checkBundles(revisionB) {
+  const response = await fetch('http://127.0.0.1:8082/mf-manifest.json', {
+    signal: AbortSignal.any([abort.signal, AbortSignal.timeout(120_000)]),
+  });
+  if (!response.ok)
+    throw new Error(`Remote manifest returned ${response.status}`);
+  const manifest = await response.json();
+  if (
+    manifest.metaData?.globalName !== 'expo_e2e_remote' ||
+    !['Card', 'Retry'].every((name) =>
+      manifest.exposes?.some((expose) => expose.name === name),
+    )
+  ) {
+    throw new Error(
+      'Remote manifest did not describe the expected fixture exposes.',
+    );
+  }
+  await writeFile(
+    join(artifacts, 'mf-manifest.json'),
+    JSON.stringify(manifest, null, 2) + '\n',
+  );
+  const options = 'platform=android&dev=true&minify=false&lazy=true';
+  const componentUrl = `http://127.0.0.1:8082/src/Card.bundle?${options}&modulesOnly=true&runModule=false`;
+  await checkBundle(`http://127.0.0.1:8081/index.bundle?${options}`, 'host');
+  await checkBundle(
+    `http://127.0.0.1:8082/${manifest.metaData.remoteEntry.name}?${options}`,
+    'remote-entry',
+  );
+  await checkBundle(componentUrl, 'remote-card-A', 'Remote revision A');
+  await checkBundle(
+    `http://127.0.0.1:8082/src/chunk.bundle?${options}&modulesOnly=true&runModule=false`,
+    'remote-split',
+    'Remote split loaded',
+  );
+  await writeFile(CARD, revisionB);
+  // Reuse the identical URL: changing the query would conceal a stale watcher.
+  await until(
+    async () => {
+      const code = await getBundle(componentUrl);
+      if (!code.includes('Remote revision B')) return false;
+      new Script(code, { filename: 'remote-card-B.bundle' });
+      await writeFile(join(artifacts, 'remote-card-B.bundle'), code);
+      return true;
+    },
+    60_000,
+    'remote bundle update after a source edit',
+  );
+}
+
+async function checkBundle(url, name, expectedText) {
+  const code = await getBundle(url);
+  new Script(code, { filename: `${name}.bundle` });
+  if (expectedText && !code.includes(expectedText)) {
+    throw new Error(`${name} bundle did not contain ${expectedText}`);
+  }
+  await writeFile(join(artifacts, `${name}.bundle`), code);
+}
+
+async function getBundle(url) {
+  const response = await fetch(url, {
+    signal: AbortSignal.any([abort.signal, AbortSignal.timeout(120_000)]),
+  });
+  const code = await response.text();
+  if (!response.ok)
+    throw new Error(
+      `${url} returned ${response.status}: ${code.slice(0, 4000)}`,
+    );
+  if (!code.includes('__d(') && !code.includes('__d (')) {
+    throw new Error(`${url} did not return a Metro JavaScript bundle.`);
+  }
+  return code;
+}
+
+async function writeResult(result) {
+  await writeFile(
+    join(artifacts, 'result.json'),
+    JSON.stringify({ passed: true, ...result }, null, 2) + '\n',
+  );
+}
+
+async function verifyFixture() {
+  const patch = JSON.parse(
+    await readFile(join(HOST, 'patches/metadata.json'), 'utf8'),
+  );
+  const results = {};
+  for (const [name, cwd] of [
+    ['host', HOST],
+    ['remote', REMOTE],
+  ]) {
+    const require = createRequire(join(cwd, 'package.json'));
+    const versions = {};
+    for (const [dependency, expected] of Object.entries(EXPECTED)) {
+      const manifest = JSON.parse(
+        await readFile(require.resolve(`${dependency}/package.json`), 'utf8'),
+      );
+      if (manifest.version !== expected) {
+        throw new Error(
+          `${name}: expected ${dependency}@${expected}, got ${manifest.version}. Use the committed pnpm lockfile.`,
+        );
+      }
+      versions[dependency] = manifest.version;
+    }
+    const expoRoot = dirname(require.resolve('expo/package.json'));
+    for (const [file, expectedHash] of Object.entries(patch.sha256)) {
+      if (hash(await readFile(join(expoRoot, file))) !== expectedHash) {
+        throw new Error(
+          `${name}: ${file} does not match the pinned Expo #54315 patch. Run pnpm install with the committed patch configuration.`,
+        );
+      }
+    }
+
+    const coreEntry = require.resolve('@module-federation/metro');
+    const coreRoot = await findPackageRoot(
+      coreEntry,
+      '@module-federation/metro',
+    );
+    const coreRequire = createRequire(coreEntry);
+    const metroFromCore = JSON.parse(
+      await readFile(coreRequire.resolve('metro/package.json'), 'utf8'),
+    );
+    if (metroFromCore.version !== EXPECTED.metro) {
+      throw new Error(
+        `${name}: Core resolves Metro ${metroFromCore.version}, expected ${EXPECTED.metro}. Its workspace dependency must be injected into the app's peer context.`,
+      );
+    }
+    for (const file of [
+      'dist/index.js',
+      'dist/plugin/index.js',
+      'dist/plugin/resolver.js',
+      'dist/plugin/serializer.js',
+      'dist/modules/asyncRequire.ts',
+      'dist/runtime/remote-hmr.js',
+      'dist/runtime/remote-module-registry.js',
+      'dist/modules/getDevServer.ts',
+      'babel-plugin/patch-require.js',
+    ]) {
+      const installed = await readFile(join(coreRoot, file));
+      const built = await readFile(join(ROOT, 'packages/metro-core', file));
+      if (hash(installed) !== hash(built)) {
+        throw new Error(
+          `${name}: injected Core ${file} is stale. Build with pnpm 10.28.0 and syncInjectedDepsAfterScripts configured.`,
+        );
+      }
+    }
+    const fallback = JSON.parse(
+      await readFile(
+        coreRequire.resolve('@expo/metro-runtime/package.json'),
+        'utf8',
+      ),
+    );
+    results[name] = {
+      ...versions,
+      corePath: coreRoot,
+      coreMetro: metroFromCore.version,
+      fallbackRuntime: fallback.version,
+      expoPatch: patch.upstreamCommit,
+    };
+  }
+  return results;
+}
+
+async function findPackageRoot(entry, expectedName) {
+  let directory = dirname(entry);
+  while (dirname(directory) !== directory) {
+    try {
+      const manifest = JSON.parse(
+        await readFile(join(directory, 'package.json'), 'utf8'),
+      );
+      if (manifest.name === expectedName) return directory;
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw error;
+    }
+    directory = dirname(directory);
+  }
+  throw new Error(`Cannot locate ${expectedName} from ${entry}`);
+}
+
+async function flow(name, device, label = name) {
+  await run(
+    'maestro',
+    [
+      '--platform=android',
+      '--device',
+      device,
+      'test',
+      '--format',
+      'junit',
+      '--output',
+      join(artifacts, `${label}.xml`),
+      '--debug-output',
+      join(artifacts, label),
+      join(HOST, `e2e/${name}.yaml`),
+    ],
+    { log: `${label}.log` },
+  );
+}
+
+async function requestControl(method) {
+  const response = await fetch('http://127.0.0.1:8082/__mf_e2e__/retry', {
+    method,
+    signal: AbortSignal.timeout(5000),
+  });
+  if (!response.ok)
+    throw new Error(`Retry control returned ${response.status}`);
+  return response.json();
+}
+
+async function selectEmulator(requested) {
+  const output = await run('adb', ['devices']);
+  const emulators = output
+    .split('\n')
+    .map((line) => line.trim().split(/\s+/))
+    .filter(
+      ([serial, state]) => serial.startsWith('emulator-') && state === 'device',
+    )
+    .map(([serial]) => serial);
+  if (requested && emulators.includes(requested)) return requested;
+  if (!requested && emulators.length === 1) return emulators[0];
+  throw new Error(
+    'Start one Android emulator, or select an online emulator with --device=<serial>. Physical devices are not selected automatically.',
+  );
+}
+
+function start(command, args, options = {}) {
+  const stream = options.log
+    ? createWriteStream(join(artifacts, options.log))
+    : null;
+  const { child, promise } = spawnWithPromise(command, args, {
+    cwd: options.cwd ?? ROOT,
+    env: options.env ?? process.env,
+    stdio: ['ignore', 'pipe', 'pipe'],
+    detached: true,
+  });
+  let output = '';
+  const append = (chunk) => {
+    // Keep captures bounded; the complete stream goes to artifacts when needed.
+    output = (output + chunk).slice(-1024 * 1024);
+    stream?.write(chunk);
+    if (!options.quiet) process.stdout.write(chunk);
+  };
+  child.stdout.on('data', append);
+  child.stderr.on('data', append);
+  child.once('close', () => stream?.end());
+  // Background servers can exit before the next phase starts. Observe failures
+  // immediately while preserving the original rejecting promise for commands.
+  const exited = promise.catch((error) => ({
+    error,
+    code: child.exitCode,
+    signal: child.signalCode,
+  }));
+  const item = { child, promise, exited, output: () => output, command };
+  children.push(item);
+  return item;
+}
+
+async function run(command, args, options) {
+  abort.signal.throwIfAborted();
+  const item = start(command, args, options);
+  await withAbort(
+    runGuardedCommand(
+      command,
+      Promise.race(servers.map(({ exited }) => exited)),
+      () => item,
+      () => abort.signal.aborted,
+    ),
+  );
+  return item.output();
+}
+
+function pnpm(args, options) {
+  return run('corepack', ['pnpm', ...args], options);
+}
+
+async function withAbort(promise) {
+  abort.signal.throwIfAborted();
+  let onAbort;
+  const interrupted = new Promise((_, reject) => {
+    onAbort = () => reject(abort.signal.reason);
+    abort.signal.addEventListener('abort', onAbort, { once: true });
+  });
+  try {
+    return await Promise.race([promise, interrupted]);
+  } finally {
+    abort.signal.removeEventListener('abort', onAbort);
+  }
+}
+
+async function until(predicate, timeout, description) {
+  const deadline = Date.now() + timeout;
+  while (Date.now() < deadline) {
+    abort.signal.throwIfAborted();
+    for (const { child, command } of servers) {
+      if (child.exitCode !== null || child.signalCode !== null) {
+        throw new Error(
+          `${command} dev server exited while waiting for ${description}.`,
+        );
+      }
+    }
+    if (await withAbort(predicate())) return;
+    await delay(500, undefined, { signal: abort.signal });
+  }
+  throw new Error(`Timed out waiting for ${description}. See ${artifacts}.`);
+}
+
+async function assertPortFree(port) {
+  const server = createServer();
+  await new Promise((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(port, '127.0.0.1', resolve);
+  });
+  await new Promise((resolve) => server.close(resolve));
+}
+
+function hash(bytes) {
+  return createHash('sha256').update(bytes).digest('hex');
+}
+
+function parseArgs(args) {
+  const options = {};
+  for (const arg of args) {
+    if (arg === '--help') options.help = true;
+    else if (arg === '--check') options.check = true;
+    else if (arg === '--serve') options.serve = true;
+    else if (arg === '--bundles') options.bundles = true;
+    else if (arg.startsWith('--platform=')) options.platform = arg.slice(11);
+    else if (arg.startsWith('--device=')) options.device = arg.slice(9);
+    else throw new Error(`Unknown argument: ${arg}`);
+  }
+  if (
+    [options.check, options.serve, options.bundles].filter(Boolean).length > 1
+  ) {
+    throw new Error('--check, --serve, and --bundles are mutually exclusive.');
+  }
+  return options;
+}
