@@ -20,6 +20,7 @@ export type {
   DeploymentRemoteRoute,
   DeploymentChildSource,
   DeploymentSnapshot,
+  GenerateDeploymentSnapshotFn,
   ResolvedProducer,
   ResolveManifestOptions,
   RemoteReferenceResolverResult,

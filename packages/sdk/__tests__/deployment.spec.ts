@@ -11,6 +11,7 @@ import {
   resolveManifest,
   SNAPSHOT_EXPIRED_CODE,
 } from '../src/deployment';
+import { generateSnapshotFromManifest } from '../src/generateSnapshotFromManifest';
 import type { Manifest } from '../src/types';
 
 function makeManifest(options: {
@@ -481,5 +482,119 @@ describe('@module-federation/sdk deployment helpers', () => {
 
     // Only 1 readDeployment call occurred for both layers in full-delivery mode.
     expect(readCalls).toEqual(['portal']);
+  });
+
+  it('supports custom generateSnapshot and canonical ResolvedProducer.version for registry-backed deployments', async () => {
+    const regionalShopManifest = makeManifest({
+      name: 'shop',
+      buildVersion: '1.2.3',
+      publicPath: '__CDN_PREFIX__/shop/1.2.3/',
+      exposes: [{ name: 'App', path: './App' }],
+      remotes: [{ name: 'ui_lib', entry: 'tag:stable' }],
+    });
+    const regionalUiManifest = makeManifest({
+      name: 'ui_lib',
+      buildVersion: '2.4.0',
+      publicPath: '__CDN_PREFIX__/ui/2.4.0/',
+      exposes: [{ name: 'Button', path: './Button' }],
+    });
+
+    const generateRegionalSnapshot = (
+      manifest: Manifest,
+      options?: {
+        version?: string;
+        remotes?: Record<string, string>;
+        overrides?: Record<string, string>;
+      },
+    ) => {
+      const base = generateSnapshotFromManifest(manifest, options);
+      if ('publicPath' in base && typeof base.publicPath === 'string') {
+        return {
+          ...base,
+          publicPath: base.publicPath.replace(
+            '__CDN_PREFIX__',
+            'https://cn-cdn.example.com',
+          ),
+        };
+      }
+      return base;
+    };
+
+    const snapshot = await computeDeploymentSnapshot(
+      {
+        consumer: 'app:portal',
+        sid: 'portal-v1',
+        applications: [
+          {
+            manifestUrl: 'app:shop@tag:stable',
+            route: 'shop/*',
+            expose: './App',
+            children: { source: 'shop-children' },
+          },
+        ],
+      },
+      {
+        generateSnapshot: generateRegionalSnapshot,
+        resolveRemote: async ({ moduleName, reference }) =>
+          `${moduleName}@${reference}`,
+        resolveManifest: async (specifier) => {
+          if (specifier === 'app:shop@tag:stable') {
+            return {
+              manifestUrl: specifier,
+              moduleName: 'app:shop',
+              version: '1.2.3',
+              manifest: regionalShopManifest,
+              snapshot: generateRegionalSnapshot(regionalShopManifest, {
+                version: '1.2.3',
+              }),
+            };
+          }
+          if (specifier === 'ui_lib@tag:stable') {
+            return {
+              manifestUrl: specifier,
+              moduleName: 'ui_lib',
+              version: '2.4.0',
+              manifest: regionalUiManifest,
+              snapshot: generateRegionalSnapshot(regionalUiManifest, {
+                version: '2.4.0',
+              }),
+            };
+          }
+          throw new Error(`Unexpected specifier: ${specifier}`);
+        },
+      },
+    );
+
+    expect(snapshot.routes).toEqual([
+      {
+        route: 'shop/*',
+        moduleName: 'app:shop',
+        expose: './App',
+        versionOrUrl: '1.2.3',
+        discoverChildren: true,
+      },
+    ]);
+
+    const shopInfo = snapshot.moduleInfo['app:shop:1.2.3'];
+    expect(shopInfo).toBeDefined();
+    expect('publicPath' in shopInfo && shopInfo.publicPath).toBe(
+      'https://cn-cdn.example.com/shop/1.2.3/',
+    );
+    expect('remotesInfo' in shopInfo && shopInfo.remotesInfo).toEqual({
+      ui_lib: { matchedVersion: '2.4.0' },
+    });
+
+    const uiInfo = snapshot.moduleInfo['ui_lib:2.4.0'];
+    expect(uiInfo).toBeDefined();
+    expect('publicPath' in uiInfo && uiInfo.publicPath).toBe(
+      'https://cn-cdn.example.com/ui/2.4.0/',
+    );
+
+    // Source key aligns with canonical versionOrUrl so client lookup succeeds.
+    expect(snapshot.sources['app:shop::./App::1.2.3']).toMatchObject({
+      source: 'shop-children',
+      moduleName: 'app:shop',
+      expose: './App',
+    });
   });
 });

@@ -66,9 +66,24 @@ export interface DeploymentSnapshot {
   bundledChildren?: Record<string, DeploymentSnapshot>;
 }
 
+export type GenerateDeploymentSnapshotFn = (
+  manifest: Manifest,
+  options?: {
+    version?: string;
+    remotes?: Record<string, string>;
+    overrides?: Record<string, string>;
+  },
+) => ProviderModuleInfo;
+
 export interface ResolvedProducer {
   manifestUrl: string;
   moduleName: string;
+  /**
+   * Optional canonical version identifier (e.g. semver `"1.2.3"`) returned by a
+   * custom `resolveManifest` implementation. When omitted, `manifestUrl` is
+   * used as the version key in `moduleInfo`, `routes`, and `sources`.
+   */
+  version?: string;
   manifest: Manifest;
   snapshot: ProviderModuleInfo;
 }
@@ -76,6 +91,7 @@ export interface ResolvedProducer {
 export interface ResolveManifestOptions {
   signal?: AbortSignal;
   loadManifest?: (url: string, signal?: AbortSignal) => Promise<Manifest>;
+  generateSnapshot?: GenerateDeploymentSnapshotFn;
 }
 
 export type RemoteReferenceResolverResult =
@@ -93,6 +109,7 @@ export interface ComputeDeploymentSnapshotOptions {
     manifestUrl: string,
     options?: ResolveManifestOptions,
   ) => Promise<ResolvedProducer>;
+  generateSnapshot?: GenerateDeploymentSnapshotFn;
   readDeployment?: DeploymentStore['read'];
   resolveRemote?: (input: {
     consumer: string;

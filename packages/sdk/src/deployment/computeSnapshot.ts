@@ -79,7 +79,9 @@ export async function resolveManifest(
   const raw = await loader(manifestUrl, options.signal);
   options.signal?.throwIfAborted();
   const manifest = validateManifest(raw, manifestUrl);
-  const snapshot = generateSnapshotFromManifest(manifest, {
+  const buildSnapshot =
+    options.generateSnapshot ?? generateSnapshotFromManifest;
+  const snapshot = buildSnapshot(manifest, {
     version: manifestUrl,
   });
   return {
@@ -160,12 +162,16 @@ export async function computeDeploymentSnapshot(
   }
   options.signal?.throwIfAborted();
 
+  const buildSnapshot =
+    options.generateSnapshot ?? generateSnapshotFromManifest;
+
   const resolveProducer =
     options.resolveManifest ??
     ((url: string, opts?: ResolveManifestOptions) =>
       resolveManifest(url, {
         signal: opts?.signal ?? options.signal,
         loadManifest: opts?.loadManifest ?? options.loadManifest,
+        generateSnapshot: opts?.generateSnapshot ?? buildSnapshot,
       }));
 
   const explicitRemotes = config.remotes || {};
@@ -247,9 +253,8 @@ export async function computeDeploymentSnapshot(
         }
       }
 
-      resolvedDeps[depName] = finalRef;
-
       if (directRemoteEntry) {
+        resolvedDeps[depName] = finalRef;
         moduleInfo[`${depName}:${finalRef}`] = {
           remoteEntry: directRemoteEntry.remoteEntry,
           globalName: directRemoteEntry.globalName,
@@ -258,28 +263,35 @@ export async function computeDeploymentSnapshot(
         continue;
       }
 
-      const depKey = `${depName}:${finalRef}`;
-      if (moduleInfo[depKey] || visitingDeps.has(depKey)) continue;
-      visitingDeps.add(depKey);
+      const visitKey = `${depName}:${finalRef}`;
+      if (visitingDeps.has(visitKey)) {
+        resolvedDeps[depName] = finalRef;
+        continue;
+      }
+      visitingDeps.add(visitKey);
 
       try {
         const depProducer = await loadProducerCached(finalRef);
+        const depVersion = depProducer.version || finalRef;
+        resolvedDeps[depName] = depVersion;
+        const depKey = `${depName}:${depVersion}`;
+        if (moduleInfo[depKey]) continue;
         const depChildRemotes = await traverseStaticDependencies(
           depProducer.moduleName,
           depProducer.manifest,
           [...chain, ownerName],
         );
-        const depSnapshot: ProviderModuleInfo = generateSnapshotFromManifest(
+        const depSnapshot: ProviderModuleInfo = buildSnapshot(
           depProducer.manifest,
           {
-            version: finalRef,
+            version: depVersion,
             remotes: depChildRemotes,
             overrides,
           },
         );
         moduleInfo[depKey] = depSnapshot;
       } finally {
-        visitingDeps.delete(depKey);
+        visitingDeps.delete(visitKey);
       }
     }
 
@@ -289,20 +301,25 @@ export async function computeDeploymentSnapshot(
   // Resolve explicit static remotes on the root consumer first.
   for (const [remoteName, rawRef] of Object.entries(explicitRemotes)) {
     const finalRef = overrides[remoteName] ?? rawRef;
-    consumerRemotesInfo[remoteName] = { matchedVersion: finalRef };
     if (isUrl(finalRef) && isManifestUrl(finalRef)) {
       const producer = await loadProducerCached(finalRef);
+      const effectiveVersion = producer.version || finalRef;
+      consumerRemotesInfo[remoteName] = { matchedVersion: effectiveVersion };
       const depRemotes = await traverseStaticDependencies(
         producer.moduleName,
         producer.manifest,
         [config.consumer],
       );
-      moduleInfo[`${producer.moduleName}:${finalRef}`] =
-        generateSnapshotFromManifest(producer.manifest, {
-          version: finalRef,
+      moduleInfo[`${producer.moduleName}:${effectiveVersion}`] = buildSnapshot(
+        producer.manifest,
+        {
+          version: effectiveVersion,
           remotes: depRemotes,
           overrides,
-        });
+        },
+      );
+    } else {
+      consumerRemotesInfo[remoteName] = { matchedVersion: finalRef };
     }
   }
 
@@ -333,27 +350,28 @@ export async function computeDeploymentSnapshot(
 
     assertExposeExists(producer.manifest, app.expose, effectiveManifestUrl);
 
+    const effectiveVersion = producer.version || effectiveManifestUrl;
     const existingVer = seenModuleVersions.get(producer.moduleName);
-    if (existingVer && existingVer !== effectiveManifestUrl) {
+    if (existingVer && existingVer !== effectiveVersion) {
       throw new Error(
-        `Conflicting manifest URLs for module "${producer.moduleName}" in consumer "${config.consumer}": "${existingVer}" vs "${effectiveManifestUrl}".`,
+        `Conflicting manifest URLs for module "${producer.moduleName}" in consumer "${config.consumer}": "${existingVer}" vs "${effectiveVersion}".`,
       );
     }
-    seenModuleVersions.set(producer.moduleName, effectiveManifestUrl);
+    seenModuleVersions.set(producer.moduleName, effectiveVersion);
 
     const staticDeps = await traverseStaticDependencies(
       producer.moduleName,
       producer.manifest,
       [config.consumer],
     );
-    const snapshot = generateSnapshotFromManifest(producer.manifest, {
-      version: effectiveManifestUrl,
+    const snapshot = buildSnapshot(producer.manifest, {
+      version: effectiveVersion,
       remotes: staticDeps,
       overrides,
     });
-    moduleInfo[`${producer.moduleName}:${effectiveManifestUrl}`] = snapshot;
+    moduleInfo[`${producer.moduleName}:${effectiveVersion}`] = snapshot;
     consumerRemotesInfo[producer.moduleName] = {
-      matchedVersion: effectiveManifestUrl,
+      matchedVersion: effectiveVersion,
     };
 
     const normalizedExpose = normalizeExpose(app.expose);
@@ -364,7 +382,7 @@ export async function computeDeploymentSnapshot(
       route: app.route.trim(),
       moduleName: producer.moduleName,
       expose: normalizedExpose,
-      versionOrUrl: effectiveManifestUrl,
+      versionOrUrl: effectiveVersion,
       discoverChildren: hasChildren,
       ...(app.props ? { props: { ...app.props } } : {}),
       ...(app.render ? { render: app.render } : {}),
@@ -374,7 +392,7 @@ export async function computeDeploymentSnapshot(
       const key = childSourceKey(
         producer.moduleName,
         normalizedExpose,
-        effectiveManifestUrl,
+        effectiveVersion,
       );
       sources[key] = {
         source: app.children.source,
@@ -405,7 +423,8 @@ export async function computeDeploymentSnapshot(
         }
         if (
           fixed.consumerManifestUrl &&
-          fixed.consumerManifestUrl !== effectiveManifestUrl
+          fixed.consumerManifestUrl !== effectiveManifestUrl &&
+          fixed.consumerManifestUrl !== effectiveVersion
         ) {
           throw new Error(
             `Fixed child deployment "${app.children.source}@${app.children.deploymentId}" expects consumer manifest "${fixed.consumerManifestUrl}", but parent mounted "${effectiveManifestUrl}".`,
