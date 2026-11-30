@@ -85,6 +85,25 @@ pnpm run ci:local --only=build-and-test
 
 This command ensures that only relevant tests are executed, saving time and resources.
 
+### Cypress End-to-End Tests
+
+Install Chrome locally. Cypress projects use `defaultBrowser: 'chrome'`, matching CI; an explicit `--browser` argument can select another installed [supported browser](https://docs.cypress.io/app/references/launching-browsers). After installing dependencies, install the binary with the repository's pinned Cypress CLI:
+
+```sh
+pnpm exec cypress install
+```
+
+Run the existing local CI jobs from the repository root to build the required packages, start the demo apps, and execute their tests:
+
+```sh
+pnpm run ci:local --only=e2e-runtime
+pnpm run ci:local --only=e2e-router
+```
+
+Cypress uses its default origin isolation. Each test's first `cy.visit()` establishes its origin, so standalone remote tests can start on their own localhost port. Use [`cy.origin()`](https://docs.cypress.io/app/guides/cross-origin-testing) when the same test navigates to another origin and interacts with that page. Loading federated scripts from another port does not require it.
+
+For optional [Cypress Cloud recording](https://docs.cypress.io/app/continuous-integration/overview#Record-Key), provide `CYPRESS_RECORD_KEY` through the shell environment or CI secrets and pass `--record` to `cypress run`. Keep the key out of package scripts and Cypress configuration files.
+
 ### Enhanced (packages/enhanced) Test Suites
 
 The enhanced package uses Vitest with a custom runner that compiles webpack config cases and then executes their bundles in an isolated VM context.
