@@ -1,5 +1,14 @@
 # @module-federation/metro-plugin-rnc-cli
 
+## 2.9.5
+
+### Patch Changes
+
+- Updated dependencies [2d0f786]
+- Updated dependencies [7ed1f3f]
+- Updated dependencies [3342314]
+  - @module-federation/metro@2.9.5
+
 ## 2.9.4
 
 ### Patch Changes

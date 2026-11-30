@@ -1,5 +1,24 @@
 # @module-federation/modern-js-v3
 
+## 2.9.5
+
+### Patch Changes
+
+- Updated dependencies [394619a]
+- Updated dependencies [d6cd24b]
+- Updated dependencies [394619a]
+- Updated dependencies [394619a]
+- Updated dependencies [5c54699]
+- Updated dependencies [394619a]
+- Updated dependencies [394619a]
+  - @module-federation/rsbuild-plugin@2.9.5
+  - @module-federation/enhanced@2.9.5
+  - @module-federation/sdk@2.9.5
+  - @module-federation/node@2.7.55
+  - @module-federation/bridge-react@2.9.5
+  - @module-federation/runtime@2.9.5
+  - @module-federation/cli@2.9.5
+
 ## 2.9.4
 
 ### Patch Changes

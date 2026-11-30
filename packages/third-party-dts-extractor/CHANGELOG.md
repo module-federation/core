@@ -1,5 +1,7 @@
 # @module-federation/third-party-dts-extractor
 
+## 2.9.5
+
 ## 2.9.4
 
 ## 2.9.3

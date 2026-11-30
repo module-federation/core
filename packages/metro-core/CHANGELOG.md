@@ -1,5 +1,19 @@
 # @module-federation/metro
 
+## 2.9.5
+
+### Patch Changes
+
+- 2d0f786: fix(metro): find `@react-native/community-cli-plugin` when `react-native` is a symlink. `bundle-mf-host` no longer fails with "Community CLI plugin is not installed." for React Native Community CLI projects installed with pnpm.
+- 7ed1f3f: fix(metro): load an eager shared module synchronously when it is required before its async load finishes. A host entry that imports a shared package other than `react` or `react-native` no longer gets an empty object at startup.
+- 3342314: fix(metro): rewrite only the path of dev server URLs. An entry whose name is also part of the server's host, such as a remote named `host` served from `localhost`, no longer breaks HMR registration and symbolication.
+- Updated dependencies [394619a]
+- Updated dependencies [5c54699]
+- Updated dependencies [394619a]
+  - @module-federation/sdk@2.9.5
+  - @module-federation/runtime@2.9.5
+  - @module-federation/dts-plugin@2.9.5
+
 ## 2.9.4
 
 ### Patch Changes
