@@ -6,6 +6,7 @@
  * with explicit tests for the new policy and its concurrency guarantees.
  */
 import { describe, expect, it, rs } from '@rstest/core';
+import { TreeShakingStatus } from '@module-federation/sdk';
 import { ModuleFederation } from '../src/core';
 import { getSharedVersions } from '../src/utils/share';
 import type {
@@ -65,11 +66,13 @@ async function registerPeer(
   consumer: ModuleFederation,
   get: SharedGetter,
   version = '2.0.0',
+  plugins: ModuleFederationRuntimePlugin[] = [],
 ) {
   const peer = new ModuleFederation({
     name: 'sharing-concurrency-peer',
     shareStrategy: consumer.options.shareStrategy,
     remotes: [],
+    plugins,
     shared: {
       pkg: {
         version,
@@ -126,9 +129,9 @@ describe.each(policies)(
         ]);
         await Promise.all([providerSelected.reached, consumerSelected.reached]);
         const record = providerHost.shareScopeMap.default.pkg['1.0.0'];
-        const loading = record.loading;
         expect(consumer.shareScopeMap.default.pkg['1.0.0']).toBe(record);
         expect(get).toHaveBeenCalledTimes(1);
+        expect(record.loading).toBeInstanceOf(Promise);
         expect(record.lib).toBeUndefined();
         const value = { provider: 'shared', state: { count: 1 } };
         const factory = () => value;
@@ -152,7 +155,6 @@ describe.each(policies)(
         }
         expect(get).toHaveBeenCalledTimes(1);
         if (outcome === 'success') {
-          expect(record.loading).toBe(loading);
           expect(record.lib).toBe(factory);
           expect(record.loaded).toBe(true);
           expect(record.useIn).toEqual(
@@ -329,6 +331,73 @@ describe('sharing negotiation across pending and completed acquisitions', () => 
     },
   );
 
+  it.each(['success', 'failure'] as const)(
+    'keeps a replacement acquisition pending after the old acquisition settles with %s',
+    async (outcome) => {
+      const originalAcquisition = deferred<Factory>();
+      const replacementAcquisition = deferred<Factory>();
+      const originalStarted = deferred<void>();
+      const replacementStarted = deferred<void>();
+      const replacementSelected = selections(2);
+      const originalFactory = () => ({
+        provider: 'original',
+        state: { count: 1 },
+      });
+      const replacementFactory = () => ({
+        provider: 'replacement',
+        state: { count: 2 },
+      });
+      const getOriginal = rs.fn(() => {
+        originalStarted.resolve();
+        return originalAcquisition.promise;
+      });
+      const getReplacement = rs.fn(() => {
+        replacementStarted.resolve();
+        return replacementAcquisition.promise;
+      });
+      const federation = host('version-first', true, getOriginal);
+      const original = Promise.allSettled([federation.loadShare('pkg')]);
+      await originalStarted.promise;
+      const originalRecord = federation.shareScopeMap.default.pkg['1.0.0'];
+      const peer = await registerPeer(federation, getReplacement, '1.0.0', [
+        replacementSelected.plugin,
+      ]);
+      const firstReplacement = peer.loadShare('pkg');
+      await replacementStarted.promise;
+      const replacementRecord = peer.shareScopeMap.default.pkg['1.0.0'];
+      const replacementLoading = replacementRecord.loading;
+      expect(replacementRecord).not.toBe(originalRecord);
+      const failure = new Error('old acquisition failed');
+
+      if (outcome === 'success') originalAcquisition.resolve(originalFactory);
+      else originalAcquisition.reject(failure);
+
+      const [result] = await original;
+      if (outcome === 'success') {
+        expect(result.status).toBe('fulfilled');
+        if (result.status === 'fulfilled')
+          expect(result.value).toBe(originalFactory);
+      } else {
+        expect(result.status).toBe('rejected');
+        if (result.status === 'rejected') expect(result.reason).toBe(failure);
+      }
+      expect(peer.shareScopeMap.default.pkg['1.0.0']).toBe(replacementRecord);
+      expect(replacementRecord.loading).toBe(replacementLoading);
+      expect(replacementRecord.loaded).toBeFalsy();
+      expect(replacementRecord.lib).toBeUndefined();
+
+      const secondReplacement = peer.loadShare('pkg');
+      await replacementSelected.reached;
+      expect(getReplacement).toHaveBeenCalledTimes(1);
+      replacementAcquisition.resolve(replacementFactory);
+      expect(await firstReplacement).toBe(replacementFactory);
+      expect(await secondReplacement).toBe(replacementFactory);
+      expect(replacementRecord.lib).toBe(replacementFactory);
+      expect(getOriginal).toHaveBeenCalledTimes(1);
+      expect(getReplacement).toHaveBeenCalledTimes(1);
+    },
+  );
+
   it('keeps a coalesced tree-shaken failure on its selected leaf under the current cache policy', async () => {
     const acquisition = deferred<Factory>();
     const selected = selections(2);
@@ -444,7 +513,7 @@ describe('sharing negotiation across pending and completed acquisitions', () => 
         .mockImplementationOnce(() => acquisition.promise)
         .mockReturnValue(factory);
       const federation = host(strategy, true, get, [selected.plugin]);
-      const pending = federation.loadShare('pkg').catch((error) => error);
+      const pending = Promise.allSettled([federation.loadShare('pkg')]);
       await selected.reached;
 
       const synchronous = federation.loadShareSync<SharedValue>('pkg');
@@ -452,7 +521,9 @@ describe('sharing negotiation across pending and completed acquisitions', () => 
       const failure = new Error('older async acquisition failed');
       acquisition.reject(failure);
 
-      expect(await pending).toBe(failure);
+      const [result] = await pending;
+      expect(result.status).toBe('rejected');
+      if (result.status === 'rejected') expect(result.reason).toBe(failure);
       await expect(federation.loadShare('pkg')).resolves.toBe(synchronous);
       expect(synchronous).toBe(factory);
       expect(heldValue).toBe(value);
@@ -560,9 +631,9 @@ describe('sharing negotiation across pending and completed acquisitions', () => 
           shareConfig: { requiredVersion: false as const, layer: rightLayer },
         },
       };
-      const left = federation
-        .loadShare('pkg', leftRequest)
-        .catch((error) => error);
+      const left = Promise.allSettled([
+        federation.loadShare('pkg', leftRequest),
+      ]);
       await selected.reached;
       const right = await federation.loadShare<SharedValue>(
         'pkg',
@@ -571,7 +642,9 @@ describe('sharing negotiation across pending and completed acquisitions', () => 
       const failure = new Error('left acquisition failed');
       acquisition.reject(failure);
 
-      expect(await left).toBe(failure);
+      const [result] = await left;
+      expect(result.status).toBe('rejected');
+      if (result.status === 'rejected') expect(result.reason).toBe(failure);
       await expect(federation.loadShare('pkg', leftRequest)).rejects.toBe(
         failure,
       );
@@ -598,3 +671,335 @@ describe('sharing negotiation across pending and completed acquisitions', () => 
     },
   );
 });
+
+describe.each<ShareStrategy>(['version-first', 'loaded-first'])(
+  'sharing boundaries: %s',
+  (strategy) => {
+    it.each([
+      { first: 'full', failed: 'full' },
+      { first: 'full', failed: 'leaf' },
+      { first: 'leaf', failed: 'full' },
+      { first: 'leaf', failed: 'leaf' },
+    ] as const)(
+      'keeps full and tree-shaken acquisitions independent when $first starts first and $failed fails',
+      async ({ first, failed }) => {
+        const full = deferred<Factory>();
+        const leaf = deferred<Factory>();
+        const firstStarted = deferred<void>();
+        const selected = selections(4);
+        const getFull = rs.fn(() => {
+          firstStarted.resolve();
+          return full.promise;
+        });
+        const getLeaf = rs.fn(() => {
+          firstStarted.resolve();
+          return leaf.promise;
+        });
+        const federation = new ModuleFederation({
+          name: 'sharing-full-leaf-concurrency',
+          shareStrategy: strategy,
+          remotes: [],
+          plugins: [selected.plugin],
+          shared: {
+            pkg: {
+              version: '1.0.0',
+              get: getFull,
+              shareConfig: { singleton: true, requiredVersion: false },
+              treeShaking: { mode: 'runtime-infer', get: getLeaf },
+            },
+          },
+        });
+        const request = (variant: 'full' | 'leaf') =>
+          federation.loadShare<SharedValue>(
+            'pkg',
+            variant === 'full'
+              ? {
+                  customShareInfo: {
+                    treeShaking: {
+                      mode: 'runtime-infer',
+                      status: TreeShakingStatus.NO_USE,
+                    },
+                  },
+                }
+              : undefined,
+          );
+        const results: Record<
+          'full' | 'leaf',
+          Promise<PromiseSettledResult<unknown>>[]
+        > = { full: [], leaf: [] };
+        const capture = (variant: 'full' | 'leaf') => {
+          results[variant].push(
+            Promise.allSettled([request(variant)]).then(([result]) => result),
+          );
+        };
+        capture(first);
+        await firstStarted.promise;
+        capture(first === 'full' ? 'leaf' : 'full');
+        capture('full');
+        capture('leaf');
+        await selected.reached;
+        const record = federation.shareScopeMap.default.pkg['1.0.0'];
+        expect(getFull).toHaveBeenCalledTimes(1);
+        expect(getLeaf).toHaveBeenCalledTimes(1);
+        expect(record.loading).toBeInstanceOf(Promise);
+        expect(record.treeShaking!.loading).toBeInstanceOf(Promise);
+        expect(record.loading).not.toBe(record.treeShaking!.loading);
+
+        const successful = failed === 'full' ? 'leaf' : 'full';
+        const value = { provider: successful, state: { count: 1 } };
+        const factory = () => value;
+        (successful === 'full' ? full : leaf).resolve(factory);
+        for (const result of await Promise.all(results[successful])) {
+          expect(result.status).toBe('fulfilled');
+          if (result.status === 'fulfilled') expect(result.value).toBe(factory);
+        }
+        const heldFactory = await request(successful);
+        expect(heldFactory).toBe(factory);
+        const heldValue = heldFactory && heldFactory();
+        expect(heldValue).toBe(value);
+        value.state.count++;
+
+        const failure = new Error('other shared variant failed');
+        (failed === 'full' ? full : leaf).reject(failure);
+        for (const result of await Promise.all(results[failed])) {
+          expect(result.status).toBe('rejected');
+          if (result.status === 'rejected') expect(result.reason).toBe(failure);
+        }
+        await expect(request(failed)).rejects.toBe(failure);
+        await expect(request(successful)).resolves.toBe(factory);
+        expect(heldFactory && heldFactory()).toBe(heldValue);
+        expect(value.state.count).toBe(2);
+        expect(record.lib).toBe(successful === 'full' ? factory : undefined);
+        expect(record.treeShaking!.lib).toBe(
+          successful === 'leaf' ? factory : undefined,
+        );
+        expect(getFull).toHaveBeenCalledTimes(1);
+        expect(getLeaf).toHaveBeenCalledTimes(1);
+      },
+    );
+
+    it.each(['success', 'failure'] as const)(
+      'pins an unlayered acquisition when an exact-layer provider appears before %s',
+      async (outcome) => {
+        const acquisition = deferred<Factory>();
+        const selected = selections(2);
+        const getGeneric = rs.fn(() => acquisition.promise);
+        const genericFactory = () => ({
+          provider: 'generic',
+          state: { count: 1 },
+        });
+        const exactValue = { provider: 'server', state: { count: 1 } };
+        const exactFactory = () => exactValue;
+        const getExact = rs.fn(async () => exactFactory);
+        const federation = host(strategy, true, getGeneric, [selected.plugin]);
+        const request = (layer?: string) =>
+          federation.loadShare<SharedValue>('pkg', {
+            customShareInfo: {
+              shareConfig: { layer, singleton: true, requiredVersion: false },
+            },
+          });
+        const pending = Promise.allSettled([request(), request('server')]);
+        await selected.reached;
+        const genericRecord = getSharedVersions(
+          federation.shareScopeMap.default,
+          'pkg',
+        )!['1.0.0'];
+        expect(getGeneric).toHaveBeenCalledTimes(1);
+        federation.initOptions({
+          name: federation.name,
+          remotes: [],
+          shareStrategy: strategy,
+          shared: {
+            pkg: {
+              version: '1.0.0',
+              get: getExact,
+              shareConfig: {
+                layer: 'server',
+                singleton: true,
+                requiredVersion: false,
+              },
+            },
+          },
+        });
+        const acquiredExact = await request('server');
+        const heldExact = acquiredExact && acquiredExact();
+        const exactRecord = getSharedVersions(
+          federation.shareScopeMap.default,
+          'pkg',
+          'server',
+        )!['1.0.0'];
+        expect(acquiredExact).toBe(exactFactory);
+        expect(exactRecord).not.toBe(genericRecord);
+        const failure = new Error('unlayered acquisition failed');
+
+        if (outcome === 'success') acquisition.resolve(genericFactory);
+        else acquisition.reject(failure);
+
+        for (const result of await pending) {
+          if (outcome === 'success') {
+            expect(result.status).toBe('fulfilled');
+            if (result.status === 'fulfilled')
+              expect(result.value).toBe(genericFactory);
+          } else {
+            expect(result.status).toBe('rejected');
+            if (result.status === 'rejected')
+              expect(result.reason).toBe(failure);
+          }
+        }
+        await expect(request('server')).resolves.toBe(exactFactory);
+        if (outcome === 'success')
+          await expect(request()).resolves.toBe(genericFactory);
+        else await expect(request()).rejects.toBe(failure);
+        expect(exactRecord.lib).toBe(exactFactory);
+        expect(acquiredExact && acquiredExact()).toBe(heldExact);
+        expect(heldExact).toBe(exactValue);
+        expect(getGeneric).toHaveBeenCalledTimes(1);
+        expect(getExact).toHaveBeenCalledTimes(1);
+      },
+    );
+
+    it('isolates a caller-local hook rejection after another caller succeeds', async () => {
+      const hookEntered = deferred<void>();
+      const releaseHook = deferred<void>();
+      const failure = new Error('one caller hook failed');
+      let calls = 0;
+      const value = { provider: 'retained', state: { count: 1 } };
+      const factory = () => value;
+      const get = rs.fn(async () => factory);
+      const federation = host(strategy, true, get, [
+        {
+          name: 'delay-first-caller',
+          async beforeLoadShare(args) {
+            if (++calls === 1) {
+              hookEntered.resolve();
+              await releaseHook.promise;
+              throw failure;
+            }
+            return args;
+          },
+        },
+      ]);
+      const pending = Promise.allSettled([federation.loadShare('pkg')]);
+      await hookEntered.promise;
+      const acquired = await federation.loadShare<SharedValue>('pkg');
+      expect(acquired).toBe(factory);
+      const held = acquired && acquired();
+      const record = federation.shareScopeMap.default.pkg['1.0.0'];
+      const loading = record.loading;
+      releaseHook.resolve();
+
+      const [result] = await pending;
+      expect(result.status).toBe('rejected');
+      if (result.status === 'rejected') expect(result.reason).toBe(failure);
+      expect(record.lib).toBe(factory);
+      expect(record.loaded).toBe(true);
+      expect(record.loading).toBe(loading);
+      await expect(federation.loadShare('pkg')).resolves.toBe(factory);
+      expect(acquired && acquired()).toBe(held);
+      expect(held).toBe(value);
+      expect(get).toHaveBeenCalledTimes(1);
+      expect(record.useIn).toContain(federation.name);
+    });
+
+    it.each([false, true])(
+      'isolates requested ranges across an async hook when v2 finishes first=%s',
+      async (higherFirst) => {
+        const hookEntered = deferred<void>();
+        const releaseHook = deferred<void>();
+        const lowAcquisition = deferred<Factory>();
+        const highAcquisition = deferred<Factory>();
+        const highStarted = deferred<void>();
+        const selected = selections(2);
+        const getLow = rs.fn(() => lowAcquisition.promise);
+        const getHigh = rs.fn(() => {
+          highStarted.resolve();
+          return highAcquisition.promise;
+        });
+        const contexts: string[] = [];
+        const federation = new ModuleFederation({
+          name: 'sharing-request-isolation',
+          remotes: [],
+          shareStrategy: strategy,
+          plugins: [
+            {
+              name: 'delay-lower-range-request',
+              async beforeLoadShare(args) {
+                if (args.loadContext?.moduleId === 'low') {
+                  hookEntered.resolve();
+                  await releaseHook.promise;
+                }
+                return args;
+              },
+              afterLoadShare(args) {
+                contexts.push(String(args.loadContext?.moduleId));
+              },
+            },
+            selected.plugin,
+          ],
+          shared: {
+            pkg: [
+              {
+                version: '1.0.0',
+                get: getLow,
+                shareConfig: { singleton: false, requiredVersion: false },
+              },
+              {
+                version: '2.0.0',
+                get: getHigh,
+                shareConfig: { singleton: false, requiredVersion: false },
+              },
+            ],
+          },
+        });
+        const lowOptions = {
+          context: { moduleId: 'low' },
+          customShareInfo: {
+            shareConfig: { singleton: false, requiredVersion: '^1.0.0' },
+          },
+        };
+        const highOptions = {
+          context: { moduleId: 'high' },
+          customShareInfo: {
+            shareConfig: { singleton: false, requiredVersion: '^2.0.0' },
+          },
+        };
+        const low = federation.loadShare('pkg', lowOptions);
+        await hookEntered.promise;
+        const high = federation.loadShare('pkg', highOptions);
+        await highStarted.promise;
+        expect(getLow).not.toHaveBeenCalled();
+        releaseHook.resolve();
+        await selected.reached;
+        const factoryLow = () => ({ provider: 'low', state: { count: 1 } });
+        const factoryHigh = () => ({ provider: 'high', state: { count: 2 } });
+
+        if (higherFirst) {
+          highAcquisition.resolve(factoryHigh);
+          expect(await high).toBe(factoryHigh);
+          lowAcquisition.resolve(factoryLow);
+        } else {
+          lowAcquisition.resolve(factoryLow);
+          expect(await low).toBe(factoryLow);
+          highAcquisition.resolve(factoryHigh);
+        }
+
+        expect(await low).toBe(factoryLow);
+        expect(await high).toBe(factoryHigh);
+        expect(getLow).toHaveBeenCalledTimes(1);
+        expect(getHigh).toHaveBeenCalledTimes(1);
+        expect(lowOptions.customShareInfo.shareConfig.requiredVersion).toBe(
+          '^1.0.0',
+        );
+        expect(highOptions.customShareInfo.shareConfig.requiredVersion).toBe(
+          '^2.0.0',
+        );
+        expect(
+          federation.options.shared.pkg.map(
+            (s) => s.shareConfig.requiredVersion,
+          ),
+        ).toEqual([false, false]);
+        expect(contexts.sort()).toEqual(['high', 'low']);
+      },
+    );
+  },
+);
