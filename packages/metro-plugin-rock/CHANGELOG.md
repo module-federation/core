@@ -6,6 +6,9 @@
 
 - Updated dependencies [2d0f786]
 - Updated dependencies [7ed1f3f]
+- Updated dependencies [89d5987]
+- Updated dependencies [ce6960a]
+- Updated dependencies [e40b11f]
 - Updated dependencies [3342314]
   - @module-federation/metro@2.9.5
 

@@ -6,6 +6,9 @@
 
 - 2d0f786: fix(metro): find `@react-native/community-cli-plugin` when `react-native` is a symlink. `bundle-mf-host` no longer fails with "Community CLI plugin is not installed." for React Native Community CLI projects installed with pnpm.
 - 7ed1f3f: fix(metro): load an eager shared module synchronously when it is required before its async load finishes. A host entry that imports a shared package other than `react` or `react-native` no longer gets an empty object at startup.
+- 89d5987: fix(metro): keep the federation bundle loader installed under Expo. Expo's own loader no longer replaces it in a host, and a remote that does not bundle `expo` no longer fails its first split bundle with "undefined is not a function".
+- ce6960a: fix(metro): replace Expo's `getDevServer` in a remote, as is already done for React Native's. Under Expo CLI a remote's HMR client registered the host's entry with the remote's dev server, and the app reloaded in a loop. The replacement module now also returns `bundleLoadedFromServer: true`, as React Native's and Expo's `getDevServer` do.
+- e40b11f: fix(metro): prefix the require globals in Expo CLI's require runtime. A host or remote served by Expo CLI no longer fails with "Property '<name>\_\_r' doesn't exist".
 - 3342314: fix(metro): rewrite only the path of dev server URLs. An entry whose name is also part of the server's host, such as a remote named `host` served from `localhost`, no longer breaks HMR registration and symbolication.
 - Updated dependencies [394619a]
 - Updated dependencies [5c54699]
