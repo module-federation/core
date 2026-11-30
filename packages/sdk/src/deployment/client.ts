@@ -9,7 +9,7 @@ import type {
   DeploymentStore,
 } from './types';
 
-export const SNAPSHOT_EXPIRED_CODE = 'MODERN_APPLICATIONS_SNAPSHOT_EXPIRED';
+export const SNAPSHOT_EXPIRED_CODE = 'MF_DEPLOYMENT_SNAPSHOT_EXPIRED';
 
 export class DeploymentSnapshotExpiredError extends Error {
   readonly code = SNAPSHOT_EXPIRED_CODE;
@@ -48,7 +48,7 @@ interface SerializedClientState {
 }
 
 /**
- * Stateful runtime client for Modern.js `load(ctx)` hooks.
+ * Stateful runtime client for dynamic application discovery `load(ctx)` hooks.
  * Resolves root and child deployments by source index, enforces same-source
  * `sid` consistency, and isolates staging transactions until commit/discard.
  */
