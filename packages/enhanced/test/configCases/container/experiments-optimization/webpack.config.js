@@ -148,3 +148,6 @@ module.exports = [
     containerName: 'capabilities_full',
   }),
 ];
+
+// Each compiler can start its own minifier workers.
+module.exports.parallelism = 2;

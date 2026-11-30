@@ -342,6 +342,10 @@ export const describeCases = (config: any) => {
               it('filtered', () => undefined);
               return;
             }
+            const testConfigPath = path.join(testDirectory, 'test.config.js');
+            const testConfigOverrides = fs.existsSync(testConfigPath)
+              ? require(testConfigPath)
+              : {};
             const infraStructureLog: string[] = [];
             const outBaseDir = path.join(__dirname, 'js');
             const testSubPath = path.join(config.name, category.name, testName);
@@ -478,16 +482,8 @@ export const describeCases = (config: any) => {
                   }
                   return undefined;
                 },
-                timeout: 30000,
+                ...testConfigOverrides,
               };
-              try {
-                testConfig = Object.assign(
-                  testConfig,
-                  require(path.join(testDirectory, 'test.config.js')),
-                );
-              } catch (e) {
-                // ignored
-              }
             });
 
             afterAll(() => {
@@ -1365,7 +1361,7 @@ export const describeCases = (config: any) => {
                   dispose();
                 }
               },
-              testConfig?.timeout || 30000,
+              testConfigOverrides.timeout ?? 30000,
             );
           });
         }
