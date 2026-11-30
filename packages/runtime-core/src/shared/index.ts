@@ -413,20 +413,8 @@ export class SharedHandler {
           targetShared.lib = factory;
           targetShared.loaded = true;
           addUseIn(targetShared, host.options.name);
-          const { shared: gShared, useTreesShaking: gUseTreeShaking } =
-            getRegisteredShare(
-              this.shareScopeMap,
-              pkgName,
-              resolvedShareOptions,
-              this.hooks.lifecycle.resolveShare,
-              loadContext,
-            ) || {};
-          if (gShared) {
-            const targetGShared = directShare(gShared, gUseTreeShaking);
-            targetGShared.lib = factory;
-            targetGShared.loaded = true;
-            gShared.from = resolvedShareOptions.from;
-          }
+          // The fallback's loading promise is already published below.
+          // Resolving another provider here could overwrite a newer share.
           return factory as () => T;
         };
         const loading = asyncLoadProcess();
