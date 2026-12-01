@@ -1,5 +1,19 @@
 # @module-federation/rstest
 
+## 2.9.5
+
+### Patch Changes
+
+- Updated dependencies [d6cd24b]
+- Updated dependencies [394619a]
+- Updated dependencies [394619a]
+- Updated dependencies [5c54699]
+- Updated dependencies [394619a]
+- Updated dependencies [394619a]
+  - @module-federation/enhanced@2.9.5
+  - @module-federation/sdk@2.9.5
+  - @module-federation/node@2.7.55
+
 ## 2.9.4
 
 ### Patch Changes

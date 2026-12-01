@@ -7,7 +7,7 @@ import type {
 import { AsyncWaterfallHook, PluginSystem } from '../utils/hooks';
 
 const SHARED_DISABLED_MESSAGE =
-  'Shared dependency loading is disabled by experiments.optimization.disableShared.';
+  'Shared dependency loading is disabled: provide the shared capability or set experiments.optimization.disableShared to false.';
 
 export class DisabledSharedHandler implements SharedHandlerContract {
   shareScopeMap: ShareScopeMap = {};
