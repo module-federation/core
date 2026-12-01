@@ -34,7 +34,14 @@ export type ManifestRemote<T = ManifestRemoteCommonInfo> =
 
 export type ManifestExpose = Pick<
   StatsExpose,
-  'assets' | 'id' | 'name' | 'path' | 'layer' | 'requiredShared'
+  | 'assets'
+  | 'id'
+  | 'name'
+  | 'path'
+  | 'layer'
+  | 'requiredShared'
+  | 'render'
+  | 'servicePath'
 >;
 
 export interface Manifest<
