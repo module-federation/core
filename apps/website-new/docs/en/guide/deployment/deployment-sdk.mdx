@@ -1,0 +1,264 @@
+---
+title: Build a Dynamic App Deployment Platform with Deployment SDK
+---
+
+# Build a Dynamic App Deployment Platform with Deployment SDK
+
+In traditional Module Federation setups, remote URLs (`remotes`) and route bindings are hardcoded in the host build configuration. Adding a new sub-application, upgrading a version, or nesting a child app inside another remote requires editing and rebuilding the host or parent codebase.
+
+`@module-federation/sdk` ships a framework-agnostic **Deployment SDK** that lets you build a lightweight dynamic micro-frontend control plane on top of your BFF, Serverless functions, Edge Workers, or configuration center — supporting **dynamic route composition, multi-layer nesting, Full/Layered delivery, and snapshot consistency** without modifying `@module-federation/runtime-core`.
+
+## Core Architecture & Data Flow
+
+The Deployment SDK separates control-plane compilation/storage from the consumer discovery state machine into four composable primitives:
+
+```text
+App Topology Config (DeploymentConfig)
+  │  computeDeploymentSnapshot()  ── Fetch mf-manifest.json, validate exposes, resolve static deps
+  ▼
+Normalized Snapshot (DeploymentSnapshot)  ── routes, moduleInfo, sources, bundledChildren, sid
+  │  DeploymentStore (MySQL / Redis / S3 / Memory)
+  ▼
+Discovery Endpoint (createDiscoveryHandler)  ── Standard Web Request -> Response (Full or Layered)
+  │  createDeploymentClient()  ── Recursive resolution, transaction staging, sid 409 checks & SSR hydration
+  ▼
+Application Runtime (Built-in in Modern.js, or any custom / community framework)
+```
+
+## Quick Start: Build a Discovery Service in 30 Lines
+
+Below is a minimal end-to-end setup running in Node.js, BFF, or any Web-standard Edge runtime.
+
+### 1. Define Your App Topology (`DeploymentConfig`)
+
+Each independently published layer is identified by a `source` name. For example, the shell team owns `source = "portal"`, while the commerce team independently manages `source = "shop-children"`:
+
+```ts title="platform/config.ts"
+import type { DeploymentConfig } from '@module-federation/sdk';
+
+// Root host route table (source: "portal")
+export const portalConfig: DeploymentConfig = {
+  consumer: 'portal_host',
+  sid: 'portal-2026-01',
+  applications: [
+    {
+      route: 'shop/*',
+      manifestUrl: 'https://cdn.example.com/shop/v1/mf-manifest.json',
+      expose: './App',
+      // Delegate nested child routes under /shop/* to an independent source
+      children: { source: 'shop-children' },
+      props: { region: 'us' },
+    },
+    {
+      route: 'billing/*',
+      manifestUrl: 'https://cdn.example.com/billing/v1/mf-manifest.json',
+      expose: './App',
+      children: false,
+    },
+  ],
+  // Optional: non-routed code remotes & global version overrides
+  remotes: {
+    design_system: 'https://cdn.example.com/ds/v2/mf-manifest.json',
+  },
+  overrides: {
+    ui_lib: 'https://cdn.example.com/ui/v2/mf-manifest.json',
+  },
+};
+
+// Layer-2 child route table (source: "shop-children"), published independently
+export const shopChildrenConfig: DeploymentConfig = {
+  consumer: 'shop_app',
+  consumerManifestUrl: 'https://cdn.example.com/shop/v1/mf-manifest.json',
+  sid: 'shop-2026-01',
+  applications: [
+    {
+      route: 'reviews/*',
+      manifestUrl: 'https://cdn.example.com/reviews/v1/mf-manifest.json',
+      expose: './App',
+      children: false,
+    },
+  ],
+};
+```
+
+:::tip Legacy Bridge Producers
+If an older remote's `mf-manifest.json` omits `exposes[i].render` metadata, you can pass `render: 'bridge'` on the `applications[i]` entry so consumers still mount it through the Bridge runtime.
+:::
+
+### 2. Compile & Persist Snapshots (`computeDeploymentSnapshot` & `DeploymentStore`)
+
+At publish time, call `computeDeploymentSnapshot`. The SDK fetches each producer's `mf-manifest.json`, verifies that every configured `expose` exists, checks for conflicting module versions within the same consumer, recursively resolves ordinary static `remotes`, and produces a normalized `DeploymentSnapshot`:
+
+```ts title="platform/publish.ts"
+import {
+  computeDeploymentSnapshot,
+  createMemoryDeploymentStore,
+} from '@module-federation/sdk';
+import { portalConfig, shopChildrenConfig } from './config';
+
+// Replace with a MySQL / Redis / S3 implementation of DeploymentStore in production
+export const deploymentStore = createMemoryDeploymentStore();
+
+export async function publishAll() {
+  const shopSnap = await computeDeploymentSnapshot(shopChildrenConfig);
+  const shopDepId = await deploymentStore.save('shop-children', shopSnap);
+  await deploymentStore.activate('shop-children', shopDepId);
+
+  const portalSnap = await computeDeploymentSnapshot(portalConfig);
+  const portalDepId = await deploymentStore.save('portal', portalSnap);
+  await deploymentStore.activate('portal', portalDepId);
+}
+```
+
+### 3. Expose an HTTP Discovery Endpoint (`createDiscoveryHandler`)
+
+`createDiscoveryHandler` uses the standard Web `Request -> Response` API, so it works out of the box in Node.js, Modern.js BFF, Hono, Next.js Route Handlers, and Cloudflare Workers:
+
+```ts title="platform/server.ts"
+import { createDiscoveryHandler } from '@module-federation/sdk';
+import { deploymentStore } from './publish';
+
+export const handleDiscovery = createDiscoveryHandler({
+  rootSource: 'portal',
+  readDeployment: input => deploymentStore.read(input),
+  // Optional: resolve tenant / canary source from headers, cookies, or query params
+  getConsumerContext: request => {
+    const url = new URL(request.url);
+    return {
+      source: url.searchParams.get('source') || 'portal',
+    };
+  },
+});
+```
+
+## Delivery Modes & Consistency Guarantees
+
+### Full Delivery vs. Layered Delivery
+
+The exact same compiled `DeploymentSnapshot` supports both delivery modes — the only difference is whether the parent response embeds `bundledChildren`:
+
+- **Layered Delivery (default)**: Requesting `portal` returns only Layer-1 `routes`, `moduleInfo`, and lightweight `sources` pointers. Child snapshots (`shop-children`) are fetched lazily only when a user navigates into `/shop/*`. This keeps initial payloads minimal regardless of how deeply nested the app tree grows.
+- **Full Delivery (`bundledChildren`)**: When serving `portal`, the server embeds active child snapshots inside `bundledChildren[childKey]`. Client-side Layer-2 discovery reads directly from memory with **zero extra network round-trips**, while still enforcing independent `sid` validation per source:
+
+```ts
+const childKey = Object.keys(portalSnap.sources)[0];
+const fullPortalSnap = {
+  ...portalSnap,
+  bundledChildren: {
+    [childKey]: shopSnap,
+  },
+};
+```
+
+### Pinning Child Snapshots (`fixedChildren`)
+
+When a parent needs to freeze a child deployment to a specific historical release, specify `children: { source: 'shop-children', deploymentId: shopDepId }` and pass `options.readDeployment` to `computeDeploymentSnapshot`. The pinned child snapshot is embedded into `fixedChildren` at publish time and will not drift when the child team ships newer releases.
+
+### Session Snapshot Consistency & `409` Handling (`sid`)
+
+When the same `source` is read again later in a browser session and returns a different `sid` (because a new deployment was activated mid-session), `createDeploymentClient` throws `DeploymentSnapshotExpiredError` (`code === 'MF_DEPLOYMENT_SNAPSHOT_EXPIRED'`), and `createDiscoveryHandler` responds with HTTP `409`. Consumers can react by reloading (with reload-loop protection) or deferring until the next full navigation.
+
+:::note
+If you do not need mid-session expiration checks (for example, static JSON hosting), omit `sid` from your config and the client will skip `sid` validation automatically.
+:::
+
+## Advanced: Integrating Private Module Registries
+
+If your platform stores manifests in a private registry (addressed by semantic versions, tags, or multi-region CDN templates rather than public URLs), plug your registry logic into three optional hooks on `ComputeDeploymentSnapshotOptions`:
+
+```ts
+import {
+  computeDeploymentSnapshot,
+  generateSnapshotFromManifest,
+} from '@module-federation/sdk';
+
+const snapshot = await computeDeploymentSnapshot(config, {
+  // 1. Resolve non-URL static dependency references (e.g. "tag:stable", "^2.0.0")
+  resolveRemote: async ({ moduleName, reference }) =>
+    `${moduleName}@${reference}`,
+
+  // 2. Load manifests from your registry/DB and return a canonical `version`
+  resolveManifest: async specifier => {
+    const record = await lookupFromRegistry(specifier);
+    return {
+      manifestUrl: specifier,
+      moduleName: record.moduleName,
+      version: record.version, // Used for moduleInfo keys & route.versionOrUrl
+      manifest: record.manifest,
+      snapshot: buildRegionalSnapshot(record.manifest, {
+        version: record.version,
+      }),
+    };
+  },
+
+  // 3. Customize per-module snapshot generation (e.g. regional CDN rewriting)
+  generateSnapshot: (manifest, options) => {
+    const base = generateSnapshotFromManifest(manifest, options);
+    return base;
+  },
+});
+```
+
+## Client Consumption & Framework Integration Reference
+
+### Out-of-the-Box Integration: Modern.js
+
+If you build with **Modern.js**, you do not need to hand-wire route patching, nested Bridge `mountId` propagation, or SSR dehydration — Modern.js natively integrates dynamic discovery via **`moduleFederation.discovery`**.
+
+Connect your host to the deployment service in two small files:
+
+```ts title="modern.config.ts"
+import { appTools, defineConfig } from '@modern-js/app-tools';
+
+export default defineConfig({
+  moduleFederation: {
+    name: 'portal_host',
+    discovery: './src/discovery.ts',
+  },
+  plugins: [appTools()],
+});
+```
+
+```ts title="src/discovery.ts"
+import { createDeploymentClient } from '@module-federation/sdk';
+import type { DiscoveryContext } from '@modern-js/runtime/mf';
+
+const client = createDeploymentClient({
+  rootSource: 'portal',
+  async readDeployment({ source, deploymentId, signal }) {
+    const query = new URLSearchParams({ source });
+    if (deploymentId) query.set('deploymentId', deploymentId);
+    const res = await fetch(`/api/deployments/discover?${query}`, { signal });
+    if (!res.ok) throw new Error(`Discovery failed: HTTP ${res.status}`);
+    return res.json();
+  },
+});
+
+export default function load(ctx: DiscoveryContext) {
+  return client.getApplications(ctx);
+}
+
+export const lifecycle = client.lifecycle;
+```
+
+👉 See the full walkthrough — including zero-edit nested sub-apps, `useDiscovery()`, streaming SSR hydration, Service Apps, and large-scale payload optimization — in **[Modern.js Docs: Dynamic Application Discovery & Multi-Layer Routing](https://modernjs.dev/guides/topic-detail/module-federation/discovery.html)**.
+
+### Integrating with Other Frameworks (Modern.js as Reference Implementation)
+
+If you are integrating the Deployment SDK into React Router, Next.js, Nuxt, or a custom micro-frontend shell, use **[Modern.js's built-in integration](https://modernjs.dev/guides/topic-detail/module-federation/discovery.html)** as a reference implementation. Any framework runtime only needs four pieces around `createDeploymentClient`:
+
+1. **Transactional recursive discovery on navigation**: On initial render and route transitions, allocate a unique `transactionId` and call `client.getApplications(ctx)` starting at the root (`consumer: null`, `mountId: 'root'`). Whenever a matched route declares `discoverChildren: true`, advance `basename` and `mountId` and continue recursively.
+2. **Register snapshots & inject routes**: Merge all discovered `moduleInfo` entries via `helpers.global.addGlobalSnapshot(...)`, register remotes on the active MF instance via `registerRemotes(...)`, and merge `routes` into the router tree (preserving exact static routes ahead of dynamic routes, and local `*` fallbacks last).
+3. **Atomic commit / discard (Staging)**: Call `client.lifecycle.onCommit(transactionId)` only after the entire discovery chain succeeds and routes are updated. On cancellation, timeout, or `409` expiration, call `client.lifecycle.onDiscard(transactionId)` so partially fetched state never leaks into the active page.
+4. **SSR dehydration & browser hydration**: For SSR hosts, serialize `client.lifecycle.dehydrate()` into the HTML response and restore it on the client via `client.lifecycle.hydrate(state)` before first render so client navigations inherit the exact server-accepted `sid` and mount topology.
+
+## API Reference
+
+| Export | Environment | Purpose |
+| :--- | :--- | :--- |
+| `resolveManifest(url, options?)` | Server / Universal | Fetches and validates a single `mf-manifest.json`, inferring `publicPath: 'auto'` into a `ProviderModuleInfo` |
+| `computeDeploymentSnapshot(config, options?)` | Server / Build | Compiles a `DeploymentConfig` (static deps, overrides, `fixedChildren`) into a normalized `DeploymentSnapshot` |
+| `createMemoryDeploymentStore()` | Server / Tests | Reference in-memory `DeploymentStore` (`save` / `read` / `activate` / `list`); swap with DB/Redis in production |
+| `createDiscoveryHandler(options)` | BFF / Edge / Node | Standard Web `Request -> Response` handler that maps expired snapshots to HTTP `409` |
+| `createDeploymentClient(options)` | Browser & SSR | Stateful runtime client exposing `getApplications(ctx)` and `lifecycle` (`onCommit` / `onDiscard` / `dehydrate` / `hydrate`) |
+| `DeploymentSnapshotExpiredError` / `SNAPSHOT_EXPIRED_CODE` | Universal | Typed expiration error and framework-neutral code `'MF_DEPLOYMENT_SNAPSHOT_EXPIRED'` |
