@@ -77,17 +77,12 @@ export function initContainerEntry(
     });
   }
 
-  const { shareScopeDispatch, additionalShareScopeKeys } =
-    webpackRequire.federation;
+  const { declaredShareScopes } = webpackRequire.federation;
   const additionalScopes: string[] = [];
-  if (
-    shareScopeDispatch === 'declared' &&
-    hostShareScopeMap &&
-    additionalShareScopeKeys?.length
-  ) {
+  if (hostShareScopeMap && declaredShareScopes?.length) {
     const ownsArray = Array.isArray(shareScopeKey);
     const hostArray = Array.isArray(hostShareScopeKeys);
-    for (const key of additionalShareScopeKeys) {
+    for (const key of declaredShareScopes) {
       if (
         ownsArray
           ? shareScopeKey.includes(key)
@@ -128,7 +123,7 @@ export function initContainerEntry(
           from: 'build',
           strategy: federationInstance.options.shareStrategy,
           initScope,
-          context: { shareScopeDispatch },
+          context: { shareScopeDispatch: 'declared' },
         }),
       ),
     ).then(() => true);

@@ -51,7 +51,7 @@ function host(
         return [];
       },
     },
-    ...(declared ? { shareScopeDispatch: 'declared' } : {}),
+    ...(declared ? { declaredShareScopes: [] } : {}),
     bundlerRuntimeOptions: {
       remotes: { idToRemoteMap, idToExternalAndNameMapping },
     },
@@ -145,15 +145,14 @@ describe('initializeSharing with declared share scope dispatch', () => {
     },
   );
 
-  it('keeps the legacy walk for array requests if only the shared options have the flag', async () => {
+  it('keeps the legacy walk for array requests if only the shared options have declared scopes', async () => {
     const a = container();
     const b = container();
     const { I, S, webpackRequire } = host(
       { a: [['a', 'b'], a], b: ['b', b] },
       { declared: false },
     );
-    webpackRequire.federation.bundlerRuntimeOptions.shareScopeDispatch =
-      'declared';
+    webpackRequire.federation.bundlerRuntimeOptions.declaredShareScopes = [];
     const keys = ['a', 'c'];
 
     expect(await settles(I(keys))).toBe(true);

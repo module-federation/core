@@ -52,17 +52,17 @@ function setup(shareScopeKey: string | string[] = 'container', optedIn = true) {
       instance,
       initOptions: { name },
       attachShareScopeMap,
-      ...(optedIn && { shareScopeDispatch: 'declared' }),
     },
   } as unknown as WebpackRequire;
   function init(
     shareScope: ShareScopeMap[string],
     initScope: InitContainerEntryOptions['initScope'],
     remoteEntryInitOptions?: RemoteEntryInitOptions,
-    additionalShareScopeKeys?: string[],
+    declaredShareScopes?: string[],
   ) {
-    webpackRequire.federation.additionalShareScopeKeys =
-      additionalShareScopeKeys;
+    webpackRequire.federation.declaredShareScopes = optedIn
+      ? declaredShareScopes
+      : undefined;
     return initContainerEntry({
       webpackRequire,
       shareScopeKey,
