@@ -93,6 +93,29 @@ describe('legacy root keeps the keys rspack copies onto federation', () => {
     expect(getInstance()).toBe(federation.instance);
   });
 
+  test('initializes through the runtime installed on the owning federation', () => {
+    const instance = { name: 'external-owner' };
+    const ownerRuntime = {
+      init: jest.fn(function (this: unknown, options: any) {
+        expect(this).toBe(ownerRuntime);
+        expect(options.plugins.map((plugin: any) => plugin.name)).toContain(
+          'tree-shake-plugin',
+        );
+        return instance;
+      }),
+    };
+    const federation = {
+      ...legacyRoot.default,
+      runtime: ownerRuntime,
+      initOptions: { name: 'external-owner', remotes: [] },
+    };
+    const result = federation.bundlerRuntime!.init({
+      webpackRequire: { federation } as unknown as WebpackRequire,
+    });
+    expect(result).toBe(instance);
+    expect(ownerRuntime.init).toHaveBeenCalledWith(federation.initOptions);
+  });
+
   test('modern initialization keeps the compatibility namespace on the same instance', () => {
     const federation = {
       ...legacyRoot.default,

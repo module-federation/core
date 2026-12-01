@@ -1,31 +1,35 @@
 import * as runtime from '@module-federation/runtime';
-import type { Adapter, Federation, WebpackRequire } from './types';
+import type { Federation, WebpackRequire } from './types';
 import { attachShareScopeMap } from './attachShareScopeMap';
-import { remotes } from './adapters/remotes';
-import { consumes } from './adapters/consumes';
-import { shareScope } from './adapters/share-scope';
-import { container } from './adapters/container';
+import { remotes } from './remotes';
+import { consumes } from './consumes';
+import { initializeSharing } from './initializeSharing';
+import { installInitialConsumes } from './installInitialConsumes';
+import { initContainerEntry } from './initContainerEntry';
+import { getSharedFallbackGetter } from './getSharedFallbackGetter';
+import { createTreeShakingSharePlugin } from './treeShakingSharePlugin';
 
 export * from './types';
 
-const adapters: Adapter[] = [remotes, consumes, shareScope, container];
-
-const bundlerRuntime = Object.assign(
-  {
-    S: {},
-    init({ webpackRequire }: { webpackRequire: WebpackRequire }) {
-      const { initOptions } = webpackRequire.federation;
-      if (!initOptions) {
-        throw new Error('initOptions is required!');
-      }
-      for (const adapter of adapters) {
-        adapter.beforeInit?.(webpackRequire, initOptions);
-      }
-      return runtime.init(initOptions);
-    },
+const bundlerRuntime = {
+  supportsSharedIdentity: true,
+  remotes,
+  consumes,
+  I: initializeSharing,
+  S: {},
+  installInitialConsumes,
+  initContainerEntry,
+  init({ webpackRequire }: { webpackRequire: WebpackRequire }) {
+    const { initOptions, runtime: ownerRuntime } = webpackRequire.federation;
+    if (!initOptions) {
+      throw new Error('initOptions is required!');
+    }
+    initOptions.plugins ||= [];
+    initOptions.plugins.push(createTreeShakingSharePlugin(webpackRequire));
+    return ownerRuntime!.init(initOptions);
   },
-  ...adapters.map((adapter) => adapter.bundlerRuntime),
-) as NonNullable<Federation['bundlerRuntime']>;
+  getSharedFallbackGetter,
+} as NonNullable<Federation['bundlerRuntime']>;
 
 const federation: Federation = {
   instance: undefined,
