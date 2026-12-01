@@ -9,10 +9,11 @@ server on success or failure.
 Expected artifacts:
 
 - `dist/host-web/main.web.bundle`
+- `dist/catalog-web/main.web.bundle`
 - `dist/remote-web/mf-manifest.json`
 - `dist/remote-web/catalog.web.lynx.bundle`
 
-Override them with `LYNX_HOST_WEB_BUNDLE`, `LYNX_REMOTE_MANIFEST`, and
-`LYNX_REMOTE_WEB_BUNDLE`. A failed run writes
+Override them with `LYNX_HOST_WEB_BUNDLE`, `LYNX_CATALOG_WEB_BUNDLE`,
+`LYNX_REMOTE_MANIFEST`, and `LYNX_REMOTE_WEB_BUNDLE`. A failed run writes
 `test/real-web/artifacts/failure.png`. Set `LYNX_WEB_E2E_SCREENSHOT` to
 use another path.

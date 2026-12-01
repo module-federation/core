@@ -1,5 +1,8 @@
 import { describe, expect, it } from '@rstest/core';
-import { normalizeLynxExposes, normalizeLynxShared } from './plugin';
+import {
+  normalizeLynxExposes,
+  normalizeRealmScopedShared,
+} from './pluginOptions';
 import { LAYERS } from './plugin.testUtils';
 
 describe('Lynx federation option normalization', () => {
@@ -21,7 +24,7 @@ describe('Lynx federation option normalization', () => {
     });
 
     expect(
-      normalizeLynxShared(
+      normalizeRealmScopedShared(
         {
           react: '^19.0.0',
           '@lynx-js/react': {
@@ -29,26 +32,30 @@ describe('Lynx federation option normalization', () => {
             layer: 'custom-layer',
           },
         },
-        LAYERS.BACKGROUND,
+        LAYERS,
       ),
-    ).toEqual({
-      react: {
-        import: 'react',
-        requiredVersion: '^19.0.0',
-        layer: LAYERS.BACKGROUND,
-        issuerLayer: LAYERS.BACKGROUND,
+    ).toEqual([
+      {
+        react: {
+          import: 'react',
+          requiredVersion: '^19.0.0',
+          layer: LAYERS.BACKGROUND,
+          issuerLayer: LAYERS.BACKGROUND,
+          shareScope: [`default:${LAYERS.BACKGROUND}`],
+        },
+        '@lynx-js/react': {
+          singleton: true,
+          layer: 'custom-layer',
+          issuerLayer: LAYERS.BACKGROUND,
+          shareScope: [`default:${LAYERS.BACKGROUND}`],
+        },
       },
-      '@lynx-js/react': {
-        singleton: true,
-        layer: 'custom-layer',
-        issuerLayer: LAYERS.BACKGROUND,
-      },
-    });
+    ]);
   });
 
   it('preserves duplicate shared array entries and explicit layers', () => {
     expect(
-      normalizeLynxShared(
+      normalizeRealmScopedShared(
         [
           { react: '^19.0.0' },
           {
@@ -59,7 +66,7 @@ describe('Lynx federation option normalization', () => {
             },
           },
         ],
-        LAYERS.BACKGROUND,
+        LAYERS,
       ),
     ).toEqual([
       {
@@ -68,6 +75,7 @@ describe('Lynx federation option normalization', () => {
           requiredVersion: '^19.0.0',
           layer: LAYERS.BACKGROUND,
           issuerLayer: LAYERS.BACKGROUND,
+          shareScope: [`default:${LAYERS.BACKGROUND}`],
         },
       },
       {
@@ -75,6 +83,7 @@ describe('Lynx federation option normalization', () => {
           singleton: true,
           layer: 'provided-layer',
           issuerLayer: 'consumer-layer',
+          shareScope: [`default:${LAYERS.BACKGROUND}`],
         },
       },
     ]);

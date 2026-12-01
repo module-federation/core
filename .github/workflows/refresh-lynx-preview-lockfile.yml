@@ -1,0 +1,92 @@
+name: Refresh Lynx preview lockfile
+
+on:
+  push:
+    branches:
+      - codex/lynx-preview-refresh-20261201
+
+permissions: {}
+
+concurrency:
+  group: lynx-preview-refresh-20261201
+  cancel-in-progress: true
+
+jobs:
+  refresh-lockfile:
+    if: github.repository == 'module-federation/core' && github.ref == 'refs/heads/codex/lynx-preview-refresh-20261201'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout helper branch
+        uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: true
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+        with:
+          version: 10.28.0
+          run_install: false
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6
+        with:
+          node-version: '24'
+
+      - name: Check helper checkout and package manager
+        env:
+          LYNX_HELPER_SHA: ${{ github.sha }}
+          LYNX_PREVIEW_SHA: 421faea0863f27f1501728bde4e044e624a027a8
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$LYNX_HELPER_SHA"
+          node <<'NODE'
+          const assert = require('node:assert/strict');
+          const { readFileSync } = require('node:fs');
+          assert.equal(require('./package.json').packageManager, 'pnpm@10.28.0');
+          for (const [file, count] of [
+            ['package.json', 6],
+            ['apps/lynx-module-federation-demo/package.json', 5],
+            ['packages/lynx/package.json', 2],
+          ]) {
+            const source = readFileSync(file, 'utf8');
+            const pins = source.match(/https:\/\/pkg\.pr\.new\/lynx-family\/lynx-stack\/[^"\s]+/g) ?? [];
+            assert.equal(pins.length, count, file);
+            for (const pin of pins) {
+              assert.ok(pin.endsWith('@' + process.env.LYNX_PREVIEW_SHA), pin);
+            }
+          }
+          NODE
+          test "$(pnpm --version)" = '10.28.0'
+
+      - name: Test preview dependency isolation
+        run: node --test tools/scripts/pnpm-preview-bindings.test.mjs
+
+      - name: Regenerate and verify workspace lockfile
+        shell: bash
+        run: |
+          set -euo pipefail
+          pnpm install --lockfile-only --ignore-scripts --no-frozen-lockfile
+          cp pnpm-lock.yaml "$RUNNER_TEMP/lynx-preview-lockfile.yaml"
+          pnpm install --lockfile-only --ignore-scripts --frozen-lockfile
+          cmp pnpm-lock.yaml "$RUNNER_TEMP/lynx-preview-lockfile.yaml"
+          git diff --quiet -- . ':(exclude)pnpm-lock.yaml'
+          git diff --check -- pnpm-lock.yaml
+
+      - name: Commit only the lockfile
+        shell: bash
+        run: |
+          set -euo pipefail
+          if git diff --quiet -- pnpm-lock.yaml; then
+            exit 0
+          fi
+          git add -- pnpm-lock.yaml
+          test "$(git diff --cached --name-only)" = 'pnpm-lock.yaml'
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m "chore(lynx): refresh preview lockfile"
+          git push origin HEAD:refs/heads/codex/lynx-preview-refresh-20261201

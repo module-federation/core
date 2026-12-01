@@ -151,32 +151,36 @@ export const loadJavaScriptEntry = (
         if (isSettled()) {
           return;
         }
-        if (error) {
-          reject(
-            new Error(
-              `Failed to load Lynx remote entry "${entryGlobalName}" from "${entry}": ${toErrorMessage(error)}`,
-            ),
-          );
-          return;
-        }
+        try {
+          if (error) {
+            reject(
+              new Error(
+                `Failed to load Lynx remote entry "${entryGlobalName}" from "${entry}": ${toErrorMessage(error)}`,
+              ),
+            );
+            return;
+          }
 
-        const exports = findRemoteEntryExports(
-          value,
-          entryGlobalName,
-          globalObject,
-          undefined,
-          previousGlobalExports,
-        );
-        if (!exports) {
-          reject(
-            new Error(
-              `Lynx remote entry "${entryGlobalName}" loaded from "${entry}" but did not export a Module Federation container.`,
-            ),
+          const exports = findRemoteEntryExports(
+            value,
+            entryGlobalName,
+            globalObject,
+            undefined,
+            previousGlobalExports,
           );
-          return;
-        }
+          if (!exports) {
+            reject(
+              new Error(
+                `Lynx remote entry "${entryGlobalName}" loaded from "${entry}" but did not export a Module Federation container.`,
+              ),
+            );
+            return;
+          }
 
-        resolve(exports);
+          resolve(exports);
+        } catch (error) {
+          reject(error);
+        }
       });
     },
   );
@@ -256,7 +260,7 @@ export const loadBundleEntry = (
     timeout,
     `Timed out loading Lynx remote bundle "${entryGlobalName}" from "${entry}" after ${timeout}ms.`,
     (resolve, reject, isSettled) => {
-      Promise.resolve(fetchBundle.call(lynx, entry)).then(
+      const loading = Promise.resolve(fetchBundle.call(lynx, entry)).then(
         (value) => {
           if (isSettled()) {
             return;
@@ -322,7 +326,7 @@ export const loadBundleEntry = (
               entry,
               globalObject,
             );
-            Promise.resolve(value).then(
+            return Promise.resolve(value).then(
               async (loadedValue) => {
                 if (isSettled()) {
                   return;
@@ -390,6 +394,7 @@ export const loadBundleEntry = (
           }
         },
       );
+      loading.catch(reject);
     },
   ).catch((error) => {
     rollbackRegistry?.();
