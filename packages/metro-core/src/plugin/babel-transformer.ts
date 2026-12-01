@@ -30,6 +30,7 @@ export function createBabelTransformer({
         blacklistedPaths,
         remotes: federationConfig.remotes,
         shared: federationConfig.shared,
+        globalPrefix: federationConfig.name,
       },
     ],
     enableInitializeCorePatching
