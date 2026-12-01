@@ -10,7 +10,9 @@ import { resolveRspackRuntimeImplementation } from '../src/ModuleFederationPlugi
 jest.setTimeout(120_000);
 
 const HARNESS = path.join(__dirname, 'composed-fixture/harness.mjs');
-const SHARED = { 'shared-lib': { singleton: true } };
+const SHARED = {
+  'shared-lib': { singleton: true, requiredVersion: '^1.0.0' },
+};
 const EXPOSES = { './Button': './remote/Button.js' };
 const COMPOSED_ENTRY =
   /\/node_modules\/\.federation\/rspack\/[\w.-]+\.[0-9a-f]{12}\.mjs$/;
