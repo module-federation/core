@@ -204,14 +204,23 @@ jobs:
           path: artifacts/node20-compat
 
       - name: Execute Vite integration and external-provider matrix
+        id: vite-matrix
         run: node tools/scripts/verify-vite-runtime-compat.mjs artifacts/node20-compat artifacts/vite-runtime-compat --vite=${{ matrix.vite }} --with-browser-deps
+
+      # This control diagnoses the failed matrix; its result cannot make it pass.
+      - name: Diagnose historical Vite plugin with published runtime
+        if: ${{ !cancelled() && matrix.vite == 8 && steps.vite-matrix.outcome == 'failure' }}
+        continue-on-error: true
+        run: node tools/scripts/verify-vite-runtime-compat.mjs artifacts/node20-compat artifacts/vite-runtime-control --vite=8 --plugin=rfc --published-runtime-control --with-browser-deps
 
       - name: Upload compatibility evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: vite-${{ matrix.vite }}-runtime-compat
-          path: artifacts/vite-runtime-compat
+          path: |
+            artifacts/vite-runtime-compat
+            artifacts/vite-runtime-control
 
   e2e-runtime:
     needs: checkout-install

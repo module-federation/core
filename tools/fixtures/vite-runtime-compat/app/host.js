@@ -25,6 +25,7 @@ globalThis.__MF_RESULT__ = {
   core:
     core.ModuleFederation === ModuleFederation &&
     instance instanceof ModuleFederation,
+  capabilitiesMetadata: instance.capabilities !== undefined,
   capabilities: Object.fromEntries(
     ['remote', 'shared', 'snapshot'].map((name) => [
       name,
