@@ -122,7 +122,9 @@ export function snapshotPlugin(): ModuleFederationRuntimePlugin {
   };
 }
 
+export const SNAPSHOT_CAPABILITY_ID = '@module-federation/snapshot/1';
+
 export const snapshot: SnapshotCapability = {
-  id: '@module-federation/snapshot/1',
+  id: SNAPSHOT_CAPABILITY_ID,
   plugins: () => [snapshotPlugin(), generatePreloadAssetsPlugin()],
 };
