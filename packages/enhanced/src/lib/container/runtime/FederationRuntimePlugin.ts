@@ -596,6 +596,17 @@ class FederationRuntimePlugin {
 
     // dont run multiple times on every apply()
     if (!onceForCompiler.has(compiler)) {
+      // Both bootstrap templates contain ESM imports. Their generated .js file
+      // must not inherit `type: commonjs` from the working directory's package.
+      // Keep automatic parsing so extensionless runtimePlugins still resolve,
+      // and read the composed path after beforeCompile selects its template.
+      compiler.options.module.rules.push({
+        include: (resource) =>
+          Boolean(resource) &&
+          (resource === this.entryFilePath ||
+            resource === composedEntryOf(compiler)?.path),
+        type: 'javascript/auto',
+      });
       this.prependEntry(compiler);
       this.injectRuntime(compiler);
       this.setRuntimeAlias(compiler);
