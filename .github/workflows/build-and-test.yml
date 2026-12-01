@@ -56,6 +56,28 @@ jobs:
       - name: Install Cypress
         run: pnpm exec cypress install
 
+      - name: Recover canonical runtime size formatting
+        run: |
+          node --input-type=module <<'NODE'
+          import { readFile } from 'node:fs/promises';
+          import prettier from 'prettier';
+          for (const file of [
+            'scripts/runtime-size-profiles.mjs',
+            'scripts/runtime-size-profiles.test.mjs',
+          ]) {
+            const config = await prettier.resolveConfig(file);
+            const content = await prettier.format(await readFile(file, 'utf8'), {
+              ...config,
+              filepath: file,
+            });
+            console.log('MF_FORMAT_RECOVERY ' + JSON.stringify({
+              path: file,
+              content,
+              version: prettier.version,
+            }));
+          }
+          NODE
+
       - name: Check code format
         run: node tools/scripts/check-format-changed.mjs
 
