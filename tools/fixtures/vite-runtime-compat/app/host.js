@@ -9,9 +9,8 @@ import helpers, {
 import core, { ModuleFederation } from '@module-federation/runtime/core';
 import { aliasValue } from 'compat-local';
 
-const instance = runtime.getInstance(
-  (candidate) => candidate.name === __MF_APP_NAME__,
-);
+const appName = import.meta.env.MF_APP_NAME;
+const instance = runtime.getInstance((candidate) => candidate.name === appName);
 globalThis.__MF_RESULT__ = {
   remoteValue,
   sharedValue: value,
@@ -22,8 +21,7 @@ globalThis.__MF_RESULT__ = {
     helpers.global === global &&
     helpers.share === share &&
     helpers.utils === utils,
-  sameInstance:
-    global.getGlobalFederationInstance(__MF_APP_NAME__) === instance,
+  sameInstance: global.getGlobalFederationInstance(appName) === instance,
   core:
     core.ModuleFederation === ModuleFederation &&
     instance instanceof ModuleFederation,

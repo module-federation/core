@@ -7,7 +7,11 @@ export async function consume() {
   const instance = createInstance({
     name: 'external-probe',
     remotes: [
-      { name: 'compatRemote', entry: __MF_REMOTE_ENTRY__, type: 'module' },
+      {
+        name: 'compatRemote',
+        entry: import.meta.env.MF_REMOTE_ENTRY,
+        type: 'module',
+      },
     ],
     shared: { answer: { version: '1.0.0', lib: () => ({ value: 41 }) } },
   });

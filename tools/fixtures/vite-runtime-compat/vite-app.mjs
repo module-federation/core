@@ -123,8 +123,10 @@ const config = {
   plugins: [...plugins, observer],
   resolve: { alias: { 'compat-local': join(root, 'src/local.js') } },
   define: {
-    __MF_APP_NAME__: JSON.stringify(name),
-    __MF_REMOTE_ENTRY__: JSON.stringify(remoteEntry),
+    // Ordinary Vite dev defines are globals: a remote's client would overwrite
+    // the host's fixture identity. import.meta.env remains local to each module.
+    'import.meta.env.MF_APP_NAME': JSON.stringify(name),
+    'import.meta.env.MF_REMOTE_ENTRY': JSON.stringify(remoteEntry),
     ...(provider || role === 'external-probe'
       ? {
           ENV_TARGET: JSON.stringify('web'),
