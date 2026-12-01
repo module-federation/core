@@ -36,6 +36,9 @@ jobs:
           cache: 'pnpm'
           cache-dependency-path: '**/pnpm-lock.yaml'
 
+      - name: Test preview dependency isolation
+        run: node --test tools/scripts/pnpm-preview-bindings.test.mjs
+
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
@@ -147,6 +150,12 @@ jobs:
     needs: checkout-install
     if: ${{ fromJSON(needs.checkout-install.outputs.e2e_suites).runtime }}
     uses: ./.github/workflows/e2e-runtime.yml
+    secrets: inherit
+
+  e2e-lynx:
+    needs: checkout-install
+    if: ${{ fromJSON(needs.checkout-install.outputs.e2e_suites).lynx }}
+    uses: ./.github/workflows/e2e-lynx.yml
     secrets: inherit
 
   e2e-manifest:
