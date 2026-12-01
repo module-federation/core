@@ -1,5 +1,6 @@
 import {
   FederationKernel,
+  assertCompatibleCapabilities,
   type Capabilities,
   type ModuleFederation,
   type UserOptions,
@@ -26,5 +27,7 @@ export function init(
   options: UserOptions,
   capabilities: Capabilities,
 ): FederationKernel {
-  return initInstance(options, kernelFactory(capabilities));
+  return initInstance(options, kernelFactory(capabilities), (instance) =>
+    assertCompatibleCapabilities(instance, capabilities),
+  );
 }

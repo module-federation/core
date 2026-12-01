@@ -232,6 +232,7 @@ export async function loadEntryDom({
 }
 
 export const web: Platform = {
+  entryCacheKey: '@module-federation/platform/web/1',
   isBrowser: () => true,
   loadScript,
   loadEntry: loadEntryDom,

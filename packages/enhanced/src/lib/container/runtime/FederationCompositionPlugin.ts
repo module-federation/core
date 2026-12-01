@@ -3,6 +3,8 @@ import type { Compilation, Compiler, Module } from 'webpack';
 import {
   FAMILY_PACKAGES,
   checkFederationGraph,
+  identifyRuntimePackage,
+  optionsParticipant,
   planComposition,
   renderComposition,
   resolveImports,
@@ -11,6 +13,8 @@ import {
   utils,
   type AdapterName,
   type CompositionPlan,
+  type CompositionImports,
+  type CompositionPlatform,
   type GraphModule,
   type Participant,
   type RuntimeFamily,
@@ -27,6 +31,7 @@ const WebpackError = require(
 
 const PLUGIN_NAME = 'FederationCompositionPlugin';
 const SLOT = Symbol.for('module-federation.composition/1');
+const SLOT_VERSION = 1;
 
 export interface ComposedEntry {
   path: string;
@@ -36,15 +41,28 @@ export interface ComposedEntry {
 
 interface Outcome {
   family?: RuntimeFamily;
+  plan?: CompositionPlan;
+  imports?: CompositionImports;
   entry?: ComposedEntry;
   legacyReason?: string;
 }
 
 export interface CompositionSlot {
+  version: typeof SLOT_VERSION;
   participants: Participant[];
+  owners: CompositionOwner[];
   sealed: boolean;
   planner?: object;
   entry?: ComposedEntry;
+}
+
+interface CompositionOwner {
+  name: string;
+  anchor: string;
+  platform: CompositionPlatform;
+  composedRuntime: boolean;
+  externalRuntime: boolean;
+  provideExternalRuntime: boolean;
 }
 
 type SlotCompiler = Compiler & { [SLOT]?: CompositionSlot };
@@ -54,7 +72,27 @@ export type CoveredByOptions = typeof COVERED_BY_OPTIONS;
 
 function slotOf(compiler: Compiler): CompositionSlot {
   const target = compiler as SlotCompiler;
-  return (target[SLOT] ??= { participants: [], sealed: false });
+  const slot = target[SLOT];
+  if (slot !== undefined) {
+    if (
+      !slot ||
+      slot.version !== SLOT_VERSION ||
+      !Array.isArray(slot.participants) ||
+      !Array.isArray(slot.owners) ||
+      typeof slot.sealed !== 'boolean'
+    ) {
+      throw new Error(
+        'Incompatible federation compiler composition contract. All installed copies of @module-federation/enhanced must support composition contract version 1.',
+      );
+    }
+    return slot;
+  }
+  return (target[SLOT] = {
+    version: SLOT_VERSION,
+    participants: [],
+    owners: [],
+    sealed: false,
+  });
 }
 
 export const composedEntryOf = (compiler: Compiler) =>
@@ -64,6 +102,7 @@ type Options = moduleFederationPlugin.ModuleFederationPluginOptions;
 
 class FederationCompositionPlugin {
   private _plan?: CompositionPlan;
+  private _family?: RuntimeFamily;
   private _selecting?: Promise<Outcome>;
   private _outcome?: Outcome;
 
@@ -75,6 +114,33 @@ class FederationCompositionPlugin {
     /** The resolve.alias targets FederationRuntimePlugin writes, which are not user aliases. */
     private readonly _aliasTargets: string[],
   ) {}
+
+  static registerOwner(compiler: Compiler, options: Options): void {
+    const parent = compiler.parentCompilation?.compiler as
+      | SlotCompiler
+      | undefined;
+    if (
+      compiler.parentCompilation &&
+      (options.experiments?.composedRuntime ||
+        parent?.[SLOT]?.owners?.some((owner) => owner.composedRuntime))
+    ) {
+      throw new Error(
+        `ModuleFederationPlugin ${JSON.stringify(options.name)} cannot own a federation runtime on a child compiler when it or its parent uses composedRuntime. Configure federation on the parent or use a separate top-level compiler.`,
+      );
+    }
+    const slot = slotOf(compiler);
+    FederationCompositionPlugin.register(compiler, optionsParticipant(options));
+    slot.owners.push({
+      name: options.name || '(unnamed)',
+      anchor: options.implementation ?? __dirname,
+      platform: options.experiments?.optimization?.target ?? 'universal',
+      composedRuntime: Boolean(options.experiments?.composedRuntime),
+      externalRuntime: Boolean(options.experiments?.externalRuntime),
+      provideExternalRuntime: Boolean(
+        options.experiments?.provideExternalRuntime,
+      ),
+    });
+  }
 
   static register(compiler: Compiler, participant: Participant): void {
     const slot = slotOf(compiler);
@@ -93,6 +159,7 @@ class FederationCompositionPlugin {
 
     compiler.hooks.afterResolvers.tap(PLUGIN_NAME, () => {
       slot.sealed = true;
+      this._family = validateOwners(slot);
       this._plan = planComposition(
         slot.participants,
         this._options.experiments?.optimization?.target ?? 'universal',
@@ -118,10 +185,11 @@ class FederationCompositionPlugin {
           'the federation plan never ran: ModuleFederationPlugin was applied after afterResolvers or to a child compiler',
       };
     }
-    const family = resolveRuntimeFamily(
-      this._options.implementation ?? __dirname,
-    );
+    const family =
+      this._family ??
+      resolveRuntimeFamily(this._options.implementation ?? __dirname);
     const mode = await selectMode(family, {
+      plan,
       experiments: this._options.experiments,
       externals: compiler.options.externals as never,
       context: compiler.context,
@@ -129,13 +197,14 @@ class FederationCompositionPlugin {
       aliasExemptions: this._aliasTargets,
     });
     if (mode.mode === 'legacy') return { family, legacyReason: mode.reason };
+    const imports = resolveImports(plan, family);
     const composition = renderComposition(
       plan,
-      resolveImports(plan, family),
+      imports,
       this._buildId(compiler),
     );
     slot.entry = { ...this._createEntry(composition), adapters: plan.adapters };
-    return { family, entry: slot.entry };
+    return { family, plan, imports, entry: slot.entry };
   }
 
   private _buildId(compiler: Compiler): string | undefined {
@@ -152,12 +221,22 @@ class FederationCompositionPlugin {
 
   private _check(
     compilation: Compilation,
-    { family, entry, legacyReason }: Outcome,
+    { family, plan, imports, entry, legacyReason }: Outcome,
   ) {
     if (legacyReason !== undefined) {
+      const disabled = this._options.experiments?.externalRuntime
+        ? (
+            ['disableRemote', 'disableShared', 'disableSnapshot'] as const
+          ).filter(
+            (option) => this._options.experiments?.optimization?.[option],
+          )
+        : [];
+      const optimizationNote = disabled.length
+        ? ` The ${disabled.join(', ')} options do not prune externally supplied runtime code; its provider controls its capabilities.`
+        : '';
       compilation.warnings.push(
         new WebpackError(
-          `experiments.composedRuntime is set, but this build uses the full federation runtime because ${legacyReason}.`,
+          `experiments.composedRuntime is set, but this build uses the full federation runtime because ${legacyReason}.${optimizationNote}`,
         ),
       );
     }
@@ -166,6 +245,8 @@ class FederationCompositionPlugin {
         ...summarize(compilation, modules),
         family,
         composed: entry && {
+          plan,
+          imports,
           adapters: entry.adapters,
           bootstraps: countBootstraps(compilation),
         },
@@ -178,9 +259,60 @@ class FederationCompositionPlugin {
   }
 }
 
-const CONTAINER_ENTRY_PREFIX = 'container entry ';
-const FAMILY = new Set<string>(FAMILY_PACKAGES);
+function validateOwners(slot: CompositionSlot): RuntimeFamily | undefined {
+  if (!slot.owners.some((owner) => owner.composedRuntime)) return;
+  if (
+    slot.participants.filter((participant) => participant.kind === 'options')
+      .length !== slot.owners.length
+  ) {
+    throw new Error(
+      'A federation options participant did not register its runtime owner. All installed copies of @module-federation/enhanced must support composition contract version 1.',
+    );
+  }
+  const owners = slot.owners.map((owner) => {
+    const family = resolveRuntimeFamily(owner.anchor);
+    const identity = FAMILY_PACKAGES.map((name) => {
+      const member = family.members[name];
+      return member
+        ? [name, member.name, realPath(member.root)]
+        : [name, 'missing', realPath(owner.anchor)];
+    });
+    const policy = {
+      platform: owner.platform,
+      composedRuntime: owner.composedRuntime,
+      externalRuntime: owner.externalRuntime,
+      provideExternalRuntime: owner.provideExternalRuntime,
+    };
+    return {
+      family,
+      signature: JSON.stringify([identity, policy]),
+      description: `${JSON.stringify(owner.name)} (${Object.entries(policy)
+        .map(([key, value]) => `${key}=${value}`)
+        .join(', ')}, family=${JSON.stringify(identity)})`,
+    };
+  });
+  if (new Set(owners.map(({ signature }) => signature)).size > 1) {
+    throw new Error(
+      `Conflicting federation runtime owners on one compiler: ${owners
+        .map(({ description }) => description)
+        .sort()
+        .join(
+          '; ',
+        )}. Use the same runtime family, target, and external-runtime policy for every owner.`,
+    );
+  }
+  return owners[0]?.family;
+}
 
+function realPath(file: string): string {
+  try {
+    return fs.realpathSync(file);
+  } catch {
+    return file;
+  }
+}
+
+const CONTAINER_ENTRY_PREFIX = 'container entry ';
 function summarize(compilation: Compilation, modules: Iterable<Module>) {
   const summary: { modules: GraphModule[]; externalUserRequests: string[] } = {
     modules: [],
@@ -202,14 +334,16 @@ function summarize(compilation: Compilation, modules: Iterable<Module>) {
     return real;
   };
   for (const module of modules) {
-    const { userRequest, resource, resourceResolveData } = module as Module & {
-      userRequest?: string;
-      resource?: string;
-      resourceResolveData?: {
-        descriptionFileData?: { name?: unknown };
-        descriptionFileRoot?: string;
+    const { userRequest, rawRequest, resource, resourceResolveData } =
+      module as Module & {
+        userRequest?: string;
+        rawRequest?: string;
+        resource?: string;
+        resourceResolveData?: {
+          descriptionFileData?: { name?: unknown };
+          descriptionFileRoot?: string;
+        };
       };
-    };
     if (module.type === 'javascript/dynamic' && isContainerEntry(module)) {
       summary.modules.push({ type: 'container-entry' });
       continue;
@@ -222,11 +356,14 @@ function summarize(compilation: Compilation, modules: Iterable<Module>) {
     const root = resourceResolveData?.descriptionFileRoot;
     summary.modules.push({
       type: module.type,
+      request: rawRequest,
       resource,
       package:
-        typeof name === 'string' && root && FAMILY.has(name)
+        typeof name === 'string' && root
           ? { name, root: realRoot(root) }
-          : undefined,
+          : resource
+            ? identifyRuntimePackage(resource)
+            : undefined,
     });
   }
   return summary;

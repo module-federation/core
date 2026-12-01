@@ -3,7 +3,7 @@ import { AsyncHook, PluginSystem } from '../utils/hooks';
 import { DisabledSnapshotHandler } from '../plugins/snapshot/disabled';
 
 const REMOTE_DISABLED_MESSAGE =
-  'Remote loading is disabled by experiments.optimization.disableRemote.';
+  'Remote loading is disabled: provide the remote capability or set experiments.optimization.disableRemote to false.';
 
 export class UnavailableRemoteModule {
   constructor() {

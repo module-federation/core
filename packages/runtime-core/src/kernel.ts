@@ -6,6 +6,8 @@ export {
   setGlobalFederationInstance,
 } from './global';
 export { getRemoteEntry } from './utils/load';
+export { assert } from './utils/logger';
+export { assertCompatibleCapabilities } from './utils/composition';
 export type {
   Capabilities,
   LoadEntryOptions,
