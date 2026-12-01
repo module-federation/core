@@ -90,6 +90,63 @@ describe('evaluated entry cache identity', () => {
     ]);
   });
 
+  it('notifies late observers of a shared failure with their host context', async () => {
+    let rejectEntry!: (reason: Error) => void;
+    const evaluator: Platform = {
+      ...platform('unused'),
+      loadEntry: rs.fn(
+        () =>
+          new Promise<void>((_resolve, reject) => {
+            rejectEntry = reject;
+          }),
+      ),
+    };
+    const a = host('late-observer-a', evaluator);
+    const b = host('late-observer-b', evaluator);
+    const contexts = [
+      { initiator: 'loadRemote' as const, id: 'catalog/A' },
+      { initiator: 'loadRemote' as const, id: 'catalog/B' },
+    ];
+    const pendingA = getRemoteEntry({
+      origin: a,
+      remoteInfo,
+      resourceContext: contexts[0],
+    });
+    const pendingB = getRemoteEntry({
+      origin: b,
+      remoteInfo,
+      resourceContext: contexts[1],
+    });
+    const observers = [rs.fn(), rs.fn()];
+    a.registerPlugins([
+      { name: 'late-observer-a', afterLoadEntry: observers[0] },
+    ]);
+    b.registerPlugins([
+      { name: 'late-observer-b', afterLoadEntry: observers[1] },
+    ]);
+    await Promise.resolve();
+    const failure = new Error('shared evaluation failed');
+    rejectEntry(failure);
+    await Promise.all([
+      expect(pendingA).rejects.toThrow('shared evaluation failed'),
+      expect(pendingB).rejects.toThrow('shared evaluation failed'),
+    ]);
+
+    for (const [index, observer] of observers.entries()) {
+      expect(observer).toHaveBeenCalledTimes(1);
+      const result = observer.mock.calls[0][0];
+      expect(result.origin).toBe(index === 0 ? a : b);
+      expect(result.remoteInfo).toBe(remoteInfo);
+      expect(result.resourceContext).toBe(contexts[index]);
+      expect(result.error).toBe(failure);
+      for (const field of ['cached', 'recovered', 'remoteEntryExports']) {
+        expect(Object.hasOwn(result, field)).toBe(false);
+      }
+    }
+    expect(evaluator.loadEntry).toHaveBeenCalledTimes(1);
+    expect(Object.keys(globalLoading)).toHaveLength(0);
+  });
+
   it('isolates loadEntry plugins even when the platforms have the same key', async () => {
     const loadA = rs.fn(() => container('A'));
     const loadB = rs.fn(() => container('B'));
