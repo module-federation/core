@@ -1,3 +1,4 @@
+import { getDeclaredShareScopes } from './getDeclaredShareScopes';
 import { attachShareScopeMap } from './attachShareScopeMap';
 import type { RemoteEntryExports } from './types';
 import { RemotesOptions } from './types';
@@ -117,7 +118,7 @@ export function remotes(options: RemotesOptions) {
 
           if (instance.options.shareStrategy === 'version-first') {
             const declared =
-              webpackRequire.federation.declaredShareScopes !== undefined;
+              getDeclaredShareScopes(webpackRequire.federation) !== undefined;
             const shareScopes = Array.isArray(data[0]) ? data[0] : [data[0]];
 
             return Promise.all(

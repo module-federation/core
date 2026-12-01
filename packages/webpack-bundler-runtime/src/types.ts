@@ -59,7 +59,8 @@ type IdToExternalAndNameMappingItem = [
   string,
   string | number,
 ];
-interface IdToExternalAndNameMappingItemWithPromise extends IdToExternalAndNameMappingItem {
+interface IdToExternalAndNameMappingItemWithPromise
+  extends IdToExternalAndNameMappingItem {
   p?: Promise<any> | number;
 }
 export type IdToExternalAndNameMapping = Record<
@@ -222,12 +223,17 @@ export interface Federation {
   // Emitted provider scopes opt this build into declared dispatch. An empty
   // list still opts in; undefined preserves legacy unlayered initialization.
   declaredShareScopes?: string[];
+  /** @deprecated Read for compatibility with published Enhanced builds. */
+  shareScopeDispatch?: 'declared';
+  /** @deprecated New compiler output uses declaredShareScopes. */
+  additionalShareScopeKeys?: string[];
   runtime?: typeof runtime;
   instance?: runtime.ModuleFederation;
   initOptions?: InitOptions;
   installInitialConsumes?: (options: InstallInitialConsumesOptions) => any;
   bundlerRuntime?: {
     supportsSharedIdentity?: boolean;
+    supportsDeclaredShareScopes?: boolean;
     remotes: (options: RemotesOptions) => void;
     consumes: (options: ConsumesOptions) => void;
     I: typeof initializeSharing;

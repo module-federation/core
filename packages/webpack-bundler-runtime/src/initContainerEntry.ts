@@ -1,3 +1,4 @@
+import { getDeclaredShareScopes } from './getDeclaredShareScopes';
 import { InitContainerEntryOptions, WebpackRequire } from './types';
 
 export function initContainerEntry(
@@ -77,7 +78,7 @@ export function initContainerEntry(
     });
   }
 
-  const { declaredShareScopes } = webpackRequire.federation;
+  const declaredShareScopes = getDeclaredShareScopes(webpackRequire.federation);
   const additionalScopes: string[] = [];
   if (hostShareScopeMap && declaredShareScopes?.length) {
     const ownsArray = Array.isArray(shareScopeKey);
