@@ -68,8 +68,13 @@ async function init(shared = {}, initScope = []) {
     hmrInitialized = true;
   }
 
-  // load the rest of shared deps
-  await Promise.all(Object.keys(shared).map(loadSharedToRegistry));
+  // load the rest of the shared deps that this container declares; the share scope
+  // can hold packages of other containers that it has no config for
+  await Promise.all(
+    Object.keys(shared)
+      .filter((id) => id in usedShared)
+      .map(loadSharedToRegistry),
+  );
 
   return instance;
 }
