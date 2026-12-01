@@ -28,7 +28,7 @@ Each cell starts independent host and remote development servers, loads their re
 
 Assertions require remote value `42`, local shared value `40`, shared object identity across host and remote, a preserved application alias, valid root/helpers/core exports, and the public runtime's initialized instance. Separate public API applications exercise the old Vite all-off and no-snapshot defines in development and production, including literal enabled-operation results and disabled-operation errors.
 
-The external-runtime host uses the published `provideExternalRuntime` implementation and exposes its own module; the remote uses the published `externalRuntime` shim. The test requires one providing constructor, early publication before `beforeInit`, and successful consumption of both the external remote and the exposing host.
+The external-runtime host uses the published `provideExternalRuntime` implementation; the remote uses the published `externalRuntime` shim. Version 1.21.6 explicitly restricts providers to pure consumers, so its host exposes no modules. Version 1.25.1 permits exposing providers, and that host exposes its own module. Every version requires one providing constructor, early publication before `beforeInit`, and successful consumption of the external remote. Version 1.25.1 additionally consumes the exposing host. The report records `externalHostExposes` alongside the exact plugin version; both configurations retain all 20 browser results per cell.
 
 ## External provider boundary
 

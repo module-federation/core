@@ -16,6 +16,7 @@ const {
   port,
   remotePort,
   external = false,
+  hostExposes = true,
   profile = 'default',
 } = settings;
 const flags =
@@ -87,9 +88,11 @@ const federationPlugins = provider
               'mf-compat-shared': { singleton: true, requiredVersion: '1.0.0' },
             },
             exposes:
-              role === 'host'
-                ? { './host': './src/host-value.js' }
-                : { './value': './src/remote.js' },
+              role === 'remote'
+                ? { './value': './src/remote.js' }
+                : hostExposes
+                  ? { './host': './src/host-value.js' }
+                  : {},
           }
         : {}),
       ...(external
