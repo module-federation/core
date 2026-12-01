@@ -57,8 +57,18 @@ beforeAll(() => {
   const bindingRequire = process
     .getBuiltinModule('module')
     .createRequire(remotePackage);
+  const bindingPreview =
+    bindingRequire('./package.json').dependencies['@rspack/binding'];
+  // The published wrapper URL may abbreviate the pinned compiler's commit.
+  expect([
+    `https://pkg.pr.new/web-infra-dev/rspack/@rspack/binding@${revision}`,
+    `https://pkg.pr.new/web-infra-dev/rspack/@rspack/binding@${revision.slice(0, 7)}`,
+  ]).toContain(bindingPreview);
   const bindingPath = bindingRequire.resolve('@rspack/binding');
-  expect(bindingPath).toContain(revision);
+  const bindingRevision = bindingPreview.slice(
+    bindingPreview.lastIndexOf('@') + 1,
+  );
+  expect(bindingPath).toContain(`${bindingRevision}${path.sep}`);
   const platformRequire = process
     .getBuiltinModule('module')
     .createRequire(bindingPath);
