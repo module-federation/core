@@ -1,4 +1,4 @@
-import { init } from '@module-federation/runtime';
+import * as runtime from '@module-federation/runtime';
 import type { Adapter, Federation, WebpackRequire } from './types';
 import { attachShareScopeMap } from './attachShareScopeMap';
 import { remotes } from './adapters/remotes';
@@ -21,7 +21,7 @@ const bundlerRuntime = Object.assign(
       for (const adapter of adapters) {
         adapter.beforeInit?.(webpackRequire, initOptions);
       }
-      return init(initOptions);
+      return runtime.init(initOptions);
     },
   },
   ...adapters.map((adapter) => adapter.bundlerRuntime),
@@ -33,12 +33,13 @@ const federation: Federation = {
   bundlerRuntime,
   attachShareScopeMap,
   bundlerRuntimeOptions: {},
-  // rspack native runtimes before 2.0.0-beta.1 call federation.runtime.init.
-  runtime: { init },
+  // Keep the full namespace for existing bundlers and runtime integrations.
+  // Composed bootstraps use the separate /compose entry.
+  runtime,
 };
 
 // Keep CJS interop stable for consumers that iterate required keys directly.
-export { attachShareScopeMap };
+export { runtime, attachShareScopeMap };
 export const instance: Federation['instance'] = federation.instance;
 export const initOptions: Federation['initOptions'] = federation.initOptions;
 export { bundlerRuntime };

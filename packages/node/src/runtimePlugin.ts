@@ -20,6 +20,7 @@ type WebpackRequire = {
     chunkId: string,
   ) => void;
   federation: {
+    runtime?: { loadScriptNode?: LoadScriptNode };
     instance: ModuleFederation;
     chunkMatcher?: (chunkId: string) => boolean;
     rootOutputDir?: string;
@@ -384,7 +385,7 @@ export const setupScriptLoader = (): void => {
   ): void => {
     if (!key || chunkId)
       throw new Error(`__webpack_require__.l name is required for ${url}`);
-    const { instance } = __webpack_require__.federation;
+    const { instance, runtime } = __webpack_require__.federation;
     if (!instance) {
       done(
         new Error(
@@ -393,26 +394,27 @@ export const setupScriptLoader = (): void => {
       );
       return;
     }
-    const platform = instance.platform as ModuleFederation['platform'] & {
-      loadScriptNode?: LoadScriptNode;
-    };
-    if (!platform.loadScriptNode) {
+    // Older runtimes expose the loader on their namespace. An explicit platform
+    // remains authoritative, even when it intentionally has no Node loader.
+    const loader = (instance.platform ?? runtime) as
+      | { loadScriptNode?: LoadScriptNode }
+      | undefined;
+    if (!loader?.loadScriptNode) {
       done(new Error(NO_NODE_LOADER));
       return;
     }
-    platform
-      .loadScriptNode(url, { attrs: { globalName: key } })
-      .then((res) => {
-        const enhancedRemote =
-          __webpack_require__.federation.instance.initRawContainer(
-            key,
-            url,
-            res,
-          );
-        new Function('return globalThis')()[key] = enhancedRemote;
-        done(enhancedRemote);
-      })
-      .catch(done);
+    try {
+      loader
+        .loadScriptNode(url, { attrs: { globalName: key } })
+        .then((res) => {
+          const enhancedRemote = instance.initRawContainer(key, url, res);
+          new Function('return globalThis')()[key] = enhancedRemote;
+          done(enhancedRemote);
+        })
+        .catch(done);
+    } catch (error) {
+      done(error);
+    }
   };
 };
 

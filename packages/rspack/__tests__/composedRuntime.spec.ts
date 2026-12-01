@@ -134,7 +134,13 @@ function serve(root: string): Promise<http.Server> {
   );
 }
 
-async function runHostAndRemote(out: string, rspackCore?: string) {
+async function runHostAndRemote(
+  out: string,
+  {
+    rspackCore,
+    noVirtualModules = false,
+  }: { rspackCore?: string; noVirtualModules?: boolean } = {},
+) {
   const server = await serve(outRoot);
   try {
     const { port } = server.address() as { port: number };
@@ -144,11 +150,13 @@ async function runHostAndRemote(out: string, rspackCore?: string) {
           out: `${out}/remote`,
           target: 'node',
           singleChunk: true,
+          noVirtualModules,
           mf: remote('node', { shared: SHARED }),
         },
         {
           out: `${out}/host`,
           target: 'node',
+          noVirtualModules,
           mf: host(
             { shared: SHARED },
             `http://127.0.0.1:${port}/${out}/remote/remoteEntry.js`,
@@ -157,8 +165,20 @@ async function runHostAndRemote(out: string, rspackCore?: string) {
       ],
       { rspackCore },
     );
-    expectComposed(remoteBuild, 'remoteApp');
-    expectComposed(hostBuild, 'host');
+    if (noVirtualModules) {
+      for (const build of [remoteBuild, hostBuild]) {
+        expect(composedEntries(build)).toEqual([]);
+        expect(build.modules.some((m) => LEGACY_ENTRY.test(m))).toBe(true);
+        expect(build.warnings).toEqual([
+          expect.stringContaining(
+            'This build uses the full federation runtime because this @rspack/core has no experiments.VirtualModulesPlugin',
+          ),
+        ]);
+      }
+    } else {
+      expectComposed(remoteBuild, 'remoteApp');
+      expectComposed(hostBuild, 'host');
+    }
 
     const { stdout } = await promisify(execFile)(process.execPath, [
       '-e',
@@ -180,15 +200,22 @@ describe('composed runtime', () => {
     runHostAndRemote('run'));
 
   // Before 2.0.0-beta.1, rspack's native runtime calls federation.runtime.init.
-  it.each(['1.5.8', '1.7.9'])(
-    'runs a composed host and remote built with @rspack/core %s',
-    async (version) => {
+  it.each(
+    ['1.5.8', '1.7.9'].flatMap((version) =>
+      ['composed', 'full'].map((runtime) => ({ version, runtime })),
+    ),
+  )(
+    'runs a $runtime host and remote built with @rspack/core $version',
+    async ({ version, runtime }) => {
       const store = path.resolve(__dirname, '../../../node_modules/.pnpm');
       const dir = fs
         .readdirSync(store)
         .find((d) => d.startsWith(`@rspack+core@${version}_`))!;
       const rspackCore = path.join(store, dir, 'node_modules/@rspack/core');
-      await runHostAndRemote(`rspack-${version}`, rspackCore);
+      await runHostAndRemote(`rspack-${version}-${runtime}`, {
+        rspackCore,
+        noVirtualModules: runtime === 'full',
+      });
     },
   );
 

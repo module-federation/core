@@ -1,4 +1,7 @@
+import * as publicRuntime from '@module-federation/runtime';
+import { getInstance } from '@module-federation/runtime/instance';
 import * as legacyRoot from '../src/index';
+import type { WebpackRequire } from '../src/types';
 
 describe('legacy root keeps the keys rspack copies onto federation', () => {
   test('keeps the default export keys', () => {
@@ -61,13 +64,20 @@ describe('legacy root keeps the keys rspack copies onto federation', () => {
         'default',
         'initOptions',
         'instance',
+        'runtime',
       ].sort(),
     );
   });
 
-  test('keeps only runtime.init, not the runtime namespace', () => {
-    expect(Object.keys(legacyRoot.default.runtime!)).toEqual(['init']);
-    expect(legacyRoot).not.toHaveProperty('runtime');
+  test('keeps the full public namespace on the default and named exports', () => {
+    expect(legacyRoot.runtime).toBe(legacyRoot.default.runtime);
+    expect(Object.keys(legacyRoot.runtime).sort()).toEqual(
+      Object.keys(publicRuntime).sort(),
+    );
+    expect(legacyRoot.runtime.loadRemote).toBe(publicRuntime.loadRemote);
+    expect(legacyRoot.runtime.loadScriptNode).toBe(
+      publicRuntime.loadScriptNode,
+    );
   });
 
   test('rspack 1.x initializes through runtime.init on the copied keys', () => {
@@ -79,5 +89,23 @@ describe('legacy root keeps the keys rspack copies onto federation', () => {
     federation.initOptions = { name: 'legacy-root-rspack1', remotes: [] };
     federation.instance = federation.runtime.init(federation.initOptions);
     expect(federation.instance.name).toBe('legacy-root-rspack1');
+    expect(legacyRoot.runtime.getInstance()).toBe(federation.instance);
+    expect(getInstance()).toBe(federation.instance);
+  });
+
+  test('modern initialization keeps the compatibility namespace on the same instance', () => {
+    const federation = {
+      ...legacyRoot.default,
+      initOptions: { name: 'legacy-root-modern', remotes: [] },
+    };
+    const webpackRequire = { federation } as WebpackRequire;
+    federation.bundlerRuntime!.init({ webpackRequire, libraryType: 'var' });
+    const instance = legacyRoot.runtime.getInstance()!;
+    expect(instance.name).toBe('legacy-root-modern');
+    expect(federation.runtime!.getInstance()).toBe(instance);
+    expect(getInstance()).toBe(instance);
+    expect(instance.options.plugins.map((plugin) => plugin.name)).toContain(
+      'tree-shake-plugin',
+    );
   });
 });

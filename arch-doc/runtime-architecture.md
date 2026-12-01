@@ -96,6 +96,14 @@ A capability that is not passed gets a disabled handler. The snapshot plugins (`
 
 Structural exclusion applies to the ESM entries. CommonJS subpaths preserve compatibility, and some intentionally resolve to the public root. Importing a full root elsewhere in a bundle also includes its dependencies. Validate the emitted graph and measure sizes with the application's actual settings.
 
+### Legacy bundler compatibility
+
+The `@module-federation/webpack-bundler-runtime` root retains the full runtime namespace in both its named `runtime` export and the default federation object's `runtime` property. The `@module-federation/runtime-tools/webpack-bundler-runtime` default export preserves that object shape. Older plugins can continue using the existing roots; generated compositions import the separate `webpack-bundler-runtime/compose` entry and selected adapters, so retaining the legacy exports does not reconnect the full root to that graph.
+
+Both the full and composed federation objects provide `runtime.init(options)` for older supported Rspack native runtimes. On a composed object, this is a narrow shim around the same composition initializer used by `bundlerRuntime.init`; it preserves the selected capabilities and build identity. Legacy public API calls and the narrow `runtime/instance` facade share the runtime's instance state.
+
+Node loaders use `instance.platform.loadScriptNode` when the instance has a platform. Older initialized instances without a platform use the legacy `federation.runtime.loadScriptNode` fallback. A present platform without Node loading support remains authoritative and produces the missing-loader error instead of falling back to another evaluator.
+
 ### Instance and evaluator contracts
 
 Capabilities are fixed at construction. Composed `init` validates the requested capabilities and platform before applying new options to an existing name/version instance. A compatible superset can satisfy a narrower request. An incompatible request reports the conflicting capability or evaluator; use a distinct name or `createInstance` for an independent composition.

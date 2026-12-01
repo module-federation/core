@@ -770,6 +770,26 @@ describe('runtimePlugin', () => {
   });
 
   describe('setupScriptLoader', () => {
+    const runScriptLoader = async (federation: Record<string, unknown>) => {
+      const originalRequire = (global as any).__webpack_require__;
+      const webpackRequire = { ...originalRequire, federation };
+      (global as any).__webpack_require__ = webpackRequire;
+      try {
+        setupScriptLoader();
+        return await new Promise((resolve) =>
+          webpackRequire.l(
+            'http://localhost:3001/remoteEntry.js',
+            resolve,
+            'compat-remote',
+            '',
+          ),
+        );
+      } finally {
+        (global as any).__webpack_require__ = originalRequire;
+        delete (globalThis as any)['compat-remote'];
+      }
+    };
+
     it('should set up webpack_require.l function', () => {
       const originalL = (global as any).__webpack_require__.l;
 
@@ -800,13 +820,18 @@ describe('runtimePlugin', () => {
       const calls: unknown[][] = [];
       const container = { get: jest.fn() };
       const originalInstance = federation.instance;
-      federation.instance = {
-        platform: {
-          loadScriptNode: async (...args: unknown[]) => {
-            calls.push(args);
-            return container;
-          },
+      const originalRuntime = federation.runtime;
+      const legacyLoader = jest.fn();
+      federation.runtime = { loadScriptNode: legacyLoader };
+      const platform = {
+        async loadScriptNode(...args: unknown[]) {
+          expect(this).toBe(platform);
+          calls.push(args);
+          return container;
         },
+      };
+      federation.instance = {
+        platform,
         initRawContainer: (_name: string, _url: string, res: unknown) => ({
           wrapped: res,
         }),
@@ -828,11 +853,84 @@ describe('runtimePlugin', () => {
             { attrs: { globalName: 'platform-remote' } },
           ],
         ]);
+        expect(legacyLoader).not.toHaveBeenCalled();
         expect(done).toHaveBeenCalledWith({ wrapped: container });
       } finally {
         federation.instance = originalInstance;
+        federation.runtime = originalRuntime;
         delete (globalThis as any)['platform-remote'];
       }
+    });
+
+    it('uses the namespace loader for an older instance without a platform', async () => {
+      const container = { get: jest.fn() };
+      const runtime = {
+        loadScriptNode: jest.fn(async function (this: unknown) {
+          expect(this).toBe(runtime);
+          return container;
+        }),
+      };
+      const initRawContainer = jest.fn(
+        (_name: string, _url: string, res: unknown) => ({ wrapped: res }),
+      );
+
+      const result = await runScriptLoader({
+        runtime,
+        instance: { initRawContainer },
+      });
+
+      expect(runtime.loadScriptNode).toHaveBeenCalledWith(
+        'http://localhost:3001/remoteEntry.js',
+        { attrs: { globalName: 'compat-remote' } },
+      );
+      expect(initRawContainer).toHaveBeenCalledWith(
+        'compat-remote',
+        'http://localhost:3001/remoteEntry.js',
+        container,
+      );
+      expect(result).toEqual({ wrapped: container });
+    });
+
+    it.each(['throw', 'reject'])(
+      'passes a legacy loader %s to the callback',
+      async (failure) => {
+        const error = new Error('legacy loader failed');
+        const initRawContainer = jest.fn();
+        const result = await runScriptLoader({
+          runtime: {
+            loadScriptNode: () => {
+              if (failure === 'throw') throw error;
+              return Promise.reject(error);
+            },
+          },
+          instance: { initRawContainer },
+        });
+
+        expect(result).toBe(error);
+        expect(initRawContainer).not.toHaveBeenCalled();
+      },
+    );
+
+    it('reports a missing instance before using the namespace loader', async () => {
+      const legacyLoader = jest.fn();
+      const result = (await runScriptLoader({
+        runtime: { loadScriptNode: legacyLoader },
+      })) as Error;
+
+      expect(result).toBeInstanceOf(Error);
+      expect(result.message).toMatch(/no federation instance/);
+      expect(legacyLoader).not.toHaveBeenCalled();
+    });
+
+    it('reports a named error for an older instance without any loader', async () => {
+      const initRawContainer = jest.fn();
+      const result = (await runScriptLoader({
+        instance: { initRawContainer },
+      })) as Error;
+
+      expect(result).toBeInstanceOf(Error);
+      expect(result.message).toMatch(/Node script loader/);
+      expect(initRawContainer).not.toHaveBeenCalled();
     });
 
     it('fails the load when the instance platform has no Node loader', async () => {
