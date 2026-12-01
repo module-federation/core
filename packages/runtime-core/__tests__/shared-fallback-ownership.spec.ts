@@ -200,3 +200,30 @@ describe.each(policies)(
     });
   },
 );
+
+it('makes a completed fallback available to the next synchronous load', async () => {
+  const factory = () => 42;
+  const get = rs.fn(async () => factory);
+  let skipFirstResolution = true;
+  const host = new ModuleFederation({
+    name: 'sync-after-local-fallback',
+    remotes: [],
+    plugins: [
+      {
+        name: 'force-first-local-fallback',
+        resolveShare(args) {
+          if (skipFirstResolution) {
+            skipFirstResolution = false;
+            args.resolver = () => undefined;
+          }
+          return args;
+        },
+      },
+    ],
+    shared: { pkg: { version: '1.0.0', get } },
+  });
+
+  expect(await host.loadShare('pkg')).toBe(factory);
+  expect(host.loadShareSync('pkg')).toBe(factory);
+  expect(get).toHaveBeenCalledTimes(1);
+});

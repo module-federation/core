@@ -407,21 +407,28 @@ export class SharedHandler {
           resolvedShareOptions.treeShaking,
         );
         const targetShared = directShare(resolvedShareOptions, _useTreeShaking);
+        const publishedTargets: TreeShakingArgs[] = [];
 
         const asyncLoadProcess = async () => {
           const factory = await targetShared.get!();
           targetShared.lib = factory;
           targetShared.loaded = true;
           addUseIn(targetShared, host.options.name);
-          // The fallback's loading promise is already published below.
-          // Resolving another provider here could overwrite a newer share.
+          // Complete the records that still own this acquisition across all scopes.
+          for (const target of publishedTargets) {
+            if (target.loading === loading && !target.lib) {
+              target.lib = factory;
+              target.loaded = true;
+            }
+          }
           return factory as () => T;
         };
-        const loading = asyncLoadProcess();
+        const loading: Promise<() => T> = asyncLoadProcess();
         this.setShared({
           pkgName,
           loaded: false,
           shared: resolvedShareOptions,
+          publishedTargets,
           from: host.options.name,
           lib: null,
           loading,
@@ -768,6 +775,7 @@ export class SharedHandler {
     loaded,
     get,
     treeShaking,
+    publishedTargets,
   }: {
     pkgName: string;
     shared: Shared;
@@ -777,6 +785,7 @@ export class SharedHandler {
     loading?: Shared['loading'];
     get?: Shared['get'];
     treeShaking?: TreeShakingArgs;
+    publishedTargets?: TreeShakingArgs[];
   }): void {
     const { version, scope = 'default', ...shareInfo } = shared;
     const scopes: string[] = Array.isArray(scope) ? scope : [scope];
@@ -798,6 +807,9 @@ export class SharedHandler {
       merge(targetShared, 'loading', loading);
       merge(targetShared, 'get', get);
       merge(targetShared, 'lib', lib);
+      if (loading && targetShared.loading === loading) {
+        publishedTargets?.push(targetShared);
+      }
     };
     scopes.forEach((sc) => {
       const scope =
