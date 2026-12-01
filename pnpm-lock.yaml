@@ -650,7 +650,7 @@ importers:
     devDependencies:
       '@lynx-js/lynx-bundle-rslib-config':
         specifier: https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/lynx-bundle-rslib-config@f19119c423e7ef562fff0152581a911cb4febd52
-        version: https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/lynx-bundle-rslib-config@f19119c423e7ef562fff0152581a911cb4febd52(@rslib/core@0.23.2(@microsoft/api-extractor@7.57.7(@types/node@20.19.5))(@module-federation/runtime-tools@packages+runtime-tools)(core-js@3.49.0)(typescript@6.0.3))
+        version: https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/lynx-bundle-rslib-config@f19119c423e7ef562fff0152581a911cb4febd52(@rslib/core@1.0.7(@microsoft/api-extractor@7.57.7(@types/node@20.19.5))(@module-federation/runtime-tools@packages+runtime-tools)(core-js@3.49.0)(typescript@6.0.3))
       '@lynx-js/qrcode-rsbuild-plugin':
         specifier: 0.6.0
         version: 0.6.0(@lynx-js/rspeedy@https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/rspeedy@f19119c423e7ef562fff0152581a911cb4febd52(@module-federation/runtime-tools@packages+runtime-tools)(@rspack/core@https://pkg.pr.new/web-infra-dev/rspack/@rspack/core@44017e21f108fa7abec1c3631a3a7efc7a8f334b(@module-federation/runtime-tools@packages+runtime-tools)(@swc/helpers@0.5.24))(@types/node@20.19.5)(core-js@3.49.0)(esbuild@0.28.1)(tslib@2.8.1)(typescript@6.0.3)(webpack@5.104.1(@swc/core@1.7.26(@swc/helpers@0.5.13))(esbuild@0.28.1)(webpack-cli@5.1.4)))
@@ -681,6 +681,9 @@ importers:
       '@rsbuild/core':
         specifier: 2.3.3
         version: 2.3.3(@module-federation/runtime-tools@packages+runtime-tools)(core-js@3.49.0)
+      '@rslib/core':
+        specifier: 1.0.7
+        version: 1.0.7(@microsoft/api-extractor@7.57.7(@types/node@20.19.5))(@module-federation/runtime-tools@packages+runtime-tools)(core-js@3.49.0)(typescript@6.0.3)
       '@rspack-canary/core':
         specifier: https://pkg.pr.new/web-infra-dev/rspack/@rspack/core@44017e21f108fa7abec1c3631a3a7efc7a8f334b
         version: '@rspack/core@https://pkg.pr.new/web-infra-dev/rspack/@rspack/core@44017e21f108fa7abec1c3631a3a7efc7a8f334b(@module-federation/runtime-tools@packages+runtime-tools)(@swc/helpers@0.5.24)'
@@ -4933,6 +4936,12 @@ packages:
     cpu: [arm64]
     os: [darwin]
 
+  '@ast-grep/napi-darwin-arm64@0.51.1':
+    resolution: {integrity: sha512-kc9phT4a0wpM2GAjqn+RySI/pS7hET78TOvsjTdFeEnZ7tdh887wyqjp6+J1ZxVw+/N66m7TauoSLIzkqdeR1Q==}
+    engines: {node: '>= 10'}
+    cpu: [arm64]
+    os: [darwin]
+
   '@ast-grep/napi-darwin-x64@0.35.0':
     resolution: {integrity: sha512-pEYiN6JI1HY2uWhMYJ9+3yIMyVYKuYdFzeD+dL7odA3qzK0o9N9AM3/NOt4ynU2EhufaWCJr0P5NoQ636qN6MQ==}
     engines: {node: '>= 10'}
@@ -4941,6 +4950,12 @@ packages:
 
   '@ast-grep/napi-darwin-x64@0.37.0':
     resolution: {integrity: sha512-zvcvdgekd4ySV3zUbUp8HF5nk5zqwiMXTuVzTUdl/w08O7JjM6XPOIVT+d2o/MqwM9rsXdzdergY5oY2RdhSPA==}
+    engines: {node: '>= 10'}
+    cpu: [x64]
+    os: [darwin]
+
+  '@ast-grep/napi-darwin-x64@0.51.1':
+    resolution: {integrity: sha512-dB8Dm+B/aNPAxt6YUQEL3RWF/De9kbW/gdkG780lOpPOMD72injLbupiH/D1k6M76z6mTvqPQlTzTlXGmuxu3Q==}
     engines: {node: '>= 10'}
     cpu: [x64]
     os: [darwin]
@@ -4957,6 +4972,12 @@ packages:
     cpu: [arm64]
     os: [linux]
 
+  '@ast-grep/napi-linux-arm64-gnu@0.51.1':
+    resolution: {integrity: sha512-oUV+9XSdBwgMOneaG4qrDgDlbKOex/nwZ/xxN/LtrxHAN3y2DvUqG5Ds952F/shXJUxjqPRqsGUnB4chTpoj4Q==}
+    engines: {node: '>= 10'}
+    cpu: [arm64]
+    os: [linux]
+
   '@ast-grep/napi-linux-arm64-musl@0.35.0':
     resolution: {integrity: sha512-1EcvHPwyWpCL/96LuItBYGfeI5FaMTRvL+dHbO/hL5q1npqbb5qn+ppJwtNOjTPz8tayvgggxVk9T4C2O7taYA==}
     engines: {node: '>= 10'}
@@ -4965,6 +4986,12 @@ packages:
 
   '@ast-grep/napi-linux-arm64-musl@0.37.0':
     resolution: {integrity: sha512-LF9sAvYy6es/OdyJDO3RwkX3I82Vkfsng1sqUBcoWC1jVb1wX5YVzHtpQox9JrEhGl+bNp7FYxB4Qba9OdA5GA==}
+    engines: {node: '>= 10'}
+    cpu: [arm64]
+    os: [linux]
+
+  '@ast-grep/napi-linux-arm64-musl@0.51.1':
+    resolution: {integrity: sha512-KvCR7JDFMAeEz7Ev84wkQOxCl8xJ/hZ3K2ps2Y0ZM52VrrAheT4Z7VmCTcYp8PZgO+DdocUP6WomCrYv1iEdFA==}
     engines: {node: '>= 10'}
     cpu: [arm64]
     os: [linux]
@@ -4981,6 +5008,12 @@ packages:
     cpu: [x64]
     os: [linux]
 
+  '@ast-grep/napi-linux-x64-gnu@0.51.1':
+    resolution: {integrity: sha512-qjPDrnHd6mO3JfQS4VZRN5/W1as58y2jgb6sdZcSHvKvpwpYgt9Rlr37r6cwH8riA4uNpATrVH4jMnsAgZGYKg==}
+    engines: {node: '>= 10'}
+    cpu: [x64]
+    os: [linux]
+
   '@ast-grep/napi-linux-x64-musl@0.35.0':
     resolution: {integrity: sha512-wlmndjfBafT8u5p4DBnoRQyoCSGNuVSz7rT3TqhvlHcPzUouRWMn95epU9B1LNLyjXvr9xHeRjSktyCN28w57Q==}
     engines: {node: '>= 10'}
@@ -4989,6 +5022,12 @@ packages:
 
   '@ast-grep/napi-linux-x64-musl@0.37.0':
     resolution: {integrity: sha512-/BcCH33S9E3ovOAEoxYngUNXgb+JLg991sdyiNP2bSoYd30a9RHrG7CYwW6fMgua3ijQ474eV6cq9yZO1bCpXg==}
+    engines: {node: '>= 10'}
+    cpu: [x64]
+    os: [linux]
+
+  '@ast-grep/napi-linux-x64-musl@0.51.1':
+    resolution: {integrity: sha512-KOmiN+hwt83aldhV7YvczKZb4hBDk+cksECV7r3Mtc67MkpBHt1scrp7NsjGS8jZf8NRLTptpODVy9tyFG4znw==}
     engines: {node: '>= 10'}
     cpu: [x64]
     os: [linux]
@@ -5005,6 +5044,12 @@ packages:
     cpu: [arm64]
     os: [win32]
 
+  '@ast-grep/napi-win32-arm64-msvc@0.51.1':
+    resolution: {integrity: sha512-cMeOau20XOTpPoiAfwdE/ZhowXuxJerqn8MweyJOVxMwSMinQwAyrixeFXC/2oBff0j/UC5/DhnLL/Vg385MFA==}
+    engines: {node: '>= 10'}
+    cpu: [arm64]
+    os: [win32]
+
   '@ast-grep/napi-win32-ia32-msvc@0.35.0':
     resolution: {integrity: sha512-OdUuRa3chHCZ65y+qALfkUjz0W0Eg21YZ9TyPquV5why07M6HAK38mmYGzLxFH6294SvRQhs+FA/rAfbKeH0jA==}
     engines: {node: '>= 10'}
@@ -5013,6 +5058,12 @@ packages:
 
   '@ast-grep/napi-win32-ia32-msvc@0.37.0':
     resolution: {integrity: sha512-uNmVka8fJCdYsyOlF9aZqQMLTatEYBynjChVTzUfFMDfmZ0bihs/YTqJVbkSm8TZM7CUX82apvn50z/dX5iWRA==}
+    engines: {node: '>= 10'}
+    cpu: [ia32]
+    os: [win32]
+
+  '@ast-grep/napi-win32-ia32-msvc@0.51.1':
+    resolution: {integrity: sha512-eOnpllchxkhlWLMOUk0gZNACVwLn+j50foGScB7RF312ApHhPMjY+hIlTpTFUKgDqF74U7AODOba7Xsg52M1MQ==}
     engines: {node: '>= 10'}
     cpu: [ia32]
     os: [win32]
@@ -5029,12 +5080,22 @@ packages:
     cpu: [x64]
     os: [win32]
 
+  '@ast-grep/napi-win32-x64-msvc@0.51.1':
+    resolution: {integrity: sha512-MVgY2fgh/VHFLa+gpIPZLgwoXWeBIwz7gfJh79l71b9pJJm1F3c5fKzZNClnP362gV1e+svtJ0XiJXTUnCf52w==}
+    engines: {node: '>= 10'}
+    cpu: [x64]
+    os: [win32]
+
   '@ast-grep/napi@0.35.0':
     resolution: {integrity: sha512-3ucaaSxV6fxXoqHrE/rxAvP1THnDdY5jNzGlnvx+JvnY9C/dSRKc0jlRMRz59N3El572+/yNRUUpAV1T9aBJug==}
     engines: {node: '>= 10'}
 
   '@ast-grep/napi@0.37.0':
     resolution: {integrity: sha512-Hb4o6h1Pf6yRUAX07DR4JVY7dmQw+RVQMW5/m55GoiAT/VRoKCWBtIUPPOnqDVhbx1Cjfil9b6EDrgJsUAujEQ==}
+    engines: {node: '>= 10'}
+
+  '@ast-grep/napi@0.51.1':
+    resolution: {integrity: sha512-pdIyBOsQy9E46s8W9qcEH9ZDjx5nacxnn0cP+17qTuM6D1YoIvKlaz8n8yE1dkTAP59yjCp2t3cpMnacq2YJkw==}
     engines: {node: '>= 10'}
 
   '@aw-web-design/x-default-browser@1.4.126':
@@ -13236,6 +13297,19 @@ packages:
     peerDependencies:
       '@microsoft/api-extractor': ^7
       typescript: ^5
+    peerDependenciesMeta:
+      '@microsoft/api-extractor':
+        optional: true
+      typescript:
+        optional: true
+
+  '@rslib/core@1.0.7':
+    resolution: {integrity: sha512-ew5zQApPo/MuNgsOoE//33gNzWJZEQopLX5/wDUdSxIZ5aKcW/ZDYZxuAWiw16EI6L51bh6WEKB9im1CeQQEAA==}
+    engines: {node: ^20.19.0 || >=22.12.0}
+    hasBin: true
+    peerDependencies:
+      '@microsoft/api-extractor': ^7
+      typescript: ^5 || ^6 || ^7 || ^7.1.0-0
     peerDependenciesMeta:
       '@microsoft/api-extractor':
         optional: true
@@ -26777,6 +26851,19 @@ packages:
       typescript:
         optional: true
 
+  rsbuild-plugin-dts@1.0.7:
+    resolution: {integrity: sha512-r9+bGoY0EmOB5Jisxd7qFQNTTcMTtB0Ke0oDZDYEEAvrpzTCvjWH2UtsscUnOwyPeUauXR2fBME+Vny8aVD66w==}
+    engines: {node: ^20.19.0 || >=22.12.0}
+    peerDependencies:
+      '@microsoft/api-extractor': ^7
+      '@rsbuild/core': ^2.0.0
+      typescript: ^5 || ^6 || ^7 || ^7.1.0-0
+    peerDependenciesMeta:
+      '@microsoft/api-extractor':
+        optional: true
+      typescript:
+        optional: true
+
   rsbuild-plugin-html-minifier-terser@1.1.3:
     resolution: {integrity: sha512-Ru+OdDRxFBQIFtHU/jISO60WORECsEG00s7QmvvlbOxxJt6tx9R2sNmRAp/C7JmSeJXGUhl7M+bi0BJpu8gQ4A==}
     peerDependencies:
@@ -30191,10 +30278,16 @@ snapshots:
   '@ast-grep/napi-darwin-arm64@0.37.0':
     optional: true
 
+  '@ast-grep/napi-darwin-arm64@0.51.1':
+    optional: true
+
   '@ast-grep/napi-darwin-x64@0.35.0':
     optional: true
 
   '@ast-grep/napi-darwin-x64@0.37.0':
+    optional: true
+
+  '@ast-grep/napi-darwin-x64@0.51.1':
     optional: true
 
   '@ast-grep/napi-linux-arm64-gnu@0.35.0':
@@ -30203,10 +30296,16 @@ snapshots:
   '@ast-grep/napi-linux-arm64-gnu@0.37.0':
     optional: true
 
+  '@ast-grep/napi-linux-arm64-gnu@0.51.1':
+    optional: true
+
   '@ast-grep/napi-linux-arm64-musl@0.35.0':
     optional: true
 
   '@ast-grep/napi-linux-arm64-musl@0.37.0':
+    optional: true
+
+  '@ast-grep/napi-linux-arm64-musl@0.51.1':
     optional: true
 
   '@ast-grep/napi-linux-x64-gnu@0.35.0':
@@ -30215,10 +30314,16 @@ snapshots:
   '@ast-grep/napi-linux-x64-gnu@0.37.0':
     optional: true
 
+  '@ast-grep/napi-linux-x64-gnu@0.51.1':
+    optional: true
+
   '@ast-grep/napi-linux-x64-musl@0.35.0':
     optional: true
 
   '@ast-grep/napi-linux-x64-musl@0.37.0':
+    optional: true
+
+  '@ast-grep/napi-linux-x64-musl@0.51.1':
     optional: true
 
   '@ast-grep/napi-win32-arm64-msvc@0.35.0':
@@ -30227,16 +30332,25 @@ snapshots:
   '@ast-grep/napi-win32-arm64-msvc@0.37.0':
     optional: true
 
+  '@ast-grep/napi-win32-arm64-msvc@0.51.1':
+    optional: true
+
   '@ast-grep/napi-win32-ia32-msvc@0.35.0':
     optional: true
 
   '@ast-grep/napi-win32-ia32-msvc@0.37.0':
     optional: true
 
+  '@ast-grep/napi-win32-ia32-msvc@0.51.1':
+    optional: true
+
   '@ast-grep/napi-win32-x64-msvc@0.35.0':
     optional: true
 
   '@ast-grep/napi-win32-x64-msvc@0.37.0':
+    optional: true
+
+  '@ast-grep/napi-win32-x64-msvc@0.51.1':
     optional: true
 
   '@ast-grep/napi@0.35.0':
@@ -30262,6 +30376,18 @@ snapshots:
       '@ast-grep/napi-win32-arm64-msvc': 0.37.0
       '@ast-grep/napi-win32-ia32-msvc': 0.37.0
       '@ast-grep/napi-win32-x64-msvc': 0.37.0
+
+  '@ast-grep/napi@0.51.1':
+    optionalDependencies:
+      '@ast-grep/napi-darwin-arm64': 0.51.1
+      '@ast-grep/napi-darwin-x64': 0.51.1
+      '@ast-grep/napi-linux-arm64-gnu': 0.51.1
+      '@ast-grep/napi-linux-arm64-musl': 0.51.1
+      '@ast-grep/napi-linux-x64-gnu': 0.51.1
+      '@ast-grep/napi-linux-x64-musl': 0.51.1
+      '@ast-grep/napi-win32-arm64-msvc': 0.51.1
+      '@ast-grep/napi-win32-ia32-msvc': 0.51.1
+      '@ast-grep/napi-win32-x64-msvc': 0.51.1
 
   '@aw-web-design/x-default-browser@1.4.126':
     dependencies:
@@ -34563,9 +34689,9 @@ snapshots:
 
   '@lynx-js/internal-preact@11.0.0-rc.1-20261117064723-40db422': {}
 
-  '@lynx-js/lynx-bundle-rslib-config@https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/lynx-bundle-rslib-config@f19119c423e7ef562fff0152581a911cb4febd52(@rslib/core@0.23.2(@microsoft/api-extractor@7.57.7(@types/node@20.19.5))(@module-federation/runtime-tools@packages+runtime-tools)(core-js@3.49.0)(typescript@6.0.3))':
+  '@lynx-js/lynx-bundle-rslib-config@https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/lynx-bundle-rslib-config@f19119c423e7ef562fff0152581a911cb4febd52(@rslib/core@1.0.7(@microsoft/api-extractor@7.57.7(@types/node@20.19.5))(@module-federation/runtime-tools@packages+runtime-tools)(core-js@3.49.0)(typescript@6.0.3))':
     dependencies:
-      '@rslib/core': 0.23.2(@microsoft/api-extractor@7.57.7(@types/node@20.19.5))(@module-federation/runtime-tools@packages+runtime-tools)(core-js@3.49.0)(typescript@6.0.3)
+      '@rslib/core': 1.0.7(@microsoft/api-extractor@7.57.7(@types/node@20.19.5))(@module-federation/runtime-tools@packages+runtime-tools)(core-js@3.49.0)(typescript@6.0.3)
 
   '@lynx-js/lynx-xml@https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/lynx-xml@f19119c423e7ef562fff0152581a911cb4febd52': {}
 
@@ -41953,15 +42079,6 @@ snapshots:
     transitivePeerDependencies:
       - '@module-federation/runtime-tools'
 
-  '@rsbuild/core@2.1.4(@module-federation/runtime-tools@packages+runtime-tools)(core-js@3.49.0)':
-    dependencies:
-      '@rspack/core': 2.1.10(@module-federation/runtime-tools@packages+runtime-tools)(@swc/helpers@0.5.23)
-      '@swc/helpers': 0.5.23
-    optionalDependencies:
-      core-js: 3.49.0
-    transitivePeerDependencies:
-      - '@module-federation/runtime-tools'
-
   '@rsbuild/core@2.3.3(@module-federation/runtime-tools@2.9.5)(core-js@3.36.1)':
     dependencies:
       '@rspack/core': 2.3.3(@module-federation/runtime-tools@2.9.5)(@swc/helpers@0.5.24)
@@ -42851,18 +42968,6 @@ snapshots:
       - '@typescript/native-preview'
       - core-js
 
-  '@rslib/core@0.23.2(@microsoft/api-extractor@7.57.7(@types/node@20.19.5))(@module-federation/runtime-tools@packages+runtime-tools)(core-js@3.49.0)(typescript@6.0.3)':
-    dependencies:
-      '@rsbuild/core': 2.1.4(@module-federation/runtime-tools@packages+runtime-tools)(core-js@3.49.0)
-      rsbuild-plugin-dts: 0.23.2(@microsoft/api-extractor@7.57.7(@types/node@20.19.5))(@rsbuild/core@2.1.4(@module-federation/runtime-tools@packages+runtime-tools)(core-js@3.49.0))(typescript@6.0.3)
-    optionalDependencies:
-      '@microsoft/api-extractor': 7.57.7(@types/node@20.19.5)
-      typescript: 6.0.3
-    transitivePeerDependencies:
-      - '@module-federation/runtime-tools'
-      - '@typescript/native-preview'
-      - core-js
-
   '@rslib/core@0.23.2(@microsoft/api-extractor@7.57.7(@types/node@22.19.15))(@module-federation/runtime-tools@2.9.5)(core-js@3.49.0)(typescript@6.0.3)':
     dependencies:
       '@rsbuild/core': 2.1.4(@module-federation/runtime-tools@2.9.5)(core-js@3.49.0)
@@ -42907,6 +43012,17 @@ snapshots:
     optionalDependencies:
       '@microsoft/api-extractor': 7.57.7(@types/node@26.6.6)
       typescript: 5.9.3
+
+  '@rslib/core@1.0.7(@microsoft/api-extractor@7.57.7(@types/node@20.19.5))(@module-federation/runtime-tools@packages+runtime-tools)(core-js@3.49.0)(typescript@6.0.3)':
+    dependencies:
+      '@rsbuild/core': 2.3.3(@module-federation/runtime-tools@packages+runtime-tools)(core-js@3.49.0)
+      rsbuild-plugin-dts: 1.0.7(@microsoft/api-extractor@7.57.7(@types/node@20.19.5))(@rsbuild/core@2.3.3(@module-federation/runtime-tools@packages+runtime-tools)(core-js@3.49.0))(typescript@6.0.3)
+    optionalDependencies:
+      '@microsoft/api-extractor': 7.57.7(@types/node@20.19.5)
+      typescript: 6.0.3
+    transitivePeerDependencies:
+      - '@module-federation/runtime-tools'
+      - core-js
 
   '@rspack/binding-darwin-arm64@0.7.5':
     optional: true
@@ -43736,13 +43852,6 @@ snapshots:
     optionalDependencies:
       '@module-federation/runtime-tools': 2.9.5
       '@swc/helpers': 0.5.24
-
-  '@rspack/core@2.1.10(@module-federation/runtime-tools@packages+runtime-tools)(@swc/helpers@0.5.23)':
-    dependencies:
-      '@rspack/binding': 2.1.10
-    optionalDependencies:
-      '@module-federation/runtime-tools': link:packages/runtime-tools
-      '@swc/helpers': 0.5.23
 
   '@rspack/core@2.1.10(@module-federation/runtime-tools@packages+runtime-tools)(@swc/helpers@0.5.24)':
     dependencies:
@@ -47753,7 +47862,7 @@ snapshots:
       class-variance-authority: 0.7.1
       clsx: 2.1.1
       color-string: 2.1.4
-      dompurify: 3.4.17
+      dompurify: 3.5.0
       highlight.js: 11.11.1
       html-to-image: 1.11.13
       jotai: 2.20.1(@babel/core@7.29.0)(@babel/template@7.29.7)(@types/react@19.2.14)(react@19.2.7)
@@ -50278,6 +50387,10 @@ snapshots:
     dependencies:
       postcss: 8.5.23
 
+  css-declaration-sorter@7.3.1(postcss@8.5.24):
+    dependencies:
+      postcss: 8.5.24
+
   css-loader@6.11.0(@rspack/core@1.6.8(@swc/helpers@0.5.24))(webpack@5.112.2(@swc/core@1.15.41(@swc/helpers@0.5.24))(esbuild@0.25.5)(postcss@8.4.49)(sharp@0.35.5(@types/node@20.19.5))(webpack-cli@5.1.4)):
     dependencies:
       icss-utils: 5.1.0(postcss@8.5.23)
@@ -50359,9 +50472,9 @@ snapshots:
   css-minimizer-webpack-plugin@8.0.0(esbuild@0.28.1)(webpack@5.104.1(@swc/core@1.15.41(@swc/helpers@0.5.17))(esbuild@0.28.1)(webpack-cli@5.1.4)):
     dependencies:
       '@jridgewell/trace-mapping': 0.3.31
-      cssnano: 7.1.3(postcss@8.5.23)
+      cssnano: 7.1.3(postcss@8.5.24)
       jest-worker: 30.4.1
-      postcss: 8.5.23
+      postcss: 8.5.24
       schema-utils: 4.8.3(webpack@5.104.1(@swc/core@1.15.41(@swc/helpers@0.5.17))(esbuild@0.28.1)(webpack-cli@5.1.4))
       serialize-javascript: 7.0.7
       webpack: 5.104.1(@swc/core@1.15.41(@swc/helpers@0.5.17))(esbuild@0.28.1)(webpack-cli@5.1.4)
@@ -50371,9 +50484,9 @@ snapshots:
   css-minimizer-webpack-plugin@8.0.0(esbuild@0.28.1)(webpack@5.104.1(@swc/core@1.15.41(@swc/helpers@0.5.23))(esbuild@0.28.1)(webpack-cli@5.1.4(webpack-dev-server@5.2.3)(webpack@5.104.1))):
     dependencies:
       '@jridgewell/trace-mapping': 0.3.31
-      cssnano: 7.1.3(postcss@8.5.23)
+      cssnano: 7.1.3(postcss@8.5.24)
       jest-worker: 30.4.1
-      postcss: 8.5.23
+      postcss: 8.5.24
       schema-utils: 4.8.3(webpack@5.104.1(@swc/core@1.15.41(@swc/helpers@0.5.23))(esbuild@0.28.1)(webpack-cli@5.1.4(webpack-dev-server@5.2.3)(webpack@5.104.1)))
       serialize-javascript: 7.0.7
       webpack: 5.104.1(@swc/core@1.15.41(@swc/helpers@0.5.23))(esbuild@0.28.1)(webpack-cli@5.1.4(webpack-dev-server@5.2.3)(webpack@5.104.1))
@@ -50383,9 +50496,9 @@ snapshots:
   css-minimizer-webpack-plugin@8.0.0(esbuild@0.28.1)(webpack@5.104.1(@swc/core@1.15.41(@swc/helpers@0.5.24))(esbuild@0.28.1)(webpack-cli@5.1.4(webpack-dev-server@5.2.3)(webpack@5.104.1))):
     dependencies:
       '@jridgewell/trace-mapping': 0.3.31
-      cssnano: 7.1.3(postcss@8.5.23)
+      cssnano: 7.1.3(postcss@8.5.24)
       jest-worker: 30.4.1
-      postcss: 8.5.23
+      postcss: 8.5.24
       schema-utils: 4.8.3(webpack@5.104.1(@swc/core@1.15.41(@swc/helpers@0.5.24))(esbuild@0.28.1)(webpack-cli@5.1.4(webpack-dev-server@5.2.3)(webpack@5.104.1)))
       serialize-javascript: 7.0.7
       webpack: 5.104.1(@swc/core@1.15.41(@swc/helpers@0.5.24))(esbuild@0.28.1)(webpack-cli@5.1.4(webpack-dev-server@5.2.3)(webpack@5.104.1))
@@ -50395,9 +50508,9 @@ snapshots:
   css-minimizer-webpack-plugin@8.0.0(esbuild@0.28.1)(webpack@5.104.1(@swc/core@1.7.26(@swc/helpers@0.5.13))(esbuild@0.28.1)(webpack-cli@5.1.4)):
     dependencies:
       '@jridgewell/trace-mapping': 0.3.31
-      cssnano: 7.1.3(postcss@8.5.23)
+      cssnano: 7.1.3(postcss@8.5.24)
       jest-worker: 30.4.1
-      postcss: 8.5.23
+      postcss: 8.5.24
       schema-utils: 4.8.3(webpack@5.104.1)
       serialize-javascript: 7.0.7
       webpack: 5.104.1(@swc/core@1.7.26(@swc/helpers@0.5.13))(esbuild@0.28.1)(webpack-cli@5.1.4)
@@ -50515,6 +50628,40 @@ snapshots:
       postcss-svgo: 7.1.1(postcss@8.5.23)
       postcss-unique-selectors: 7.0.5(postcss@8.5.23)
 
+  cssnano-preset-default@7.0.11(postcss@8.5.24):
+    dependencies:
+      browserslist: 4.28.4
+      css-declaration-sorter: 7.3.1(postcss@8.5.24)
+      cssnano-utils: 5.0.1(postcss@8.5.24)
+      postcss: 8.5.24
+      postcss-calc: 10.1.1(postcss@8.5.24)
+      postcss-colormin: 7.0.6(postcss@8.5.24)
+      postcss-convert-values: 7.0.9(postcss@8.5.24)
+      postcss-discard-comments: 7.0.6(postcss@8.5.24)
+      postcss-discard-duplicates: 7.0.2(postcss@8.5.24)
+      postcss-discard-empty: 7.0.1(postcss@8.5.24)
+      postcss-discard-overridden: 7.0.1(postcss@8.5.24)
+      postcss-merge-longhand: 7.0.5(postcss@8.5.24)
+      postcss-merge-rules: 7.0.8(postcss@8.5.24)
+      postcss-minify-font-values: 7.0.1(postcss@8.5.24)
+      postcss-minify-gradients: 7.0.1(postcss@8.5.24)
+      postcss-minify-params: 7.0.6(postcss@8.5.24)
+      postcss-minify-selectors: 7.0.6(postcss@8.5.24)
+      postcss-normalize-charset: 7.0.1(postcss@8.5.24)
+      postcss-normalize-display-values: 7.0.1(postcss@8.5.24)
+      postcss-normalize-positions: 7.0.1(postcss@8.5.24)
+      postcss-normalize-repeat-style: 7.0.1(postcss@8.5.24)
+      postcss-normalize-string: 7.0.1(postcss@8.5.24)
+      postcss-normalize-timing-functions: 7.0.1(postcss@8.5.24)
+      postcss-normalize-unicode: 7.0.6(postcss@8.5.24)
+      postcss-normalize-url: 7.0.1(postcss@8.5.24)
+      postcss-normalize-whitespace: 7.0.1(postcss@8.5.24)
+      postcss-ordered-values: 7.0.2(postcss@8.5.24)
+      postcss-reduce-initial: 7.0.6(postcss@8.5.24)
+      postcss-reduce-transforms: 7.0.1(postcss@8.5.24)
+      postcss-svgo: 7.1.1(postcss@8.5.24)
+      postcss-unique-selectors: 7.0.5(postcss@8.5.24)
+
   cssnano-utils@4.0.2(postcss@8.5.23):
     dependencies:
       postcss: 8.5.23
@@ -50522,6 +50669,10 @@ snapshots:
   cssnano-utils@5.0.1(postcss@8.5.23):
     dependencies:
       postcss: 8.5.23
+
+  cssnano-utils@5.0.1(postcss@8.5.24):
+    dependencies:
+      postcss: 8.5.24
 
   cssnano@6.1.2(postcss@8.5.23):
     dependencies:
@@ -50534,6 +50685,12 @@ snapshots:
       cssnano-preset-default: 7.0.11(postcss@8.5.23)
       lilconfig: 3.1.3
       postcss: 8.5.23
+
+  cssnano@7.1.3(postcss@8.5.24):
+    dependencies:
+      cssnano-preset-default: 7.0.11(postcss@8.5.24)
+      lilconfig: 3.1.3
+      postcss: 8.5.24
 
   csso@5.0.5:
     dependencies:
@@ -51125,7 +51282,7 @@ snapshots:
     dependencies:
       domelementtype: 3.0.0
       domhandler: 6.0.1
-      entities: 8.0.0
+      entities: 8.1.0
 
   domain-browser@4.23.0: {}
 
@@ -54118,7 +54275,7 @@ snapshots:
       domelementtype: 3.0.0
       domhandler: 6.0.1
       domutils: 4.0.2
-      entities: 8.0.0
+      entities: 8.1.0
 
   htmlparser2@6.1.0:
     dependencies:
@@ -58560,6 +58717,12 @@ snapshots:
       postcss-selector-parser: 7.1.1
       postcss-value-parser: 4.2.0
 
+  postcss-calc@10.1.1(postcss@8.5.24):
+    dependencies:
+      postcss: 8.5.24
+      postcss-selector-parser: 7.1.1
+      postcss-value-parser: 4.2.0
+
   postcss-calc@9.0.1(postcss@8.5.23):
     dependencies:
       postcss: 8.5.23
@@ -58588,6 +58751,14 @@ snapshots:
       postcss: 8.5.23
       postcss-value-parser: 4.2.0
 
+  postcss-colormin@7.0.6(postcss@8.5.24):
+    dependencies:
+      browserslist: 4.28.4
+      caniuse-api: 3.0.0
+      colord: 2.9.3
+      postcss: 8.5.24
+      postcss-value-parser: 4.2.0
+
   postcss-convert-values@6.1.0(postcss@8.5.23):
     dependencies:
       browserslist: 4.28.4
@@ -58598,6 +58769,12 @@ snapshots:
     dependencies:
       browserslist: 4.28.4
       postcss: 8.5.23
+      postcss-value-parser: 4.2.0
+
+  postcss-convert-values@7.0.9(postcss@8.5.24):
+    dependencies:
+      browserslist: 4.28.4
+      postcss: 8.5.24
       postcss-value-parser: 4.2.0
 
   postcss-custom-properties@13.3.12(postcss@8.5.23):
@@ -58627,6 +58804,11 @@ snapshots:
       postcss: 8.5.23
       postcss-selector-parser: 7.1.1
 
+  postcss-discard-comments@7.0.6(postcss@8.5.24):
+    dependencies:
+      postcss: 8.5.24
+      postcss-selector-parser: 7.1.1
+
   postcss-discard-duplicates@6.0.3(postcss@8.5.23):
     dependencies:
       postcss: 8.5.23
@@ -58634,6 +58816,10 @@ snapshots:
   postcss-discard-duplicates@7.0.2(postcss@8.5.23):
     dependencies:
       postcss: 8.5.23
+
+  postcss-discard-duplicates@7.0.2(postcss@8.5.24):
+    dependencies:
+      postcss: 8.5.24
 
   postcss-discard-empty@6.0.3(postcss@8.5.23):
     dependencies:
@@ -58643,6 +58829,10 @@ snapshots:
     dependencies:
       postcss: 8.5.23
 
+  postcss-discard-empty@7.0.1(postcss@8.5.24):
+    dependencies:
+      postcss: 8.5.24
+
   postcss-discard-overridden@6.0.2(postcss@8.5.23):
     dependencies:
       postcss: 8.5.23
@@ -58650,6 +58840,10 @@ snapshots:
   postcss-discard-overridden@7.0.1(postcss@8.5.23):
     dependencies:
       postcss: 8.5.23
+
+  postcss-discard-overridden@7.0.1(postcss@8.5.24):
+    dependencies:
+      postcss: 8.5.24
 
   postcss-flexbugs-fixes@5.0.2(postcss@8.5.23):
     dependencies:
@@ -58801,6 +58995,12 @@ snapshots:
       postcss-value-parser: 4.2.0
       stylehacks: 7.0.8(postcss@8.5.23)
 
+  postcss-merge-longhand@7.0.5(postcss@8.5.24):
+    dependencies:
+      postcss: 8.5.24
+      postcss-value-parser: 4.2.0
+      stylehacks: 7.0.8(postcss@8.5.24)
+
   postcss-merge-rules@6.1.1(postcss@8.5.23):
     dependencies:
       browserslist: 4.28.4
@@ -58817,6 +59017,14 @@ snapshots:
       postcss: 8.5.23
       postcss-selector-parser: 7.1.1
 
+  postcss-merge-rules@7.0.8(postcss@8.5.24):
+    dependencies:
+      browserslist: 4.28.4
+      caniuse-api: 3.0.0
+      cssnano-utils: 5.0.1(postcss@8.5.24)
+      postcss: 8.5.24
+      postcss-selector-parser: 7.1.1
+
   postcss-minify-font-values@6.1.0(postcss@8.5.23):
     dependencies:
       postcss: 8.5.23
@@ -58825,6 +59033,11 @@ snapshots:
   postcss-minify-font-values@7.0.1(postcss@8.5.23):
     dependencies:
       postcss: 8.5.23
+      postcss-value-parser: 4.2.0
+
+  postcss-minify-font-values@7.0.1(postcss@8.5.24):
+    dependencies:
+      postcss: 8.5.24
       postcss-value-parser: 4.2.0
 
   postcss-minify-gradients@6.0.3(postcss@8.5.23):
@@ -58841,6 +59054,13 @@ snapshots:
       postcss: 8.5.23
       postcss-value-parser: 4.2.0
 
+  postcss-minify-gradients@7.0.1(postcss@8.5.24):
+    dependencies:
+      colord: 2.9.3
+      cssnano-utils: 5.0.1(postcss@8.5.24)
+      postcss: 8.5.24
+      postcss-value-parser: 4.2.0
+
   postcss-minify-params@6.1.0(postcss@8.5.23):
     dependencies:
       browserslist: 4.28.4
@@ -58855,6 +59075,13 @@ snapshots:
       postcss: 8.5.23
       postcss-value-parser: 4.2.0
 
+  postcss-minify-params@7.0.6(postcss@8.5.24):
+    dependencies:
+      browserslist: 4.28.4
+      cssnano-utils: 5.0.1(postcss@8.5.24)
+      postcss: 8.5.24
+      postcss-value-parser: 4.2.0
+
   postcss-minify-selectors@6.0.4(postcss@8.5.23):
     dependencies:
       postcss: 8.5.23
@@ -58864,6 +59091,12 @@ snapshots:
     dependencies:
       cssesc: 3.0.0
       postcss: 8.5.23
+      postcss-selector-parser: 7.1.1
+
+  postcss-minify-selectors@7.0.6(postcss@8.5.24):
+    dependencies:
+      cssesc: 3.0.0
+      postcss: 8.5.24
       postcss-selector-parser: 7.1.1
 
   postcss-modules-extract-imports@3.1.0(postcss@8.5.23):
@@ -58957,6 +59190,10 @@ snapshots:
     dependencies:
       postcss: 8.5.23
 
+  postcss-normalize-charset@7.0.1(postcss@8.5.24):
+    dependencies:
+      postcss: 8.5.24
+
   postcss-normalize-display-values@6.0.2(postcss@8.5.23):
     dependencies:
       postcss: 8.5.23
@@ -58965,6 +59202,11 @@ snapshots:
   postcss-normalize-display-values@7.0.1(postcss@8.5.23):
     dependencies:
       postcss: 8.5.23
+      postcss-value-parser: 4.2.0
+
+  postcss-normalize-display-values@7.0.1(postcss@8.5.24):
+    dependencies:
+      postcss: 8.5.24
       postcss-value-parser: 4.2.0
 
   postcss-normalize-positions@6.0.2(postcss@8.5.23):
@@ -58977,6 +59219,11 @@ snapshots:
       postcss: 8.5.23
       postcss-value-parser: 4.2.0
 
+  postcss-normalize-positions@7.0.1(postcss@8.5.24):
+    dependencies:
+      postcss: 8.5.24
+      postcss-value-parser: 4.2.0
+
   postcss-normalize-repeat-style@6.0.2(postcss@8.5.23):
     dependencies:
       postcss: 8.5.23
@@ -58985,6 +59232,11 @@ snapshots:
   postcss-normalize-repeat-style@7.0.1(postcss@8.5.23):
     dependencies:
       postcss: 8.5.23
+      postcss-value-parser: 4.2.0
+
+  postcss-normalize-repeat-style@7.0.1(postcss@8.5.24):
+    dependencies:
+      postcss: 8.5.24
       postcss-value-parser: 4.2.0
 
   postcss-normalize-string@6.0.2(postcss@8.5.23):
@@ -58997,6 +59249,11 @@ snapshots:
       postcss: 8.5.23
       postcss-value-parser: 4.2.0
 
+  postcss-normalize-string@7.0.1(postcss@8.5.24):
+    dependencies:
+      postcss: 8.5.24
+      postcss-value-parser: 4.2.0
+
   postcss-normalize-timing-functions@6.0.2(postcss@8.5.23):
     dependencies:
       postcss: 8.5.23
@@ -59005,6 +59262,11 @@ snapshots:
   postcss-normalize-timing-functions@7.0.1(postcss@8.5.23):
     dependencies:
       postcss: 8.5.23
+      postcss-value-parser: 4.2.0
+
+  postcss-normalize-timing-functions@7.0.1(postcss@8.5.24):
+    dependencies:
+      postcss: 8.5.24
       postcss-value-parser: 4.2.0
 
   postcss-normalize-unicode@6.1.0(postcss@8.5.23):
@@ -59019,6 +59281,12 @@ snapshots:
       postcss: 8.5.23
       postcss-value-parser: 4.2.0
 
+  postcss-normalize-unicode@7.0.6(postcss@8.5.24):
+    dependencies:
+      browserslist: 4.28.4
+      postcss: 8.5.24
+      postcss-value-parser: 4.2.0
+
   postcss-normalize-url@6.0.2(postcss@8.5.23):
     dependencies:
       postcss: 8.5.23
@@ -59027,6 +59295,11 @@ snapshots:
   postcss-normalize-url@7.0.1(postcss@8.5.23):
     dependencies:
       postcss: 8.5.23
+      postcss-value-parser: 4.2.0
+
+  postcss-normalize-url@7.0.1(postcss@8.5.24):
+    dependencies:
+      postcss: 8.5.24
       postcss-value-parser: 4.2.0
 
   postcss-normalize-whitespace@6.0.2(postcss@8.5.23):
@@ -59039,6 +59312,11 @@ snapshots:
       postcss: 8.5.23
       postcss-value-parser: 4.2.0
 
+  postcss-normalize-whitespace@7.0.1(postcss@8.5.24):
+    dependencies:
+      postcss: 8.5.24
+      postcss-value-parser: 4.2.0
+
   postcss-ordered-values@6.0.2(postcss@8.5.23):
     dependencies:
       cssnano-utils: 4.0.2(postcss@8.5.23)
@@ -59049,6 +59327,12 @@ snapshots:
     dependencies:
       cssnano-utils: 5.0.1(postcss@8.5.23)
       postcss: 8.5.23
+      postcss-value-parser: 4.2.0
+
+  postcss-ordered-values@7.0.2(postcss@8.5.24):
+    dependencies:
+      cssnano-utils: 5.0.1(postcss@8.5.24)
+      postcss: 8.5.24
       postcss-value-parser: 4.2.0
 
   postcss-page-break@3.0.4(postcss@8.5.23):
@@ -59067,6 +59351,12 @@ snapshots:
       caniuse-api: 3.0.0
       postcss: 8.5.23
 
+  postcss-reduce-initial@7.0.6(postcss@8.5.24):
+    dependencies:
+      browserslist: 4.28.4
+      caniuse-api: 3.0.0
+      postcss: 8.5.24
+
   postcss-reduce-transforms@6.0.2(postcss@8.5.23):
     dependencies:
       postcss: 8.5.23
@@ -59075,6 +59365,11 @@ snapshots:
   postcss-reduce-transforms@7.0.1(postcss@8.5.23):
     dependencies:
       postcss: 8.5.23
+      postcss-value-parser: 4.2.0
+
+  postcss-reduce-transforms@7.0.1(postcss@8.5.24):
+    dependencies:
+      postcss: 8.5.24
       postcss-value-parser: 4.2.0
 
   postcss-selector-parser@6.0.10:
@@ -59104,6 +59399,12 @@ snapshots:
       postcss-value-parser: 4.2.0
       svgo: 4.0.1
 
+  postcss-svgo@7.1.1(postcss@8.5.24):
+    dependencies:
+      postcss: 8.5.24
+      postcss-value-parser: 4.2.0
+      svgo: 4.0.1
+
   postcss-unique-selectors@6.0.4(postcss@8.5.23):
     dependencies:
       postcss: 8.5.23
@@ -59112,6 +59413,11 @@ snapshots:
   postcss-unique-selectors@7.0.5(postcss@8.5.23):
     dependencies:
       postcss: 8.5.23
+      postcss-selector-parser: 7.1.1
+
+  postcss-unique-selectors@7.0.5(postcss@8.5.24):
+    dependencies:
+      postcss: 8.5.24
       postcss-selector-parser: 7.1.1
 
   postcss-url@10.1.3(postcss@8.5.28):
@@ -62289,14 +62595,6 @@ snapshots:
       '@microsoft/api-extractor': 7.57.7(@types/node@20.19.5)
       typescript: 7.0.2
 
-  rsbuild-plugin-dts@0.23.2(@microsoft/api-extractor@7.57.7(@types/node@20.19.5))(@rsbuild/core@2.1.4(@module-federation/runtime-tools@packages+runtime-tools)(core-js@3.49.0))(typescript@6.0.3):
-    dependencies:
-      '@ast-grep/napi': 0.37.0
-      '@rsbuild/core': 2.1.4(@module-federation/runtime-tools@packages+runtime-tools)(core-js@3.49.0)
-    optionalDependencies:
-      '@microsoft/api-extractor': 7.57.7(@types/node@20.19.5)
-      typescript: 6.0.3
-
   rsbuild-plugin-dts@0.23.2(@microsoft/api-extractor@7.57.7(@types/node@22.19.15))(@rsbuild/core@2.1.4(@module-federation/runtime-tools@2.9.5)(core-js@3.49.0))(typescript@6.0.3):
     dependencies:
       '@ast-grep/napi': 0.37.0
@@ -62332,6 +62630,14 @@ snapshots:
     optionalDependencies:
       '@microsoft/api-extractor': 7.57.7(@types/node@26.6.6)
       typescript: 5.9.3
+
+  rsbuild-plugin-dts@1.0.7(@microsoft/api-extractor@7.57.7(@types/node@20.19.5))(@rsbuild/core@2.3.3(@module-federation/runtime-tools@packages+runtime-tools)(core-js@3.49.0))(typescript@6.0.3):
+    dependencies:
+      '@ast-grep/napi': 0.51.1
+      '@rsbuild/core': 2.3.3(@module-federation/runtime-tools@packages+runtime-tools)(core-js@3.49.0)
+    optionalDependencies:
+      '@microsoft/api-extractor': 7.57.7(@types/node@20.19.5)
+      typescript: 6.0.3
 
   rsbuild-plugin-html-minifier-terser@1.1.3(@rsbuild/core@2.3.3(@module-federation/runtime-tools@2.9.5)(core-js@3.49.0)):
     dependencies:
@@ -63922,6 +64228,12 @@ snapshots:
     dependencies:
       browserslist: 4.28.4
       postcss: 8.5.23
+      postcss-selector-parser: 7.1.1
+
+  stylehacks@7.0.8(postcss@8.5.24):
+    dependencies:
+      browserslist: 4.28.4
+      postcss: 8.5.24
       postcss-selector-parser: 7.1.1
 
   stylis@4.2.0: {}
