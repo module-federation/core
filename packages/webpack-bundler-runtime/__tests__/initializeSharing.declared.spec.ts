@@ -108,9 +108,9 @@ describe.each(['current', 'published'] as const)(
       async (path, declared) => {
         const remote = container();
         const initiators: Array<string | undefined> = [];
-        const entry = `https://remote.test/dispatch-${path}-${declared}.js`;
+        const entry = `https://remote.test/dispatch-${protocol}-${path}-${declared}.js`;
         const instance = new ModuleFederation({
-          name: `script-host-${path}-${declared}`,
+          name: `script-host-${protocol}-${path}-${declared}`,
           shareStrategy: 'version-first',
           remotes: [
             { name: 'peer', type: 'script', entry, shareScope: ['a', 'b'] },
