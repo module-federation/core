@@ -7,7 +7,9 @@ import {
   assetMetrics,
   compareRuntimeBudget,
   formatRuntimeBudget,
+  formatRuntimeModuleAttribution,
   formatRuntimeProfiles,
+  moduleAttribution,
   supportsCompositionOption,
 } from './runtime-size-profiles.mjs';
 
@@ -52,6 +54,126 @@ test('distinguishes the opt-in schema from the default-composition release', () 
     }),
     false,
   );
+});
+
+test('attributes concatenated leaves to emitted assets without counting the parent twice', () => {
+  const details = moduleAttribution(
+    {
+      chunks: [{ id: 1, files: ['main.js', 'styles.css'] }],
+      modules: [
+        {
+          identifier: '/checkout/combined',
+          size: 100,
+          chunks: [1],
+          reasons: [{ moduleIdentifier: null, type: 'entry', active: true }],
+          modules: [
+            {
+              identifier: '/checkout/entry.js',
+              size: 40,
+              chunks: [],
+              usedExports: ['run'],
+              providedExports: ['run', 'unused'],
+              reasons: [{ moduleIdentifier: null, type: 'entry', active: true }],
+            },
+            {
+              identifier: '/checkout/dependency.js',
+              size: 60,
+              chunks: [],
+              reasons: [
+                {
+                  moduleIdentifier: '/checkout/entry.js',
+                  userRequest: './dependency.js',
+                  type: 'harmony import specifier',
+                  active: true,
+                },
+              ],
+            },
+          ],
+        },
+        {
+          identifier: '/checkout/unused.js',
+          size: 500,
+          chunks: [],
+          usedExports: false,
+        },
+        // Webpack also lists concatenated children as standalone orphans.
+        { identifier: '/checkout/dependency.js', size: 60, chunks: [] },
+      ],
+    },
+    [['/checkout', '<workspace>']],
+  );
+  assert.equal(details.length, 3);
+  assert.equal(
+    details.some(({ identifier }) => identifier.endsWith('combined')),
+    false,
+  );
+  const emitted = details.filter(({ assets }) => assets.length);
+  assert.equal(
+    emitted.reduce((sum, module) => sum + module.sourceBytes, 0),
+    100,
+  );
+  assert.deepEqual(
+    emitted.map(({ assets }) => assets),
+    [['main.js'], ['main.js']],
+  );
+  assert.equal(emitted[0].reasons[0].module, '<workspace>/entry.js');
+  assert.equal(emitted[0].containers[0].reasons[0].type, 'entry');
+  assert.deepEqual(emitted[1].usedExports, ['run']);
+  assert.deepEqual(emitted[1].providedExports, ['run', 'unused']);
+  assert.deepEqual(details[2].assets, []);
+  assert.equal(details[2].usedExports, false);
+});
+
+test('attribution distinguishes removed output from missing baseline estimates', () => {
+  const row = {
+    key: 'webpack/web/full/default/production',
+    bundler: 'webpack',
+    target: 'web',
+    mode: 'full',
+    variant: 'production',
+    moduleDetails: [
+      {
+        identifier: 'retained',
+        sourceBytes: 100,
+        assets: ['main.js'],
+        reasons: [],
+      },
+      { identifier: 'orphan', sourceBytes: 9000, assets: [], reasons: [] },
+    ],
+  };
+  const current = { revision: 'new', rows: [row] };
+  const missing = formatRuntimeModuleAttribution(
+    { revision: 'old', rows: [] },
+    current,
+  ).join('\n');
+  assert.match(missing, /100 B \| unavailable/);
+  assert.doesNotMatch(missing, /9000|orphan/);
+  const base = {
+    revision: 'old',
+    rows: [
+      {
+        ...row,
+        moduleDetails: [
+          {
+            identifier: 'retained',
+            sourceBytes: 200,
+            assets: ['main.js'],
+            reasons: [],
+          },
+          {
+            identifier: 'removed',
+            sourceBytes: 300,
+            assets: ['main.js'],
+            reasons: [],
+          },
+        ],
+      },
+    ],
+  };
+  const report = formatRuntimeModuleAttribution(base, current).join('\n');
+  assert.match(report, /`removed` \(removed\) \| 0 B \| -300 B \| none/);
+  assert.match(report, /`retained` \| 100 B \| -100 B/);
+  assert.match(report, /cannot be added up to attribute production or gzip bytes/);
 });
 
 test('graph checks fail if an excluded capability or full root leaks into all-off', () => {

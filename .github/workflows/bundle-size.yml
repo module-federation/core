@@ -2,6 +2,7 @@ name: Bundle Size
 
 on:
   pull_request:
+    # Keep the consumer gate on stacked minor releases as well as main.
     paths-ignore:
       - 'apps/website-new/docs/**'
   workflow_call:

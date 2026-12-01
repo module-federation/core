@@ -23,6 +23,7 @@ import { gzipSync } from 'zlib';
 import {
   compareRuntimeBudget,
   formatRuntimeBudget,
+  formatRuntimeModuleAttribution,
   formatRuntimeProfiles,
   measureRuntimeProfiles,
 } from './runtime-size-profiles.mjs';
@@ -938,10 +939,12 @@ async function main() {
     const currentData = JSON.parse(readFileSync(currentPath, 'utf8'));
     let markdown = compare(baseData, currentData);
     let budget;
+    let attributionBase = baseData;
     if (args['main-baseline']) {
       const mainData = JSON.parse(
         readFileSync(resolve(args['main-baseline']), 'utf8'),
       );
+      attributionBase = mainData;
       budget = compareRuntimeBudget(
         mainData.runtimeProfiles,
         currentData.runtimeProfiles,
@@ -952,6 +955,13 @@ async function main() {
         JSON.stringify(budget, null, 2) + '\n',
       );
     }
+
+    markdown +=
+      '\n\n' +
+      formatRuntimeModuleAttribution(
+        attributionBase.runtimeProfiles,
+        currentData.runtimeProfiles,
+      ).join('\n');
 
     writeFileSync(outputPath, markdown, 'utf8');
     console.log(`Comparison written to ${outputPath}`);

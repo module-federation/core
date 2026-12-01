@@ -303,6 +303,14 @@ export class SharedHandler {
       shareInfos: host.options.shared,
     });
     let shareOptionsRes: Shared | undefined = shareOptions;
+    const notify = (selectedShared: Shared) =>
+      this.emitAfterLoadShare({
+        lifecycle: 'loadShare',
+        pkgName,
+        shareInfo: shareOptionsRes,
+        selectedShared,
+        loadContext,
+      });
 
     try {
       if (shareOptions?.scope) {
@@ -349,13 +357,7 @@ export class SharedHandler {
         const targetShared = directShare(registeredShared, useTreesShaking);
         if (targetShared.lib) {
           addUseIn(targetShared, host.options.name);
-          this.emitAfterLoadShare({
-            lifecycle: 'loadShare',
-            pkgName,
-            shareInfo: resolvedShareOptions,
-            selectedShared: registeredShared,
-            loadContext,
-          });
+          notify(registeredShared);
           return targetShared.lib as () => T;
         } else if (targetShared.loading && !targetShared.loaded) {
           const factory = await targetShared.loading;
@@ -364,13 +366,7 @@ export class SharedHandler {
             targetShared.lib = factory;
           }
           addUseIn(targetShared, host.options.name);
-          this.emitAfterLoadShare({
-            lifecycle: 'loadShare',
-            pkgName,
-            shareInfo: resolvedShareOptions,
-            selectedShared: registeredShared,
-            loadContext,
-          });
+          notify(registeredShared);
           return factory;
         } else {
           const asyncLoadProcess = async () => {
@@ -393,13 +389,7 @@ export class SharedHandler {
               : undefined,
           });
           const factory = await loading;
-          this.emitAfterLoadShare({
-            lifecycle: 'loadShare',
-            pkgName,
-            shareInfo: resolvedShareOptions,
-            selectedShared: registeredShared,
-            loadContext,
-          });
+          notify(registeredShared);
           return factory;
         }
       } else {
@@ -452,13 +442,7 @@ export class SharedHandler {
             : undefined,
         });
         const factory = await loading;
-        this.emitAfterLoadShare({
-          lifecycle: 'loadShare',
-          pkgName,
-          shareInfo: resolvedShareOptions,
-          selectedShared: resolvedShareOptions,
-          loadContext,
-        });
+        notify(resolvedShareOptions);
         return factory;
       }
     } catch (shareError) {
@@ -631,6 +615,14 @@ export class SharedHandler {
       extraOptions,
       shareInfos: host.options.shared,
     });
+    const notify = (selectedShared: Shared) =>
+      this.emitAfterLoadShare({
+        lifecycle: 'loadShareSync',
+        pkgName,
+        shareInfo: shareOptions,
+        selectedShared,
+        loadContext,
+      });
 
     try {
       if (shareOptions?.scope) {
@@ -660,13 +652,7 @@ export class SharedHandler {
               shareOptions.loaded = true;
             }
           }
-          this.emitAfterLoadShare({
-            lifecycle: 'loadShareSync',
-            pkgName,
-            shareInfo: shareOptions,
-            selectedShared: registeredShared,
-            loadContext,
-          });
+          notify(registeredShared);
           return registeredShared.lib as () => T;
         }
         if (typeof registeredShared.get === 'function') {
@@ -680,13 +666,7 @@ export class SharedHandler {
               lib: module,
               shared: registeredShared,
             });
-            this.emitAfterLoadShare({
-              lifecycle: 'loadShareSync',
-              pkgName,
-              shareInfo: shareOptions,
-              selectedShared: registeredShared,
-              loadContext,
-            });
+            notify(registeredShared);
             return module;
           }
         }
@@ -696,13 +676,7 @@ export class SharedHandler {
         if (!shareOptions.loaded) {
           shareOptions.loaded = true;
         }
-        this.emitAfterLoadShare({
-          lifecycle: 'loadShareSync',
-          pkgName,
-          shareInfo: shareOptions,
-          selectedShared: shareOptions,
-          loadContext,
-        });
+        notify(shareOptions);
         return shareOptions.lib as () => T;
       }
 
@@ -733,13 +707,7 @@ export class SharedHandler {
           lib: shareOptions.lib,
           shared: shareOptions,
         });
-        this.emitAfterLoadShare({
-          lifecycle: 'loadShareSync',
-          pkgName,
-          shareInfo: shareOptions,
-          selectedShared: shareOptions,
-          loadContext,
-        });
+        notify(shareOptions);
         return shareOptions.lib as () => T;
       }
 

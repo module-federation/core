@@ -154,7 +154,81 @@ function graphModules(compilation) {
   return [...names].sort();
 }
 
-async function build(compile, config) {
+// Compiler sizes describe module sources before minification. Keep them and
+// their import reasons for diagnosis without treating them as emitted bytes.
+export function moduleAttribution(stats, roots = []) {
+  const replacements = roots
+    .map(([directory, label]) => [directory.replaceAll('\\', '/'), label])
+    .sort(([a], [b]) => b.length - a.length);
+  const normalize = (value) => {
+    if (typeof value !== 'string') return value;
+    let result = value.replaceAll('\\', '/');
+    for (const [directory, label] of replacements)
+      result = result.replaceAll(directory, label);
+    return result;
+  };
+  const chunks = new Map(
+    (stats.chunks ?? []).map((chunk) => [
+      chunk.id,
+      (chunk.files ?? []).filter((file) => /\.[cm]?js$/.test(file)),
+    ]),
+  );
+  const reasons = (module) =>
+    (module.reasons ?? []).map((reason) => ({
+      module: normalize(reason.moduleIdentifier),
+      request: normalize(reason.userRequest),
+      type: reason.type,
+      active: reason.active,
+      loc: reason.loc,
+    }));
+  const unique = (values) =>
+    [...new Map(values.map((value) => [JSON.stringify(value), value])).values()];
+  const details = new Map();
+  const visit = (module, inheritedChunks = [], containers = []) => {
+    const chunkIds = module.chunks?.length ? module.chunks : inheritedChunks;
+    if (module.modules?.length) {
+      // Concatenated containers include their children's sizes. Record leaves
+      // once, preserving their containers' incoming edges and emitted chunks.
+      const parents = module.identifier
+        ? [
+            ...containers,
+            {
+              identifier: normalize(module.identifier),
+              reasons: reasons(module),
+            },
+          ]
+        : containers;
+      for (const child of module.modules) visit(child, chunkIds, parents);
+      return;
+    }
+    if (!module.identifier) return;
+    const identifier = normalize(module.identifier);
+    const previous = details.get(identifier);
+    details.set(identifier, {
+      identifier,
+      name: normalize(module.name),
+      moduleType: module.moduleType,
+      sourceBytes: module.size,
+      assets: [
+        ...new Set([
+          ...(previous?.assets ?? []),
+          ...chunkIds.flatMap((id) => chunks.get(id) ?? []),
+        ]),
+      ].sort(),
+      usedExports: module.usedExports,
+      providedExports: module.providedExports,
+      optimizationBailout: (module.optimizationBailout ?? []).map(normalize),
+      reasons: unique([...(previous?.reasons ?? []), ...reasons(module)]),
+      containers: unique([...(previous?.containers ?? []), ...containers]),
+    });
+  };
+  for (const module of stats.modules ?? []) visit(module);
+  return [...details.values()].sort((a, b) =>
+    a.identifier.localeCompare(b.identifier),
+  );
+}
+
+async function build(compile, config, packagesDir) {
   const compiler = compile(config);
   return new Promise((resolve, reject) => {
     compiler.run((error, stats) => {
@@ -177,6 +251,29 @@ async function build(compile, config) {
               })),
           ),
           modules: graphModules(stats.compilation),
+          moduleDetails: moduleAttribution(
+            stats.toJson({
+              all: false,
+              modules: true,
+              nestedModules: true,
+              dependentModules: true,
+              orphanModules: true,
+              runtimeModules: true,
+              reasons: true,
+              usedExports: true,
+              providedExports: true,
+              optimizationBailout: true,
+              chunks: true,
+              ids: true,
+              modulesSpace: Infinity,
+              nestedModulesSpace: Infinity,
+            }),
+            [
+              [config.context, '<fixture>'],
+              [path.dirname(packagesDir), '<workspace>'],
+              [path.resolve(import.meta.dirname, '..'), '<tooling>'],
+            ],
+          ),
           warnings: (
             stats.toJson({ all: false, warnings: true }).warnings ?? []
           ).map((warning) => warning.message),
@@ -263,6 +360,7 @@ export async function measureRuntimeProfiles(
         bundler === 'webpack'
           ? require('webpack')
           : (await import('@rspack/core')).rspack;
+      const buildProfile = (config) => build(compile, config, packagesDir);
       const pluginEntry = path.join(
         packagesDir,
         bundler === 'webpack'
@@ -301,7 +399,7 @@ export async function measureRuntimeProfiles(
                 ? { composedRuntime: true }
                 : {}),
             };
-            const result = await build(compile, {
+            const result = await buildProfile({
               mode: variant === 'production' ? 'production' : 'none',
               context: directory,
               target: target === 'node' ? 'async-node' : 'web',
@@ -512,6 +610,81 @@ export function formatRuntimeProfiles(base, current) {
     );
   for (const item of current.unavailable ?? [])
     lines.push(`Current ${item.bundler}: ${item.reason}.`);
+  return lines;
+}
+
+export function formatRuntimeModuleAttribution(base, current) {
+  const measured = (current?.rows ?? []).filter(
+    (row) =>
+      row.mode === 'full' &&
+      row.variant === 'production' &&
+      row.moduleDetails?.length,
+  );
+  if (!measured.length) return [];
+  const lines = [
+    '### Full-runtime module attribution',
+    '',
+    `Current: \`${current.revision}\`; baseline: \`${base?.revision ?? 'unavailable'}\`.`,
+    '',
+    'Module sizes below are compiler-reported source estimates before minification. They cannot be added up to attribute production or gzip bytes: export elimination, concatenation, shared wrappers, runtime code and copies across chunks affect emitted assets. The acceptance budget still uses every emitted production JavaScript asset. The JSON reports retain every module, emitted asset membership, import reason, used/provided exports and optimization bailout, including modules absent from output. Concatenated parents are excluded from the source totals to avoid counting their children twice.',
+    '',
+  ];
+  const code = (value) =>
+    '`' + String(value).replaceAll('|', '\\|').replaceAll('`', '\\`') + '`';
+  for (const row of measured) {
+    const previous = base?.rows?.find((candidate) => candidate.key === row.key);
+    const hasBaseline = Array.isArray(previous?.moduleDetails);
+    const emitted = (details) =>
+      new Map(
+        (details ?? [])
+          .filter(
+            (module) =>
+              module.assets.length && Number.isFinite(module.sourceBytes),
+          )
+          .map((module) => [module.identifier, module]),
+      );
+    const before = emitted(previous?.moduleDetails);
+    const after = emitted(row.moduleDetails);
+    const changes = [...new Set([...before.keys(), ...after.keys()])]
+      .map((identifier) => ({
+        module: after.get(identifier) ?? before.get(identifier),
+        bytes: after.get(identifier)?.sourceBytes ?? 0,
+        delta: hasBaseline
+          ? (after.get(identifier)?.sourceBytes ?? 0) -
+            (before.get(identifier)?.sourceBytes ?? 0)
+          : undefined,
+        removed: !after.has(identifier),
+      }))
+      .sort(
+        (a, b) =>
+          Math.abs(b.delta ?? b.bytes) - Math.abs(a.delta ?? a.bytes) ||
+          b.bytes - a.bytes,
+      );
+    lines.push(
+      `#### ${row.bundler} / ${row.target}`,
+      '',
+      'Largest source-estimate changes among emitted modules; unchanged entries are ordered by size.',
+      '',
+      '| Module | Source estimate | Change | Emitted in | Active import reasons |',
+      '| --- | ---: | ---: | --- | --- |',
+    );
+    for (const { module, bytes, delta, removed } of changes.slice(0, 12)) {
+      const reasons = (module.reasons ?? [])
+        .filter((reason) => reason.active !== false)
+        .slice(0, 2)
+        .map((reason) =>
+          [reason.module, reason.type, reason.request]
+            .filter(Boolean)
+            .map(code)
+            .join(' '),
+        )
+        .join('; ');
+      lines.push(
+        `| ${code(module.identifier)}${removed ? ' (removed)' : ''} | ${bytes} B | ${delta === undefined ? 'unavailable' : `${delta >= 0 ? '+' : ''}${delta} B`} | ${removed ? 'none' : module.assets.map(code).join(', ')} | ${reasons || 'no import reason recorded'} |`,
+      );
+    }
+    lines.push('');
+  }
   return lines;
 }
 
