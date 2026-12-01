@@ -330,30 +330,36 @@ export class SnapshotHandler {
   ): Promise<Manifest> {
     const getManifest = async (): Promise<Manifest> => {
       const remoteInfo = getRemoteInfo(moduleInfo);
-      let manifestJson: Manifest | undefined =
-        this.manifestCache.get(manifestUrl);
-      if (manifestJson) {
-        await this.hooks.lifecycle.afterLoadManifest.emit({
-          manifestUrl,
-          moduleInfo,
-          resourceOptions,
-          manifestJson,
-          cached: true,
-          origin: this.HostInstance,
-        });
-        return manifestJson;
-      }
-
-      await this.hooks.lifecycle.beforeLoadManifest.emit({
+      const context = <T extends object>(details: T) => ({
         manifestUrl,
         moduleInfo,
         resourceOptions,
+        ...details,
         origin: this.HostInstance,
       });
+      let manifestJson: Manifest | undefined =
+        this.manifestCache.get(manifestUrl);
+      if (manifestJson) {
+        await this.hooks.lifecycle.afterLoadManifest.emit(
+          context({ manifestJson, cached: true }),
+        );
+        return manifestJson;
+      }
+
+      await this.hooks.lifecycle.beforeLoadManifest.emit(context({}));
 
       let response: Response | undefined;
       let loadError: unknown;
       let recovered = false;
+      const onError = (err: unknown) =>
+        this.HostInstance.remoteHandler.hooks.lifecycle.errorLoadRemote.emit({
+          id: manifestUrl,
+          error: err,
+          from: 'runtime',
+          lifecycle: 'afterResolve',
+          remote: remoteInfo,
+          origin: this.HostInstance,
+        });
 
       try {
         let res = await this.loaderHook.lifecycle.fetch.emit(
@@ -375,28 +381,13 @@ export class SnapshotHandler {
         manifestJson = (await res.json()) as Manifest;
       } catch (err) {
         loadError = err;
-        manifestJson =
-          (await this.HostInstance.remoteHandler.hooks.lifecycle.errorLoadRemote.emit(
-            {
-              id: manifestUrl,
-              error: err,
-              from: 'runtime',
-              lifecycle: 'afterResolve',
-              remote: remoteInfo,
-              origin: this.HostInstance,
-            },
-          )) as Manifest | undefined;
+        manifestJson = (await onError(err)) as Manifest | undefined;
 
         if (!manifestJson) {
           delete this.manifestLoading[manifestUrl];
-          await this.hooks.lifecycle.afterLoadManifest.emit({
-            manifestUrl,
-            moduleInfo,
-            resourceOptions,
-            response,
-            error: err,
-            origin: this.HostInstance,
-          });
+          await this.hooks.lifecycle.afterLoadManifest.emit(
+            context({ response, error: err }),
+          );
           error(
             RUNTIME_003,
             runtimeDescMap,
@@ -424,28 +415,17 @@ export class SnapshotHandler {
             )
           : undefined;
       if (validationError) {
-        await this.HostInstance.remoteHandler.hooks.lifecycle.errorLoadRemote.emit(
-          {
-            id: manifestUrl,
-            error: validationError,
-            from: 'runtime',
-            lifecycle: 'afterResolve',
-            remote: remoteInfo,
-            origin: this.HostInstance,
-          },
-        );
+        await onError(validationError);
       }
 
-      await this.hooks.lifecycle.afterLoadManifest.emit({
-        manifestUrl,
-        moduleInfo,
-        resourceOptions,
-        manifestJson,
-        response,
-        error: validationError || loadError,
-        recovered: validationError ? undefined : recovered || undefined,
-        origin: this.HostInstance,
-      });
+      await this.hooks.lifecycle.afterLoadManifest.emit(
+        context({
+          manifestJson,
+          response,
+          error: validationError || loadError,
+          recovered: validationError ? undefined : recovered || undefined,
+        }),
+      );
 
       if (validationError) {
         error(
