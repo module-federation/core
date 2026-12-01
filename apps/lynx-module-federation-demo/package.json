@@ -57,6 +57,7 @@
     "@module-federation/runtime-tools": "workspace:*",
     "@playwright/test": "1.57.0",
     "@rsbuild/core": "2.3.3",
+    "@rslib/core": "1.0.7",
     "@rspack-canary/core": "https://pkg.pr.new/web-infra-dev/rspack/@rspack/core@44017e21f108fa7abec1c3631a3a7efc7a8f334b",
     "@rspack/core": "https://pkg.pr.new/web-infra-dev/rspack/@rspack/core@44017e21f108fa7abec1c3631a3a7efc7a8f334b",
     "@types/react": "18.3.28"
