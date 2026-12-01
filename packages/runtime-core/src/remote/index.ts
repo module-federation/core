@@ -761,6 +761,7 @@ export class RemoteHandler {
         }
         const remoteEntryUniqueKey = getRemoteEntryUniqueKey(
           loadedModule.remoteInfo,
+          host.platform,
         );
 
         if (globalLoading[remoteEntryUniqueKey]) {
@@ -856,6 +857,7 @@ export class RemoteHandler {
 }
 
 export const remote: RemoteCapability = {
+  id: '@module-federation/remote/1',
   create: (host) => ({
     snapshot: new SnapshotHandler(host),
     remote: new RemoteHandler(host),

@@ -62,6 +62,7 @@ export async function loadEntryNode({
 }
 
 export const node: NodePlatform = {
+  entryCacheKey: '@module-federation/platform/node/1',
   isBrowser: () => false,
   loadScript: loadScriptNode,
   loadScriptNode,

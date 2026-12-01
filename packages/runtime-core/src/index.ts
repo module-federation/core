@@ -5,6 +5,8 @@ import { disabledShared } from './shared/disabled';
 import { FederationCore, unavailablePlatform } from './core';
 
 export { FederationKernel } from './core';
+// The CommonJS kernel subpath intentionally resolves to the public root.
+export { assertCompatibleCapabilities } from './utils/composition';
 import { shared } from './shared';
 import { remote } from './remote';
 import { snapshot } from './plugins/snapshot';

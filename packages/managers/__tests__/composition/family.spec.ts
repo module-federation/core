@@ -3,7 +3,10 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import { resolveRuntimeFamily } from '../../src/composition/family';
+import {
+  identifyRuntimePackage,
+  resolveRuntimeFamily,
+} from '../../src/composition/family';
 import {
   composableFamily,
   dualExports,
@@ -86,5 +89,58 @@ describe('resolveRuntimeFamily', () => {
       '@module-federation/webpack-bundler-runtime',
       '@module-federation/runtime',
     ]);
+  });
+});
+
+describe('identifyRuntimePackage', () => {
+  it('identifies the actual owner of a queried resource through symlinks', () => {
+    const root = composableFamily(tempDir());
+    const name = '@module-federation/runtime-core';
+    const actual = packageDir(root, name);
+    const link = path.join(tempDir(), 'linked-core');
+    fs.symlinkSync(actual, link, 'junction');
+    const resource = `${path.join(link, 'dist', 'remote.js')}?build=1`;
+
+    expect(identifyRuntimePackage(`loader!${resource}`)).toEqual({
+      name,
+      root: actual,
+    });
+  });
+
+  it('does not assign a nested dependency to its enclosing runtime package', () => {
+    const root = composableFamily(tempDir());
+    const core = packageDir(root, '@module-federation/runtime-core');
+    const nested = writePackage(
+      packageDir(core, 'ordinary-dependency'),
+      'ordinary-dependency',
+      dualExports([]),
+    );
+
+    expect(
+      identifyRuntimePackage(path.join(nested, 'dist', 'index.js')),
+    ).toEqual({ name: 'ordinary-dependency', root: nested });
+  });
+
+  it('skips nameless format metadata and ignores unavailable resources', () => {
+    const root = composableFamily(tempDir());
+    const name = '@module-federation/runtime-core';
+    const core = packageDir(root, name);
+    fs.writeFileSync(
+      path.join(core, 'dist', 'package.json'),
+      '{"type":"module"}',
+    );
+
+    expect(
+      identifyRuntimePackage(path.join(core, 'dist', 'remote.js')),
+    ).toEqual({
+      name,
+      root: core,
+    });
+    expect(
+      identifyRuntimePackage(path.join(core, 'missing.js')),
+    ).toBeUndefined();
+    expect(
+      identifyRuntimePackage('data:text/javascript,export {}'),
+    ).toBeUndefined();
   });
 });

@@ -1,6 +1,7 @@
 import { defineConfig } from 'cypress';
 
 export default defineConfig({
+  defaultBrowser: 'chrome',
   projectId: '27e40c91-5ac3-4433-8a87-651d10f51cf6',
   e2e: {
     specPattern: 'cypress/e2e/**/*.cy.{js,jsx,ts,tsx}',

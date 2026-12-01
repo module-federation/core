@@ -1,4 +1,6 @@
 import { FAMILY_PACKAGES, RUNTIME_FAMILY, type RuntimeFamily } from './family';
+import type { CompositionPlan } from './plan';
+import { resolveImports } from './resolveImports';
 import { resolveRuntimeImport } from './resolveRuntimeImport';
 
 type ExternalCallback = (err?: Error | null, value?: unknown) => void;
@@ -11,6 +13,8 @@ type ExternalItem =
 type AliasValue = string | false | readonly string[];
 
 export interface ModeInputs {
+  /** Probe the actual composition requests, including their resolved paths. */
+  plan?: CompositionPlan;
   experiments?: { externalRuntime?: unknown; provideExternalRuntime?: unknown };
   externals?: ExternalItem | readonly ExternalItem[];
   /** Passed to function externals as `context`. */
@@ -38,7 +42,7 @@ export async function selectMode(
   const reason =
     familyProblem(family) ??
     experimentProblem(inputs) ??
-    (await externalsProblem(inputs)) ??
+    (await externalsProblem(inputs, family)) ??
     aliasProblem(inputs) ??
     (inputs.virtualModulesPlugin === false
       ? 'this @rspack/core has no experiments.VirtualModulesPlugin'
@@ -83,20 +87,29 @@ function experimentProblem({ experiments }: ModeInputs): string | undefined {
   return undefined;
 }
 
-async function externalsProblem({
-  externals,
-  context = '',
-}: ModeInputs): Promise<string | undefined> {
+async function externalsProblem(
+  { externals, context = '', plan }: ModeInputs,
+  family: RuntimeFamily,
+): Promise<string | undefined> {
   if (externals === undefined) return undefined;
   const items = Array.isArray(externals) ? externals : [externals];
-  for (const pkg of FAMILY_PACKAGES) {
+  const requests = new Set<string>(FAMILY_PACKAGES);
+  if (plan) {
+    for (const [request, resolved] of Object.entries(
+      resolveImports(plan, family),
+    )) {
+      requests.add(request);
+      requests.add(resolved);
+    }
+  }
+  for (const request of requests) {
     for (const item of items) {
       try {
-        if (await matchesExternal(item, pkg, context)) {
-          return `${pkg} is externalized`;
+        if (await matchesExternal(item, request, context)) {
+          return `${request} is externalized`;
         }
       } catch (error) {
-        return `externals could not be checked for ${pkg}: ${(error as Error)?.message ?? error}`;
+        return `externals could not be checked for ${request}: ${(error as Error)?.message ?? error}`;
       }
     }
   }
@@ -110,7 +123,15 @@ async function matchesExternal(
   context: string,
 ): Promise<boolean> {
   if (typeof item === 'string') return item === request;
-  if (item instanceof RegExp) return item.test(request);
+  if (item instanceof RegExp) {
+    const { lastIndex } = item;
+    try {
+      item.lastIndex = 0;
+      return item.test(request);
+    } finally {
+      item.lastIndex = lastIndex;
+    }
+  }
   if (typeof item === 'function') {
     const value = await callExternal(item, request, context);
     return value !== undefined && value !== false;

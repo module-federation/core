@@ -82,7 +82,80 @@ describe('checkFederationGraph', () => {
     expect(errors).toEqual([expect.stringContaining(`"${CORE}" is external`)]);
   });
 
-  it('warns on two bootstraps and errors when an adapter is also missing', () => {
+  it.each([
+    '/nm/core/dist/shared.js',
+    'loader!/nm/core/dist/shared.js?build=1',
+    '\\nm\\core\\dist\\shared.js',
+  ])('errors on an absolute runtime external request: %s', (request) => {
+    const { errors, warnings } = checkFederationGraph({
+      modules: [],
+      externalUserRequests: [request, '/nm/core-other/dist/index.js'],
+      family,
+      composed: { adapters: [], bootstraps: 1 },
+    });
+
+    expect(errors).toEqual([
+      expect.stringContaining(`"${request}" is external`),
+    ]);
+    expect(warnings).toEqual([]);
+  });
+
+  it('checks the exact selected paths when no package metadata is available', () => {
+    const request = '/virtual/runtime-shared.mjs';
+    const { errors } = checkFederationGraph({
+      modules: [],
+      externalUserRequests: [request],
+      composed: {
+        adapters: [],
+        bootstraps: 1,
+        imports: { [`${CORE}/shared`]: request },
+      },
+    });
+
+    expect(errors).toEqual([
+      expect.stringContaining(`"${request}" is external`),
+    ]);
+  });
+
+  it.each([
+    ['remote-module', 'remotes', 'remote', 'disableRemote'],
+    ['consume-shared-module', 'consumes', 'shared', 'disableShared'],
+  ] as const)(
+    'rejects a real %s operation whose required capability is disabled',
+    (type, adapter, capability, option) => {
+      const { errors, warnings } = checkFederationGraph({
+        modules: [{ type }, { type }],
+        externalUserRequests: [],
+        composed: {
+          adapters: [adapter, 'share-scope'],
+          bootstraps: 1,
+          plan: { remote: true, shared: true, [capability]: false },
+        },
+      });
+
+      expect(errors).toEqual([
+        expect.stringContaining(`experiments.optimization.${option}`),
+      ]);
+      expect(warnings).toEqual([]);
+    },
+  );
+
+  it('allows disabled handlers behind container and share-scope stubs', () => {
+    expect(
+      checkFederationGraph({
+        modules: [{ type: 'container-entry' }, { type: 'provide-module' }],
+        externalUserRequests: [],
+        composed: {
+          // An adapter can be installed without any operation using it.
+          adapters: ['container', 'share-scope', 'remotes', 'consumes'],
+          bootstraps: 1,
+          plan: { remote: false, shared: false },
+        },
+      }),
+    ).toEqual({ errors: [], warnings: [] });
+  });
+
+  it('rejects two bootstraps even when no adapter is missing', () => {
     expect(
       checkFederationGraph({
         modules: [],
@@ -90,8 +163,8 @@ describe('checkFederationGraph', () => {
         composed: { adapters: [], bootstraps: 2 },
       }),
     ).toEqual({
-      errors: [],
-      warnings: [expect.stringContaining('2 federation bootstraps')],
+      errors: [expect.stringContaining('2 federation bootstraps')],
+      warnings: [],
     });
 
     const { errors, warnings } = checkFederationGraph({
@@ -150,4 +223,56 @@ describe('checkFederationGraph', () => {
       ),
     ]);
   });
+
+  it('rejects a composed graph that contains another family or both formats', () => {
+    const { errors, warnings } = checkFederationGraph({
+      modules: [
+        core('remote.js'),
+        core('index.cjs'),
+        {
+          type: 'javascript/esm',
+          resource: '/nm/other-core/dist/shared.js',
+          package: { name: CORE, root: '/nm/other-core' },
+        },
+      ],
+      externalUserRequests: [],
+      family,
+      composed: { adapters: [], bootstraps: 1 },
+    });
+
+    expect(errors).toEqual([
+      expect.stringContaining('both .cjs and .js'),
+      expect.stringContaining('outside the runtime family'),
+    ]);
+    expect(warnings).toEqual([]);
+  });
+
+  it.each([CORE, '/nm/core/dist/shared.js'])(
+    'recognizes a renamed replacement from its original request: %s',
+    (request) => {
+      const { errors, warnings } = checkFederationGraph({
+        modules: [
+          {
+            type: 'javascript/esm',
+            request,
+            resource: '/fork/dist/shared.js',
+            package: { name: 'custom-core', root: '/fork' },
+          },
+        ],
+        externalUserRequests: [],
+        family,
+        composed: {
+          adapters: [],
+          bootstraps: 1,
+          imports: { [`${CORE}/shared`]: '/nm/core/dist/shared.js' },
+        },
+      });
+
+      expect(errors).toEqual([
+        expect.stringContaining('resolved to package "custom-core"'),
+        expect.stringContaining('outside the runtime family'),
+      ]);
+      expect(warnings).toEqual([]);
+    },
+  );
 });
