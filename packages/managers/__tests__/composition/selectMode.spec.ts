@@ -112,6 +112,9 @@ describe('selectMode', () => {
     expect(reason).toMatch(
       /@module-federation\/webpack-bundler-runtime at .* does not export "\.\/compose"/,
     );
+    expect(reason).toContain(
+      'install aligned @module-federation runtime packages that provide the required composition exports',
+    );
   });
 
   it('does not count a "./*" pattern as the required key', async () => {

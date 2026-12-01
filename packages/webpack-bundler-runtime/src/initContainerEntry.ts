@@ -28,54 +28,30 @@ export function initContainerEntry(
 
   const hostShareScopeKeys = remoteEntryInitOptions?.shareScopeKeys;
   const hostShareScopeMap = remoteEntryInitOptions?.shareScopeMap;
-
-  // host: 'default' remote: 'default'  remote['default'] = hostShareScopeMap['default']
-  // host: ['default', 'scope1'] remote: 'default'  remote['default'] = hostShareScopeMap['default']; remote['scope1'] = hostShareScopeMap['scop1']
-  // host: 'default' remote: ['default','scope1']  remote['default'] = hostShareScopeMap['default']; remote['scope1'] = hostShareScopeMap['scope1'] = {}
-  // host: ['scope1','default'] remote: ['scope1','scope2'] => remote['scope1'] = hostShareScopeMap['scope1']; remote['scope2'] = hostShareScopeMap['scope2'] = {};
-  if (!shareScopeKey || typeof shareScopeKey === 'string') {
-    const key = shareScopeKey || 'default';
-    if (Array.isArray(hostShareScopeKeys)) {
-      // const sc = hostShareScopeMap![key];
-      // if (!sc) {
-      //   throw new Error('shareScopeKey is not exist in hostShareScopeMap');
-      // }
-      // federationInstance.initShareScopeMap(key, sc, {
-      //   hostShareScopeMap: remoteEntryInitOptions?.shareScopeMap || {},
-      // });
-
-      hostShareScopeKeys.forEach((hostKey) => {
-        if (!hostShareScopeMap![hostKey]) {
-          hostShareScopeMap![hostKey] = {};
-        }
-        const sc = hostShareScopeMap![hostKey];
-        federationInstance.initShareScopeMap(hostKey, sc, {
-          hostShareScopeMap: remoteEntryInitOptions?.shareScopeMap || {},
-        });
-      });
-    } else {
-      federationInstance.initShareScopeMap(key, shareScope, {
-        hostShareScopeMap: remoteEntryInitOptions?.shareScopeMap || {},
-      });
+  const ownsArray = Array.isArray(shareScopeKey);
+  const hostArray = Array.isArray(hostShareScopeKeys);
+  const bindScope = (key: string, fromHostMap: boolean) => {
+    if (fromHostMap && !hostShareScopeMap![key]) {
+      hostShareScopeMap![key] = {};
     }
-  } else {
-    shareScopeKey.forEach((key) => {
-      if (!hostShareScopeKeys || !hostShareScopeMap) {
-        federationInstance.initShareScopeMap(key, shareScope, {
-          hostShareScopeMap: remoteEntryInitOptions?.shareScopeMap || {},
-        });
-        return;
-      }
+    federationInstance.initShareScopeMap(
+      key,
+      fromHostMap ? hostShareScopeMap![key] : shareScope,
+      { hostShareScopeMap: hostShareScopeMap || {} },
+    );
+  };
 
-      if (!hostShareScopeMap[key]) {
-        hostShareScopeMap[key] = {};
-      }
-      const sc = hostShareScopeMap[key];
-      federationInstance.initShareScopeMap(key, sc, {
-        hostShareScopeMap: remoteEntryInitOptions?.shareScopeMap || {},
-      });
-    });
-  }
+  // Array owners bind their declared names. A scalar owner accepts every name
+  // in an array host request; scalar-to-scalar keeps the supplied scope alias.
+  const primaryKeys = ownsArray
+    ? shareScopeKey
+    : hostArray
+      ? hostShareScopeKeys
+      : [shareScopeKey || 'default'];
+  const fromHostMap = ownsArray
+    ? Boolean(hostShareScopeKeys && hostShareScopeMap)
+    : hostArray;
+  primaryKeys.forEach((key) => bindScope(key, fromHostMap));
 
   const { shareScopeDispatch, additionalShareScopeKeys } =
     webpackRequire.federation;
@@ -85,8 +61,6 @@ export function initContainerEntry(
     hostShareScopeMap &&
     additionalShareScopeKeys?.length
   ) {
-    const ownsArray = Array.isArray(shareScopeKey);
-    const hostArray = Array.isArray(hostShareScopeKeys);
     for (const key of additionalShareScopeKeys) {
       if (
         ownsArray
@@ -98,10 +72,7 @@ export function initContainerEntry(
       if (hostArray && !hostShareScopeKeys.includes(key)) continue;
       // A scalar container already binds every name from an array request.
       if (!hostArray || ownsArray) {
-        if (!hostShareScopeMap[key]) hostShareScopeMap[key] = {};
-        federationInstance.initShareScopeMap(key, hostShareScopeMap[key], {
-          hostShareScopeMap,
-        });
+        bindScope(key, true);
       }
       additionalScopes.push(key);
     }
