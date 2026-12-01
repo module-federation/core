@@ -24,3 +24,4 @@ export * from './normalizeOptions';
 export { disambiguateSharedScopes } from './disambiguateSharedScopes';
 export { getServiceUrl } from './getServiceUrl';
 export { createModuleFederationConfig } from './createModuleFederationConfig';
+export * from './deployment';

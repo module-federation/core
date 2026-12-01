@@ -4,6 +4,10 @@ title: "动态加载生产者"
 
 # 动态加载生产者
 
+:::tip 推荐：使用 Modern.js 原生内置的动态应用发现能力
+Modern.js 已原生内置 `moduleFederation.discovery`，无需手工编写 Data Loader 拼接远程模块，即可自动生成多层嵌套路由、支持流式 SSR 水合与分层按需下发。详见 [Modern.js 动态应用发现与多层路由](https://modernjs.dev/zh/guides/topic-detail/module-federation/discovery.html) 以及 [使用 Deployment SDK 搭建动态应用部署平台](/zh/guide/deployment/deployment-sdk.html)。
+:::
+
 Modern.js 提供了 [Data Loader](https://modernjs.dev/guides/basic-features/data/data-fetch.html#data-loader%E6%8E%A8%E8%8D%90) 来帮助进行数据管理，`Data Loader` 仅在服务端执行，不会在客户端重复执行。
 
 本章节将介绍如何利用 `Data Loader` 获取生产者信息并动态加载。
