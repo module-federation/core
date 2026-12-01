@@ -54,7 +54,7 @@ jobs:
             ${{ runner.os }}-turbo-
 
       - name: Install Cypress
-        run: npx cypress install
+        run: pnpm exec cypress install
 
       - name: Check code format
         run: node tools/scripts/check-format-changed.mjs

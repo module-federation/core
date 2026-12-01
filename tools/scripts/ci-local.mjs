@@ -61,7 +61,7 @@ const jobs = [
         runCommand('pnpm', ['install', '--frozen-lockfile'], ctx),
       ),
       step('Install Cypress', (ctx) =>
-        runCommand('npx', ['cypress', 'install'], ctx),
+        runCommand('pnpm', ['exec', 'cypress', 'install'], ctx),
       ),
       step('Check code format', (ctx) =>
         runCommand('node', ['tools/scripts/check-format-changed.mjs'], ctx),
@@ -505,7 +505,7 @@ const jobs = [
         ),
       ),
       step('Install Cypress', (ctx) =>
-        runCommand('npx', ['cypress', 'install'], ctx),
+        runCommand('pnpm', ['exec', 'cypress', 'install'], ctx),
       ),
       step('Build packages', (ctx) => runPackagesBuild(ctx)),
       step('Install xvfb', (ctx) =>
