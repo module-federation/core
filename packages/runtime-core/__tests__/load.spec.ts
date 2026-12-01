@@ -335,46 +335,61 @@ describe('getRemoteEntry - script load error discrimination', () => {
     const firstRecorder = createResourceRecorder();
     const secondRecorder = createResourceRecorder();
     const container = { get: rs.fn(), init: rs.fn() };
+    // Only completion observers share this evaluator. A loadEntry callback can
+    // replace the container and therefore selects a host-scoped pipeline.
     const firstOrigin = new ModuleFederation({
       name: 'resource-concurrent-first',
       remotes: [],
       plugins: [
-        firstRecorder.plugin,
         {
-          name: 'delayed-entry',
-          async loadEntry() {
-            await Promise.resolve();
-            return container;
-          },
+          name: firstRecorder.plugin.name,
+          afterLoadEntry: firstRecorder.plugin.afterLoadEntry,
         },
       ],
     });
     const secondOrigin = new ModuleFederation({
       name: 'resource-concurrent-second',
       remotes: [],
-      plugins: [secondRecorder.plugin],
+      plugins: [
+        {
+          name: secondRecorder.plugin.name,
+          afterLoadEntry: secondRecorder.plugin.afterLoadEntry,
+        },
+      ],
     });
     const remoteInfo = getRemoteInfo({
       name: 'shared-concurrent-remote',
       entry: 'https://remote.test/shared-concurrent.js',
     });
 
-    const [first, second] = await Promise.all([
-      getRemoteEntry({ origin: firstOrigin, remoteInfo }),
-      getRemoteEntry({ origin: secondOrigin, remoteInfo }),
-    ]);
+    const loadEntry = rs
+      .spyOn(firstOrigin.platform, 'loadEntry')
+      .mockResolvedValue(container);
+    try {
+      const [first, second] = await Promise.all([
+        getRemoteEntry({ origin: firstOrigin, remoteInfo }),
+        getRemoteEntry({ origin: secondOrigin, remoteInfo }),
+      ]);
 
-    expect(first).toBe(container);
-    expect(second).toBe(container);
-    expect(firstRecorder.starts).toHaveLength(1);
-    expect(firstRecorder.results).toHaveLength(1);
-    expect(secondRecorder.starts).toHaveLength(0);
-    expect(secondRecorder.results).toHaveLength(1);
-    expect(secondRecorder.results[0]).toMatchObject({
-      origin: secondOrigin,
-      remoteEntryExports: container,
-    });
-    expect(secondRecorder.results[0]).not.toHaveProperty('cached');
+      expect(first).toBe(container);
+      expect(second).toBe(container);
+      expect(loadEntry).toHaveBeenCalledTimes(1);
+      expect(Object.keys(globalLoading)).toHaveLength(1);
+      expect(firstRecorder.results).toHaveLength(1);
+      expect(firstRecorder.results[0]).toMatchObject({
+        origin: firstOrigin,
+        remoteEntryExports: container,
+      });
+      expect(secondRecorder.results).toHaveLength(1);
+      expect(secondRecorder.results[0]).toMatchObject({
+        origin: secondOrigin,
+        remoteEntryExports: container,
+      });
+      expect(firstRecorder.results[0]).not.toHaveProperty('cached');
+      expect(secondRecorder.results[0]).not.toHaveProperty('cached');
+    } finally {
+      loadEntry.mockRestore();
+    }
   });
 
   it('reports explicit remote exports reuse as an MF memory cache hit', async () => {
