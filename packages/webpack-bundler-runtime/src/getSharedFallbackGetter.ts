@@ -1,4 +1,4 @@
-import { getRemoteEntry } from '@module-federation/runtime-core/kernel';
+import { loadSharedEntry } from './loadSharedEntry';
 import type { GetSharedFallbackGetterOptions } from './types';
 
 export const getSharedFallbackGetter = ({
@@ -52,7 +52,7 @@ export const getSharedFallbackGetter = ({
     );
   }
   return () =>
-    getRemoteEntry({
+    loadSharedEntry(webpackRequire, {
       origin: webpackRequire.federation.instance!,
       remoteInfo: {
         name: fallbackItem[2],
