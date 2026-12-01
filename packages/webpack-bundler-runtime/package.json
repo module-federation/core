@@ -31,6 +31,9 @@
     "@module-federation/runtime-core": "workspace:*",
     "@module-federation/sdk": "workspace:*"
   },
+  "devDependencies": {
+    "@module-federation/runtime-legacy": "npm:@module-federation/runtime@2.9.3"
+  },
   "exports": {
     ".": {
       "import": {
