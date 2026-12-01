@@ -5,7 +5,11 @@ import { PLATFORM_UNAVAILABLE_MESSAGE } from '../src/core';
 import { ModuleFederation } from '../src';
 import { shared } from '../src/shared/capability';
 import { CurrentGlobal } from '../src/global';
-import type { ModuleFederationRuntimePlugin, Platform } from '../src/type';
+import type {
+  ModuleFederationRuntimePlugin,
+  Platform,
+  RemoteCapability,
+} from '../src/type';
 
 declare global {
   // eslint-disable-next-line no-var
@@ -133,6 +137,35 @@ describe('FederationKernel', () => {
     ).toBe(kernel.shareScopeMap);
     expect(CurrentGlobal.__FEDERATION__.__SHARE__['kernel-share-id']).toBe(
       undefined,
+    );
+  });
+
+  it('rejects a custom remote with an incomplete snapshot service at construction', () => {
+    const incomplete = {
+      create(host: Parameters<typeof remote.create>[0]) {
+        const handlers = remote.create(host);
+        return {
+          remote: handlers.remote,
+          snapshot: { hooks: handlers.snapshot.hooks },
+        };
+      },
+    } as unknown as RemoteCapability;
+
+    expect(
+      () =>
+        new FederationKernel(
+          { name: 'incomplete-snapshot' },
+          {
+            remote: incomplete,
+            platform: {
+              isBrowser: () => false,
+              loadScript: async () => undefined,
+              loadEntry: async () => undefined,
+            },
+          },
+        ),
+    ).toThrow(
+      'Invalid remote snapshot capability: loadRemoteSnapshotInfo must be a function',
     );
   });
 });

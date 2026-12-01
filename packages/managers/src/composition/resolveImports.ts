@@ -2,7 +2,7 @@ import type { RuntimeFamily } from './family';
 import { importRequest, plannedImports, type CompositionPlan } from './plan';
 import { resolveRuntimeImport } from './resolveRuntimeImport';
 
-/** Maps each bootstrap request to an absolute posix path, in rendered order. */
+/** Bootstrap imports and the public runtime ESM entry, selected from one family. */
 export type CompositionImports = Record<string, string>;
 
 export function resolveImports(
@@ -16,5 +16,14 @@ export function resolveImports(
     if (resolved.type === 'unavailable') throw new Error(resolved.reason);
     imports[request] = resolved.path;
   }
+  // Resolve the root redirect with the same conditions and snapshot as the
+  // bootstrap. Rspack must not independently choose a different runtime copy.
+  const runtime = resolveRuntimeImport(
+    family,
+    '@module-federation/runtime',
+    './bundler',
+  );
+  if (runtime.type === 'unavailable') throw new Error(runtime.reason);
+  imports['@module-federation/runtime/bundler'] = runtime.path;
   return imports;
 }

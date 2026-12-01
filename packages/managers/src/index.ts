@@ -23,6 +23,7 @@ export type {
 export {
   FAMILY_PACKAGES,
   RUNTIME_FAMILY,
+  identifyRuntimePackage,
   resolveRuntimeFamily,
 } from './composition/family';
 export type {

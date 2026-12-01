@@ -551,43 +551,46 @@ class FederationRuntimePlugin {
 
     new HoistContainerReferences().apply(compiler);
 
+    // Every explicit owner must reach the shared planner, even when another
+    // runtime plugin copy already installed the compiler hooks.
+    const options = this.options;
+    if (options?.experiments?.composedRuntime) {
+      new FederationCompositionPlugin(
+        options,
+        (composition) => {
+          const source = FederationRuntimePlugin.getTemplate(
+            compiler,
+            options,
+            undefined,
+            composition,
+          );
+          const entryPath = FederationRuntimePlugin.entryFilePathFor(
+            options,
+            source,
+          );
+          if (!options.virtualRuntimeEntry) {
+            // A changed template gets a different path. Mark this exact file
+            // immutable before Compilation snapshots a file created in make.
+            compiler.immutablePaths.add(
+              new RegExp(
+                `^${entryPath.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`,
+              ),
+            );
+          }
+          return {
+            path: entryPath,
+            source,
+          };
+        },
+        [
+          resolvedPaths.runtimePath,
+          options.implementation || resolvedPaths.runtimeToolsPath,
+        ],
+      ).apply(compiler);
+    }
+
     // dont run multiple times on every apply()
     if (!onceForCompiler.has(compiler)) {
-      const options = this.options;
-      if (options?.experiments?.composedRuntime) {
-        new FederationCompositionPlugin(
-          options,
-          (composition) => {
-            const source = FederationRuntimePlugin.getTemplate(
-              compiler,
-              options,
-              undefined,
-              composition,
-            );
-            const entryPath = FederationRuntimePlugin.entryFilePathFor(
-              options,
-              source,
-            );
-            if (!options.virtualRuntimeEntry) {
-              // A changed template gets a different path. Mark this exact file
-              // immutable before Compilation snapshots a file created in make.
-              compiler.immutablePaths.add(
-                new RegExp(
-                  `^${entryPath.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`,
-                ),
-              );
-            }
-            return {
-              path: entryPath,
-              source,
-            };
-          },
-          [
-            resolvedPaths.runtimePath,
-            options.implementation || resolvedPaths.runtimeToolsPath,
-          ],
-        ).apply(compiler);
-      }
       this.prependEntry(compiler);
       this.injectRuntime(compiler);
       this.setRuntimeAlias(compiler);

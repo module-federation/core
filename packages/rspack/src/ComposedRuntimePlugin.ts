@@ -3,13 +3,15 @@ import path from 'node:path';
 import type { Compilation, Compiler, Module } from '@rspack/core';
 import {
   checkFederationGraph,
+  identifyRuntimePackage,
   planComposition,
   renderComposition,
   resolveImports,
   resolveRuntimeFamily,
   optionsParticipant,
   selectMode,
-  type AdapterName,
+  type CompositionImports,
+  type CompositionPlan,
   type GraphModule,
   type Participant,
   type RuntimeFamily,
@@ -23,8 +25,9 @@ type Options = moduleFederationPlugin.ModuleFederationPluginOptions;
 
 interface Composition {
   family: RuntimeFamily;
+  plan?: CompositionPlan;
+  imports?: CompositionImports;
   bootstrapPath?: string;
-  adapters?: AdapterName[];
   renderError?: unknown;
 }
 
@@ -64,9 +67,19 @@ export class ComposedRuntimePlugin {
     compiler.hooks.watchRun.tapPromise(PLUGIN_NAME, decide);
     compiler.hooks.thisCompilation.tap(PLUGIN_NAME, (compilation) => {
       if (legacyReason !== undefined) {
+        const disabled = this._options.experiments?.externalRuntime
+          ? (
+              ['disableRemote', 'disableShared', 'disableSnapshot'] as const
+            ).filter(
+              (option) => this._options.experiments?.optimization?.[option],
+            )
+          : [];
+        const optimizationNote = disabled.length
+          ? ` The ${disabled.join(', ')} options do not prune externally supplied runtime code; its provider controls its capabilities.`
+          : '';
         compilation.warnings.push(
           new compiler.webpack.WebpackError(
-            `experiments.composedRuntime is set, but this build uses the full federation runtime because ${legacyReason}.`,
+            `experiments.composedRuntime is set, but this build uses the full federation runtime because ${legacyReason}.${optimizationNote}`,
           ),
         );
       } else if (composed) {
@@ -91,14 +104,12 @@ export class ComposedRuntimePlugin {
       this._options.experiments?.optimization?.target ?? 'universal',
     );
     let source: string;
+    let imports: CompositionImports;
     try {
-      source = renderComposition(
-        plan,
-        resolveImports(plan, family),
-        this._buildId,
-      );
+      imports = resolveImports(plan, family);
+      source = renderComposition(plan, imports, this._buildId);
     } catch (renderError) {
-      return { family, renderError };
+      return { family, plan, renderError };
     }
     const name = this._options.name!.replace(/[^\w.-]/g, '_');
     const hash = createHash('sha256').update(source).digest('hex').slice(0, 12);
@@ -107,16 +118,17 @@ export class ComposedRuntimePlugin {
       `node_modules/.federation/rspack/${name}.${hash}.mjs`,
     );
     new VirtualModulesPlugin({ [file]: source }).apply(compiler);
-    return { family, bootstrapPath: file, adapters: plan.adapters };
+    return { family, plan, imports, bootstrapPath: file };
   }
 
   private async _decide(
     compiler: Compiler,
-    { family, bootstrapPath, renderError }: Composition,
+    { family, plan, imports, bootstrapPath, renderError }: Composition,
   ): Promise<string | undefined> {
     const { resolve } = compiler.options;
     const alias = (resolve.alias ?? {}) as Record<string, unknown>;
     const mode = await selectMode(family, {
+      plan,
       experiments: this._options.experiments,
       externals: compiler.options.externals as never,
       context: compiler.context,
@@ -130,11 +142,17 @@ export class ComposedRuntimePlugin {
       return `resolve.alias already maps ${this._native.bundlerRuntime}`;
     }
     const runtime = alias[RUNTIME];
+    const runtimeEntry = imports?.[`${RUNTIME}/bundler`];
+    if (!runtimeEntry) {
+      throw new Error(
+        'The composed runtime family did not resolve @module-federation/runtime/bundler.',
+      );
+    }
     resolve.alias = {
       ...alias,
       [this._native.bundlerRuntime]: bootstrapPath,
       ...(runtime === this._native.runtime && {
-        [RUNTIME]: resolveRuntimeEsm(family),
+        [RUNTIME]: runtimeEntry,
       }),
     } as typeof resolve.alias;
     return undefined;
@@ -152,12 +170,20 @@ export class ComposedRuntimePlugin {
 function checkGraph(
   compilation: Compilation,
   modules: Iterable<Module>,
-  { family, bootstrapPath, adapters }: Composition,
+  { family, plan, imports, bootstrapPath }: Composition,
 ) {
   const { ExternalModule, WebpackError } = compilation.compiler.webpack;
   const bootstrapDir = path.dirname(bootstrapPath!) + path.sep;
   const summary: GraphModule[] = [];
   const externalUserRequests: string[] = [];
+  const owners = new Map<string, ReturnType<typeof identifyRuntimePackage>>();
+  const ownerOf = (resource: string) => {
+    const directory = path.dirname(resource.split(/[?#]/)[0]);
+    if (!owners.has(directory)) {
+      owners.set(directory, identifyRuntimePackage(resource));
+    }
+    return owners.get(directory);
+  };
   let bootstraps = 0;
   for (const module of modules) {
     if (module instanceof ExternalModule) {
@@ -165,16 +191,24 @@ function checkGraph(
     } else if (module.identifier().startsWith('container entry ')) {
       summary.push({ type: 'container-entry' });
     } else {
-      const { resource } = module as Module & { resource?: string };
+      const { resource, rawRequest } = module as Module & {
+        resource?: string;
+        rawRequest?: string;
+      };
       if (resource?.startsWith(bootstrapDir)) bootstraps++;
-      summary.push({ type: module.type, resource });
+      summary.push({
+        type: module.type,
+        resource,
+        request: rawRequest,
+        package: resource ? ownerOf(resource) : undefined,
+      });
     }
   }
   const findings = checkFederationGraph({
     modules: summary,
     externalUserRequests,
     family,
-    composed: { adapters: adapters!, bootstraps },
+    composed: { adapters: plan!.adapters, plan, imports, bootstraps },
   });
   for (const message of findings.errors)
     compilation.errors.push(new WebpackError(message));
@@ -185,9 +219,3 @@ function checkGraph(
 // @rspack/core 0.7 has no compiler.rspack and no experiments export.
 const virtualModulesPluginOf = (compiler: Compiler) =>
   compiler.webpack.experiments?.VirtualModulesPlugin;
-
-function resolveRuntimeEsm({ members }: RuntimeFamily): string {
-  return require.resolve(`${RUNTIME}/bundler`, {
-    paths: [members['@module-federation/webpack-bundler-runtime']!.root],
-  });
-}

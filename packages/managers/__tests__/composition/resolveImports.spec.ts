@@ -17,6 +17,7 @@ import {
 
 const WBR = '@module-federation/webpack-bundler-runtime';
 const CORE = '@module-federation/runtime-core';
+const RUNTIME = '@module-federation/runtime';
 
 describe('resolveImports', () => {
   it('resolves every bootstrap import to the ESM file of its family member', () => {
@@ -39,6 +40,7 @@ describe('resolveImports', () => {
       [`${CORE}/remote`]: `${core}/dist/remote.js`,
       [`${CORE}/snapshot`]: `${core}/dist/snapshot.js`,
       [`${CORE}/platform/node`]: `${core}/dist/platform/node.js`,
+      [`${RUNTIME}/bundler`]: `${packageDir(root, RUNTIME)}/dist/bundler.js`,
     });
   });
 
@@ -61,6 +63,7 @@ describe('resolveImports', () => {
       `${WBR}/compose`,
       `${WBR}/adapters/container`,
       `${WBR}/adapters/share-scope`,
+      `${RUNTIME}/bundler`,
     ]);
   });
 
@@ -108,6 +111,24 @@ describe('resolveImports', () => {
     expect(
       resolveImports(plan, resolveRuntimeFamily(root))[`${WBR}/compose`],
     ).toBe(`${wbr}/dist/compose-updated.js`);
+  });
+
+  it('uses the selected runtime copy and import condition for the public root', () => {
+    const root = composableFamily(tempDir());
+    const nested = writePackage(
+      packageDir(packageDir(root, WBR), RUNTIME),
+      RUNTIME,
+      dualExports(['./compose', './bundler']),
+    );
+    const imports = resolveImports(
+      planComposition([], 'web'),
+      resolveRuntimeFamily(root),
+    );
+
+    expect(imports[`${RUNTIME}/bundler`]).toBe(`${nested}/dist/bundler.js`);
+    expect(require.resolve(`${RUNTIME}/bundler`, { paths: [nested] })).toBe(
+      `${nested}/dist/bundler.cjs`,
+    );
   });
 
   it('propagates invalid package metadata instead of treating it as an unsupported export', async () => {
