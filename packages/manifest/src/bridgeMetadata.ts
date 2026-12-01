@@ -117,7 +117,8 @@ type ExportValue =
 type ModuleExports = Record<string, ExportValue>;
 type BridgeMetadata = Map<string, boolean | { isService: true } | Error>;
 type BridgeBuildInfo = Module['buildInfo'] & {
-  federationBridgeExports?: ModuleExports;
+  /** Serialized JSON string so Webpack's PackFileCacheStrategy can persist buildInfo. */
+  federationBridgeExports?: string | ModuleExports;
 };
 
 /** Retain compact export descriptions, never the complete parser AST. */
@@ -236,8 +237,11 @@ function describeExports(program: t.Program): ModuleExports {
     }
     return { bridge: true, isService };
   };
-  const exports: ModuleExports = Object.create(null);
+  // Use a plain object so Webpack's filesystem cache serializer (ObjectMiddleware)
+  // can persist `module.buildInfo.federationBridgeExports` without rejecting null-prototype objects.
+  const exports: ModuleExports = {};
   for (const [name, expression] of info.exports) {
+    if (name === '__proto__') continue;
     try {
       const value = classify(expression);
       if (value) exports[name] = value;
@@ -257,7 +261,13 @@ export function createBridgeMetadataReader(compilation: Compilation) {
     let exports = descriptions.get(module);
     if (!exports) {
       // Remote, external, ignored and non-JavaScript modules are opaque.
-      exports = (module.buildInfo as BridgeBuildInfo)?.federationBridgeExports;
+      const stored = (module.buildInfo as BridgeBuildInfo)
+        ?.federationBridgeExports;
+      if (typeof stored === 'string') {
+        exports = stored ? (JSON.parse(stored) as ModuleExports) : {};
+      } else if (stored && typeof stored === 'object') {
+        exports = stored;
+      }
       if (!exports) {
         const source =
           module.type.startsWith('javascript') && module.originalSource();
@@ -283,7 +293,10 @@ export function createBridgeMetadataReader(compilation: Compilation) {
     if (seen.has(exported)) return false;
     seen.add(exported);
     visited.set(module, seen);
-    const value = read(module)[exported];
+    const moduleExports = read(module);
+    const value = Object.prototype.hasOwnProperty.call(moduleExports, exported)
+      ? moduleExports[exported]
+      : undefined;
     if (!value) return false;
     if ('error' in value) throw new Error(value.error);
     if ('bridge' in value) return value.isService ? { isService: true } : true;
@@ -335,11 +348,12 @@ export function collectBridgeMetadata(
       .tap('FederationBridgeMetadata', (parser) => {
         const jsParser = parser as JavascriptParser;
         jsParser.hooks.program.tap('FederationBridgeMetadata', (program) => {
+          const described = describeExports(program as unknown as t.Program);
           (
             jsParser.state.module.buildInfo as BridgeBuildInfo
-          ).federationBridgeExports = describeExports(
-            program as unknown as t.Program,
-          );
+          ).federationBridgeExports = Object.keys(described).length
+            ? JSON.stringify(described)
+            : '';
         });
       });
   }
