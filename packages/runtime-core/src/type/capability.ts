@@ -29,7 +29,11 @@ export type SharedHandlerContract = Pick<
   | 'initShareScopeMap'
 >;
 
-export type SnapshotHandlerContract = Pick<SnapshotHandler, 'hooks'>;
+/** Snapshot operations used by remote loading, preloading, and removal. */
+export type SnapshotHandlerContract = Pick<
+  SnapshotHandler,
+  'hooks' | 'manifestCache' | 'loadRemoteSnapshotInfo'
+>;
 
 export type ScriptInfo = { attrs?: Record<string, any> };
 
@@ -42,6 +46,12 @@ export type LoadEntryOptions = {
 };
 
 export interface Platform {
+  /**
+   * Evaluators with the same key may reuse evaluated remote entries. Omit this
+   * for an isolated custom platform. Change the key when changing its evaluator
+   * or realm, including when overriding a built-in platform's loadEntry.
+   */
+  readonly entryCacheKey?: string;
   isBrowser(): boolean;
   loadScript(url: string, info: ScriptInfo): Promise<void>;
   loadEntry(options: LoadEntryOptions): Promise<RemoteEntryExports | void>;
@@ -61,18 +71,23 @@ export interface NodePlatform extends Platform {
   ): Promise<void>;
 }
 
-export interface SharedCapability {
+interface CapabilityIdentity {
+  /** Stable identity for interchangeable implementations across package copies. */
+  readonly id?: string;
+}
+
+export interface SharedCapability extends CapabilityIdentity {
   create(host: ModuleFederation): SharedHandlerContract;
 }
 
-export interface RemoteCapability {
+export interface RemoteCapability extends CapabilityIdentity {
   create(host: ModuleFederation): {
     remote: RemoteHandlerContract;
     snapshot: SnapshotHandlerContract;
   };
 }
 
-export interface SnapshotCapability {
+export interface SnapshotCapability extends CapabilityIdentity {
   plugins(): ModuleFederationRuntimePlugin[];
 }
 

@@ -32,6 +32,7 @@ const buildConfig = {
       core: 'src/core.ts',
       bundler: 'src/bundler.ts',
       compose: 'src/compose.ts',
+      api: 'src/api.ts',
     },
     external: ['@module-federation/*'],
     dts: {
