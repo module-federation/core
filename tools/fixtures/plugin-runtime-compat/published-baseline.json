@@ -1,0 +1,38 @@
+{
+  "version": "2.9.3",
+  "registry": "https://registry.npmjs.org",
+  "packages": {
+    "@module-federation/enhanced": {
+      "tarball": "https://registry.npmjs.org/@module-federation/enhanced/-/enhanced-2.9.3.tgz",
+      "integrity": "sha512-xlkgjr/0yELp9WfzUFUGs++Cuv6oMf+0QuYyCb3H1o9bwQ18AFzbmlks1We5cbACH9kyvP9k7vBcpitOvRcJCQ=="
+    },
+    "@module-federation/rspack": {
+      "tarball": "https://registry.npmjs.org/@module-federation/rspack/-/rspack-2.9.3.tgz",
+      "integrity": "sha512-U9esBi4sO28W5UB5xnH1P6AbfWc69jqipMrcjhRvCNnxLt1cnzVAQFBTv1XnzDkJqwWte1ijU5Q5bVPky2w9Zw=="
+    },
+    "@module-federation/runtime-tools": {
+      "tarball": "https://registry.npmjs.org/@module-federation/runtime-tools/-/runtime-tools-2.9.3.tgz",
+      "integrity": "sha512-TGvMRiPAo1h0JCDluSAK90iPbjtGP/+SUDtndseDg6dIXMfcPEKrGJo4HS4waWN+34NDEf5Mn4ixF2F3Jer1pg=="
+    },
+    "@module-federation/webpack-bundler-runtime": {
+      "tarball": "https://registry.npmjs.org/@module-federation/webpack-bundler-runtime/-/webpack-bundler-runtime-2.9.3.tgz",
+      "integrity": "sha512-SdoOmG85OE7zpX3PUrvckR5GuCVT+Mak340getX6D5ALXsCxM2uU7nrYV9BFfjaRq1c4qlcU1cBfP/dHR06J7Q=="
+    },
+    "@module-federation/runtime": {
+      "tarball": "https://registry.npmjs.org/@module-federation/runtime/-/runtime-2.9.3.tgz",
+      "integrity": "sha512-VCJV1VzKk+jvt+1CcTrslbl3LAKScHFpPxKSviafpMIqeHDWIDEY7ZEbVVJl/GuUjA36R7j0QhOPEjihPcz9/A=="
+    },
+    "@module-federation/runtime-core": {
+      "tarball": "https://registry.npmjs.org/@module-federation/runtime-core/-/runtime-core-2.9.3.tgz",
+      "integrity": "sha512-E6AjfIWFgZOEATxf+GzBIg54Ejp7QFNTxtVzwnnhEEu01dErBo7qLjJvEPXGiN5sJTNf2a4HIW/wZTM23skouQ=="
+    },
+    "@module-federation/sdk": {
+      "tarball": "https://registry.npmjs.org/@module-federation/sdk/-/sdk-2.9.3.tgz",
+      "integrity": "sha512-cT5ko/JDzGrKe8N+MFPgwb07G8fzmpnZbKZjGjXvT9phagQpiOfV6WQZhu1j+HtO152Frv1vjv/1Hhg2wMUL8g=="
+    },
+    "@module-federation/error-codes": {
+      "tarball": "https://registry.npmjs.org/@module-federation/error-codes/-/error-codes-2.9.3.tgz",
+      "integrity": "sha512-sXWo6XHOFKC1Dcu9DcSA1okZjtIz2y3uM+NJrAoSpeZ9QSPXielkMWT5PtG7MqGE3OQ+/HDawiLK53IOi3NHcQ=="
+    }
+  }
+}

@@ -120,12 +120,12 @@ async function loadSharedModule(capabilities: Capabilities) {
 describe('createFederation', () => {
   test.each([
     ['remotes', remotes, ['remotes']],
+    ['consumes', consumes, ['consumes', 'getSharedFallbackGetter']],
     [
-      'consumes',
-      consumes,
-      ['supportsSharedIdentity', 'consumes', 'getSharedFallbackGetter'],
+      'share-scope',
+      shareScope,
+      ['supportsSharedIdentity', 'I', 'installInitialConsumes'],
     ],
-    ['share-scope', shareScope, ['I', 'installInitialConsumes']],
     ['container', container, ['initContainerEntry']],
   ])('%s exposes exactly its bundlerRuntime keys', (_, adapter, keys) => {
     const { bundlerRuntime } = createFederation({
@@ -246,6 +246,33 @@ describe('adapters against enabled and disabled handlers', () => {
     const { webpackRequire } = boot({}, [shareScope]);
     await expect(webpackRequire.I('default')).resolves.toBe(true);
     expect(webpackRequire.S).toEqual({});
+  });
+
+  test('share-scope alone advertises and initializes layered providers', async () => {
+    const { federation, webpackRequire } = boot({ shared }, [shareScope], {
+      shared: {
+        pkg: ['server', 'client'].map((layer) => ({
+          version: '1.0.0',
+          scope: 'default',
+          shareConfig: { layer, requiredVersion: false },
+          get: () => () => layer,
+        })),
+      },
+    });
+
+    expect(federation.bundlerRuntime.supportsSharedIdentity).toBe(true);
+    expect(federation.bundlerRuntime.consumes).toBeUndefined();
+    await webpackRequire.I('default');
+    expect(webpackRequire.S).toBe(federation.instance!.shareScopeMap);
+    for (const layer of ['server', 'client']) {
+      const factory = await federation.instance!.loadShare('pkg', {
+        customShareInfo: {
+          scope: ['default'],
+          shareConfig: { layer, requiredVersion: false },
+        },
+      });
+      expect(factory && factory()).toBe(layer);
+    }
   });
 
   test('share-scope installInitialConsumes fails with the disabled shared error without it', () => {

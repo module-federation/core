@@ -22,10 +22,6 @@ import {
   LoadShareExtraOptions,
   SharedLoadContext,
   ResolvedCapabilities,
-  Capabilities,
-  RemoteHandlerContract,
-  SharedHandlerContract,
-  SnapshotHandlerContract,
   Platform,
 } from './type';
 import { getBuilderId, registerPlugins, getRemoteEntry, error } from './utils';
@@ -47,8 +43,6 @@ import type { RemoteHandler } from './remote';
 import type { SharedHandler } from './shared';
 import type { SnapshotHandler } from './plugins/snapshot/SnapshotHandler';
 import { DEFAULT_SCOPE } from './constant';
-import { disabledRemote } from './remote/disabled';
-import { disabledShared } from './shared/disabled';
 import { assertCapabilityMethods } from './utils/composition';
 
 type BridgeHookContext = object;
@@ -295,6 +289,7 @@ export class FederationCore {
   constructor(
     userOptions: UserOptions,
     { shared, remote, snapshot, platform }: ResolvedCapabilities,
+    available: Partial<ResolvedCapabilities>,
   ) {
     assertCapabilityMethods('platform', platform, [
       'isBrowser',
@@ -304,12 +299,7 @@ export class FederationCore {
     assertCapabilityMethods('remote', remote, ['create']);
     assertCapabilityMethods('shared', shared, ['create']);
     if (snapshot) assertCapabilityMethods('snapshot', snapshot, ['plugins']);
-    this.capabilities = Object.freeze({
-      shared: shared === disabledShared ? undefined : shared,
-      remote: remote === disabledRemote ? undefined : remote,
-      snapshot,
-      platform: platform === unavailablePlatform ? undefined : platform,
-    });
+    this.capabilities = Object.freeze(available);
     const plugins = snapshot ? snapshot.plugins() : [];
     // TODO: Validate the details of the options
     // Initialize options with default values
@@ -511,29 +501,3 @@ export const unavailablePlatform: Platform = {
   loadScript: unavailable,
   loadEntry: unavailable,
 };
-
-class Kernel extends FederationCore {
-  constructor(userOptions: UserOptions, capabilities: Capabilities = {}) {
-    super(userOptions, {
-      shared: capabilities.shared || disabledShared,
-      remote: capabilities.remote || disabledRemote,
-      snapshot: capabilities.remote && capabilities.snapshot,
-      platform: capabilities.platform || unavailablePlatform,
-    });
-  }
-}
-
-// Handlers of capabilities the caller left out are disabled, so a kernel
-// promises only the handler contracts.
-export type FederationKernel = Omit<
-  Kernel,
-  'remoteHandler' | 'sharedHandler' | 'snapshotHandler'
-> & {
-  remoteHandler: RemoteHandlerContract;
-  sharedHandler: SharedHandlerContract;
-  snapshotHandler: SnapshotHandlerContract;
-};
-export const FederationKernel = Kernel as new (
-  userOptions: UserOptions,
-  capabilities?: Capabilities,
-) => FederationKernel;

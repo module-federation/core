@@ -35,6 +35,7 @@ function config(
     ruleAlias,
     externalsPattern,
     referenceRemotes,
+    provides,
   },
 ) {
   const isHost = Boolean(mf.remotes || referenceRemotes);
@@ -43,6 +44,7 @@ function config(
     target: target === 'node' ? 'async-node' : 'web',
     context: FIXTURE,
     devtool: false,
+    ...(provides && { experiments: { layers: true } }),
     entry: isHost ? { main: './host/index.js' } : {},
     output: {
       path: path.join(outRoot, out),
@@ -87,6 +89,14 @@ function config(
             new rspack.container.ContainerReferencePlugin({
               remoteType: 'script',
               remotes: referenceRemotes,
+            }),
+          ]
+        : []),
+      ...(provides
+        ? [
+            new rspack.sharing.ProvideSharedPlugin({
+              enhanced: true,
+              provides,
             }),
           ]
         : []),

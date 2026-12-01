@@ -64,7 +64,9 @@ function familyProblem(family: RuntimeFamily): string | undefined {
     const missing = RUNTIME_FAMILY[pkg].find(
       (key) => !declaresExportKey(member.exports, key),
     );
-    if (missing) return `${pkg} at ${member.root} does not export "${missing}"`;
+    if (missing) {
+      return `${pkg} at ${member.root} does not export "${missing}": the installed runtime family lacks the subpath exports this build needs; install aligned @module-federation runtime packages that provide the required composition exports`;
+    }
     for (const subpath of RUNTIME_FAMILY[pkg]) {
       const resolved = resolveRuntimeImport(family, pkg, subpath);
       if (resolved.type === 'unavailable') return resolved.reason;
