@@ -259,10 +259,8 @@ export class RemoteHandler {
     let completeRemote = startMatchInfo
       ? getRemoteInfo(startMatchInfo.remote)
       : undefined;
-    let afterLoadRemoteArgs:
-      | Parameters<
-          RemoteHandler['hooks']['lifecycle']['afterLoadRemote']['emit']
-        >[0]
+    let afterLoadRemoteResult:
+      | { error?: unknown; origin: ModuleFederation; recovered?: boolean }
       | undefined;
 
     try {
@@ -311,13 +309,7 @@ export class RemoteHandler {
       });
 
       this.setIdToRemoteMap(id, remoteMatchInfo);
-      afterLoadRemoteArgs = {
-        id: completeRequestId,
-        expose: completeExpose,
-        remote: completeRemote,
-        options,
-        origin: host,
-      };
+      afterLoadRemoteResult = { origin: host };
 
       if (typeof moduleWrapper === 'function') {
         return moduleWrapper as T;
@@ -339,43 +331,27 @@ export class RemoteHandler {
           origin: host,
         });
       } catch (hookError) {
-        afterLoadRemoteArgs = {
-          id: completeRequestId,
-          expose: completeExpose,
-          remote: completeRemote,
-          options,
-          error: hookError,
-          origin: host,
-        };
+        afterLoadRemoteResult = { error: hookError, origin: host };
         throw hookError;
       }
 
       if (!failOver) {
-        afterLoadRemoteArgs = {
+        afterLoadRemoteResult = { error, origin: host };
+        throw error;
+      }
+
+      afterLoadRemoteResult = { error, origin: host, recovered: true };
+
+      return failOver as T;
+    } finally {
+      if (afterLoadRemoteResult) {
+        await this.hooks.lifecycle.afterLoadRemote.emit({
           id: completeRequestId,
           expose: completeExpose,
           remote: completeRemote,
           options,
-          error,
-          origin: host,
-        };
-        throw error;
-      }
-
-      afterLoadRemoteArgs = {
-        id: completeRequestId,
-        expose: completeExpose,
-        remote: completeRemote,
-        options,
-        error,
-        origin: host,
-        recovered: true,
-      };
-
-      return failOver as T;
-    } finally {
-      if (afterLoadRemoteArgs) {
-        await this.hooks.lifecycle.afterLoadRemote.emit(afterLoadRemoteArgs);
+          ...afterLoadRemoteResult,
+        });
       }
     }
   }
