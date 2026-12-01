@@ -46,6 +46,9 @@ jobs:
           node -e "if (require('./package.json').packageManager !== 'pnpm@10.28.0') process.exit(1)"
           test "$(pnpm --version)" = '10.28.0'
 
+      - name: Test preview dependency isolation
+        run: node --test tools/scripts/pnpm-preview-bindings.test.mjs
+
       - name: Regenerate and verify workspace lockfile
         shell: bash
         run: |

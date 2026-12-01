@@ -36,6 +36,9 @@ jobs:
           cache: 'pnpm'
           cache-dependency-path: '**/pnpm-lock.yaml'
 
+      - name: Test preview dependency isolation
+        run: node --test tools/scripts/pnpm-preview-bindings.test.mjs
+
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
