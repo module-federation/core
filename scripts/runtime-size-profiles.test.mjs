@@ -73,7 +73,9 @@ test('attributes concatenated leaves to emitted assets without counting the pare
               chunks: [],
               usedExports: ['run'],
               providedExports: ['run', 'unused'],
-              reasons: [{ moduleIdentifier: null, type: 'entry', active: true }],
+              reasons: [
+                { moduleIdentifier: null, type: 'entry', active: true },
+              ],
             },
             {
               identifier: '/checkout/dependency.js',
@@ -173,7 +175,10 @@ test('attribution distinguishes removed output from missing baseline estimates',
   const report = formatRuntimeModuleAttribution(base, current).join('\n');
   assert.match(report, /`removed` \(removed\) \| 0 B \| -300 B \| none/);
   assert.match(report, /`retained` \| 100 B \| -100 B/);
-  assert.match(report, /cannot be added up to attribute production or gzip bytes/);
+  assert.match(
+    report,
+    /cannot be added up to attribute production or gzip bytes/,
+  );
 });
 
 test('graph checks fail if an excluded capability or full root leaks into all-off', () => {

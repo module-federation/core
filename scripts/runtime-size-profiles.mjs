@@ -181,8 +181,9 @@ export function moduleAttribution(stats, roots = []) {
       active: reason.active,
       loc: reason.loc,
     }));
-  const unique = (values) =>
-    [...new Map(values.map((value) => [JSON.stringify(value), value])).values()];
+  const unique = (values) => [
+    ...new Map(values.map((value) => [JSON.stringify(value), value])).values(),
+  ];
   const details = new Map();
   const visit = (module, inheritedChunks = [], containers = []) => {
     const chunkIds = module.chunks?.length ? module.chunks : inheritedChunks;
