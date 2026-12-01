@@ -285,7 +285,7 @@ function optimizerCache(settings) {
   };
 }
 
-function checkHost(external) {
+function checkHost(external, hostExposes) {
   return async (value, page) => {
     assert.equal(value.remoteValue, 42);
     assert.equal(value.sharedValue, 40);
@@ -316,32 +316,43 @@ function checkHost(external) {
         ),
         'Vite provider must publish before beforeInit',
       );
-      const exposed = await page.evaluate(async () => {
-        const entry = await import('/remoteEntry.js');
-        await entry.init({});
-        return (await entry.get('./host'))().value;
-      });
-      assert.equal(
-        exposed,
-        43,
-        'An exposing Vite host remains a valid provider',
-      );
+      if (hostExposes) {
+        const exposed = await page.evaluate(async () => {
+          const entry = await import('/remoteEntry.js');
+          await entry.init({});
+          return (await entry.get('./host'))().value;
+        });
+        assert.equal(
+          exposed,
+          43,
+          'An exposing Vite host remains a valid provider',
+        );
+      }
     }
   };
 }
 
-async function hostRemote(external) {
+async function hostRemote(external, hostExposes = true) {
   const remotePort = await freePort();
   const hostPort = await freePort();
   const remote = prepare('remote', { external, port: remotePort, remotePort });
-  const host = prepare('host', { external, port: hostPort, remotePort });
+  const host = prepare('host', {
+    external,
+    hostExposes,
+    port: hostPort,
+    remotePort,
+  });
   const label = external ? 'external' : 'full';
   let prior;
   for (const pass of ['cold', 'warm']) {
     const stopRemote = await worker('serve', remote);
     const stopHost = await worker('serve', host);
     try {
-      await visit(hostPort, `${label}-dev-${pass}`, checkHost(external));
+      await visit(
+        hostPort,
+        `${label}-dev-${pass}`,
+        checkHost(external, hostExposes),
+      );
       if (!external)
         await visit(remotePort, `standalone-dev-${pass}`, (value) =>
           assert.deepEqual(value, { remoteValue: 42, standalone: true }),
@@ -389,7 +400,11 @@ async function hostRemote(external) {
   const stopRemote = await serve(join(remote.root, 'dist'), remotePort);
   const stopHost = await serve(join(host.root, 'dist'), hostPort);
   try {
-    await visit(hostPort, `${label}-production`, checkHost(external));
+    await visit(
+      hostPort,
+      `${label}-production`,
+      checkHost(external, hostExposes),
+    );
     if (!external)
       await visit(remotePort, 'standalone-production', (value) =>
         assert.deepEqual(value, { remoteValue: 42, standalone: true }),
@@ -621,13 +636,24 @@ try {
       '@module-federation/sdk',
     ].map((name) => [name, installedManifest(name).version]),
   );
+  // The RFC-reviewed plugin explicitly rejects exposing providers. Exercise
+  // its supported pure consumer while retaining the newer exposed-host check.
+  const externalHostExposes = {
+    '1.21.6': false,
+    '1.25.1': true,
+  }[versions['@module-federation/vite']];
+  assert.equal(
+    typeof externalHostExposes,
+    'boolean',
+    'Record the pinned Vite plugin support for exposing external providers',
+  );
   const remote = await hostRemote(false);
   await legacyDefines(remote);
-  await hostRemote(true);
+  await hostRemote(true, externalHostExposes);
   await externalProviderImages(remote);
   writeFileSync(
     join(report, 'results.json'),
-    `${JSON.stringify({ versions, results }, null, 2)}\n`,
+    `${JSON.stringify({ versions, externalHostExposes, results }, null, 2)}\n`,
   );
 } finally {
   for (const child of liveChildren) child.kill('SIGKILL');
