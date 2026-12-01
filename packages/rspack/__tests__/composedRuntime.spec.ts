@@ -232,7 +232,10 @@ describe('experiments.composedRuntime', () => {
     const { stdout } = await promisify(execFile)(process.execPath, [
       '-e',
       `(async () => {
-        const container = require(process.argv[1]);
+        const assert = require('node:assert/strict');
+        const { remoteApp: container } = require(process.argv[1]);
+        assert.equal(typeof container?.init, 'function');
+        assert.equal(typeof container?.get, 'function');
         await container.init({});
         const probe = (await container.get('./Probe'))().default;
         console.log(JSON.stringify(await probe()));
