@@ -239,6 +239,9 @@ export class ModuleFederationPlugin implements RspackPluginInstance {
       }
     }
 
+    const runtimeAliasBeforeNative = (
+      compiler.options.resolve.alias as Record<string, unknown> | undefined
+    )?.['@module-federation/runtime'];
     new compiler.webpack.container.ModuleFederationPlugin(
       options as unknown as ModuleFederationPluginOptions,
     ).apply(compiler);
@@ -248,7 +251,7 @@ export class ModuleFederationPlugin implements RspackPluginInstance {
         options,
         {
           runtimeTools: implementationPath,
-          // The same resolutions as rspack's native plugin, which imports bundlerRuntime.
+          // Historical native roots remain supported alongside public entries.
           bundlerRuntime: require.resolve(
             '@module-federation/webpack-bundler-runtime',
             { paths: [implementationPath] },
@@ -256,6 +259,15 @@ export class ModuleFederationPlugin implements RspackPluginInstance {
           runtime: require.resolve('@module-federation/runtime', {
             paths: [implementationPath],
           }),
+          // Only aliases introduced by the native plugin may be exempted.
+          runtimeAlias:
+            runtimeAliasBeforeNative === undefined
+              ? (
+                  compiler.options.resolve.alias as
+                    | Record<string, unknown>
+                    | undefined
+                )?.['@module-federation/runtime']
+              : undefined,
         },
         composeKeyWithSeparator(options.name, utils.getBuildVersion()),
         defines,
