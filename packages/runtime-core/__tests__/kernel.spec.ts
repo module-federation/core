@@ -2,7 +2,11 @@ import { afterEach, describe, expect, it, rs } from '@rstest/core';
 import { FederationKernel, getRemoteEntry } from '../src/kernel';
 import { remote } from '../src/remote/capability';
 import { PLATFORM_UNAVAILABLE_MESSAGE } from '../src/core';
-import { ModuleFederation } from '../src';
+import {
+  FederationKernel as PublicFederationKernel,
+  ModuleFederation,
+} from '../src';
+import { snapshot } from '../src/plugins/snapshot/capability';
 import { shared } from '../src/shared/capability';
 import { CurrentGlobal } from '../src/global';
 import type {
@@ -36,6 +40,15 @@ describe('FederationKernel', () => {
 
   it('has disabled handlers and a platform that rejects loads without capabilities', async () => {
     const kernel = new FederationKernel({ name: 'bare' });
+
+    expect(PublicFederationKernel).toBe(FederationKernel);
+    expect(kernel.capabilities).toEqual({
+      remote: undefined,
+      shared: undefined,
+      snapshot: undefined,
+      platform: undefined,
+    });
+    expect(Object.isFrozen(kernel.capabilities)).toBe(true);
 
     expect(pluginNames(kernel)).toEqual([]);
     await expect(kernel.loadRemote('app/Button')).rejects.toThrow(
@@ -195,6 +208,13 @@ describe('root ModuleFederation', () => {
     });
     expect(instance.platform.isBrowser()).toBe(true);
     expect(instance.options.inBrowser).toBe(true);
+    expect(instance.capabilities).toEqual({
+      remote,
+      shared,
+      snapshot,
+      platform: instance.platform,
+    });
+    expect(Object.isFrozen(instance.capabilities)).toBe(true);
   });
 
   it('drops remote and snapshot when FEDERATION_OPTIMIZE_NO_REMOTE is set', async () => {
@@ -217,6 +237,13 @@ describe('root ModuleFederation', () => {
     globalThis.FEDERATION_OPTIMIZE_NO_SHARED = true;
 
     const instance = new ModuleFederation({ name: 'root-all-off' });
+
+    expect(instance.capabilities).toEqual({
+      remote: undefined,
+      shared: undefined,
+      snapshot: undefined,
+      platform: undefined,
+    });
 
     expect(() => instance.loadShareSync('react')).toThrow(
       'Shared dependency loading is disabled',
