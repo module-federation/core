@@ -4,7 +4,7 @@ import { UnavailableRemoteModule, disabledRemote } from './remote/disabled';
 import { disabledShared } from './shared/disabled';
 import { FederationCore, unavailablePlatform } from './core';
 
-export { FederationKernel } from './core';
+export { FederationKernel } from './kernel';
 // The CommonJS kernel subpath intentionally resolves to the public root.
 export { assertCompatibleCapabilities } from './utils/composition';
 import { shared } from './shared';
@@ -57,7 +57,29 @@ const legacyCapabilities = (): ResolvedCapabilities => ({
 
 export class ModuleFederation extends FederationCore {
   constructor(userOptions: UserOptions) {
-    super(userOptions, legacyCapabilities());
+    const capabilities = legacyCapabilities();
+    const available: Partial<ResolvedCapabilities> = { ...capabilities };
+    // Keep disabled-handler identity out of the shared base. These inline
+    // legacy checks can disappear from full-runtime consumer builds.
+    if (
+      typeof FEDERATION_OPTIMIZE_NO_SHARED === 'boolean' &&
+      FEDERATION_OPTIMIZE_NO_SHARED
+    ) {
+      available.shared = undefined;
+    }
+    if (
+      typeof FEDERATION_OPTIMIZE_NO_REMOTE === 'boolean' &&
+      FEDERATION_OPTIMIZE_NO_REMOTE
+    ) {
+      available.remote = undefined;
+      if (
+        typeof FEDERATION_OPTIMIZE_NO_SHARED === 'boolean' &&
+        FEDERATION_OPTIMIZE_NO_SHARED
+      ) {
+        available.platform = undefined;
+      }
+    }
+    super(userOptions, capabilities, available);
   }
 }
 
