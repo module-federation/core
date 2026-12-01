@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import path from 'node:path';
+import { resolveNativeRuntimeEntries } from './resolveNativeRuntimeEntries';
 import type { Compilation, Compiler, Module } from '@rspack/core';
 import {
   checkFederationGraph,
@@ -39,6 +40,7 @@ export class ComposedRuntimePlugin {
       runtimeTools: string;
       bundlerRuntime: string;
       runtime: string;
+      runtimeAlias?: unknown;
     },
     private readonly _buildId: string,
   ) {}
@@ -130,22 +132,42 @@ export class ComposedRuntimePlugin {
   ): Promise<RuntimeMode> {
     const { resolve } = compiler.options;
     const alias = (resolve.alias ?? {}) as Record<string, unknown>;
+    const runtimeAliases = [this._native.runtime];
+    const nativeRuntimeAlias = this._native.runtimeAlias;
+    if (
+      typeof nativeRuntimeAlias === 'string' &&
+      nativeRuntimeAlias !== this._native.runtime &&
+      resolveNativeRuntimeEntries(
+        RUNTIME,
+        this._native.runtime,
+        this._native.runtimeTools,
+      ).includes(nativeRuntimeAlias)
+    ) {
+      runtimeAliases.push(nativeRuntimeAlias);
+    }
     const mode = await selectMode(family, {
       plan,
       experiments: this._options.experiments,
       externals: compiler.options.externals as never,
       context: compiler.context,
       alias: alias as never,
-      aliasExemptions: [this._native.runtimeTools, this._native.runtime],
+      aliasExemptions: [this._native.runtimeTools, ...runtimeAliases],
       virtualModulesPlugin: Boolean(virtualModulesPluginOf(compiler)),
     });
     if (mode.mode !== 'composed') return mode;
     if (!bootstrapPath) throw renderError;
-    if (alias[this._native.bundlerRuntime] !== undefined) {
-      return {
-        mode: 'legacy',
-        reason: `resolve.alias already maps ${this._native.bundlerRuntime}`,
-      };
+    const bundlerEntries = resolveNativeRuntimeEntries(
+      '@module-federation/webpack-bundler-runtime',
+      this._native.bundlerRuntime,
+      this._native.runtimeTools,
+    );
+    for (const entry of bundlerEntries) {
+      if (alias[entry] !== undefined) {
+        return {
+          mode: 'legacy',
+          reason: `resolve.alias already maps ${entry}`,
+        };
+      }
     }
     const runtime = alias[RUNTIME];
     const runtimeEntry = imports?.[`${RUNTIME}/bundler`];
@@ -156,8 +178,10 @@ export class ComposedRuntimePlugin {
     }
     resolve.alias = {
       ...alias,
-      [this._native.bundlerRuntime]: bootstrapPath,
-      ...(runtime === this._native.runtime && {
+      ...Object.fromEntries(
+        bundlerEntries.map((entry) => [entry, bootstrapPath]),
+      ),
+      ...(runtimeAliases.includes(runtime as string) && {
         [RUNTIME]: runtimeEntry,
       }),
     } as typeof resolve.alias;

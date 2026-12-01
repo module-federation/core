@@ -36,6 +36,7 @@ function config(
     externalsPattern,
     referenceRemotes,
     provides,
+    publicInstance,
   },
 ) {
   const isHost = Boolean(mf.remotes || referenceRemotes);
@@ -45,7 +46,9 @@ function config(
     context: FIXTURE,
     devtool: false,
     ...(provides && { experiments: { layers: true } }),
-    entry: isHost ? { main: './host/index.js' } : {},
+    entry: isHost
+      ? { main: publicInstance ? './host/identity.js' : './host/index.js' }
+      : {},
     output: {
       path: path.join(outRoot, out),
       filename: '[name].js',
@@ -116,11 +119,21 @@ function config(
 function summarize(stats) {
   const { chunkGraph, chunks } = stats.compilation;
   const modules = new Set();
+  const bootstrapRequests = new Set();
   for (const chunk of chunks) {
     for (const module of chunkGraph.getChunkModulesIterable(chunk)) {
       for (const inner of [module, ...(module.modules ?? [])]) {
         const name = inner.nameForCondition?.();
-        if (name) modules.add(name.split(path.sep).join('/'));
+        if (name) {
+          const resource = name.split(path.sep).join('/');
+          modules.add(resource);
+          if (
+            resource.includes('/.federation/rspack/') &&
+            typeof inner.rawRequest === 'string'
+          ) {
+            bootstrapRequests.add(inner.rawRequest.split(path.sep).join('/'));
+          }
+        }
       }
     }
   }
@@ -135,6 +148,7 @@ function summarize(stats) {
     warnings: (json.warnings ?? []).map((w) => w.message),
     built: (json.modules ?? []).filter((m) => m.built).length,
     modules: [...modules].sort(),
+    bootstrapRequests: [...bootstrapRequests].sort(),
   };
 }
 
