@@ -480,6 +480,46 @@ const jobs = [
     ],
   },
   {
+    name: 'runtime-compat',
+    steps: [
+      step('Install dependencies', (ctx) =>
+        runCommand('pnpm', ['install', '--frozen-lockfile'], ctx),
+      ),
+      step('Build packages', (ctx) => runPackagesBuild(ctx)),
+      step('Pack compatibility consumers', (ctx) =>
+        runCommand(
+          'node',
+          ['tools/scripts/prepare-node20-compat-packages.mjs'],
+          ctx,
+        ),
+      ),
+      step('Execute older plugin and runtime combinations', (ctx) =>
+        runCommand(
+          'node',
+          [
+            'tools/scripts/verify-plugin-runtime-compat.mjs',
+            '--artifacts',
+            'artifacts/node20-compat',
+            '--output',
+            'artifacts/runtime-compat/plugins.json',
+          ],
+          ctx,
+        ),
+      ),
+      step('Execute Vite integration and external-provider matrix', (ctx) =>
+        runCommand(
+          'node',
+          [
+            'tools/scripts/verify-vite-runtime-compat.mjs',
+            'artifacts/node20-compat',
+            'artifacts/vite-runtime-compat',
+          ],
+          ctx,
+        ),
+      ),
+    ],
+  },
+  {
     name: 'bundle-size',
     steps: [
       step('Verify runtime size measurement contracts', (ctx) =>
@@ -540,6 +580,9 @@ const jobs = [
           ctx,
         ),
       ),
+      step('Measure full-runtime baseline (main)', (ctx) =>
+        runCommand('node', ['scripts/runtime-size-baseline.mjs'], ctx),
+      ),
       step('Compare bundle sizes', (ctx) =>
         runCommand(
           'node',
@@ -549,6 +592,9 @@ const jobs = [
             'base.json',
             '--current',
             'current.json',
+            '--main-baseline',
+            'main.json',
+            '--enforce-runtime-budget',
             '--output',
             'stats.txt',
           ],

@@ -5,6 +5,8 @@ import {
   PROFILES,
   assertCompositionGraph,
   assetMetrics,
+  compareRuntimeBudget,
+  formatRuntimeBudget,
   formatRuntimeProfiles,
   supportsCompositionOption,
 } from './runtime-size-profiles.mjs';
@@ -159,4 +161,58 @@ test('report preserves a missing base profile instead of manufacturing a zero-by
     /absent composition measurements are not treated as zero/,
   );
   assert.doesNotMatch(report, /Infinity|100%/);
+});
+
+const budgetFixture = () => ({
+  revision: 'baseline',
+  compilerVersions: { webpack: '5.104.1', rspack: '2.1.10' },
+  rows: ['webpack', 'rspack'].flatMap((bundler) =>
+    ['web', 'node', 'universal'].map((target) => ({
+      key: `${bundler}/${target}/full/default/production`,
+      bytes: 10000,
+      gzip: 3000,
+    })),
+  ),
+});
+
+test('consumer budgets enforce the exact Webpack and Rspack limits', () => {
+  const base = budgetFixture();
+  const current = budgetFixture();
+  for (const row of current.rows)
+    row.bytes = row.key.startsWith('webpack') ? 10100 : 10300;
+  assert.equal(compareRuntimeBudget(base, current).passed, true);
+  current.rows[0].bytes++;
+  const budget = compareRuntimeBudget(base, current);
+  assert.equal(budget.passed, false);
+  assert.equal(budget.rows.filter((row) => !row.passed).length, 1);
+  assert.match(formatRuntimeBudget(budget).join('\n'), /exceeded \(1%\)/);
+});
+
+test('smaller compositions cannot conceal a full-runtime budget regression', () => {
+  const base = budgetFixture();
+  const current = budgetFixture();
+  current.rows[0].bytes = 20000;
+  current.rows[0].gzip = 2000;
+  current.rows.push({
+    key: 'webpack/web/composed/default/production',
+    bytes: 100,
+    gzip: 50,
+  });
+  const budget = compareRuntimeBudget(base, current);
+  assert.equal(budget.passed, false);
+  assert.equal(budget.rows[0].gzip, 2000);
+  assert.equal(budget.rows.length, 6);
+});
+
+test('missing baselines and changed compiler versions cannot pass a budget', () => {
+  const base = budgetFixture();
+  const current = budgetFixture();
+  current.compilerVersions.rspack = 'different';
+  assert.throws(() => compareRuntimeBudget(base, current), /same compiler/);
+  current.compilerVersions = base.compilerVersions;
+  base.rows.pop();
+  assert.throws(
+    () => compareRuntimeBudget(base, current),
+    /missing rspack\/universal/,
+  );
 });

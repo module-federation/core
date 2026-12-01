@@ -8,7 +8,11 @@ import { shared } from '../src/shared/capability';
 import { snapshot } from '../src/plugins/snapshot/capability';
 import { CurrentGlobal } from '../src/global';
 import { PLATFORM_UNAVAILABLE_MESSAGE } from '../src/core';
-import { Module, ModuleFederation } from '../src';
+import {
+  FederationKernel as PublicFederationKernel,
+  Module,
+  ModuleFederation,
+} from '../src';
 import { Module as RemoteModule } from '../src/module';
 import type {
   ModuleFederationRuntimePlugin,
@@ -49,6 +53,14 @@ describe('FederationKernel', () => {
   it('has disabled handlers and a platform that rejects loads without capabilities', async () => {
     const kernel = new FederationKernel({ name: 'bare' });
 
+    expect(PublicFederationKernel).toBe(FederationKernel);
+    expect(kernel.capabilities).toEqual({
+      remote: undefined,
+      shared: undefined,
+      snapshot: undefined,
+      platform: undefined,
+    });
+    expect(Object.isFrozen(kernel.capabilities)).toBe(true);
     expect(pluginNames(kernel)).toEqual([]);
     await expect(kernel.loadRemote('app/Button')).rejects.toThrow(
       'Remote loading is disabled',
@@ -265,6 +277,13 @@ describe('root ModuleFederation', () => {
     });
     expect(instance.platform.isBrowser()).toBe(true);
     expect(instance.options.inBrowser).toBe(true);
+    expect(instance.capabilities).toEqual({
+      remote,
+      shared,
+      snapshot,
+      platform: instance.platform,
+    });
+    expect(Object.isFrozen(instance.capabilities)).toBe(true);
   });
 
   it('honors legacy remote and sharing defines at the public root', async () => {
@@ -281,6 +300,12 @@ describe('root ModuleFederation', () => {
 
     expect(pluginNames(instance)).toEqual([]);
     expect(instance.options.remotes).toEqual([]);
+    expect(instance.capabilities).toEqual({
+      remote: undefined,
+      shared: undefined,
+      snapshot: undefined,
+      platform: undefined,
+    });
     expect(() => instance.loadShareSync('react')).toThrow(
       'Shared dependency loading is disabled',
     );
@@ -308,6 +333,12 @@ describe('root ModuleFederation', () => {
       'app',
     ]);
     expect(instance.loadShareSync<string>('react')()).toBe('shared-result');
+    expect(instance.capabilities).toEqual({
+      remote,
+      shared,
+      snapshot: undefined,
+      platform: instance.platform,
+    });
   });
 
   it('continues to ignore the removed build-id define', () => {

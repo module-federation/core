@@ -22,7 +22,6 @@ export type {
 } from './composition/plan';
 export {
   FAMILY_PACKAGES,
-  MIN_RUNTIME_VERSION,
   RUNTIME_FAMILY,
   identifyRuntimePackage,
   resolveRuntimeFamily,

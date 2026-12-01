@@ -1,9 +1,4 @@
-import {
-  FAMILY_PACKAGES,
-  MIN_RUNTIME_VERSION,
-  RUNTIME_FAMILY,
-  type RuntimeFamily,
-} from './family';
+import { FAMILY_PACKAGES, RUNTIME_FAMILY, type RuntimeFamily } from './family';
 import type { CompositionPlan } from './plan';
 import { resolveImports } from './resolveImports';
 import { resolveRuntimeImport } from './resolveRuntimeImport';
@@ -80,7 +75,7 @@ function familyProblem(family: RuntimeFamily): string | undefined {
       (key) => !declaresExportKey(member.exports, key),
     );
     if (missing) {
-      return `${pkg} at ${member.root} does not export "${missing}": the installed runtime family lacks the subpath exports this build needs; update the @module-federation runtime packages to the release that added them (${MIN_RUNTIME_VERSION})`;
+      return `${pkg} at ${member.root} does not export "${missing}": the installed runtime family lacks the subpath exports this build needs; install aligned @module-federation runtime packages that provide the required composition exports`;
     }
     for (const subpath of RUNTIME_FAMILY[pkg]) {
       const resolved = resolveRuntimeImport(family, pkg, subpath);

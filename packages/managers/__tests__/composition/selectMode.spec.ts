@@ -4,7 +4,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {
-  MIN_RUNTIME_VERSION,
   RUNTIME_FAMILY,
   resolveRuntimeFamily,
 } from '../../src/composition/family';
@@ -94,7 +93,7 @@ describe('selectMode', () => {
     );
   });
 
-  it('rejects the older runtime-tools in the pnpm store and names the minimum version', async () => {
+  it('rejects older runtime-tools with an actionable export-contract diagnostic', async () => {
     const store = path.resolve(__dirname, '../../../../node_modules/.pnpm');
     const [older] = fs
       .readdirSync(store)
@@ -117,9 +116,11 @@ describe('selectMode', () => {
       /@module-federation\/webpack-bundler-runtime at .* does not export "\.\/compose"/,
     );
     expect(reason).toContain(
-      `the installed runtime family lacks the subpath exports this build needs; update the @module-federation runtime packages to the release that added them (${MIN_RUNTIME_VERSION})`,
+      'install aligned @module-federation runtime packages that provide the required composition exports',
     );
-    expect(reason).not.toContain('or newer');
+    expect(reason).not.toMatch(
+      /\d+\.\d+\.\d+.*or newer|release that added them/,
+    );
   });
 
   it('does not count a "./*" pattern as the required key', async () => {
@@ -139,7 +140,7 @@ describe('selectMode', () => {
     });
     const reason = await unsupportedReason(resolveRuntimeFamily(root));
     expect(reason).toMatch(/is named "runtime-core-fork"/);
-    expect(reason).not.toContain(MIN_RUNTIME_VERSION);
+    expect(reason).not.toContain('install aligned');
   });
 
   it('rejects a member that does not resolve', async () => {
@@ -149,7 +150,7 @@ describe('selectMode', () => {
     expect(reason).toMatch(
       /@module-federation\/sdk could not be resolved from/,
     );
-    expect(reason).not.toContain(MIN_RUNTIME_VERSION);
+    expect(reason).not.toContain('install aligned');
   });
 
   it('rejects an exports string with no subpath keys', async () => {

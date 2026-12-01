@@ -104,7 +104,13 @@ Production measurements include every emitted JavaScript asset, including asynch
 
 Run `node scripts/bundle-size-report.mjs --output current.json` after building packages, or use `pnpm run ci:local --only=bundle-size` for the comparison workflow. CI retains both JSON inputs and the Markdown report. The historical package metrics externalize bare imports and remain useful for package-level changes; they are not complete consumer-runtime sizes. A revision without a composition integration is reported as unavailable, rather than compared as a zero-byte baseline.
 
+The workflow also measures the full default consumer against `origin/main`, independently of a stacked PR's immediate base. The legacy-path budget is 1% growth in emitted production JavaScript for Webpack and 3% for Rspack, on web, Node and universal targets. Per-asset gzip totals are reported alongside that budget. A smaller composition cannot conceal a full-runtime regression. CI retains `main.json` and `runtime-budget.json`, including when the budget fails.
+
 ### Legacy bundler compatibility
+
+`pnpm run ci:local --only=runtime-compat` builds and packs the actual packages, then installs isolated consumers. The plugin matrix pairs pinned published older Enhanced/Rspack plugins with the new runtime family, and new plugins with the older family. The minor release must retain its opt-in fallback; the major must reject missing composition exports. The family is checked by its actual export contract, without a speculative minimum release number.
+
+The Vite matrix uses the published integration with Vite 7/Rollup and Vite 8/Rolldown. It exercises cold and warm dependency prebundling, production browser execution, public runtime helpers, legacy defines, and external-provider lifecycles. These checks cover compatibility with the existing Vite integration; they do not introduce a Vite composition generator.
 
 The `@module-federation/webpack-bundler-runtime` root retains the full runtime namespace in both its named `runtime` export and the default federation object's `runtime` property. The `@module-federation/runtime-tools/webpack-bundler-runtime` default export preserves that object shape. Older plugins can continue using the existing roots; generated compositions import the separate `webpack-bundler-runtime/compose` entry and selected adapters, so retaining the legacy exports does not reconnect the full root to that graph.
 

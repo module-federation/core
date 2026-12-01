@@ -54,8 +54,10 @@ jobs:
         run: node scripts/bundle-size-report.mjs --output current.json
 
       - name: Prepare base worktree
+        env:
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
-          BASE_REF=${CI_LOCAL_BASE_REF:-${{ github.event.pull_request.base.sha }}}
+          BASE_REF=${CI_LOCAL_BASE_REF:-${PR_BASE_SHA:-origin/main}}
           BASE_PATH=".ci-local-base-${RANDOM}-${RANDOM}"
           echo "BASE_REF=$BASE_REF" >> "$GITHUB_ENV"
           echo "BASE_PATH=$BASE_PATH" >> "$GITHUB_ENV"
@@ -103,10 +105,14 @@ jobs:
       - name: Measure bundle sizes (base)
         run: node scripts/bundle-size-report.mjs --output base.json --packages-dir "${{ env.BASE_PATH }}/packages"
 
+      - name: Measure full-runtime baseline (main)
+        run: node scripts/runtime-size-baseline.mjs
+
       - name: Compare bundle sizes
-        run: node scripts/bundle-size-report.mjs --compare base.json --current current.json --output stats.txt
+        run: node scripts/bundle-size-report.mjs --compare base.json --current current.json --main-baseline main.json --enforce-runtime-budget --output stats.txt
 
       - name: Upload bundle size stats artifact
+        if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: bundle-size-stats
@@ -114,6 +120,8 @@ jobs:
             stats.txt
             current.json
             base.json
+            main.json
+            runtime-budget.json
 
       - name: Cleanup base worktree
         if: always()

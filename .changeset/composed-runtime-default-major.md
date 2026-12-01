@@ -23,7 +23,7 @@ Node loading prefers `instance.platform.loadScriptNode`. For older initialized i
 
 `@module-federation/rspack` now needs `@rspack/core` 1.5 or newer, the first release with `experiments.VirtualModulesPlugin`. The wrapper still falls back to the full runtime, with a warning, when the plugin is missing.
 
-The build now fails when a runtime package cannot be resolved, resolves under another name, or lacks a required ESM subpath, including `runtime/bundler`. The diagnostic names the package and missing export. `MIN_RUNTIME_VERSION` currently identifies the planned 2.10.0 introduction release; verify it against the actual release before publishing. `ENV_TARGET`, `FEDERATION_ALLOW_NEW_FUNCTION`, and `FEDERATION_DEBUG` are unchanged.
+The build now fails when a runtime package cannot be resolved, resolves under another name, or lacks a required ESM subpath, including `runtime/bundler`. The diagnostic names the package and missing export, and asks for aligned runtime packages that provide the composition contract. Compatibility is verified from the actual exports and their resolution, without assuming a future introduction version or accepting every later major. `ENV_TARGET`, `FEDERATION_ALLOW_NEW_FUNCTION`, and `FEDERATION_DEBUG` are unchanged.
 
 Composition and platform selection are immutable per instance. Reinitializing an existing name/version with incompatible capabilities fails before changing its options. Explicit compiler owners must agree on the family, platform, and external-runtime policy. Final graph validation rejects operations requiring disabled capabilities, foreign package owners, mixed module formats, absolute runtime externals, and duplicate bootstraps.
 

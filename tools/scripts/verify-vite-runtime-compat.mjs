@@ -1,0 +1,139 @@
+import assert from 'node:assert/strict';
+import {
+  cpSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import {
+  installPackedConsumer,
+  readPackedPackages,
+  runChecked,
+} from './packed-runtime-compat-utils.mjs';
+
+const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
+const positional = process.argv.slice(2).filter((arg) => !arg.startsWith('--'));
+const archives = resolve(
+  positional[0] || join(root, 'artifacts/node20-compat'),
+);
+const reports = resolve(
+  positional[1] || join(root, 'artifacts/vite-runtime-compat'),
+);
+const viteFilter = process.argv
+  .find((arg) => arg.startsWith('--vite='))
+  ?.split('=')[1];
+const pluginFilter = process.argv
+  .find((arg) => arg.startsWith('--plugin='))
+  ?.split('=')[1];
+const withBrowserDeps = process.argv.includes('--with-browser-deps');
+assert(
+  !viteFilter || ['7', '8'].includes(viteFilter),
+  'Expected --vite=7 or --vite=8',
+);
+assert(
+  !pluginFilter || ['current', 'rfc'].includes(pluginFilter),
+  'Expected --plugin=current or --plugin=rfc',
+);
+
+// Verified against the published manifests on 2026-12-01. Both plugin versions
+// declare Vite 7 and 8 peers. The RFC author reviewed the 1.21.6 integration.
+const plugins = { current: '1.25.1', rfc: '1.21.6' };
+const bundlers = {
+  7: { vite: '7.3.8', rollup: '4.69.2' },
+  8: { vite: '8.4.0', rolldown: '1.3.4' },
+};
+const allPackages = readPackedPackages(archives);
+const packages = new Map(
+  ['runtime', 'runtime-core', 'sdk', 'error-codes'].map((name) => {
+    const key = `@module-federation/${name}`;
+    assert(allPackages.has(key), `Missing packed ${key}`);
+    return [key, allPackages.get(key)];
+  }),
+);
+const scratch = mkdtempSync(join(tmpdir(), 'mf-vite-packed-'));
+mkdirSync(reports, { recursive: true });
+const results = [];
+let browserInstalled = false;
+
+try {
+  for (const [major, versions] of Object.entries(bundlers)) {
+    if (viteFilter && viteFilter !== major) continue;
+    for (const [plugin, version] of Object.entries(plugins)) {
+      if (pluginFilter && pluginFilter !== plugin) continue;
+      const id = `vite${major}-${plugin}`;
+      const consumer = join(scratch, id);
+      const report = join(reports, id);
+      mkdirSync(consumer, { recursive: true });
+      mkdirSync(report, { recursive: true });
+      cpSync(join(root, 'tools/fixtures/vite-runtime-compat'), consumer, {
+        recursive: true,
+      });
+      await installPackedConsumer(consumer, {
+        packages,
+        storeDir: join(scratch, 'store'),
+        dependencies: {
+          '@module-federation/vite': version,
+          ...versions,
+          playwright: '1.65.1',
+          'mf-compat-shared': 'file:./shared',
+        },
+        overrides: versions,
+      });
+      if (!browserInstalled) {
+        await runChecked(
+          'pnpm',
+          [
+            'exec',
+            'playwright',
+            'install',
+            ...(withBrowserDeps ? ['--with-deps'] : []),
+            'chromium',
+          ],
+          { cwd: consumer },
+        );
+        browserInstalled = true;
+      }
+      const provenance = {
+        id,
+        plugin: version,
+        ...versions,
+        node: process.versions.node,
+        packages: Object.fromEntries(
+          [...packages].map(([name, item]) => [
+            name,
+            { version: item.manifest.version, integrity: item.integrity },
+          ]),
+        ),
+      };
+      writeFileSync(
+        join(report, 'provenance.json'),
+        `${JSON.stringify(provenance, null, 2)}\n`,
+      );
+      // A separate process prevents Vite/plugin module caches crossing cells.
+      await runChecked(process.execPath, ['run.mjs', report], {
+        cwd: consumer,
+        timeout: 20 * 60 * 1000,
+        env: { ...process.env, MFE_VITE_NO_TEST_ENV_CHECK: 'true' },
+      });
+      results.push({
+        ...provenance,
+        ...JSON.parse(readFileSync(join(report, 'results.json'), 'utf8')),
+      });
+      rmSync(consumer, { recursive: true, force: true });
+    }
+  }
+  writeFileSync(
+    join(reports, 'summary.json'),
+    `${JSON.stringify(results, null, 2)}\n`,
+  );
+  console.log(
+    `[vite-runtime-compat] ${results.length} packed consumer cells passed`,
+  );
+} finally {
+  rmSync(scratch, { recursive: true, force: true });
+}

@@ -21,6 +21,8 @@ import { join, resolve, relative, extname } from 'path';
 import { tmpdir } from 'os';
 import { gzipSync } from 'zlib';
 import {
+  compareRuntimeBudget,
+  formatRuntimeBudget,
   formatRuntimeProfiles,
   measureRuntimeProfiles,
 } from './runtime-size-profiles.mjs';
@@ -934,18 +936,51 @@ async function main() {
 
     const baseData = JSON.parse(readFileSync(basePath, 'utf8'));
     const currentData = JSON.parse(readFileSync(currentPath, 'utf8'));
-    const markdown = compare(baseData, currentData);
+    let markdown = compare(baseData, currentData);
+    let budget;
+    if (args['main-baseline']) {
+      const mainData = JSON.parse(
+        readFileSync(resolve(args['main-baseline']), 'utf8'),
+      );
+      budget = compareRuntimeBudget(
+        mainData.runtimeProfiles,
+        currentData.runtimeProfiles,
+      );
+      markdown += '\n\n' + formatRuntimeBudget(budget).join('\n');
+      writeFileSync(
+        resolve(args['budget-output'] || 'runtime-budget.json'),
+        JSON.stringify(budget, null, 2) + '\n',
+      );
+    }
 
     writeFileSync(outputPath, markdown, 'utf8');
     console.log(`Comparison written to ${outputPath}`);
     console.log(markdown);
+    if (args['enforce-runtime-budget']) {
+      if (!budget)
+        throw new Error('--enforce-runtime-budget requires --main-baseline');
+      if (!budget.passed) {
+        console.error(
+          'The full-runtime consumer exceeds its RFC size budget against main.',
+        );
+        process.exitCode = 1;
+      }
+    }
   } else {
     // Measure mode
     const packagesDir = resolve(args['packages-dir'] || join(ROOT, 'packages'));
     const outputPath = resolve(args.output || 'bundle-sizes.json');
 
     console.log(`Scanning packages in ${packagesDir}...`);
-    const results = await measure(packagesDir);
+    const results = args['runtime-only']
+      ? {
+          packages: {},
+          scenarios: {},
+          runtimeProfiles: await measureRuntimeProfiles(packagesDir, {
+            fullOnly: Boolean(args['full-only']),
+          }),
+        }
+      : await measure(packagesDir);
     const packageCount = Object.keys(results.packages).length;
 
     writeFileSync(outputPath, JSON.stringify(results, null, 2), 'utf8');

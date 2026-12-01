@@ -235,7 +235,10 @@ function createFixture(directory, profile) {
   );
 }
 
-export async function measureRuntimeProfiles(packagesDir) {
+export async function measureRuntimeProfiles(
+  packagesDir,
+  { fullOnly = false } = {},
+) {
   packagesDir = path.resolve(packagesDir);
   const runtime = manifest(packagesDir, 'runtime');
   const runtimeRoot = path.resolve(
@@ -272,7 +275,7 @@ export async function measureRuntimeProfiles(packagesDir) {
         unavailable.push({ bundler, reason: support.reason });
       const cases = [
         { mode: 'full', preset: 'default', profile: PROFILES.default },
-        ...(support.available
+        ...(support.available && !fullOnly
           ? Object.entries(PROFILES).map(([preset, profile]) => ({
               mode: 'composed',
               preset,
@@ -510,4 +513,76 @@ export function formatRuntimeProfiles(base, current) {
   for (const item of current.unavailable ?? [])
     lines.push(`Current ${item.bundler}: ${item.reason}.`);
   return lines;
+}
+
+// The RFC's legacy-path targets apply to production consumer output. Package
+// root measurements externalize dependencies and are reported separately.
+export function compareRuntimeBudget(base, current) {
+  assert.deepEqual(
+    current?.compilerVersions,
+    base?.compilerVersions,
+    'runtime budget comparisons require the same compiler versions',
+  );
+  const rows = [];
+  for (const [bundler, percent] of [
+    ['webpack', 1],
+    ['rspack', 3],
+  ]) {
+    for (const target of ['web', 'node', 'universal']) {
+      const key = `${bundler}/${target}/full/default/production`;
+      const before = base?.rows?.find((row) => row.key === key);
+      const after = current?.rows?.find((row) => row.key === key);
+      assert.ok(before && after, `runtime budget is missing ${key}`);
+      for (const metric of ['bytes', 'gzip']) {
+        assert.ok(
+          Number.isSafeInteger(before[metric]) &&
+            before[metric] > 0 &&
+            Number.isSafeInteger(after[metric]) &&
+            after[metric] > 0,
+          `${key}: invalid ${metric} measurement`,
+        );
+      }
+      const limit = Math.floor(before.bytes * (1 + percent / 100));
+      rows.push({
+        key,
+        bundler,
+        target,
+        percent,
+        limit,
+        baseBytes: before.bytes,
+        bytes: after.bytes,
+        baseGzip: before.gzip,
+        gzip: after.gzip,
+        passed: after.bytes <= limit,
+      });
+    }
+  }
+  return {
+    baselineRevision: base.revision,
+    revision: current.revision,
+    compilerVersions: current.compilerVersions,
+    metric: 'sum of emitted production JavaScript bytes',
+    passed: rows.every((row) => row.passed),
+    rows,
+  };
+}
+
+export function formatRuntimeBudget(budget) {
+  const change = (after, before) =>
+    `${after >= before ? '+' : ''}${((after / before - 1) * 100).toFixed(2)}%`;
+  return [
+    '### Full-runtime budget against main',
+    '',
+    `Baseline: \`${budget.baselineRevision}\`; current: \`${budget.revision}\`. The same default consumer workload and compiler versions are used on both revisions.`,
+    '',
+    'The RFC legacy-path limits are 1% for Webpack and 3% for Rspack, applied to the sum of emitted production JavaScript bytes. Gzip transfer size is shown separately. Composed presets do not offset a full-runtime regression. These checks cover the default workload on web, Node and universal targets.',
+    '',
+    '| Bundler | Target | Main JS | Current JS | JS change | Main gzip | Current gzip | Gzip change | JS budget |',
+    '| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |',
+    ...budget.rows.map(
+      (row) =>
+        `| ${row.bundler} | ${row.target} | ${row.baseBytes} B | ${row.bytes} B | ${change(row.bytes, row.baseBytes)} | ${row.baseGzip} B | ${row.gzip} B | ${change(row.gzip, row.baseGzip)} | ${row.passed ? 'passed' : 'exceeded'} (${row.percent}%) |`,
+    ),
+    '',
+  ];
 }

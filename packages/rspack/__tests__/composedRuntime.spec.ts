@@ -1,6 +1,7 @@
 import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import http from 'node:http';
+import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
@@ -52,6 +53,7 @@ interface BuildSpec {
   ruleAlias?: Record<string, string>;
   externalsPattern?: string;
   referenceRemotes?: Record<string, string>;
+  provides?: Record<string, Record<string, unknown>>;
 }
 
 let outRoot: string;
@@ -200,6 +202,66 @@ async function runHostAndRemote(
 describe('composed runtime', () => {
   it('runs a composed host against a composed remote with one shared singleton', () =>
     runHostAndRemote('run'));
+
+  it('runs layered native providers without a consumes adapter', async () => {
+    // Reuse manifest's locked layer preview; keep the default compiler on a release.
+    const manifestRequire = createRequire(
+      path.resolve(__dirname, '../../manifest/package.json'),
+    );
+    const rspackCore = path.dirname(
+      manifestRequire.resolve('@rspack/core/package.json'),
+    );
+    const out = 'layered-providers';
+    const [build] = await harness(
+      [
+        {
+          out,
+          target: 'node',
+          singleChunk: true,
+          mf: remote('node', {
+            exposes: { './Probe': './providers/probe.js' },
+            experiments: { optimization: { disableRemote: true } },
+          }),
+          provides: Object.fromEntries(
+            ['server', 'client'].map((layer) => [
+              path.join(__dirname, `composed-fixture/providers/${layer}.js`),
+              {
+                shareKey: 'layered-value',
+                shareScope: 'default',
+                layer,
+                version: '1.0.0',
+                eager: true,
+              },
+            ]),
+          ),
+        },
+      ],
+      { rspackCore },
+    );
+    expectComposed(build, 'remoteApp');
+    expect(parts(build, ['shared', 'consumes', 'remote'])).toEqual({
+      shared: true,
+      consumes: false,
+      remote: false,
+    });
+
+    const { stdout } = await promisify(execFile)(process.execPath, [
+      '-e',
+      `(async () => {
+        const container = require(process.argv[1]);
+        await container.init({});
+        const probe = (await container.get('./Probe'))().default;
+        console.log(JSON.stringify(await probe()));
+      })().catch(error => { console.error(error); process.exitCode = 1; });`,
+      path.join(outRoot, out, 'remoteEntry.js'),
+    ]);
+    expect(JSON.parse(stdout)).toEqual({
+      supportsSharedIdentity: true,
+      hasConsumes: false,
+      shareScopeDispatch: 'declared',
+      values: ['server', 'client'],
+    });
+  });
 
   // Before 2.0.0-beta.1, rspack's native runtime calls federation.runtime.init.
   it.each(
