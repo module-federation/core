@@ -30,16 +30,16 @@ describe('selectMode', () => {
     expect(await selectMode(composable(), {})).toEqual({ mode: 'composed' });
   });
 
-  it('falls back before rendering when a custom runtime lacks its ESM root', async () => {
+  it('rejects a custom runtime that lacks its ESM root', async () => {
     const root = composableFamily(tempDir(), {
       [RUNTIME]: { exports: dualExports(['./compose']) },
     });
-    expect(await legacyReason({}, resolveRuntimeFamily(root))).toContain(
+    expect(await unsupportedReason(resolveRuntimeFamily(root))).toContain(
       'does not export "./bundler"',
     );
   });
 
-  it('falls back when the runtime root only supports require', async () => {
+  it('rejects a runtime root that only supports require', async () => {
     const root = composableFamily(tempDir(), {
       [RUNTIME]: {
         exports: {
@@ -48,7 +48,7 @@ describe('selectMode', () => {
         },
       },
     });
-    expect(await legacyReason({}, resolveRuntimeFamily(root))).toMatch(
+    expect(await unsupportedReason(resolveRuntimeFamily(root))).toMatch(
       /runtime\/bundler.*cannot be imported for composition/,
     );
   });
