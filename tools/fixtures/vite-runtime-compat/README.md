@@ -47,6 +47,18 @@ The runtime guard uses existing per-instance capability metadata only when the i
 
 On incompatibility, existing instances are validated before options change. A newly constructed provider is checked before global instance registration. Its constructor hooks have already run; cleanup removes only newly added registrations that still point to the rejected instance's map, including a key published before a later hook changed the id. Existing keys, nested registered owners, unrelated maps, and arbitrary provider hook side effects are preserved.
 
+## Published runtime diagnostic control
+
+The optional `--published-runtime-control` flag installs the exact published 2.9.3 runtime family, using the registry URLs and integrity pins already recorded by the plugin compatibility fixture. It runs only the external host/remote cold development, warm development, and production cases. The applications, provider publication, singleton constructor, shared identity, literal values, aliases, helpers, and optimizer assertions are the same. The only adjusted assertion is that this older runtime has no capability metadata.
+
+```sh
+node tools/scripts/verify-vite-runtime-compat.mjs artifacts/node20-compat artifacts/vite-runtime-control --vite=8 --plugin=rfc --published-runtime-control --with-browser-deps
+```
+
+This control does not consume the checkout's archives or certify its runtime. Its separate report directories and provenance mark `publishedRuntimeControl: true`. A control failure remains a failure and retains the same emitted assets and browser diagnostics. The ordinary compatibility matrix continues to require all 20 results per cell from the checkout's packed packages.
+
+CI runs the historical-plugin control after a failed Vite 8 matrix and uploads both sets of evidence. The primary matrix remains required; a control result cannot turn that failure into a passing gate. Version 2.9.3 is the recorded older-family baseline, not the exact dependency pinned by every tested Vite plugin.
+
 ## Evidence
 
 The report contains archive integrity/version provenance, installed integrator/bundler/runtime versions, literal browser results, warm-cache evidence, actual Vite module graphs and resolved aliases, emitted production assets, and process logs. Browser failures also retain the observed result and page-error stacks so emitted import order can be inspected. Source checks and syntax checks do not replace this browser run. A successful cell is reported only after every assertion finishes.

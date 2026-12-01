@@ -18,6 +18,9 @@ import { chromium } from 'playwright';
 
 const root = dirname(fileURLToPath(import.meta.url));
 const report = resolve(process.argv[2]);
+const publishedRuntimeControl = process.argv.includes(
+  '--published-runtime-control',
+);
 const require = createRequire(import.meta.url);
 const results = [];
 const liveChildren = new Set();
@@ -239,7 +242,9 @@ async function visit(port, label, check, path = '/') {
     assert.deepEqual(errors, [], `${label}: browser errors`);
     assert.deepEqual(failures, [], `${label}: failed requests`);
     results.push({ label, result: value });
-    console.log(`[vite-runtime-compat] ${label} passed`);
+    console.log(
+      `[${publishedRuntimeControl ? 'vite-runtime-control' : 'vite-runtime-compat'}] ${label} passed`,
+    );
     return value;
   } catch (error) {
     writeFileSync(
@@ -313,10 +318,11 @@ function checkHost(external, hostExposes) {
     assert.equal(value.helpers, true);
     assert.equal(value.sameInstance, true);
     assert.equal(value.core, true);
+    assert.equal(value.capabilitiesMetadata, !publishedRuntimeControl);
     assert.deepEqual(value.capabilities, {
-      remote: true,
-      shared: true,
-      snapshot: true,
+      remote: !publishedRuntimeControl,
+      shared: !publishedRuntimeControl,
+      snapshot: !publishedRuntimeControl,
     });
     if (external) {
       assert.equal(value.provider.name, 'host-external');
@@ -662,13 +668,21 @@ try {
     'boolean',
     'Record the pinned Vite plugin support for exposing external providers',
   );
-  const remote = await hostRemote(false);
-  await legacyDefines(remote);
-  await hostRemote(true, externalHostExposes);
-  await externalProviderImages(remote);
+  if (publishedRuntimeControl) {
+    assert.equal(versions['@module-federation/runtime'], '2.9.3');
+    assert.equal(versions['@module-federation/runtime-core'], '2.9.3');
+    // The published control has no capability metadata. It uses the identical
+    // app bootstrap, cold/warm cache, production, and provider/value assertions.
+    await hostRemote(true, externalHostExposes);
+  } else {
+    const remote = await hostRemote(false);
+    await legacyDefines(remote);
+    await hostRemote(true, externalHostExposes);
+    await externalProviderImages(remote);
+  }
   writeFileSync(
     join(report, 'results.json'),
-    `${JSON.stringify({ versions, externalHostExposes, results }, null, 2)}\n`,
+    `${JSON.stringify({ versions, externalHostExposes, publishedRuntimeControl, results }, null, 2)}\n`,
   );
 } finally {
   for (const child of liveChildren) child.kill('SIGKILL');
