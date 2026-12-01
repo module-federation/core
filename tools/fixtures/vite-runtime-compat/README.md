@@ -49,4 +49,4 @@ On incompatibility, existing instances are validated before options change. A ne
 
 ## Evidence
 
-The report contains archive integrity/version provenance, installed integrator/bundler/runtime versions, literal browser results, warm-cache evidence, actual Vite module graphs and resolved aliases, and process logs. Source checks and syntax checks do not replace this browser run. A successful cell is reported only after every assertion finishes.
+The report contains archive integrity/version provenance, installed integrator/bundler/runtime versions, literal browser results, warm-cache evidence, actual Vite module graphs and resolved aliases, emitted production assets, and process logs. Browser failures also retain the observed result and page-error stacks so emitted import order can be inspected. Source checks and syntax checks do not replace this browser run. A successful cell is reported only after every assertion finishes.

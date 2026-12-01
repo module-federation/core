@@ -126,6 +126,14 @@ async function worker(command, settings) {
         `graph-${settings.role}-${settings.external ? 'external' : settings.profile || 'default'}.json`,
       ),
     );
+    cpSync(
+      join(settings.root, 'dist'),
+      join(
+        report,
+        `assets-${settings.role}-${settings.external ? 'external' : settings.profile || 'default'}`,
+      ),
+      { recursive: true },
+    );
     return;
   }
   await Promise.race([
@@ -198,10 +206,14 @@ async function visit(port, label, check, path = '/') {
   const context = await browser.newContext();
   const page = await context.newPage();
   const errors = [];
+  const errorStacks = [];
   const failures = [];
   const consoleMessages = [];
   const httpErrors = [];
-  page.on('pageerror', (error) => errors.push(error.message));
+  page.on('pageerror', (error) => {
+    errors.push(error.message);
+    errorStacks.push(error.stack || error.message);
+  });
   page.on('console', (message) =>
     consoleMessages.push({ type: message.type(), text: message.text() }),
   );
@@ -212,6 +224,7 @@ async function visit(port, label, check, path = '/') {
   page.on('requestfailed', (request) =>
     failures.push(`${request.url()}: ${request.failure()?.errorText}`),
   );
+  let value;
   try {
     await page.goto(`http://127.0.0.1:${port}${path}`);
     await page.waitForFunction(
@@ -221,7 +234,7 @@ async function visit(port, label, check, path = '/') {
         timeout: 30_000,
       },
     );
-    const value = await page.evaluate(() => globalThis.__MF_RESULT__);
+    value = await page.evaluate(() => globalThis.__MF_RESULT__);
     await check(value, page);
     assert.deepEqual(errors, [], `${label}: browser errors`);
     assert.deepEqual(failures, [], `${label}: failed requests`);
@@ -237,6 +250,8 @@ async function visit(port, label, check, path = '/') {
           url: page.url(),
           error: error.stack || error.message,
           pageErrors: errors,
+          pageErrorStacks: errorStacks,
+          browserResult: value,
           failedRequests: failures,
           httpErrors,
           console: consoleMessages,
