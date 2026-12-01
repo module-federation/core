@@ -11,6 +11,7 @@ import { shared } from './shared';
 import { remote } from './remote';
 import { snapshot } from './plugins/snapshot';
 import { universal } from './platform/universal';
+import { getRemoteEntry as getRemoteEntryWithPlatform } from './utils/load';
 import type { ResolvedCapabilities, UserOptions } from './type';
 
 declare const FEDERATION_OPTIMIZE_NO_REMOTE: boolean;
@@ -61,6 +62,14 @@ export class ModuleFederation extends FederationCore {
     super(userOptions, legacyCapabilities());
   }
 }
+
+// Public callers can reuse instances created by an older runtime. Keep the
+// legacy universal evaluator at this full root; the ESM kernel stays explicit.
+export const getRemoteEntry = (
+  options: Parameters<typeof getRemoteEntryWithPlatform>[0],
+): ReturnType<typeof getRemoteEntryWithPlatform> =>
+  getRemoteEntryWithPlatform({ ...options, fallbackPlatform: universal });
+
 export {
   type Federation,
   CurrentGlobal,
@@ -82,7 +91,6 @@ export type {
 export { assert, error } from './utils/logger';
 export { registerGlobalPlugins } from './global';
 export {
-  getRemoteEntry,
   getRemoteInfo,
   isStaticResourcesEqual,
   matchRemoteWithNameAndExpose,

@@ -482,6 +482,13 @@ const jobs = [
   {
     name: 'bundle-size',
     steps: [
+      step('Verify runtime size measurement contracts', (ctx) =>
+        runCommand(
+          'node',
+          ['--test', 'scripts/runtime-size-profiles.test.mjs'],
+          ctx,
+        ),
+      ),
       step('Install dependencies', (ctx) =>
         runCommand('pnpm', ['install', '--frozen-lockfile'], ctx),
       ),

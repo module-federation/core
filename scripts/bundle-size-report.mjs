@@ -18,12 +18,14 @@ import {
   mkdirSync,
 } from 'fs';
 import { join, resolve, relative, extname } from 'path';
-import { createRequire } from 'module';
 import { tmpdir } from 'os';
 import { gzipSync } from 'zlib';
+import {
+  formatRuntimeProfiles,
+  measureRuntimeProfiles,
+} from './runtime-size-profiles.mjs';
 
 const ROOT = resolve(import.meta.dirname, '..');
-const require = createRequire(import.meta.url);
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -74,7 +76,6 @@ function formatDeltaMaybe(current, base) {
 }
 
 let rslibPromise;
-let webpackPromise;
 
 const ASSET_RULES = [
   { test: /\.(css|scss|sass|less|styl)$/i, type: 'asset/resource' },
@@ -107,13 +108,6 @@ async function runRslibBuild(config) {
     return result;
   }
   throw new Error('Unsupported @rslib/core API: no build function available');
-}
-
-async function loadWebpack() {
-  if (!webpackPromise) {
-    webpackPromise = Promise.resolve(require('webpack'));
-  }
-  return webpackPromise;
 }
 
 /** Recursively sum all file sizes in a directory, excluding .map files */
@@ -410,192 +404,6 @@ function sanitizeEntryId(entryId) {
   );
 }
 
-function findPackage(packages, name) {
-  return packages.find((pkg) => pkg.name === name) || null;
-}
-
-function createScenarioResult(label, data) {
-  return {
-    label,
-    webBytes: data.webBytes ?? null,
-    webGzip: data.webGzip ?? null,
-    nodeBytes: data.nodeBytes ?? null,
-    nodeGzip: data.nodeGzip ?? null,
-    details: data.details ?? null,
-    errors: data.errors ?? null,
-  };
-}
-
-async function runWebpackBuild(config) {
-  const webpack = await loadWebpack();
-  const compiler = webpack(config);
-
-  return new Promise((resolveBuild, rejectBuild) => {
-    compiler.run((error, stats) => {
-      const done = (closeError) => {
-        if (error) {
-          rejectBuild(error);
-          return;
-        }
-        if (closeError) {
-          rejectBuild(closeError);
-          return;
-        }
-        if (!stats) {
-          rejectBuild(new Error('webpack returned no stats'));
-          return;
-        }
-        if (stats.hasErrors()) {
-          rejectBuild(
-            new Error(
-              stats.toString({
-                all: false,
-                errors: true,
-                errorDetails: true,
-              }),
-            ),
-          );
-          return;
-        }
-        resolveBuild(stats);
-      };
-
-      if (typeof compiler.close === 'function') {
-        compiler.close(done);
-      } else {
-        done();
-      }
-    });
-  });
-}
-
-async function measureEnhancedRemoteScenario(packagesDir, packages) {
-  const enhancedPkg = findPackage(packages, '@module-federation/enhanced');
-  if (!enhancedPkg) {
-    return createScenarioResult('Enhanced remoteEntry', {
-      errors: { scenario: 'package not found' },
-    });
-  }
-
-  const enhancedEntry = join(enhancedPkg.dir, 'dist/src/index.js');
-  if (!existsSync(enhancedEntry)) {
-    return createScenarioResult('Enhanced remoteEntry', {
-      errors: { scenario: 'built enhanced entry not found' },
-    });
-  }
-
-  const { ModuleFederationPlugin } = require(enhancedEntry);
-  const scenarioRoot = createTempDir('scenario-enhanced-remote', 'matrix');
-  const entryPath = join(scenarioRoot, 'index.js');
-  const exposePath = join(scenarioRoot, 'noop.js');
-  writeFileSync(entryPath, 'module.exports = 1;\n', 'utf8');
-  writeFileSync(exposePath, 'module.exports = () => "noop";\n', 'utf8');
-
-  const buildTarget = async ({
-    optimizationTarget,
-    disableSnapshot,
-    suffix,
-  }) => {
-    const outputPath = join(scenarioRoot, `dist-${suffix}`);
-    mkdirSync(outputPath, { recursive: true });
-    const filename = `remoteEntry-${suffix}.js`;
-
-    await runWebpackBuild({
-      mode: 'production',
-      context: scenarioRoot,
-      entry: './index.js',
-      target: 'async-node',
-      infrastructureLogging: { level: 'error' },
-      stats: 'errors-only',
-      output: {
-        path: outputPath,
-        filename: '[name].js',
-        chunkFilename: '[name].js',
-        publicPath: '/',
-        uniqueName: `bundle-size-enhanced-${suffix}`,
-        clean: true,
-      },
-      optimization: {
-        minimize: true,
-        chunkIds: 'named',
-        moduleIds: 'named',
-      },
-      plugins: [
-        new ModuleFederationPlugin({
-          name: `bundle_size_${suffix}`,
-          filename,
-          library: {
-            type: 'commonjs-module',
-            name: `bundle_size_${suffix}`,
-          },
-          exposes: {
-            './noop': './noop.js',
-          },
-          remotes: {
-            remote: 'remote@http://localhost:3001/remoteEntry.js',
-          },
-          manifest: false,
-          experiments: {
-            optimization: {
-              target: optimizationTarget,
-              disableSnapshot,
-            },
-          },
-        }),
-      ],
-    });
-
-    const outputFile = join(outputPath, filename);
-    return {
-      bytes: statSync(outputFile).size,
-      gzip: gzipSize(outputFile),
-      file: outputFile,
-    };
-  };
-
-  try {
-    const [webResult, nodeResult] = await Promise.all([
-      buildTarget({
-        optimizationTarget: 'web',
-        disableSnapshot: true,
-        suffix: 'web',
-      }),
-      buildTarget({
-        optimizationTarget: 'node',
-        disableSnapshot: false,
-        suffix: 'node',
-      }),
-    ]);
-
-    return createScenarioResult('Enhanced remoteEntry', {
-      webBytes: webResult.bytes,
-      webGzip: webResult.gzip,
-      nodeBytes: nodeResult.bytes,
-      nodeGzip: nodeResult.gzip,
-      details: {
-        webFile: relative(ROOT, webResult.file),
-        nodeFile: relative(ROOT, nodeResult.file),
-        packagesDir: relative(ROOT, packagesDir),
-      },
-    });
-  } catch (error) {
-    return createScenarioResult('Enhanced remoteEntry', {
-      errors: {
-        scenario: error?.message ? error.message : String(error),
-      },
-    });
-  }
-}
-
-async function measureScenarios(packagesDir, packages) {
-  const scenarios = {};
-  scenarios.enhancedRemoteEntry = await measureEnhancedRemoteScenario(
-    packagesDir,
-    packages,
-  );
-  return scenarios;
-}
-
 // ── Discovery ────────────────────────────────────────────────────────────────
 
 /** Find package directories from workspace package manifests */
@@ -695,7 +503,8 @@ async function measure(packagesDir) {
 
   return {
     packages: results,
-    scenarios: await measureScenarios(packagesDir, packages),
+    scenarios: {},
+    runtimeProfiles: await measureRuntimeProfiles(packagesDir),
   };
 }
 
@@ -711,6 +520,7 @@ function normalizeMeasuredData(data) {
     return {
       packages: data.packages || {},
       scenarios: data.scenarios || {},
+      runtimeProfiles: data.runtimeProfiles,
     };
   }
 
@@ -1017,6 +827,12 @@ function compare(baseData, currentData) {
   lines.push(...buildTable('Bundle targets', bundleMetrics, changedRootRows));
   lines.push(...buildEntrypointTable());
   lines.push(...buildScenarioTable());
+  lines.push(
+    ...formatRuntimeProfiles(
+      normalizedBase.runtimeProfiles,
+      normalizedCurrent.runtimeProfiles,
+    ),
+  );
 
   lines.push(
     `**Total dist (raw):** ${formatBytes(totalDistCurrent)} (${formatDelta(totalDistCurrent, totalDistBase)})`,
@@ -1050,7 +866,7 @@ function compare(baseData, currentData) {
   }
   lines.push('');
   lines.push(
-    '_Bundle sizes are generated with rslib (Rspack). Package-root metrics preserve the historical report. Tracked subpath exports such as `./bundler` are measured separately so ENV_TARGET-driven tree-shaking is visible. Bare imports are externalized to keep package-level sizes consistent, and assets are emitted as resources._',
+    '_Package-root and subpath metrics preserve the historical rslib report and externalize bare imports. They describe individual packages, not the complete runtime a consumer downloads. Runtime consumer profiles above bundle their dependencies with the actual Webpack/Rspack integrations and measure production output separately from structural exclusion._',
   );
   lines.push('');
 

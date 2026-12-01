@@ -80,7 +80,7 @@ The foundation of the runtime system is the `ModuleFederation` class in `@module
 
 ### Capabilities
 
-`ModuleFederation` and `FederationKernel` share a `FederationCore` base. The public root supplies the full capabilities and universal platform; the kernel supplies the caller's explicit `shared`, `remote`, `snapshot`, and `platform` implementations, with disabled handlers for omitted capabilities. This keeps the kernel from importing the full constructor and avoids adding disabled implementations to a full-runtime ESM graph. The public root retains deprecated capability-define readers for integrations that have not migrated yet, including Vite.
+`ModuleFederation` and `FederationKernel` share a `FederationCore` base. By default, the public root supplies the full capabilities and universal platform; the kernel supplies the caller's explicit `shared`, `remote`, `snapshot`, and `platform` implementations, with disabled handlers for omitted capabilities. This keeps the kernel from importing the full constructor. The shared base still references disabled handlers, so their complete absence from the full-runtime ESM graph is not guaranteed. The public root retains deprecated capability-define readers for integrations that have not migrated yet, including Vite.
 
 A generated bootstrap imports only the capabilities its build uses from the `@module-federation/runtime-core` ESM subpaths and passes them to `@module-federation/runtime/compose`:
 
@@ -96,6 +96,14 @@ A capability that is not passed gets a disabled handler. The snapshot plugins (`
 
 Structural exclusion applies to the ESM entries. CommonJS subpaths preserve compatibility, and some intentionally resolve to the public root. Importing a full root elsewhere in a bundle also includes its dependencies. Validate the emitted graph and measure sizes with the application's actual settings.
 
+### Measuring compositions
+
+The bundle-size workflow runs for stacked PRs as well as PRs targeting main. Its runtime consumer matrix builds a full-runtime control and the default, all-off, remotes-only, shared-only, and exposes-only compositions with both Webpack and Rspack. It covers explicit web and Node evaluators and the omitted-target universal evaluator. Each revision uses its own built runtime family with the same compiler versions.
+
+Production measurements include every emitted JavaScript asset, including asynchronous chunks, with raw bytes and the sum of per-asset gzip sizes. Separate structural builds disable minification, used-export analysis, side-effect pruning, and module concatenation, then assert the actual capability graph and absence of full runtime roots. Node rows execute a local/shared-value fixture; remote-network execution remains covered by the compiler integration suites.
+
+Run `node scripts/bundle-size-report.mjs --output current.json` after building packages, or use `pnpm run ci:local --only=bundle-size` for the comparison workflow. CI retains both JSON inputs and the Markdown report. The historical package metrics externalize bare imports and remain useful for package-level changes; they are not complete consumer-runtime sizes. A revision without a composition integration is reported as unavailable, rather than compared as a zero-byte baseline.
+
 ### Legacy bundler compatibility
 
 The `@module-federation/webpack-bundler-runtime` root retains the full runtime namespace in both its named `runtime` export and the default federation object's `runtime` property. The `@module-federation/runtime-tools/webpack-bundler-runtime` default export preserves that object shape. Older plugins can continue using the existing roots; generated compositions import the separate `webpack-bundler-runtime/compose` entry and selected adapters, so retaining the legacy exports does not reconnect the full root to that graph.
@@ -104,13 +112,17 @@ Both the full and composed federation objects provide `runtime.init(options)` fo
 
 Node loaders use `instance.platform.loadScriptNode` when the instance has a platform. Older initialized instances without a platform use the legacy `federation.runtime.loadScriptNode` fallback. A present platform without Node loading support remains authoritative and produces the missing-loader error instead of falling back to another evaluator.
 
+Shared fallback and secondary re-shake entry loading also preserve the owning `federation.runtime.getRemoteEntry` provider for older instances without a platform. The public runtime-core root supplies its universal evaluator when loading through an older globally registered instance. Explicit instance platforms remain authoritative, and the ESM kernel still requires a platform.
+
 ### Instance and evaluator contracts
 
 Capabilities are fixed at construction. Composed `init` validates the requested capabilities and platform before applying new options to an existing name/version instance. A compatible superset can satisfy a narrower request. An incompatible request reports the conflicting capability or evaluator; use a distinct name or `createInstance` for an independent composition.
 
 Built-in capabilities have stable contract identifiers so equivalent installed copies can cooperate. A custom capability can provide an `id` only when it promises interchangeable behavior. Custom platforms are isolated by object identity unless they provide an `entryCacheKey`, which promises compatible evaluation and realm semantics. When overriding a built-in `loadEntry`, remove its inherited key or choose a new one. Change identities when changing these contracts.
 
-Remote entry promises remain in the shared loading cache, with evaluator-specific keys when required. Compatible evaluators deduplicate loads; incompatible evaluators cannot reuse one another's evaluated containers. Error hooks receive the actual selected key, and rejection cleanup, remote replacement, and global reset handle scoped entries as well as the original name/URL key.
+Remote entry promises remain in the shared loading cache, with evaluator-specific keys when required. Equivalent platform identities without custom evaluation hooks deduplicate loads across hosts. Custom `loadEntry`, `createScript`, `fetch`, or `loadEntryError` pipelines are scoped to their host, and an in-flight request retains its selected evaluation and recovery listeners. Error hooks receive the actual selected key, and rejection cleanup, remote replacement, and global reset handle scoped entries as well as the original name/URL key.
+
+Promise-cache isolation does not isolate the JavaScript global namespace. Built-in script loaders preserve reuse of an existing `entryGlobalName`, including legacy and cooperative plugin loaders. Separate script evaluation requires distinct entry global names or a custom loader that supplies its own container; unknown external/global provenance remains a compatibility boundary.
 
 ### Compiler composition contract
 

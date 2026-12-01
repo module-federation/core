@@ -1,0 +1,513 @@
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import { createRequire } from 'node:module';
+import os from 'node:os';
+import path from 'node:path';
+import { gzipSync } from 'node:zlib';
+
+const require = createRequire(import.meta.url);
+
+export const PROFILES = {
+  default: { remote: true, shared: true, snapshot: true, exposes: true },
+  'all-off': { remote: false, shared: false, snapshot: false, exposes: false },
+  'remotes-only': {
+    remote: true,
+    shared: false,
+    snapshot: false,
+    exposes: false,
+  },
+  'shared-only': {
+    remote: false,
+    shared: true,
+    snapshot: false,
+    exposes: false,
+  },
+  'exposes-only': {
+    remote: false,
+    shared: false,
+    snapshot: false,
+    exposes: true,
+  },
+};
+
+const PARTS = {
+  remote: /runtime-core\/dist\/remote\/(?!disabled\.)/,
+  shared: /runtime-core\/dist\/(shared\/(?!disabled\.)|utils\/share\.)/,
+  snapshot:
+    /runtime-core\/dist\/plugins\/(snapshot\/(index|capability)\.|generate-preload-assets\.)/,
+  node: /runtime-core\/dist\/platform\/(node|universal)\.|sdk\/dist\/node\./,
+  fullRoot:
+    /(?:runtime|runtime-core|webpack-bundler-runtime)\/dist\/index\.(?:c?js|mjs)$/,
+  bootstrap:
+    /\/\.federation\/(?:entry\.[^/]+\.[cm]?js|rspack\/[^/]+\.[cm]?js)$/,
+  composition: /webpack-bundler-runtime\/dist\/compose\.[cm]?js$/,
+};
+
+export function assertCompositionGraph(modules, profile, target) {
+  const found = Object.fromEntries(
+    Object.entries(PARTS).map(([part, pattern]) => [
+      part,
+      modules.some((name) => pattern.test(name.replaceAll('\\', '/'))),
+    ]),
+  );
+  assert.equal(
+    found.bootstrap,
+    true,
+    'generated composition bootstrap is missing',
+  );
+  assert.equal(found.composition, true, 'composed runtime entry is missing');
+  assert.equal(
+    found.fullRoot,
+    false,
+    'composition imports a full runtime root',
+  );
+  for (const part of ['remote', 'shared', 'snapshot']) {
+    assert.equal(
+      found[part],
+      profile[part],
+      `${part} capability graph mismatch`,
+    );
+  }
+  assert.equal(
+    found.node,
+    target !== 'web' && (profile.remote || profile.shared),
+    'Node evaluator graph mismatch',
+  );
+  return found;
+}
+
+export function assetMetrics(assets) {
+  const files = assets
+    .filter(({ name }) => /\.[cm]?js$/.test(name))
+    .map(({ name, source }) => {
+      const content = Buffer.isBuffer(source) ? source : Buffer.from(source);
+      return {
+        name,
+        bytes: content.length,
+        gzip: gzipSync(content, { level: 9 }).length,
+      };
+    });
+  assert.ok(files.length, 'runtime scenario emitted no JavaScript');
+  return {
+    files,
+    bytes: files.reduce((sum, file) => sum + file.bytes, 0),
+    gzip: files.reduce((sum, file) => sum + file.gzip, 0),
+  };
+}
+
+function manifest(packagesDir, name) {
+  return JSON.parse(
+    fs.readFileSync(path.join(packagesDir, name, 'package.json'), 'utf8'),
+  );
+}
+
+export function supportsCompositionOption(schema) {
+  return (
+    Object.hasOwn(
+      schema.properties?.experiments?.properties ?? {},
+      'composedRuntime',
+    ) ||
+    Object.values(schema.definitions ?? {}).some((definition) =>
+      Object.hasOwn(definition.properties ?? {}, 'composedRuntime'),
+    )
+  );
+}
+
+function compositionSupport(packagesDir, bundler) {
+  const runtime = manifest(packagesDir, 'runtime');
+  const bundlerRuntime = manifest(packagesDir, 'webpack-bundler-runtime');
+  const integration =
+    bundler === 'webpack'
+      ? 'enhanced/dist/src/lib/container/runtime/FederationCompositionPlugin.js'
+      : 'rspack/dist/ComposedRuntimePlugin.js';
+  if (
+    !runtime.exports?.['./compose'] ||
+    !bundlerRuntime.exports?.['./compose'] ||
+    !fs.existsSync(path.join(packagesDir, integration))
+  ) {
+    return {
+      available: false,
+      reason: 'this revision predates the composed compiler integration',
+    };
+  }
+  const schema = JSON.parse(
+    fs.readFileSync(
+      path.join(
+        packagesDir,
+        'enhanced/src/schemas/container/ModuleFederationPlugin.json',
+      ),
+      'utf8',
+    ),
+  );
+  return { available: true, optIn: supportsCompositionOption(schema) };
+}
+
+function graphModules(compilation) {
+  const names = new Set();
+  const visit = (module) => {
+    const name = module.nameForCondition?.();
+    if (name) names.add(name.replaceAll('\\', '/'));
+    for (const child of module.modules ?? []) visit(child);
+  };
+  for (const module of compilation.modules) visit(module);
+  return [...names].sort();
+}
+
+async function build(compile, config) {
+  const compiler = compile(config);
+  return new Promise((resolve, reject) => {
+    compiler.run((error, stats) => {
+      let result;
+      try {
+        if (error) throw error;
+        assert.ok(stats, 'compiler returned no stats');
+        if (stats.hasErrors())
+          throw new Error(
+            stats.toString({ all: false, errors: true, errorDetails: true }),
+          );
+        result = {
+          ...assetMetrics(
+            stats.compilation
+              .getAssets()
+              .filter(({ name }) => /\.[cm]?js$/.test(name))
+              .map(({ name }) => ({
+                name,
+                source: fs.readFileSync(path.join(config.output.path, name)),
+              })),
+          ),
+          modules: graphModules(stats.compilation),
+          warnings: (
+            stats.toJson({ all: false, warnings: true }).warnings ?? []
+          ).map((warning) => warning.message),
+        };
+      } catch (failure) {
+        error = failure;
+      }
+      compiler.close((closeError) => {
+        if (error || closeError) reject(error || closeError);
+        else resolve(result);
+      });
+    });
+  });
+}
+
+function createFixture(directory, profile) {
+  fs.mkdirSync(path.join(directory, 'node_modules/size-shared'), {
+    recursive: true,
+  });
+  fs.writeFileSync(
+    path.join(directory, 'package.json'),
+    JSON.stringify({
+      name: 'mf-size-fixture',
+      private: true,
+      version: '1.0.0',
+    }),
+  );
+  fs.writeFileSync(
+    path.join(directory, 'node_modules/size-shared/package.json'),
+    JSON.stringify({
+      name: 'size-shared',
+      version: '1.0.0',
+      main: './index.js',
+    }),
+  );
+  fs.writeFileSync(
+    path.join(directory, 'node_modules/size-shared/index.js'),
+    'module.exports = 42;\n',
+  );
+  fs.writeFileSync(
+    path.join(directory, 'exposed.js'),
+    'module.exports = 42;\n',
+  );
+  fs.writeFileSync(
+    path.join(directory, 'index.js'),
+    [
+      'export async function runSizeFixture() {',
+      profile.shared
+        ? 'const shared = await import("size-shared"); return shared.default;'
+        : 'return 42;',
+      '}',
+      ...(profile.remote
+        ? ['export const loadRemoteFixture = () => import("sizeRemote/value");']
+        : []),
+    ].join('\n'),
+  );
+}
+
+export async function measureRuntimeProfiles(packagesDir) {
+  packagesDir = path.resolve(packagesDir);
+  const runtime = manifest(packagesDir, 'runtime');
+  const runtimeRoot = path.resolve(
+    packagesDir,
+    'runtime',
+    runtime.module || runtime.main,
+  );
+  const toolsRequire = createRequire(
+    path.join(packagesDir, 'runtime-tools/package.json'),
+  );
+  const implementation = toolsRequire.resolve(
+    '@module-federation/runtime-tools/bundler',
+  );
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'mf-runtime-size-'));
+  const rows = [];
+  const unavailable = [];
+  const previousBuildVersion = process.env.MF_BUILD_VERSION;
+  process.env.MF_BUILD_VERSION = 'runtime-size-fixture';
+  try {
+    for (const bundler of ['webpack', 'rspack']) {
+      const compile =
+        bundler === 'webpack'
+          ? require('webpack')
+          : (await import('@rspack/core')).rspack;
+      const pluginEntry = path.join(
+        packagesDir,
+        bundler === 'webpack'
+          ? 'enhanced/dist/src/index.js'
+          : 'rspack/dist/index.js',
+      );
+      const { ModuleFederationPlugin } = require(pluginEntry);
+      const support = compositionSupport(packagesDir, bundler);
+      if (!support.available)
+        unavailable.push({ bundler, reason: support.reason });
+      const cases = [
+        { mode: 'full', preset: 'default', profile: PROFILES.default },
+        ...(support.available
+          ? Object.entries(PROFILES).map(([preset, profile]) => ({
+              mode: 'composed',
+              preset,
+              profile,
+            }))
+          : []),
+      ];
+      for (const { mode, preset, profile } of cases) {
+        for (const target of ['web', 'node', 'universal']) {
+          for (const variant of ['production', 'structural']) {
+            const key = [bundler, target, mode, preset, variant].join('/');
+            const directory = path.join(temp, key);
+            createFixture(directory, profile);
+            const output = path.join(directory, 'dist');
+            const experiments = {
+              optimization: {
+                ...(target === 'universal' ? {} : { target }),
+                disableRemote: !profile.remote,
+                disableShared: !profile.shared,
+                disableSnapshot: !profile.snapshot,
+              },
+              ...(mode === 'composed' && support.optIn
+                ? { composedRuntime: true }
+                : {}),
+            };
+            const result = await build(compile, {
+              mode: variant === 'production' ? 'production' : 'none',
+              context: directory,
+              target: target === 'node' ? 'async-node' : 'web',
+              entry: './index.js',
+              devtool: false,
+              cache: false,
+              infrastructureLogging: { level: 'error' },
+              performance: false,
+              output: {
+                path: output,
+                filename: 'main.js',
+                chunkFilename: '[name].js',
+                uniqueName: 'runtime_size_fixture',
+                publicPath: '/',
+                library: { type: 'commonjs-module' },
+                clean: true,
+              },
+              resolve: {
+                ...(mode === 'full'
+                  ? { alias: { '@module-federation/runtime$': runtimeRoot } }
+                  : {}),
+              },
+              optimization: {
+                minimize: variant === 'production',
+                moduleIds: variant === 'production' ? 'deterministic' : 'named',
+                chunkIds: variant === 'production' ? 'deterministic' : 'named',
+                ...(variant === 'structural'
+                  ? {
+                      usedExports: false,
+                      sideEffects: false,
+                      concatenateModules: false,
+                      mangleExports: false,
+                    }
+                  : {}),
+              },
+              plugins: [
+                new ModuleFederationPlugin({
+                  name: 'runtime_size_fixture',
+                  filename: 'remoteEntry.js',
+                  implementation,
+                  library: {
+                    type: target === 'node' ? 'commonjs-module' : 'var',
+                    name: 'runtime_size_fixture',
+                  },
+                  remoteType: 'script',
+                  dts: false,
+                  manifest: false,
+                  shareStrategy: 'loaded-first',
+                  experiments,
+                  ...(profile.remote
+                    ? {
+                        remotes: {
+                          sizeRemote:
+                            'sizeRemote@http://127.0.0.1:3001/remoteEntry.js',
+                        },
+                      }
+                    : {}),
+                  ...(profile.shared
+                    ? {
+                        shared: {
+                          'size-shared': {
+                            singleton: true,
+                            requiredVersion: '1.0.0',
+                            version: '1.0.0',
+                          },
+                        },
+                      }
+                    : {}),
+                  ...(profile.exposes
+                    ? { exposes: { './value': './exposed.js' } }
+                    : {}),
+                }),
+              ],
+            });
+            const bootstraps = result.modules.filter((name) =>
+              PARTS.bootstrap.test(name),
+            );
+            const composedEntries = result.modules.filter((name) =>
+              PARTS.composition.test(name),
+            );
+            if (mode === 'composed') {
+              assert.equal(
+                bootstraps.length,
+                1,
+                `${key}: expected one generated bootstrap`,
+              );
+              assert.equal(
+                composedEntries.length,
+                1,
+                `${key}: expected one generated bootstrap`,
+              );
+              assert.equal(
+                result.warnings.length,
+                0,
+                `${key}: unexpected compiler warning: ${result.warnings.join('\n')}`,
+              );
+              if (variant === 'structural')
+                result.graph = assertCompositionGraph(
+                  result.modules,
+                  profile,
+                  target,
+                );
+            } else {
+              assert.equal(
+                composedEntries.length,
+                0,
+                `${key}: full control unexpectedly composed`,
+              );
+              assert.ok(
+                result.modules.some((name) => PARTS.fullRoot.test(name)),
+                `${key}: full control has no legacy root`,
+              );
+            }
+            if (target === 'node') {
+              const code =
+                'Promise.resolve(require(process.argv[1]).runSizeFixture()).then(value=>{if(value!==42)throw Error("unexpected fixture result "+value)},error=>{console.error(error);process.exitCode=1})';
+              execFileSync(
+                process.execPath,
+                ['-e', code, path.join(output, 'main.js')],
+                { timeout: 30_000, stdio: 'pipe' },
+              );
+            }
+            rows.push({
+              key,
+              bundler,
+              target,
+              mode,
+              preset,
+              variant,
+              ...result,
+            });
+            process.stdout.write(
+              `[runtime-size] ${key}: ${result.bytes} B, ${result.gzip} B gzip, ${result.modules.length} modules\n`,
+            );
+          }
+        }
+      }
+    }
+    return {
+      revision: execFileSync('git', ['-C', packagesDir, 'rev-parse', 'HEAD'], {
+        encoding: 'utf8',
+      }).trim(),
+      compilerVersions: {
+        webpack: require('webpack/package.json').version,
+        rspack: require('@rspack/core/package.json').version,
+      },
+      rows,
+      unavailable,
+    };
+  } finally {
+    if (previousBuildVersion === undefined) delete process.env.MF_BUILD_VERSION;
+    else process.env.MF_BUILD_VERSION = previousBuildVersion;
+    fs.rmSync(temp, { recursive: true, force: true });
+  }
+}
+
+export function formatRuntimeProfiles(base, current) {
+  if (!current?.rows?.length) return [];
+  const before = new Map((base?.rows ?? []).map((row) => [row.key, row]));
+  const delta = (now, previous) =>
+    typeof previous === 'number'
+      ? `${now >= previous ? '+' : ''}${now - previous} B`
+      : 'new';
+  const lines = [
+    '### Runtime consumer profiles',
+    '',
+    `Current: \`${current.revision}\`; base: \`${base?.revision ?? 'unavailable'}\`. Compiler versions are held constant across the comparison.`,
+    '',
+    'These builds bundle runtime dependencies and sum every emitted JavaScript asset. Gzip is measured per asset, then summed. The full control uses the public runtime alias to select the supported full-runtime path; composed rows use the compiler-generated bootstrap. Universal rows omit optimization.target and use a web compiler target. Node rows use async-node and also execute the shared-value fixture. Production IDs and the build version are fixed; content hashes can still introduce small gzip differences.',
+    '',
+    '| Bundler | Target | Mode / preset | Production JS | Gzip | Base delta | Versus full default |',
+    '| --- | --- | --- | ---: | ---: | ---: | ---: |',
+  ];
+  for (const row of current.rows.filter(
+    (row) => row.variant === 'production',
+  )) {
+    const full = current.rows.find(
+      (candidate) =>
+        candidate.key ===
+        `${row.bundler}/${row.target}/full/default/production`,
+    );
+    lines.push(
+      `| ${row.bundler} | ${row.target} | ${row.mode} / ${row.preset} | ${row.bytes} B | ${row.gzip} B | ${delta(row.gzip, before.get(row.key)?.gzip)} | ${full ? delta(row.gzip, full.gzip) : 'unavailable'} |`,
+    );
+  }
+  lines.push(
+    '',
+    '### Composition graph with optimizations disabled',
+    '',
+    '| Bundler | Target | Preset | All JS | Modules | Exclusion |',
+    '| --- | --- | --- | ---: | ---: | --- |',
+  );
+  for (const row of current.rows.filter(
+    (row) => row.variant === 'structural' && row.mode === 'composed',
+  )) {
+    lines.push(
+      `| ${row.bundler} | ${row.target} | ${row.preset} | ${row.bytes} B | ${row.modules.length} | passed |`,
+    );
+  }
+  lines.push(
+    '',
+    'The structural builds disable minification, used-export analysis, side-effect pruning and module concatenation. Assertions check selected capability implementations, excluded full roots, the Node evaluator boundary, and the generated bootstrap. Omitting snapshot removes its automatic plugins; remote loading still retains its snapshot service.',
+    '',
+  );
+  for (const item of base?.unavailable ?? [])
+    lines.push(
+      `Base ${item.bundler}: ${item.reason}; absent composition measurements are not treated as zero bytes.`,
+    );
+  for (const item of current.unavailable ?? [])
+    lines.push(`Current ${item.bundler}: ${item.reason}.`);
+  return lines;
+}

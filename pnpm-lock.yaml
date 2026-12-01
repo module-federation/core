@@ -4695,6 +4695,10 @@ importers:
       '@module-federation/sdk':
         specifier: workspace:*
         version: link:../sdk
+    devDependencies:
+      '@module-federation/runtime-legacy':
+        specifier: npm:@module-federation/runtime@2.9.3
+        version: '@module-federation/runtime@2.9.3'
 
   webpack:
     dependencies:

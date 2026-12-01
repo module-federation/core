@@ -47,3 +47,35 @@ describe('ModuleFederationPlugin defines', () => {
     expect(definesFor({ name: 'host' })).toEqual({});
   });
 });
+
+describe('ModuleFederationPlugin experiment migration', () => {
+  it.each([false, true, 'legacy', null, undefined])(
+    'rejects an own composedRuntime option with value %p',
+    (composedRuntime) => {
+      const options = {
+        name: 'host',
+        experiments: { composedRuntime },
+      } as unknown as Options;
+
+      expect(() => new ModuleFederationPlugin(options)).toThrow(
+        'experiments.composedRuntime has been removed. Runtime composition is enabled by default; remove this option from your configuration.',
+      );
+    },
+  );
+
+  it.each([
+    { name: 'host' },
+    { name: 'host', experiments: {} },
+    { name: 'host', experiments: { optimization: { target: 'web' } } },
+    { name: 'host', experiments: { externalRuntime: true } },
+    { name: 'host', experiments: { provideExternalRuntime: true } },
+    { name: 'host', experiments: { futureExperiment: true } },
+  ])(
+    'accepts supported options and other experiment extensions: %j',
+    (options) => {
+      expect(
+        () => new ModuleFederationPlugin(options as unknown as Options),
+      ).not.toThrow();
+    },
+  );
+});

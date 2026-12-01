@@ -94,6 +94,17 @@ class ModuleFederationPlugin implements WebpackPluginInstance {
    * @param {moduleFederationPlugin.ModuleFederationPluginOptions} options options
    */
   constructor(options: moduleFederationPlugin.ModuleFederationPluginOptions) {
+    if (
+      options.experiments &&
+      Object.prototype.hasOwnProperty.call(
+        options.experiments,
+        'composedRuntime',
+      )
+    ) {
+      throw new Error(
+        'experiments.composedRuntime has been removed. Runtime composition is enabled by default; remove this option from your configuration.',
+      );
+    }
     validate(options);
     this._options = options;
   }

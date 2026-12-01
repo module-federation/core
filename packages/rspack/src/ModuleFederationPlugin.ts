@@ -81,6 +81,17 @@ export class ModuleFederationPlugin implements RspackPluginInstance {
   private _statsPlugin?: StatsPlugin;
 
   constructor(options: moduleFederationPlugin.ModuleFederationPluginOptions) {
+    if (
+      options.experiments &&
+      Object.prototype.hasOwnProperty.call(
+        options.experiments,
+        'composedRuntime',
+      )
+    ) {
+      throw new Error(
+        'experiments.composedRuntime has been removed. Runtime composition is enabled by default; remove this option from your configuration.',
+      );
+    }
     this._options = options;
   }
 
