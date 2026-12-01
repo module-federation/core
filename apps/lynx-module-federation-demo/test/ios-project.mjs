@@ -112,10 +112,6 @@ assert.match(
 );
 assert.match(
   appSource,
-  /useEffect\(\(\) => \{\s*'background-only';\s*setBackgroundReady\(true\);/,
-);
-assert.match(
-  appSource,
   /useEffect\(\(\) => \{\s*'background-only';\s*setBackgroundReady\(true\);\s*\}, \[\]\);/,
 );
 assert.doesNotMatch(

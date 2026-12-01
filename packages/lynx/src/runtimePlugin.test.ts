@@ -137,6 +137,84 @@ describe('lynxRuntimePlugin entry loading', () => {
     await expect(loadEntry(lynxRuntimePlugin())).resolves.toBe(globalContainer);
   });
 
+  it('rejects asynchronous JavaScript export errors and allows retry', async () => {
+    const failure = new Error('container accessor failed');
+    const container = createContainer();
+    let finishLoad!: NativeCallback;
+    const requireModuleAsync = rs.fn(
+      (_entry: string, callback: NativeCallback) => {
+        finishLoad = callback;
+      },
+    );
+    setLynx({ requireModuleAsync });
+
+    const plugin = lynxRuntimePlugin({ timeout: 100 });
+    const first = loadEntry(plugin);
+    const rejection = expect(first).rejects.toBe(failure);
+    expect(() =>
+      finishLoad(null, {
+        get default() {
+          throw failure;
+        },
+      }),
+    ).not.toThrow();
+    await rejection;
+
+    const retry = loadEntry(plugin);
+    finishLoad(null, container);
+    await expect(retry).resolves.toBe(container);
+    expect(requireModuleAsync).toHaveBeenCalledTimes(2);
+  });
+
+  it('rejects native callback errors that cannot be converted to a message', async () => {
+    let finishLoad!: NativeCallback;
+    setLynx({
+      requireModuleAsync(_entry, callback) {
+        finishLoad = callback;
+      },
+    });
+
+    const rejection = expect(
+      loadEntry(lynxRuntimePlugin({ timeout: 100 })),
+    ).rejects.toBeInstanceOf(TypeError);
+    expect(() => finishLoad(Object.create(null), undefined)).not.toThrow();
+    await rejection;
+  });
+
+  it('rejects bundle export errors, restores the registry, and allows retry', async () => {
+    const failure = new Error('container accessor failed');
+    const container = createContainer();
+    const registry = new Map([['remote', 'lynx-cache://previous']]);
+    (globalThis as unknown as Record<PropertyKey, unknown>)[
+      LYNX_BUNDLE_REGISTRY
+    ] = registry;
+    const loadScript = rs
+      .fn()
+      .mockReturnValueOnce({
+        get default() {
+          throw failure;
+        },
+      })
+      .mockReturnValueOnce(container);
+    setLynx({
+      fetchBundle: async () => ({ code: 0, url: 'lynx-cache://remote' }),
+      loadScript,
+    });
+
+    const plugin = lynxRuntimePlugin({ timeout: 100 });
+    await expect(loadEntry(plugin, bundleRemoteInfo)).rejects.toThrow(
+      'container accessor failed',
+    );
+    expect(Array.from(registry)).toEqual([['remote', 'lynx-cache://previous']]);
+
+    await expect(loadEntry(plugin, bundleRemoteInfo)).resolves.toMatchObject({
+      get: expect.any(Function),
+      init: expect.any(Function),
+    });
+    expect(loadScript).toHaveBeenCalledTimes(2);
+    expect(registry.get('remote')).toBe('lynx-cache://remote');
+  });
+
   it('rejects a pre-existing container global for a newly loaded URL', async () => {
     const staleContainer = createContainer();
     (globalThis as unknown as Record<string, unknown>).remote = staleContainer;

@@ -5,7 +5,7 @@ It includes:
 
 - a standalone UIKit iOS application derived from Lynx's official
   `HelloLynxSwift` starter;
-- a runnable Orbit Catalog product for native Lynx and Lynx Web;
+- a standalone Orbit Catalog app for native Lynx and Lynx Web;
 - a native background host with paired ReactLynx remote UI built as
   `.lynx.bundle` artifacts;
 - a Lynx for Web host mounted in the official `<lynx-view>` custom element;
@@ -65,7 +65,7 @@ The repository also pins Lynx package previews containing the fixes from
 needed by the public `FetchBundle` transport. Replace those previews with
 released versions once the upstream fixes are available.
 
-## Run the standalone Catalog product
+## Run the standalone Catalog app
 
 The Catalog directly renders `Card`, `Details`, and `ActivityFeed` from the
 same source files published by `federation.config.mjs`:
@@ -129,10 +129,10 @@ environment variable to a LAN-reachable URL for a physical device. The shell
 injects both Lynx template and generic resource fetchers, so the root Bundle,
 federated container, and Lazy Bundles can arrive over HTTP(S).
 
-The same shell can launch Catalog as an independent native product by setting
-`LYNX_BUNDLE_URL` to `http://localhost:3000/catalog-native/main.lynx.bundle`.
-The iOS E2E launches both root apps, interacts with Catalog locally, then proves
-that Orbit loads those component sources through federation.
+To launch Catalog in the same shell, run `pnpm dev:catalog:native` and set
+`LYNX_BUNDLE_URL` to `http://localhost:3001/main.lynx.bundle`. This starts
+Catalog's own development server; `pnpm dev` serves the federated host and
+remote. The iOS E2E covers both root apps.
 
 For a physical device, use the same LAN origin for both the host bundle and
 the manifest URL compiled into it:
@@ -209,9 +209,7 @@ The test builds the official Rspeedy web host, Catalog app, and remote; starts
 an ephemeral HTTP server; and mounts both `dist/host-web/main.web.bundle` and
 `dist/catalog-web/main.web.bundle` through
 `@lynx-js/web-core`'s public `<lynx-view>`. Playwright uses a mobile viewport
-and touch input. The server indexes realpath-contained artifacts before it
-listens, so URL input never becomes a filesystem path and internal errors are
-not returned to clients. The test verifies:
+and touch input. The test verifies:
 
 - manifest, container, lazy expose, and nested remote chunk requests over HTTP;
 - async-startup share initialization over its host lazy-bundle request;

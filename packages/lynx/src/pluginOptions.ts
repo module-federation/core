@@ -144,26 +144,19 @@ export const normalizeLynxExposes = (
   return normalized;
 };
 
-type SharedNormalizationContext =
-  | {
-      defaultLayer: string;
-      isolateShareScope: false;
-      layers?: ExposedLayers;
-    }
-  | {
-      activeRealmLayers: readonly string[];
-      defaultLayer: string;
-      isolateShareScope: true;
-      layers: ExposedLayers;
-      shareScope: ModuleFederationPluginOptions['shareScope'];
-    };
+interface SharedNormalizationContext {
+  activeRealmLayers: readonly string[];
+  defaultLayer: string;
+  layers: ExposedLayers;
+  shareScope: ModuleFederationPluginOptions['shareScope'];
+}
 
 const getRealmLayer = (
   realm: LynxSharedConfig['realm'],
-  layers: ExposedLayers | undefined,
+  layers: ExposedLayers,
 ): string | undefined => {
-  if (realm === 'background') return layers?.BACKGROUND;
-  if (realm === 'main-thread') return layers?.MAIN_THREAD;
+  if (realm === 'background') return layers.BACKGROUND;
+  if (realm === 'main-thread') return layers.MAIN_THREAD;
   return undefined;
 };
 
@@ -193,7 +186,7 @@ const normalizeSharedValue = (
   const realmLayer = getRealmLayer(realm, context.layers);
   if (realm && !realmLayer) {
     throw new Error(
-      `@module-federation/lynx cannot resolve shared realm "${realm}" without exposed Lynx layers.`,
+      `@module-federation/lynx shared module "${key}" has unsupported realm "${realm}". Use "background" or "main-thread".`,
     );
   }
   if (
@@ -208,34 +201,30 @@ const normalizeSharedValue = (
   const layer = sharedConfig.layer ?? realmLayer ?? context.defaultLayer;
   const issuerLayer =
     sharedConfig.issuerLayer ?? realmLayer ?? context.defaultLayer;
-  let scopedShareScopes: string[] | undefined;
-  if (context.isolateShareScope) {
-    const shareScopeLayer = getShareScopeLayer(
-      realmLayer,
-      issuerLayer,
-      context.layers,
+  const shareScopeLayer = getShareScopeLayer(
+    realmLayer,
+    issuerLayer,
+    context.layers,
+  );
+  const inactiveLayer = [shareScopeLayer, layer, issuerLayer].find(
+    (value) =>
+      Object.values(context.layers).includes(value) &&
+      !context.activeRealmLayers.includes(value),
+  );
+  if (inactiveLayer) {
+    throw new Error(
+      `@module-federation/lynx shared module "${key}" uses inactive realm layer "${inactiveLayer}". Main-thread sharing requires Lynx for Web with main-thread federation enabled; native Lynx supports background sharing only.`,
     );
-    const inactiveLayer = [shareScopeLayer, layer, issuerLayer].find(
-      (value) =>
-        Object.values(context.layers).includes(value) &&
-        !context.activeRealmLayers.includes(value),
-    );
-    if (inactiveLayer) {
-      throw new Error(
-        `@module-federation/lynx shared module "${key}" uses inactive realm layer "${inactiveLayer}". Main-thread sharing requires Lynx for Web with main-thread federation enabled; native Lynx supports background sharing only.`,
-      );
-    }
-    const shareScope = config.shareScope ?? context.shareScope ?? 'default';
-    scopedShareScopes = (
-      Array.isArray(shareScope) ? shareScope : [shareScope]
-    ).map((scope) => `${scope}:${shareScopeLayer}`);
   }
+  const shareScope = config.shareScope ?? context.shareScope ?? 'default';
 
   return {
     ...sharedConfig,
     layer,
     issuerLayer,
-    ...(scopedShareScopes ? { shareScope: scopedShareScopes } : {}),
+    shareScope: (Array.isArray(shareScope) ? shareScope : [shareScope]).map(
+      (scope) => `${scope}:${shareScopeLayer}`,
+    ),
   };
 };
 
@@ -257,25 +246,6 @@ const normalizeSharedItem = (
   );
 };
 
-export const normalizeLynxShared = (
-  shared: LynxShared | undefined,
-  defaultLayer: string,
-  layers?: ExposedLayers,
-): Shared | undefined => {
-  if (!shared) {
-    return undefined;
-  }
-
-  const context: SharedNormalizationContext = {
-    defaultLayer,
-    isolateShareScope: false,
-    layers,
-  };
-  return Array.isArray(shared)
-    ? shared.map((item) => normalizeSharedItem(item, context))
-    : normalizeSharedItem(shared, context);
-};
-
 export const normalizeRealmScopedShared = (
   shared: LynxShared | undefined,
   layers: ExposedLayers,
@@ -294,7 +264,6 @@ export const normalizeRealmScopedShared = (
   const context: SharedNormalizationContext = {
     activeRealmLayers,
     defaultLayer,
-    isolateShareScope: true,
     layers,
     shareScope,
   };
@@ -416,10 +385,6 @@ export const injectRuntimePlugin = (
     ? [runtimePlugin, ...normalizedStringPlugins]
     : [...normalizedStringPlugins, runtimePlugin];
 };
-
-export const getRemoteBundleOptions = (
-  adapterOptions: LynxModuleFederationAdapterOptions,
-): LynxRemoteBundleOptions | undefined => adapterOptions.remoteBundle;
 
 export const createFederationOptions = (
   options: LynxModuleFederationOptions,

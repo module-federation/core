@@ -11,10 +11,8 @@ import { createCompilerModuleFederationPlugin } from './compilerFederation';
 import {
   createFederationOptions,
   getLynxShareScopes,
-  getRemoteBundleOptions,
   injectRuntimePlugin,
   normalizeLynxExposes,
-  normalizeLynxShared,
   normalizeRealmScopedRemotes,
   normalizeRealmScopedShared,
   resolveRuntimePluginOptions,
@@ -31,7 +29,6 @@ export const LYNX_RUNTIME_PLUGIN = '@module-federation/lynx/runtimePlugin';
 export const LYNX_REACT_RUNTIME_PLUGIN =
   '@module-federation/lynx/reactRuntimePlugin';
 
-export { normalizeLynxExposes, normalizeLynxShared };
 export type {
   LynxModuleFederationAdapterOptions,
   LynxModuleFederationOptions,
@@ -69,7 +66,7 @@ export const pluginLynxModuleFederation = (
       });
 
       api.modifyBundlerChain(async (chain, { environment }) => {
-        const remoteBundle = getRemoteBundleOptions(adapterOptions);
+        const remoteBundle = adapterOptions.remoteBundle;
         if (
           !remoteBundle ||
           !shouldApplyToEnvironment(
@@ -141,7 +138,7 @@ export const pluginLynxModuleFederation = (
         const lynxTemplatePlugin = api.useExposed<{
           LynxTemplatePlugin: LynxTemplatePluginApi;
         }>(Symbol.for('LynxTemplatePlugin'))?.LynxTemplatePlugin;
-        const remoteBundle = getRemoteBundleOptions(adapterOptions);
+        const remoteBundle = adapterOptions.remoteBundle;
         const mainThreadEnabled =
           Boolean(adapterOptions.mainThread) || remoteBundle?.target === 'web';
         const activeRealmLayers = mainThreadEnabled
