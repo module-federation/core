@@ -487,6 +487,91 @@ describe('patchLynxChunkLoading lazy bundle loading', () => {
     expect(webpackRequire.m.factory).toBe(factory);
   });
 
+  it.each([false, true])(
+    'preserves background query receivers (native API: %s)',
+    async (useNative) => {
+      const webpackRequire = createWebpackRequire();
+      webpackRequire.lynx_aci = { feature: 'async/Card.bundle' };
+      const factory = rs.fn();
+      const chunk = { ids: ['feature'], modules: { factory } };
+      const exportsApi = {
+        getDynamicComponentExports(schema: string) {
+          expect(this).toBe(exportsApi);
+          expect(schema).toBe('Card');
+          return chunk;
+        },
+      };
+      const queryApi = {
+        QueryComponent(_source: string, callback: (result: unknown) => void) {
+          expect(this).toBe(useNative ? queryApi : globalObject.lynx);
+          callback({ code: 0, detail: { schema: 'Card' } });
+        },
+      };
+      const globalObject = {
+        lynx: {
+          loadScript: rs.fn(),
+          requireModuleAsync: rs.fn(),
+          ...(useNative ? { getNativeLynx: () => queryApi } : queryApi),
+        },
+        lynxCoreInject: { tt: exportsApi },
+        [LYNX_BUNDLE_REGISTRY]: remoteRegistry(),
+      };
+
+      patchLynxChunkLoading(webpackRequire, 'remote', globalObject);
+      const promises: PromiseLike<unknown>[] = [];
+      webpackRequire.f.j!('feature', promises);
+      await Promise.all(promises);
+      expect(webpackRequire.m.factory).toBe(factory);
+    },
+  );
+
+  it('rejects asynchronous export evaluation failures and permits retry', async () => {
+    const webpackRequire = createWebpackRequire();
+    webpackRequire.lynx_aci = { feature: 'async/Card.bundle' };
+    const factory = rs.fn();
+    const chunk = { ids: ['feature'], modules: { factory } };
+    let callback!: (result: unknown) => void;
+    let attempts = 0;
+    const globalObject = {
+      lynx: {
+        loadScript: rs.fn(),
+        requireModuleAsync: rs.fn(),
+        QueryComponent(_source: string, next: (result: unknown) => void) {
+          callback = next;
+        },
+      },
+      lynxCoreInject: {
+        tt: {
+          getDynamicComponentExports() {
+            if (attempts++ === 0) {
+              throw new Error('export evaluation failed');
+            }
+            return chunk;
+          },
+        },
+      },
+      [LYNX_BUNDLE_REGISTRY]: remoteRegistry(),
+    };
+
+    patchLynxChunkLoading(webpackRequire, 'remote', globalObject);
+    const failed: PromiseLike<unknown>[] = [];
+    webpackRequire.f.j!('feature', failed);
+    const rejection = expect(Promise.all(failed)).rejects.toThrow(
+      'export evaluation failed',
+    );
+    expect(() =>
+      callback({ code: 0, detail: { schema: 'Card' } }),
+    ).not.toThrow();
+    await rejection;
+    expect(webpackRequire.m.factory).toBeUndefined();
+
+    const retried: PromiseLike<unknown>[] = [];
+    webpackRequire.f.j!('feature', retried);
+    callback({ code: 0, detail: { schema: 'Card' } });
+    await Promise.all(retried);
+    expect(webpackRequire.m.factory).toBe(factory);
+  });
+
   it('rejects direct chunk exports from background QueryComponent', async () => {
     const webpackRequire = createWebpackRequire();
     webpackRequire.lynx_aci = {
@@ -532,7 +617,8 @@ describe('patchLynxChunkLoading lazy bundle loading', () => {
     webpackRequire.lynx_aci = { feature: 'async/Card.bundle' };
     const factory = rs.fn();
     const chunk = { ids: ['feature'], modules: { factory } };
-    const queryComponent = rs.fn((_source, callback) => {
+    const queryComponent = rs.fn(function (this: unknown, _source, callback) {
+      expect(this).toBe(globalObject);
       queueMicrotask(() =>
         callback({
           code: 0,

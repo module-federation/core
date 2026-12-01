@@ -84,7 +84,7 @@
     "@lynx-js/tasm": "^0.0.39 || ^0.0.49",
     "@lynx-js/react": ">=0.123.1",
     "@lynx-js/template-webpack-plugin": "^0.13.1 || ^0.16.0",
-    "@lynx-js/web-core": "^0.22.3 || ^0.26.0",
+    "@lynx-js/web-core": "^0.22.3 || ^0.26.0 || ^0.27.0",
     "@rsbuild/core": "^2.0.0",
     "@rspack/core": ">=2.1.5-canary-54a0d8f3-20260715194831 <3"
   },

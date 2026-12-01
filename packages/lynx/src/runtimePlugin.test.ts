@@ -66,6 +66,41 @@ afterEach(() => {
 });
 
 describe('lynxRuntimePlugin entry loading', () => {
+  it('preserves the native JavaScript entry loader receiver', async () => {
+    const container = createContainer();
+    const runtime: TestLynx = {
+      requireModuleAsync(entry, callback) {
+        expect(this).toBe(runtime);
+        expect(entry).toBe(remoteInfo.entry);
+        callback(null, container);
+      },
+    };
+    setLynx(runtime);
+
+    await expect(loadEntry(lynxRuntimePlugin())).resolves.toBe(container);
+  });
+
+  it('preserves native bundle fetch and entry execution receivers', async () => {
+    const container = createContainer();
+    const runtime: TestLynx = {
+      async fetchBundle(entry) {
+        expect(this).toBe(runtime);
+        expect(entry).toBe(bundleRemoteInfo.entry);
+        return { code: 0, url: 'lynx-cache://remote' };
+      },
+      loadScript() {
+        expect(this).toBe(runtime);
+        return container;
+      },
+      requireModuleAsync: rs.fn(),
+    };
+    setLynx(runtime);
+
+    const loaded = await loadEntry(lynxRuntimePlugin(), bundleRemoteInfo);
+    loaded.get('./Card');
+    expect(container.get).toHaveBeenCalledWith('./Card');
+  });
+
   it('loads plain JavaScript entries in the background realm', async () => {
     const container = createContainer();
     const requireModuleAsync = rs.fn(

@@ -8,6 +8,27 @@ import {
 import { createWebpackRequire } from './runtimeChunkLoading.testUtils';
 
 describe('patchLynxChunkLoading section loading', () => {
+  it('preserves the native section loader receiver', async () => {
+    const webpackRequire = createWebpackRequire();
+    const factory = rs.fn();
+    const globalObject = {
+      lynx: {
+        loadScript() {
+          expect(this).toBe(globalObject.lynx);
+          return { ids: ['feature'], modules: { factory } };
+        },
+        requireModuleAsync: rs.fn(),
+      },
+      [LYNX_BUNDLE_REGISTRY]: new Map([['remote', 'lynx-cache://remote']]),
+    };
+
+    patchLynxChunkLoading(webpackRequire, 'remote', globalObject);
+    const promises: PromiseLike<unknown>[] = [];
+    webpackRequire.f.j!('feature', promises);
+    await Promise.all(promises);
+    expect(webpackRequire.m.factory).toBe(factory);
+  });
+
   it('installs and deduplicates section chunks', async () => {
     const webpackRequire = createWebpackRequire();
     const factory = rs.fn();

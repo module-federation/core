@@ -262,7 +262,7 @@ it.each([
   60000,
 );
 
-it('keeps unnamed import groups out of rollback expose assets', async () => {
+it('keeps unnamed sibling import groups out of expose assets', async () => {
   collectGraph.mockImplementation(actualCollectGraph);
   const directory = await mkdtemp(path.join(__dirname, 'mf-unnamed-group-'));
   try {
@@ -322,10 +322,8 @@ it('keeps unnamed import groups out of rollback expose assets', async () => {
         );
         expect(artifact.exposes[0].assets).toEqual({
           js: {
-            // The pre-graph reader excludes the unnamed sibling chunk.
-            sync: useLegacyStats
-              ? ['exposed.js']
-              : ['exposed.js', 'other_js.js'],
+            // Both readers exclude a sibling that imports the expose.
+            sync: ['exposed.js'],
             async: [],
           },
           css: { sync: [], async: [] },

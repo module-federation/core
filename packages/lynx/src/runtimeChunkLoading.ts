@@ -242,7 +242,7 @@ const loadQueryComponent = (
     }
     const resolver = createQueryResolver();
     try {
-      const query = queryComponent(request, (result) => {
+      const query = queryComponent.call(globalObject, request, (result) => {
         if (result.code === 0 && result.data && 'evalResult' in result.data) {
           resolver.resolve(result.data.evalResult);
         } else {
@@ -260,9 +260,11 @@ const loadQueryComponent = (
     return resolver.promise;
   }
 
-  const queryComponent = lynx.QueryComponent ?? nativeLynx?.QueryComponent;
-  const getExports =
-    globalObject.lynxCoreInject?.tt?.getDynamicComponentExports;
+  const queryOwner =
+    typeof lynx.QueryComponent === 'function' ? lynx : nativeLynx;
+  const queryComponent = queryOwner?.QueryComponent;
+  const exportsOwner = globalObject.lynxCoreInject?.tt;
+  const getExports = exportsOwner?.getDynamicComponentExports;
   if (!queryComponent) {
     return Promise.reject(
       new Error('Lynx background split chunk loading requires QueryComponent.'),
@@ -270,28 +272,34 @@ const loadQueryComponent = (
   }
 
   const resolver = createQueryResolver();
-  queryComponent(request, (result) => {
-    const schema =
-      isRecord(result) && isRecord(result.detail)
-        ? result.detail.schema
-        : undefined;
-    if (typeof schema === 'string' && !getExports) {
+  queryComponent.call(queryOwner, request, (result) => {
+    try {
+      const schema =
+        isRecord(result) && isRecord(result.detail)
+          ? result.detail.schema
+          : undefined;
+      if (typeof schema === 'string' && !getExports) {
+        resolver.reject(
+          new Error(
+            'Lynx background split chunk loading requires getDynamicComponentExports.',
+          ),
+        );
+        return;
+      }
+      const exports =
+        isRecord(result) && result.code === 0 && typeof schema === 'string'
+          ? getExports!.call(exportsOwner, schema)
+          : undefined;
+      if (exports !== undefined) {
+        resolver.resolve(exports);
+        return;
+      }
+      resolver.reject(queryError(request, result));
+    } catch (error) {
       resolver.reject(
-        new Error(
-          'Lynx background split chunk loading requires getDynamicComponentExports.',
-        ),
+        error instanceof Error ? error : new Error(String(error)),
       );
-      return;
     }
-    const exports =
-      isRecord(result) && result.code === 0 && typeof schema === 'string'
-        ? getExports!(schema)
-        : undefined;
-    if (exports !== undefined) {
-      resolver.resolve(exports);
-      return;
-    }
-    resolver.reject(queryError(request, result));
   });
   return resolver.promise;
 };
@@ -396,7 +404,7 @@ export const patchLynxChunkLoading = (
         );
       }
       const sectionPath = getChunkSectionPath(webpackRequire.u(chunkId));
-      const value = loadScript(sectionPath, { bundleName });
+      const value = loadScript.call(lynx, sectionPath, { bundleName });
       if (!isChunk(value)) {
         throw new Error(
           `Lynx section "${sectionPath}" did not export a valid webpack chunk.`,

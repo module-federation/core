@@ -147,7 +147,7 @@ export const loadJavaScriptEntry = (
     timeout,
     `Timed out loading Lynx remote entry "${entryGlobalName}" from "${entry}" after ${timeout}ms.`,
     (resolve, reject, isSettled) => {
-      requireModuleAsync(entry, (error, value) => {
+      requireModuleAsync.call(lynx, entry, (error, value) => {
         if (isSettled()) {
           return;
         }
@@ -256,7 +256,7 @@ export const loadBundleEntry = (
     timeout,
     `Timed out loading Lynx remote bundle "${entryGlobalName}" from "${entry}" after ${timeout}ms.`,
     (resolve, reject, isSettled) => {
-      Promise.resolve(fetchBundle(entry)).then(
+      Promise.resolve(fetchBundle.call(lynx, entry)).then(
         (value) => {
           if (isSettled()) {
             return;
