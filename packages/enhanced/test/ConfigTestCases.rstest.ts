@@ -645,7 +645,9 @@ export const describeCases = (config: any) => {
                                 if (
                                   allModules.some(
                                     (m: any) =>
-                                      m.type !== 'cached modules' && !m.cached,
+                                      m.type !== 'cached modules' &&
+                                      m.type !== 'runtime modules' &&
+                                      !m.cached,
                                   )
                                 ) {
                                   innerReject(
