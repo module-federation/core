@@ -66,6 +66,7 @@ export function createInstance<T extends ModuleFederation>(
 export function initInstance<T extends ModuleFederation>(
   options: UserOptions,
   construct: (options: UserOptions) => T,
+  validate?: (instance: ModuleFederation) => void,
 ): T {
   // A global reset or remote removal can unregister the cached instance.
   if (
@@ -83,6 +84,7 @@ export function initInstance<T extends ModuleFederation>(
   if (!instance) {
     return (bundleInstance = createInstance(normalizedOptions, construct));
   }
+  validate?.(instance);
   instance.initOptions(normalizedOptions);
   if (!bundleInstance) {
     bundleInstance = instance;

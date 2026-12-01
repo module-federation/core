@@ -123,5 +123,6 @@ export function snapshotPlugin(): ModuleFederationRuntimePlugin {
 }
 
 export const snapshot: SnapshotCapability = {
+  id: '@module-federation/snapshot/1',
   plugins: () => [snapshotPlugin(), generatePreloadAssetsPlugin()],
 };
