@@ -43,7 +43,6 @@ import type { RemoteHandler } from './remote';
 import type { SharedHandler } from './shared';
 import type { SnapshotHandler } from './plugins/snapshot/SnapshotHandler';
 import { DEFAULT_SCOPE } from './constant';
-import { assertCapabilityMethods } from './utils/composition';
 
 type BridgeHookContext = object;
 type BridgeHookResult = {
@@ -290,15 +289,15 @@ export class FederationCore {
     userOptions: UserOptions,
     { shared, remote, snapshot, platform }: ResolvedCapabilities,
     available: Partial<ResolvedCapabilities>,
+    validate?: {
+      remote: (
+        handlers: ReturnType<ResolvedCapabilities['remote']['create']>,
+      ) => void;
+      shared: (
+        handler: ReturnType<ResolvedCapabilities['shared']['create']>,
+      ) => void;
+    },
   ) {
-    assertCapabilityMethods('platform', platform, [
-      'isBrowser',
-      'loadScript',
-      'loadEntry',
-    ]);
-    assertCapabilityMethods('remote', remote, ['create']);
-    assertCapabilityMethods('shared', shared, ['create']);
-    if (snapshot) assertCapabilityMethods('snapshot', snapshot, ['plugins']);
     this.capabilities = Object.freeze(available);
     const plugins = snapshot ? snapshot.plugins() : [];
     // TODO: Validate the details of the options
@@ -316,32 +315,10 @@ export class FederationCore {
     this.options = defaultOptions;
     this.platform = platform;
     const handlers = remote.create(this);
-    assertCapabilityMethods('remote', handlers?.remote, [
-      'formatAndRegisterRemote',
-      'loadRemote',
-      'preloadRemote',
-      'registerRemotes',
-      'initRawContainer',
-      'getRemoteModuleAndOptions',
-    ]);
-    assertCapabilityMethods('remote snapshot', handlers?.snapshot, [
-      'loadRemoteSnapshotInfo',
-    ]);
-    assertCapabilityMethods(
-      'remote snapshot manifestCache',
-      handlers.snapshot.manifestCache,
-      ['delete'],
-    );
+    validate?.remote(handlers);
     this.snapshotHandler = handlers.snapshot as SnapshotHandler;
     const sharedHandler = shared.create(this);
-    assertCapabilityMethods('shared', sharedHandler, [
-      'formatShareInfos',
-      'registerShared',
-      'loadShare',
-      'loadShareSync',
-      'initializeSharing',
-      'initShareScopeMap',
-    ]);
+    validate?.shared(sharedHandler);
     // A disabled capability hands back its contract-only stand-in; the
     // public type keeps the full handler, as it did before capabilities.
     this.sharedHandler = sharedHandler as SharedHandler;

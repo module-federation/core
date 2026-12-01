@@ -9,7 +9,11 @@ export { FederationKernel } from './kernel';
 export { assertCompatibleCapabilities } from './utils/composition';
 import { shared } from './shared';
 import { remote } from './remote';
-import { snapshot } from './plugins/snapshot';
+import {
+  snapshot,
+  snapshotPlugin,
+  SNAPSHOT_CAPABILITY_ID,
+} from './plugins/snapshot';
 import { universal } from './platform/universal';
 import { getRemoteEntry as getRemoteEntryWithPlatform } from './utils/load';
 import type { ResolvedCapabilities, UserOptions } from './type';
@@ -17,6 +21,7 @@ import type { ResolvedCapabilities, UserOptions } from './type';
 declare const FEDERATION_OPTIMIZE_NO_REMOTE: boolean;
 declare const FEDERATION_OPTIMIZE_NO_SHARED: boolean;
 declare const FEDERATION_OPTIMIZE_NO_SNAPSHOT_PLUGIN: boolean;
+declare const ENV_TARGET: 'web' | 'node';
 
 const helpers = helpersDefault;
 const Module = (
@@ -25,6 +30,29 @@ const Module = (
     ? UnavailableRemoteModule
     : RemoteModule
 ) as typeof RemoteModule;
+
+// The full root selects its built-in platform through ENV_TARGET. Keep its
+// Node preload hook empty without pulling browser asset generation into that
+// build; explicit kernel platforms still use the platform-aware capability.
+const fullSnapshot =
+  typeof ENV_TARGET !== 'undefined' && ENV_TARGET === 'node'
+    ? {
+        id: SNAPSHOT_CAPABILITY_ID,
+        plugins: () => [
+          snapshotPlugin(),
+          {
+            name: 'generate-preload-assets-plugin',
+            async generatePreloadAssets() {
+              return {
+                cssAssets: [],
+                jsAssetsWithoutEntry: [],
+                entryAssets: [],
+              };
+            },
+          },
+        ],
+      }
+    : snapshot;
 
 // Deprecated migration bridge for integrations such as Vite that still emit
 // capability defines. Keep these readers at the public root only; the composed
@@ -47,7 +75,7 @@ const legacyCapabilities = (): ResolvedCapabilities => ({
     (typeof FEDERATION_OPTIMIZE_NO_SNAPSHOT_PLUGIN === 'boolean' &&
       FEDERATION_OPTIMIZE_NO_SNAPSHOT_PLUGIN)
       ? undefined
-      : snapshot,
+      : fullSnapshot,
   platform:
     typeof FEDERATION_OPTIMIZE_NO_REMOTE === 'boolean' &&
     FEDERATION_OPTIMIZE_NO_REMOTE &&

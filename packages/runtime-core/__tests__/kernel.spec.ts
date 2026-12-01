@@ -18,6 +18,7 @@ import type {
   ModuleFederationRuntimePlugin,
   Platform,
   RemoteCapability,
+  SharedCapability,
 } from '../src/type';
 
 declare global {
@@ -248,6 +249,57 @@ describe('FederationKernel', () => {
       'Invalid remote snapshot capability: loadRemoteSnapshotInfo must be a function',
     );
   });
+
+  it('validates a custom remote result before creating sharing or applying plugins', () => {
+    const createShared = rs.fn(shared.create);
+    const apply = rs.fn();
+    const beforeInit = rs.fn((args) => args);
+    const incomplete = {
+      create(host: Parameters<typeof remote.create>[0]) {
+        const handlers = remote.create(host);
+        handlers.snapshot.manifestCache =
+          {} as typeof handlers.snapshot.manifestCache;
+        return handlers;
+      },
+    } as RemoteCapability;
+
+    expect(
+      () =>
+        new FederationKernel(
+          {
+            name: 'invalid-snapshot-cache',
+            plugins: [{ name: 'must-not-initialize', apply, beforeInit }],
+          },
+          { remote: incomplete, shared: { create: createShared } },
+        ),
+    ).toThrow(
+      'Invalid remote snapshot manifestCache capability: delete must be a function',
+    );
+    expect(createShared).not.toHaveBeenCalled();
+    expect(apply).not.toHaveBeenCalled();
+    expect(beforeInit).not.toHaveBeenCalled();
+  });
+
+  it('validates a custom shared result before applying plugins', () => {
+    const apply = rs.fn();
+    const beforeInit = rs.fn((args) => args);
+    const incomplete = {
+      create: () => ({}),
+    } as unknown as SharedCapability;
+
+    expect(
+      () =>
+        new FederationKernel(
+          {
+            name: 'invalid-shared-handler',
+            plugins: [{ name: 'must-not-initialize', apply, beforeInit }],
+          },
+          { shared: incomplete },
+        ),
+    ).toThrow('Invalid shared capability: formatShareInfos must be a function');
+    expect(apply).not.toHaveBeenCalled();
+    expect(beforeInit).not.toHaveBeenCalled();
+  });
 });
 
 describe('root ModuleFederation', () => {
@@ -362,5 +414,18 @@ describe('root ModuleFederation', () => {
       { timeout: 10_000 },
     );
     expect(JSON.parse(stdout)).toEqual({ disabledModule: true });
+  }, 15_000);
+
+  it('keeps Node full-root preload behavior separate from explicit kernel platforms', async () => {
+    const { stdout } = await promisify(execFile)(
+      process.execPath,
+      [path.join(__dirname, 'fixtures/node-snapshot.cjs')],
+      { timeout: 10_000 },
+    );
+    expect(JSON.parse(stdout)).toEqual({
+      fullEntryAssets: 0,
+      browserKernelEntryAssets: 1,
+      nodeKernelEntryAssets: 0,
+    });
   }, 15_000);
 });

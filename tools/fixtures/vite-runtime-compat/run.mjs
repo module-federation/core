@@ -143,7 +143,9 @@ async function worker(command, settings) {
     }),
   ]);
   return async () => {
-    child.kill('SIGTERM');
+    // Vite installs its own signal handler, which can exit with code 143 before
+    // this fixture saves its graph. Ask our worker to close through IPC instead.
+    if (child.connected) child.send({ close: true });
     await Promise.race([
       completed,
       pause(15_000).then(() => {
@@ -197,7 +199,16 @@ async function visit(port, label, check, path = '/') {
   const page = await context.newPage();
   const errors = [];
   const failures = [];
+  const consoleMessages = [];
+  const httpErrors = [];
   page.on('pageerror', (error) => errors.push(error.message));
+  page.on('console', (message) =>
+    consoleMessages.push({ type: message.type(), text: message.text() }),
+  );
+  page.on('response', (response) => {
+    if (response.status() >= 400)
+      httpErrors.push({ url: response.url(), status: response.status() });
+  });
   page.on('requestfailed', (request) =>
     failures.push(`${request.url()}: ${request.failure()?.errorText}`),
   );
@@ -218,8 +229,24 @@ async function visit(port, label, check, path = '/') {
     console.log(`[vite-runtime-compat] ${label} passed`);
     return value;
   } catch (error) {
+    writeFileSync(
+      join(report, `failure-${label}.json`),
+      `${JSON.stringify(
+        {
+          label,
+          url: page.url(),
+          error: error.stack || error.message,
+          pageErrors: errors,
+          failedRequests: failures,
+          httpErrors,
+          console: consoleMessages,
+        },
+        null,
+        2,
+      )}\n`,
+    );
     throw new Error(
-      `${label}: ${error.message}\nPage errors: ${JSON.stringify(errors)}\nRequests: ${JSON.stringify(failures)}`,
+      `${label}: ${error.message}\nPage errors: ${JSON.stringify(errors)}\nRequests: ${JSON.stringify(failures)}\nHTTP errors: ${JSON.stringify(httpErrors)}\nConsole: ${JSON.stringify(consoleMessages)}`,
       { cause: error },
     );
   } finally {

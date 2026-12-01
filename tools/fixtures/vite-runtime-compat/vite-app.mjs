@@ -182,7 +182,6 @@ if (command === 'build') {
 } else {
   const server = await createServer(config);
   await server.listen();
-  process.send?.({ ready: true, port });
   let closing = false;
   const close = async () => {
     if (closing) return;
@@ -193,4 +192,8 @@ if (command === 'build') {
   };
   process.on('SIGTERM', close);
   process.on('SIGINT', close);
+  process.on('message', (message) => {
+    if (message?.close === true) void close();
+  });
+  process.send?.({ ready: true, port });
 }
