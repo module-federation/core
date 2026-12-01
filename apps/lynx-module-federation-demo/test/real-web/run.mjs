@@ -8,9 +8,7 @@ import { createArtifactServer } from '../support/artifact-server.mjs';
 
 const testRoot = path.dirname(fileURLToPath(import.meta.url));
 const appRoot = path.resolve(testRoot, '../..');
-const repoRoot = path.resolve(appRoot, '../..');
 const requireFromApp = createRequire(path.join(appRoot, 'package.json'));
-const requireFromRepo = createRequire(path.join(repoRoot, 'package.json'));
 
 const resolveFromApp = (specifier) =>
   path.dirname(requireFromApp.resolve(`${specifier}/package.json`));
@@ -78,7 +76,7 @@ const { origin: baseUrl, requests } = artifactServer;
 const requestedPaths = () =>
   requests.map(({ path: requestPath }) => requestPath);
 
-const playwrightEntry = requireFromRepo.resolve('@playwright/test');
+const playwrightEntry = requireFromApp.resolve('@playwright/test');
 const playwrightModule = await import(pathToFileURL(playwrightEntry));
 const { chromium } = playwrightModule.default ?? playwrightModule;
 let browser;
