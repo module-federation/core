@@ -7,7 +7,7 @@
  */
 import { describe, expect, it, rs } from '@rstest/core';
 import { TreeShakingStatus } from '@module-federation/sdk';
-import { ModuleFederation } from '../src/core';
+import { ModuleFederation } from '../src';
 import { getSharedVersions } from '../src/utils/share';
 import type {
   ModuleFederationRuntimePlugin,
