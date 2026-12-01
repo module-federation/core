@@ -3,31 +3,43 @@ import { utils } from '@module-federation/managers';
 import { composeKeyWithSeparator } from '@module-federation/sdk';
 
 let version = 0;
-const versions = new WeakMap<object, string>();
+const BUILD_VERSION_SYMBOL = Symbol.for(
+  '@module-federation/manifest/compilationBuildVersion',
+);
 
 /** Frameworks assign a shared build identity before federation compilation hooks run. */
 export function setCompilationBuildVersion(
   compilation: object,
   buildVersion: string,
 ): void {
-  const previous = versions.get(compilation);
+  const target = compilation as Record<symbol, string | undefined>;
+  const previous = target[BUILD_VERSION_SYMBOL];
   if (previous && previous !== buildVersion) {
     throw new Error(
       'A compilation build version cannot change after assignment.',
     );
   }
-  versions.set(compilation, buildVersion);
+  Object.defineProperty(target, BUILD_VERSION_SYMBOL, {
+    value: buildVersion,
+    enumerable: false,
+    configurable: false,
+  });
 }
 
 /** One identity per compilation, shared by the container and its manifest. */
 export function getCompilationBuildVersion(compilation: Compilation): string {
-  let value = versions.get(compilation);
+  const target = compilation as unknown as Record<symbol, string | undefined>;
+  let value = target[BUILD_VERSION_SYMBOL];
   if (!value) {
     value =
       compilation.options.mode === 'development'
         ? String((version = Math.max(Date.now(), version + 1)))
         : utils.getBuildVersion(compilation.compiler.context);
-    versions.set(compilation, value);
+    Object.defineProperty(target, BUILD_VERSION_SYMBOL, {
+      value,
+      enumerable: false,
+      configurable: false,
+    });
   }
   return value;
 }
