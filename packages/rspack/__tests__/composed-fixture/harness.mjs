@@ -166,8 +166,9 @@ const { outRoot, builds, multi, watch, rspackCore } = JSON.parse(
   process.argv[2],
 );
 // rspackCore names another installed @rspack/core directory, such as a 1.x release.
+// Resolve the package name so export-map-only compiler previews also load.
 const { rspack } = rspackCore
-  ? createRequire(path.join(rspackCore, 'package.json'))(rspackCore)
+  ? createRequire(path.join(rspackCore, 'package.json'))('@rspack/core')
   : defaultCore;
 const results = [];
 if (multi) {

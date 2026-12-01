@@ -1,6 +1,5 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { MIN_RUNTIME_VERSION } from '@module-federation/managers';
 import { ComposedRuntimePlugin } from '../src/ComposedRuntimePlugin';
 import { resolveRspackRuntimeImplementation } from '../src/ModuleFederationPlugin';
 
@@ -95,9 +94,7 @@ it('fails the build for an older runtime family', async () => {
 
   expect(compilation.errors.map((e) => e.message)).toEqual([
     expect.stringMatching(
-      new RegExp(
-        `^The federation runtime cannot be composed: @module-federation/webpack-bundler-runtime at .* does not export "\\./compose": the installed runtime family lacks the subpath exports this build needs; update the @module-federation runtime packages to the release that added them \\(${MIN_RUNTIME_VERSION.replace(/\./g, '\\.')}\\)\\.$`,
-      ),
+      /^The federation runtime cannot be composed: @module-federation\/webpack-bundler-runtime at .* does not export "\.\/compose": the installed runtime family lacks the subpath exports this build needs; install aligned @module-federation runtime packages that provide the required composition exports\.$/,
     ),
   ]);
   expect(compilation.warnings).toEqual([]);

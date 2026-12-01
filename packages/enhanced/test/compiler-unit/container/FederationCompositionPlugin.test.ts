@@ -5,10 +5,7 @@ import { createRequire } from 'module';
 import os from 'os';
 import path from 'path';
 import { promisify } from 'util';
-import {
-  MIN_RUNTIME_VERSION,
-  resolveRuntimeFamily,
-} from '@module-federation/managers';
+import { resolveRuntimeFamily } from '@module-federation/managers';
 import { normalizeWebpackPath } from '@module-federation/sdk/normalize-webpack-path';
 import ModuleFederationPlugin from '../../../src/lib/container/ModuleFederationPlugin';
 import ContainerReferencePlugin from '../../../src/lib/container/ContainerReferencePlugin';
@@ -238,7 +235,7 @@ describe('FederationCompositionPlugin', () => {
     expect(entries[2].resource).not.toBe(entries[0].resource);
   });
 
-  it('fails the build for an older runtime family and names the minimum version', async () => {
+  it('fails the build for an older runtime family and names the required exports', async () => {
     const context = fixture({ 'index.js': 'export default 1;' });
     const { stats } = await compile(context, {
       optimization: { minimize: false, emitOnErrors: true },
@@ -247,7 +244,7 @@ describe('FederationCompositionPlugin', () => {
 
     expect(messages(stats.errors)).toEqual([
       expect.stringContaining(
-        `does not export "./compose": the installed runtime family lacks the subpath exports this build needs; update the @module-federation runtime packages to the release that added them (${MIN_RUNTIME_VERSION})`,
+        'does not export "./compose": the installed runtime family lacks the subpath exports this build needs; install aligned @module-federation runtime packages that provide the required composition exports',
       ),
     ]);
   });
