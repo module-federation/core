@@ -29,30 +29,29 @@ function isEsmRemoteEntryLoadError(err: unknown): boolean {
   );
 }
 
-async function loadEsmEntry({
+async function loadModuleEntry({
   entry,
   remoteEntryExports,
   name,
   getEntryUrl,
+  system,
 }: {
   entry: string;
   remoteEntryExports: RemoteEntryExports | undefined;
   name: string;
   getEntryUrl?: (url: string) => string;
+  system: boolean;
 }): Promise<RemoteEntryExports> {
   return new Promise<RemoteEntryExports>((resolve, reject) => {
     const rejectEntry = (loadError: unknown) => {
-      if (isEsmRemoteEntryLoadError(loadError)) {
+      if (!system && isEsmRemoteEntryLoadError(loadError)) {
         const originalMsg =
           loadError instanceof Error ? loadError.message : String(loadError);
         try {
           error(
             RUNTIME_008,
             runtimeDescMap,
-            {
-              remoteName: name,
-              resourceUrl: url,
-            },
+            { remoteName: name, resourceUrl: url },
             originalMsg,
           );
         } catch (runtimeError) {
@@ -60,59 +59,38 @@ async function loadEsmEntry({
           return;
         }
       }
-
       reject(loadError);
     };
 
-    const url = getEntryUrl ? getEntryUrl(entry) : entry;
+    const url = !system && getEntryUrl ? getEntryUrl(entry) : entry;
     try {
-      if (!remoteEntryExports) {
-        if (typeof FEDERATION_ALLOW_NEW_FUNCTION !== 'undefined') {
-          new Function('callbacks', `import("${url}")${importCallback}`)([
-            resolve,
-            rejectEntry,
-          ]);
-        } else {
-          import(/* webpackIgnore: true */ /* @vite-ignore */ url)
-            .then(resolve)
-            .catch(rejectEntry);
-        }
-      } else {
+      if (remoteEntryExports) {
         resolve(remoteEntryExports);
-      }
-    } catch (e) {
-      const msg = e instanceof Error ? e.message : String(e);
-      error(`Failed to load ESM entry from "${url}". ${msg}`);
-    }
-  });
-}
-
-async function loadSystemJsEntry({
-  entry,
-  remoteEntryExports,
-}: {
-  entry: string;
-  remoteEntryExports: RemoteEntryExports | undefined;
-}): Promise<RemoteEntryExports> {
-  return new Promise<RemoteEntryExports>((resolve, reject) => {
-    try {
-      if (!remoteEntryExports) {
+      } else if (system) {
         //@ts-ignore
         if (typeof __system_context__ === 'undefined') {
           //@ts-ignore
-          System.import(entry).then(resolve).catch(reject);
+          System.import(url).then(resolve).catch(reject);
         } else {
-          new Function(
-            'callbacks',
-            `System.import("${entry}")${importCallback}`,
-          )([resolve, reject]);
+          new Function('callbacks', `System.import("${url}")${importCallback}`)(
+            [resolve, reject],
+          );
         }
+      } else if (typeof FEDERATION_ALLOW_NEW_FUNCTION !== 'undefined') {
+        new Function('callbacks', `import("${url}")${importCallback}`)([
+          resolve,
+          rejectEntry,
+        ]);
       } else {
-        resolve(remoteEntryExports);
+        import(/* webpackIgnore: true */ /* @vite-ignore */ url)
+          .then(resolve)
+          .catch(rejectEntry);
       }
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
-      error(`Failed to load SystemJS entry from "${entry}". ${msg}`);
+      error(
+        `Failed to load ${system ? 'SystemJS' : 'ESM'} entry from "${url}". ${msg}`,
+      );
     }
   });
 }
@@ -212,12 +190,14 @@ export async function loadEntryDom({
   resourceContext?: ResourceLoadContext;
 }) {
   const { entry, entryGlobalName: globalName, name, type } = remoteInfo;
-  if (isEsmRemoteType(type)) {
-    return loadEsmEntry({ entry, remoteEntryExports, name, getEntryUrl });
-  }
-
-  if (type === 'system') {
-    return loadSystemJsEntry({ entry, remoteEntryExports });
+  if (isEsmRemoteType(type) || type === 'system') {
+    return loadModuleEntry({
+      entry,
+      remoteEntryExports,
+      name,
+      getEntryUrl,
+      system: type === 'system',
+    });
   }
 
   return loadEntryScript({
