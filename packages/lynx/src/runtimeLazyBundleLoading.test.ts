@@ -612,6 +612,50 @@ describe('patchLynxChunkLoading lazy bundle loading', () => {
     expect(webpackRequire.m.factory).toBeUndefined();
   });
 
+  it('rejects asynchronous main-thread export failures and permits retry', async () => {
+    const webpackRequire = createWebpackRequire();
+    webpackRequire.lynx_aci = { feature: 'async/Card.bundle' };
+    const factory = rs.fn();
+    const chunk = { ids: ['feature'], modules: { factory } };
+    let callback!: (result: {
+      code: number;
+      data?: { evalResult?: unknown };
+    }) => void;
+    const globalObject = {
+      lynx: { loadScript: rs.fn() },
+      __QueryComponent(_source: string, next: typeof callback) {
+        callback = next;
+        return null;
+      },
+      [LYNX_BUNDLE_REGISTRY]: remoteRegistry(),
+    };
+
+    patchLynxChunkLoading(webpackRequire, 'remote', globalObject);
+    const failed: PromiseLike<unknown>[] = [];
+    webpackRequire.f.j!('feature', failed);
+    const rejection = expect(Promise.all(failed)).rejects.toThrow(
+      'main-thread export evaluation failed',
+    );
+    expect(() =>
+      callback({
+        code: 0,
+        data: {
+          get evalResult() {
+            throw new Error('main-thread export evaluation failed');
+          },
+        },
+      }),
+    ).not.toThrow();
+    await rejection;
+    expect(webpackRequire.m.factory).toBeUndefined();
+
+    const retried: PromiseLike<unknown>[] = [];
+    webpackRequire.f.j!('feature', retried);
+    callback({ code: 0, data: { evalResult: chunk } });
+    await Promise.all(retried);
+    expect(webpackRequire.m.factory).toBe(factory);
+  });
+
   it('loads main-thread split chunks through the asynchronous Web QueryComponent API', async () => {
     const webpackRequire = createWebpackRequire();
     webpackRequire.lynx_aci = { feature: 'async/Card.bundle' };

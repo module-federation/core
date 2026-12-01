@@ -243,10 +243,16 @@ const loadQueryComponent = (
     const resolver = createQueryResolver();
     try {
       const query = queryComponent.call(globalObject, request, (result) => {
-        if (result.code === 0 && result.data && 'evalResult' in result.data) {
-          resolver.resolve(result.data.evalResult);
-        } else {
-          resolver.reject(queryError(request, result));
+        try {
+          if (result.code === 0 && result.data && 'evalResult' in result.data) {
+            resolver.resolve(result.data.evalResult);
+          } else {
+            resolver.reject(queryError(request, result));
+          }
+        } catch (error) {
+          resolver.reject(
+            error instanceof Error ? error : new Error(String(error)),
+          );
         }
       });
       if (query && 'evalResult' in query) {

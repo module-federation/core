@@ -46,7 +46,7 @@ iOS resource provider; set `LYNX_HOST_ORIGIN` when they live elsewhere.
 
 ## Rspeedy compiler resolution
 
-Rspeedy 0.17 resolves its own `@rspack/core`, while this demo pins the
+Rspeedy resolves its own `@rspack/core`, while this demo pins the
 pkg.pr.new preview of the [Rspack layers stack](https://github.com/web-infra-dev/rspack/pull/14913)
 at `44017e21f108fa7abec1c3631a3a7efc7a8f334b`, also installed under the existing
 `@rspack-canary/core` alias. `rspack-canary-rspeedy.mjs` starts Rspeedy with
