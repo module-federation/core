@@ -81,7 +81,7 @@ describe('unlayered snapshot fallback execution', () => {
         },
       ],
     } as ReturnType<typeof getGlobalSnapshotInfoByModuleInfo>);
-    const origin = { name: 'snapshot-host' };
+    const origin = { name: 'snapshot-host', platform: {} };
     const webpackRequire = {
       p: '/assets/',
       federation: {

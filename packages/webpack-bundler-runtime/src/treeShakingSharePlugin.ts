@@ -2,11 +2,9 @@ import type {
   ModuleFederationRuntimePlugin,
   ShareArgs,
 } from '@module-federation/runtime/types';
-import {
-  getGlobalSnapshotInfoByModuleInfo,
-  getRemoteEntry,
-} from '@module-federation/runtime-core/kernel';
+import { getGlobalSnapshotInfoByModuleInfo } from '@module-federation/runtime-core/kernel';
 import { disambiguateSharedScopes } from '@module-federation/sdk/core';
+import { loadSharedEntry } from './loadSharedEntry';
 import type { WebpackRequire } from './types';
 
 export function createTreeShakingSharePlugin(
@@ -106,7 +104,7 @@ export function createTreeShakingSharePlugin(
           secondarySharedTreeShakingName
         ) {
           treeShaking.get = async () => {
-            const shareEntry = await getRemoteEntry({
+            const shareEntry = await loadSharedEntry(webpackRequire, {
               origin,
               remoteInfo: {
                 name: secondarySharedTreeShakingName,
@@ -122,7 +120,7 @@ export function createTreeShakingSharePlugin(
             await shareEntry.init(
               origin,
               // @ts-ignore
-              __webpack_require__.federation.bundlerRuntime,
+              webpackRequire.federation.bundlerRuntime,
             );
             // @ts-ignore
             const getter = shareEntry.get();
