@@ -24,6 +24,7 @@ export {
   FAMILY_PACKAGES,
   MIN_RUNTIME_VERSION,
   RUNTIME_FAMILY,
+  identifyRuntimePackage,
   resolveRuntimeFamily,
 } from './composition/family';
 export type {

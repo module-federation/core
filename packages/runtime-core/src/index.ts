@@ -1,25 +1,64 @@
 import helpersDefault, { type IGlobalUtils, type IShareUtils } from './helpers';
-import { Module } from './module';
-import { FederationCore } from './core';
+import { Module as RemoteModule } from './module';
+import { UnavailableRemoteModule, disabledRemote } from './remote/disabled';
+import { disabledShared } from './shared/disabled';
+import { FederationCore, unavailablePlatform } from './core';
 
 export { FederationKernel } from './core';
+// The CommonJS kernel subpath intentionally resolves to the public root.
+export { assertCompatibleCapabilities } from './utils/composition';
 import { shared } from './shared';
 import { remote } from './remote';
 import { snapshot } from './plugins/snapshot';
 import { universal } from './platform/universal';
 import type { ResolvedCapabilities, UserOptions } from './type';
 
+declare const FEDERATION_OPTIMIZE_NO_REMOTE: boolean;
+declare const FEDERATION_OPTIMIZE_NO_SHARED: boolean;
+declare const FEDERATION_OPTIMIZE_NO_SNAPSHOT_PLUGIN: boolean;
+
 const helpers = helpersDefault;
-const fullCapabilities: ResolvedCapabilities = {
-  shared,
-  remote,
-  snapshot,
-  platform: universal,
-};
+const Module = (
+  typeof FEDERATION_OPTIMIZE_NO_REMOTE === 'boolean' &&
+  FEDERATION_OPTIMIZE_NO_REMOTE
+    ? UnavailableRemoteModule
+    : RemoteModule
+) as typeof RemoteModule;
+
+// Deprecated migration bridge for integrations such as Vite that still emit
+// capability defines. Keep these readers at the public root only; the composed
+// kernel selects capabilities explicitly and never reads these defines.
+// Inline checks also preserve parse-time folding for those older integrations.
+const legacyCapabilities = (): ResolvedCapabilities => ({
+  shared:
+    typeof FEDERATION_OPTIMIZE_NO_SHARED === 'boolean' &&
+    FEDERATION_OPTIMIZE_NO_SHARED
+      ? disabledShared
+      : shared,
+  remote:
+    typeof FEDERATION_OPTIMIZE_NO_REMOTE === 'boolean' &&
+    FEDERATION_OPTIMIZE_NO_REMOTE
+      ? disabledRemote
+      : remote,
+  snapshot:
+    (typeof FEDERATION_OPTIMIZE_NO_REMOTE === 'boolean' &&
+      FEDERATION_OPTIMIZE_NO_REMOTE) ||
+    (typeof FEDERATION_OPTIMIZE_NO_SNAPSHOT_PLUGIN === 'boolean' &&
+      FEDERATION_OPTIMIZE_NO_SNAPSHOT_PLUGIN)
+      ? undefined
+      : snapshot,
+  platform:
+    typeof FEDERATION_OPTIMIZE_NO_REMOTE === 'boolean' &&
+    FEDERATION_OPTIMIZE_NO_REMOTE &&
+    typeof FEDERATION_OPTIMIZE_NO_SHARED === 'boolean' &&
+    FEDERATION_OPTIMIZE_NO_SHARED
+      ? unavailablePlatform
+      : universal,
+});
 
 export class ModuleFederation extends FederationCore {
   constructor(userOptions: UserOptions) {
-    super(userOptions, fullCapabilities);
+    super(userOptions, legacyCapabilities());
   }
 }
 export {

@@ -12,7 +12,9 @@ import {
 import { normalizeWebpackPath } from '@module-federation/sdk/normalize-webpack-path';
 import ModuleFederationPlugin from '../../../src/lib/container/ModuleFederationPlugin';
 import ContainerReferencePlugin from '../../../src/lib/container/ContainerReferencePlugin';
-import { COVERED_BY_OPTIONS } from '../../../src/lib/container/runtime/FederationCompositionPlugin';
+import FederationCompositionPlugin, {
+  COVERED_BY_OPTIONS,
+} from '../../../src/lib/container/runtime/FederationCompositionPlugin';
 
 const webpack = require(
   normalizeWebpackPath('webpack'),
@@ -158,10 +160,18 @@ const loadSecondCopy = () =>
   createRequire(__filename)(
     '../../../dist/src/lib/container/ContainerReferencePlugin',
   ).default;
+const loadSecondOwner = () =>
+  createRequire(__filename)(
+    '../../../dist/src/lib/container/ModuleFederationPlugin',
+  ).default as typeof ModuleFederationPlugin;
 
 describe('FederationCompositionPlugin', () => {
-  const host = (experiments, extra = {}) =>
-    new ModuleFederationPlugin({
+  const host = (
+    experiments,
+    extra = {},
+    Constructor = ModuleFederationPlugin,
+  ) =>
+    new Constructor({
       name: 'composition_host',
       remotes: { remote: 'remote@http://localhost:3001/remoteEntry.js' },
       dts: false,
@@ -290,7 +300,26 @@ describe('FederationCompositionPlugin', () => {
     expect(moduleNames(stats).some((name) => COMPOSE.test(name))).toBe(false);
   });
 
-  it('selects legacy when the user aliases a runtime package', async () => {
+  it.each(['externalRuntime', 'provideExternalRuntime'] as const)(
+    'explains that disable options cannot prune the full runtime requested by %s',
+    async (option) => {
+      const context = fixture({ 'index.js': 'export default 1;' });
+      const { stats } = await compile(context, {
+        plugins: [
+          host({
+            [option]: true,
+            optimization: { disableShared: true, disableSnapshot: true },
+          }),
+        ],
+      });
+      expect(messages(stats.errors)).toEqual([]);
+      expect(messages(stats.warnings).join('\n')).toContain(
+        'The disableShared, disableSnapshot options do not prune the full runtime selected for this build',
+      );
+    },
+  );
+
+  it('explains ineffective disable options when a user alias selects the full runtime', async () => {
     const context = fixture({ 'index.js': 'export default 1;' });
     const { stats } = await compile(context, {
       resolve: {
@@ -301,7 +330,11 @@ describe('FederationCompositionPlugin', () => {
           ),
         },
       },
-      plugins: [host()],
+      plugins: [
+        host({
+          optimization: { disableShared: true, disableSnapshot: true },
+        }),
+      ],
     });
 
     expect(messages(stats.warnings)).toEqual([
@@ -309,6 +342,9 @@ describe('FederationCompositionPlugin', () => {
         /because @module-federation\/runtime is aliased by resolve\.alias\["@module-federation\/runtime\$"\]/,
       ),
     ]);
+    expect(messages(stats.warnings).join('\n')).toContain(
+      'The disableShared, disableSnapshot options do not prune the full runtime selected for this build',
+    );
     expect(moduleNames(stats).some((name) => COMPOSE.test(name))).toBe(false);
   });
 
@@ -393,6 +429,171 @@ describe('FederationCompositionPlugin', () => {
     );
   });
 
+  it('accepts equivalent family entry and directory anchors from two owners', async () => {
+    const context = fixture({ 'index.js': 'export default 1;' });
+    const family = resolveRuntimeFamily(__dirname);
+    const implementation =
+      family.members['@module-federation/runtime-tools']!.root;
+    const { stats } = await compile(context, {
+      plugins: [
+        host({}, { name: 'first', implementation }),
+        host(
+          {},
+          {
+            name: 'second',
+            implementation: require.resolve(
+              '@module-federation/runtime-tools',
+              {
+                paths: [implementation],
+              },
+            ),
+          },
+        ),
+      ],
+    });
+
+    expect(messages(stats.errors)).toEqual([]);
+    expect(
+      moduleNames(stats).filter((name) => COMPOSE.test(name)),
+    ).toHaveLength(1);
+  });
+
+  it.each([
+    [
+      'target',
+      { optimization: { target: 'web' } },
+      { optimization: { target: 'node' } },
+    ],
+    ['externalRuntime', {}, { externalRuntime: true }],
+    ['provideExternalRuntime', {}, { provideExternalRuntime: true }],
+  ])(
+    'rejects conflicting %s owners in either application order',
+    async (_, left, right) => {
+      const context = fixture({ 'index.js': 'export default 1;' });
+      const OtherOwner = loadSecondOwner();
+      expect(OtherOwner).not.toBe(ModuleFederationPlugin);
+      const failure = async (reverse: boolean) => {
+        const owners = [
+          host(left, { name: 'first' }),
+          host(right, { name: 'second' }, OtherOwner),
+        ];
+        try {
+          await compile(context, {
+            plugins: reverse ? owners.reverse() : owners,
+          });
+          throw new Error('Conflicting owners compiled successfully');
+        } catch (error) {
+          return (error as Error).message;
+        }
+      };
+      const forward = await failure(false);
+      const reversed = await failure(true);
+      expect(forward).toMatch(/Conflicting federation runtime owners/);
+      expect(forward).toContain('"first"');
+      expect(forward).toContain('"second"');
+      expect(reversed).toBe(forward);
+    },
+  );
+
+  it('rejects different resolved families in either application order', async () => {
+    const context = fixture({ 'index.js': 'export default 1;' });
+    const implementation = customRuntime(context, 'require-only');
+    const failure = async (reverse: boolean) => {
+      const owners = [
+        host({}, { name: 'first' }),
+        host({}, { name: 'second', implementation }),
+      ];
+      try {
+        await compile(context, {
+          plugins: reverse ? owners.reverse() : owners,
+        });
+        throw new Error('Different families compiled successfully');
+      } catch (error) {
+        return (error as Error).message;
+      }
+    };
+    const forward = await failure(false);
+    expect(forward).toMatch(/Conflicting federation runtime owners/);
+    expect(await failure(true)).toBe(forward);
+  });
+
+  it('rejects an incompatible shared compiler slot', async () => {
+    const context = fixture({ 'index.js': 'export default 1;' });
+    await expect(
+      compile(context, {
+        plugins: [
+          {
+            apply(compiler) {
+              compiler[Symbol.for('module-federation.composition/1')] = {
+                participants: [],
+                sealed: false,
+              };
+            },
+          },
+          host({}),
+        ],
+      }),
+    ).rejects.toThrow(/Incompatible federation compiler composition contract/);
+  });
+
+  it('rejects options from an older copy that does not register ownership', async () => {
+    const context = fixture({ 'index.js': 'export default 1;' });
+    await expect(
+      compile(context, {
+        plugins: [
+          host({}),
+          {
+            apply(compiler) {
+              FederationCompositionPlugin.register(compiler, {
+                kind: 'options',
+                disable: {},
+                needs: [],
+              });
+            },
+          },
+        ],
+      }),
+    ).rejects.toThrow(/did not register its runtime owner/);
+  });
+
+  it('rejects an explicit child owner before changing the parent options', async () => {
+    const context = fixture({ 'index.js': 'export default 1;' });
+    let childError: unknown;
+    let aliasesBefore: unknown;
+    let aliasesAfter: unknown;
+    let child: import('webpack').Compiler | undefined;
+    const { stats } = await compile(context, {
+      plugins: [
+        host({}),
+        {
+          apply(compiler) {
+            compiler.hooks.thisCompilation.tap(
+              'Create federation child',
+              (compilation) => {
+                aliasesBefore = { ...compiler.options.resolve.alias };
+                child = compilation.createChildCompiler(
+                  'federation-child',
+                  {},
+                  [],
+                );
+                try {
+                  host({}, { name: 'child' }).apply(child);
+                } catch (error) {
+                  childError = error;
+                }
+                aliasesAfter = { ...compiler.options.resolve.alias };
+              },
+            );
+          },
+        },
+      ],
+    });
+    expect(messages(stats.errors)).toEqual([]);
+    expect(child?.parentCompilation).toBeDefined();
+    expect((childError as Error)?.message).toMatch(/child compiler/);
+    expect(aliasesAfter).toEqual(aliasesBefore);
+  });
+
   it('errors when a plugin externalizes a runtime package in a composed build', async () => {
     const context = fixture({
       'index.js':
@@ -416,6 +617,42 @@ describe('FederationCompositionPlugin', () => {
         /^"@module-federation\/runtime-core" is external, but the composed federation bootstrap imports the runtime/,
       ),
     ]);
+  });
+
+  it('rejects a rule alias that changes a composed capability to a renamed package', async () => {
+    const context = fixture({
+      'index.js': 'export default 1;',
+      'replacement/package.json': JSON.stringify({
+        name: 'unrelated-runtime-core',
+        type: 'module',
+      }),
+      'replacement/shared.js':
+        'export const shared = { create() { throw new Error("wrong runtime family"); } };',
+    });
+    const family = resolveRuntimeFamily(__dirname);
+    const sharedEntry = path.join(
+      family.members['@module-federation/runtime-core']!.root,
+      'dist/shared/capability.js',
+    );
+    const { stats } = await compile(context, {
+      module: {
+        rules: [
+          {
+            test: /\.m?js$/,
+            resolve: {
+              alias: {
+                [sharedEntry]: path.join(context, 'replacement/shared.js'),
+              },
+            },
+          },
+        ],
+      },
+      plugins: [host({})],
+    });
+    expect(messages(stats.errors).join('\n')).toContain(
+      'unrelated-runtime-core',
+    );
+    expect(messages(stats.errors).join('\n')).toMatch(/runtime family/);
   });
 
   it('errors when a remote module is built without the remotes adapter', async () => {

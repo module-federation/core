@@ -16,7 +16,8 @@ export const RUNTIME_FAMILY = {
     './adapters/share-scope',
     './adapters/container',
   ],
-  '@module-federation/runtime': ['./compose'],
+  // Rspack also redirects the public runtime root to this ESM entry.
+  '@module-federation/runtime': ['./compose', './bundler'],
   '@module-federation/runtime-core': [
     './kernel',
     './shared',
@@ -60,6 +61,29 @@ export function resolveRuntimeFamily(anchor: string): RuntimeFamily {
     from = member.root;
   }
   return { anchor, members };
+}
+
+/** Identify a resolved runtime module without relying on bundler-private metadata. */
+export function identifyRuntimePackage(
+  resource: string,
+): { name: string; root: string } | undefined {
+  // NormalModule resources may include loader prefixes and resource queries.
+  const file = resource.slice(resource.lastIndexOf('!') + 1).split(/[?#]/)[0];
+  if (!path.isAbsolute(file)) return undefined;
+  let realFile: string;
+  try {
+    realFile = fs.realpathSync(file);
+  } catch {
+    // Virtual and missing modules have no package identity on disk.
+    return undefined;
+  }
+  const member = findNamedPackage(path.dirname(realFile));
+  if (!member || typeof member.name !== 'string') {
+    return undefined;
+  }
+  // Keep unexpected names: a rule can replace a runtime import with a renamed
+  // package, and the graph checker must see the owner that actually resolved.
+  return { name: member.name, root: member.root };
 }
 
 function readMember(

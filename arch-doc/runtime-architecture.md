@@ -80,7 +80,9 @@ The foundation of the runtime system is the `ModuleFederation` class in `@module
 
 ### Capabilities
 
-`ModuleFederation` extends `FederationKernel`, which takes its handlers as capabilities: `shared`, `remote`, `snapshot`, and a `platform` loader. The public root constructs `ModuleFederation` with every capability and the universal platform. A generated bootstrap imports only the capabilities its build uses from the `@module-federation/runtime-core` subpaths and passes them to `@module-federation/runtime/compose`:
+`ModuleFederation` and `FederationKernel` share a `FederationCore` base. The public root supplies the full capabilities and universal platform; the kernel supplies the caller's explicit `shared`, `remote`, `snapshot`, and `platform` implementations, with disabled handlers for omitted capabilities. This keeps the kernel from importing the full constructor and avoids adding disabled implementations to a full-runtime ESM graph. The public root retains deprecated capability-define readers for integrations that have not migrated yet, including Vite.
+
+A generated bootstrap imports only the capabilities its build uses from the `@module-federation/runtime-core` ESM subpaths and passes them to `@module-federation/runtime/compose`:
 
 ```typescript
 import { init } from '@module-federation/runtime/compose';
@@ -90,7 +92,25 @@ import { web } from '@module-federation/runtime-core/platform/web';
 const host = init({ name: 'host', remotes }, { remote, platform: web });
 ```
 
-A capability that is not passed gets a disabled handler. The snapshot plugins (`snapshotPlugin()` and `generatePreloadAssetsPlugin()`) are registered only with the `snapshot` capability, and `snapshot` needs `remote`.
+A capability that is not passed gets a disabled handler. The snapshot plugins (`snapshotPlugin()` and `generatePreloadAssetsPlugin()`) are registered only with the `snapshot` capability, and `snapshot` needs `remote`. The remote capability still constructs the snapshot service used by its handler. Omitting the snapshot capability excludes automatic manifest discovery and preload plugin wiring; it does not promise that every snapshot-related implementation disappears from a remote-enabled graph.
+
+Structural exclusion applies to the ESM entries. CommonJS subpaths preserve compatibility, and some intentionally resolve to the public root. Importing a full root elsewhere in a bundle also includes its dependencies. Validate the emitted graph and measure sizes with the application's actual settings.
+
+### Instance and evaluator contracts
+
+Capabilities are fixed at construction. Composed `init` validates the requested capabilities and platform before applying new options to an existing name/version instance. A compatible superset can satisfy a narrower request. An incompatible request reports the conflicting capability or evaluator; use a distinct name or `createInstance` for an independent composition.
+
+Built-in capabilities have stable contract identifiers so equivalent installed copies can cooperate. A custom capability can provide an `id` only when it promises interchangeable behavior. Custom platforms are isolated by object identity unless they provide an `entryCacheKey`, which promises compatible evaluation and realm semantics. When overriding a built-in `loadEntry`, remove its inherited key or choose a new one. Change identities when changing these contracts.
+
+Remote entry promises remain in the shared loading cache, with evaluator-specific keys when required. Compatible evaluators deduplicate loads; incompatible evaluators cannot reuse one another's evaluated containers. Error hooks receive the actual selected key, and rejection cleanup, remote replacement, and global reset handle scoped entries as well as the original name/URL key.
+
+### Compiler composition contract
+
+Enhanced and Rspack use the same managers planner, family resolver, and ESM import resolver. The runtime family includes `runtime-tools`, `webpack-bundler-runtime`, `runtime`, `runtime-core`, and `sdk`; `runtime/compose` and `runtime/bundler` are both required. Mode selection and bootstrap rendering use the same cached resolutions.
+
+Every explicit owner on an Enhanced compiler registers before runtime hooks are deduplicated. Owners must agree on the resolved family, target platform, and external-runtime policy. Standalone federation plugins contribute adapter requirements. A capability is disabled only when every explicit options participant disables it; a real remote or shared-consumption module cannot subsequently require that disabled capability. Empty share-scope and container stubs remain valid.
+
+The final module graph checks actual package ownership and requests, including absolute externals, renamed replacements, mixed ESM/CommonJS copies, missing adapters, and multiple bootstraps. Known aliases or externals select a full-runtime fallback; the warning names the reason and explains when disable options cannot prune that fallback. Unsupported families fail in the major release. Ordinary child compilers remain supported, but explicitly assigning another federation runtime owner to a child is rejected before inherited options can be changed.
 
 ```mermaid
 classDiagram
@@ -247,6 +267,8 @@ class RemoteHandler {
 ## Runtime Convenience Layer
 
 The `@module-federation/runtime` package provides singleton management and simplified APIs:
+
+Application modules using a composed instance can import `getInstance`, `loadRemote`, `loadShare`, and the registration APIs from `@module-federation/runtime/instance`. This entry delegates to the same bundle-local instance as the public root and `runtime/compose`, without importing the full constructor. It does not initialize an instance. `createInstance` registers an independent instance without replacing the bundle's default; a finder passed to `getInstance` can locate it.
 
 ### Singleton Pattern Implementation
 ```typescript
@@ -782,7 +804,9 @@ hooks = new PluginSystem({
 });
 ```
 
-#### SnapshotHandler Hooks (conditional)
+#### SnapshotHandler Hooks
+
+The remote capability owns this snapshot service even when the automatic snapshot plugins are omitted.
 ```typescript
 hooks = new PluginSystem({
   beforeLoadRemoteSnapshot: new AsyncHook<[{

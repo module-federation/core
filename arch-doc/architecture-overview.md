@@ -296,7 +296,7 @@ graph TB
 - `@module-federation/modern-js` and `@module-federation/modern-js-v3` compose Modern, Rsbuild, Node, bridge-react, manifest, runtime, and CLI integration.
 - `@module-federation/rsbuild-plugin` wraps enhanced/node/sdk behavior for Rsbuild and Rslib, including SSR-oriented utilities and manifest integration.
 - `@module-federation/rspress-plugin` layers Rspress docs behavior on top of enhanced, error-codes, rsbuild-plugin, and sdk.
-- `@module-federation/esbuild` provides an Esbuild integration that still reuses runtime, sdk, and webpack-bundler-runtime semantics.
+- `@module-federation/esbuild` provides an Esbuild integration that reuses runtime, sdk, and webpack-bundler-runtime semantics. Its container template can initialize a supplied composed bundler runtime. It does not yet generate a capability plan or a selective bootstrap itself; that build-time integration is implemented in Enhanced and Rspack.
 - `@module-federation/metro` owns Metro and React Native behavior: resolver, serializer, manifest middleware, request rewriting, bundle-remote CLI, VM management, and plugin compatibility helpers. `metro-plugin-rock`, `metro-plugin-rnef`, and `metro-plugin-rnc-cli` are thin adapters on top of it.
 
 #### **Bridge, Storybook, Devtools, and Playground**

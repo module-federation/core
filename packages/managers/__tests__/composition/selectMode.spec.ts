@@ -9,6 +9,8 @@ import {
   resolveRuntimeFamily,
 } from '../../src/composition/family';
 import { selectMode, type ModeInputs } from '../../src/composition/selectMode';
+import { planComposition } from '../../src/composition/plan';
+import { resolveImports } from '../../src/composition/resolveImports';
 import { composableFamily, dualExports, packageDir, tempDir } from './fixtures';
 
 const RUNTIME = '@module-federation/runtime';
@@ -26,6 +28,29 @@ const unsupportedReason = async (family: ReturnType<typeof composable>) => {
 describe('selectMode', () => {
   it('composes a family that exports every required subpath', async () => {
     expect(await selectMode(composable(), {})).toEqual({ mode: 'composed' });
+  });
+
+  it('falls back before rendering when a custom runtime lacks its ESM root', async () => {
+    const root = composableFamily(tempDir(), {
+      [RUNTIME]: { exports: dualExports(['./compose']) },
+    });
+    expect(await legacyReason({}, resolveRuntimeFamily(root))).toContain(
+      'does not export "./bundler"',
+    );
+  });
+
+  it('falls back when the runtime root only supports require', async () => {
+    const root = composableFamily(tempDir(), {
+      [RUNTIME]: {
+        exports: {
+          ...dualExports(RUNTIME_FAMILY[RUNTIME]),
+          './bundler': { require: './dist/bundler.cjs' },
+        },
+      },
+    });
+    expect(await legacyReason({}, resolveRuntimeFamily(root))).toMatch(
+      /runtime\/bundler.*cannot be imported for composition/,
+    );
   });
 
   it.each([
@@ -148,6 +173,46 @@ describe('selectMode', () => {
   });
 
   describe('externals', () => {
+    it.each(['named', 'absolute'])(
+      'checks the %s request of a selected capability',
+      async (form) => {
+        const family = composable();
+        const plan = planComposition([], 'web');
+        const name = '@module-federation/runtime-core/shared';
+        const request =
+          form === 'named' ? name : resolveImports(plan, family)[name];
+
+        expect(
+          await legacyReason(
+            {
+              plan,
+              externals: async (data: { request: string }) =>
+                data.request === request ? 'mfShared' : undefined,
+            },
+            family,
+          ),
+        ).toBe(`${request} is externalized`);
+      },
+    );
+
+    it('does not probe an unused platform as though it were imported', async () => {
+      expect(
+        await legacyReason({
+          plan: planComposition([], 'web'),
+          externals: /^@module-federation\/runtime-core\/platform\/node$/,
+        }),
+      ).toBeUndefined();
+    });
+
+    it('does not consume or retain the state of a global external regexp', async () => {
+      const externals = /^@module-federation\/runtime-tools$/g;
+      externals.lastIndex = 7;
+
+      expect(await legacyReason({ externals })).toContain('is externalized');
+      expect(await legacyReason({ externals })).toContain('is externalized');
+      expect(externals.lastIndex).toBe(7);
+    });
+
     const cases: [string, ModeInputs['externals']][] = [
       ['a string', RUNTIME],
       ['an object key', { [RUNTIME]: 'mf' }],

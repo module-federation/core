@@ -4,6 +4,7 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
+import { resolveRuntimeFamily } from '@module-federation/managers';
 import { resolveRspackRuntimeImplementation } from '../src/ModuleFederationPlugin';
 
 jest.setTimeout(120_000);
@@ -46,6 +47,7 @@ interface BuildSpec {
   noVirtualModules?: boolean;
   buildVersion?: string;
   alias?: Record<string, string>;
+  ruleAlias?: Record<string, string>;
   externalsPattern?: string;
   referenceRemotes?: Record<string, string>;
 }
@@ -309,13 +311,138 @@ describe('composed runtime', () => {
     ]);
   });
 
+  it('fails when a rule alias changes a runtime capability to a different package', async () => {
+    const replacement = path.join(outRoot, 'renamed-runtime');
+    fs.mkdirSync(replacement);
+    fs.writeFileSync(
+      path.join(replacement, 'package.json'),
+      JSON.stringify({ name: 'unrelated-runtime-core', type: 'module' }),
+    );
+    fs.writeFileSync(
+      path.join(replacement, 'shared.js'),
+      'export const shared = { create() { throw new Error("wrong runtime family"); } };',
+    );
+    const sharedEntry = path.resolve(
+      __dirname,
+      '../../runtime-core/dist/shared/capability.js',
+    );
+    const [b] = await harness(
+      [
+        {
+          out: 'check/rule-alias',
+          target: 'node',
+          mf: host(),
+          ruleAlias: { [sharedEntry]: path.join(replacement, 'shared.js') },
+        },
+      ],
+      { allowErrors: true },
+    );
+    expect(b.errors.join('\n')).toContain('unrelated-runtime-core');
+    expect(b.errors.join('\n')).toMatch(/runtime family/);
+  });
+
+  it('fails when a plugin externalizes an absolute composition import', async () => {
+    const sharedEntry = path.resolve(
+      __dirname,
+      '../../runtime-core/dist/shared/capability.js',
+    );
+    const [b] = await harness(
+      [
+        {
+          out: 'check/absolute-external',
+          target: 'node',
+          mf: host(),
+          externalsPattern: `^${sharedEntry.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`,
+        },
+      ],
+      { allowErrors: true },
+    );
+    expect(b.errors.join('\n')).toContain(`"${sharedEntry}" is external`);
+  });
+
+  it('fails when a native remote module needs an explicitly disabled capability', async () => {
+    const [b] = await harness(
+      [
+        {
+          out: 'check/disabled-remote',
+          target: 'node',
+          mf: {
+            name: 'host',
+            experiments: { optimization: { disableRemote: true } },
+          },
+          referenceRemotes: { remoteApp: 'remoteApp@http://localhost/x.js' },
+        },
+      ],
+      { allowErrors: true },
+    );
+    expect(b.errors.join('\n')).toMatch(/disableRemote.*remote.*capability/);
+  });
+
+  it('fails when the selected family has no runtime/bundler export', async () => {
+    const family = resolveRuntimeFamily(resolveRspackRuntimeImplementation());
+    const familyRoot = path.join(outRoot, 'family-without-runtime-bundler');
+    for (const [name, member] of Object.entries(family.members)) {
+      const target = path.join(familyRoot, 'node_modules', name);
+      fs.mkdirSync(path.dirname(target), { recursive: true });
+      if (
+        name === '@module-federation/runtime-core' ||
+        name === '@module-federation/sdk'
+      ) {
+        fs.symlinkSync(member!.root, target, 'junction');
+        continue;
+      }
+      fs.mkdirSync(target);
+      fs.cpSync(path.join(member!.root, 'dist'), path.join(target, 'dist'), {
+        recursive: true,
+      });
+      const manifest = JSON.parse(
+        fs.readFileSync(path.join(member!.root, 'package.json'), 'utf8'),
+      );
+      if (name === '@module-federation/runtime')
+        delete manifest.exports['./bundler'];
+      fs.writeFileSync(
+        path.join(target, 'package.json'),
+        JSON.stringify(manifest),
+      );
+    }
+    fs.symlinkSync(
+      path.resolve(__dirname, '../../error-codes'),
+      path.join(familyRoot, 'node_modules/@module-federation/error-codes'),
+      'junction',
+    );
+    const [b] = await harness(
+      [
+        {
+          out: 'unsupported/no-runtime-bundler',
+          target: 'web',
+          mf: host({
+            implementation: path.join(
+              familyRoot,
+              'node_modules/@module-federation/runtime-tools',
+            ),
+          }),
+        },
+      ],
+      { allowErrors: true },
+    );
+    expect(composedEntries(b)).toEqual([]);
+    expect(b.errors.join('\n')).toMatch(
+      /The federation runtime cannot be composed:.*runtime.*does not export "\.\/bundler"/,
+    );
+    expect(b.warnings).toEqual([]);
+  });
+
   it('keeps the full runtime and warns when @rspack/core has no VirtualModulesPlugin', async () => {
     const [b] = await harness([
       {
         out: 'legacy/host',
         target: 'web',
         noVirtualModules: true,
-        mf: host(),
+        mf: host({
+          experiments: {
+            optimization: { disableShared: true, disableSnapshot: true },
+          },
+        }),
       },
     ]);
     expect(composedEntries(b)).toEqual([]);
@@ -328,6 +455,9 @@ describe('composed runtime', () => {
         'This build uses the full federation runtime because this @rspack/core has no experiments.VirtualModulesPlugin',
       ),
     ]);
+    expect(b.warnings.join('\n')).toContain(
+      'The disableShared, disableSnapshot options do not prune the full runtime selected for this build',
+    );
   });
 
   it.each([
@@ -355,6 +485,28 @@ describe('composed runtime', () => {
     ]);
     expect(JSON.parse(stdout)).toEqual(['host:9.9.9']);
   });
+
+  it.each(['externalRuntime', 'provideExternalRuntime'] as const)(
+    'explains that disable options cannot prune the full runtime requested by %s',
+    async (option) => {
+      const [b] = await harness([
+        {
+          out: `legacy/${option}-disabled-options`,
+          target: 'web',
+          mf: host({
+            experiments: {
+              [option]: true,
+              optimization: { disableShared: true, disableSnapshot: true },
+            },
+          }),
+        },
+      ]);
+      expect(composedEntries(b)).toEqual([]);
+      expect(b.warnings.join('\n')).toContain(
+        'The disableShared, disableSnapshot options do not prune the full runtime selected for this build',
+      );
+    },
+  );
 
   it('keeps the full runtime and warns when resolve.alias already maps the bundler runtime', async () => {
     const bundlerRuntime = require.resolve(

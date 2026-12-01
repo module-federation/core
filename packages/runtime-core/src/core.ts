@@ -49,6 +49,7 @@ import type { SnapshotHandler } from './plugins/snapshot/SnapshotHandler';
 import { DEFAULT_SCOPE } from './constant';
 import { disabledRemote } from './remote/disabled';
 import { disabledShared } from './shared/disabled';
+import { assertCapabilityMethods } from './utils/composition';
 
 type BridgeHookContext = object;
 type BridgeHookResult = {
@@ -103,6 +104,7 @@ export class FederationCore {
   sharedHandler: SharedHandler;
   remoteHandler: RemoteHandler;
   platform: Platform;
+  readonly capabilities: Readonly<Partial<ResolvedCapabilities>>;
   shareScopeMap: ShareScopeMap;
   loaderHook = new PluginSystem({
     // FIXME: may not be suitable , not open to the public yet
@@ -294,6 +296,20 @@ export class FederationCore {
     userOptions: UserOptions,
     { shared, remote, snapshot, platform }: ResolvedCapabilities,
   ) {
+    assertCapabilityMethods('platform', platform, [
+      'isBrowser',
+      'loadScript',
+      'loadEntry',
+    ]);
+    assertCapabilityMethods('remote', remote, ['create']);
+    assertCapabilityMethods('shared', shared, ['create']);
+    if (snapshot) assertCapabilityMethods('snapshot', snapshot, ['plugins']);
+    this.capabilities = Object.freeze({
+      shared: shared === disabledShared ? undefined : shared,
+      remote: remote === disabledRemote ? undefined : remote,
+      snapshot,
+      platform: platform === unavailablePlatform ? undefined : platform,
+    });
     const plugins = snapshot ? snapshot.plugins() : [];
     // TODO: Validate the details of the options
     // Initialize options with default values
@@ -310,10 +326,35 @@ export class FederationCore {
     this.options = defaultOptions;
     this.platform = platform;
     const handlers = remote.create(this);
+    assertCapabilityMethods('remote', handlers?.remote, [
+      'formatAndRegisterRemote',
+      'loadRemote',
+      'preloadRemote',
+      'registerRemotes',
+      'initRawContainer',
+      'getRemoteModuleAndOptions',
+    ]);
+    assertCapabilityMethods('remote snapshot', handlers?.snapshot, [
+      'loadRemoteSnapshotInfo',
+    ]);
+    assertCapabilityMethods(
+      'remote snapshot manifestCache',
+      handlers.snapshot.manifestCache,
+      ['delete'],
+    );
+    this.snapshotHandler = handlers.snapshot as SnapshotHandler;
+    const sharedHandler = shared.create(this);
+    assertCapabilityMethods('shared', sharedHandler, [
+      'formatShareInfos',
+      'registerShared',
+      'loadShare',
+      'loadShareSync',
+      'initializeSharing',
+      'initShareScopeMap',
+    ]);
     // A disabled capability hands back its contract-only stand-in; the
     // public type keeps the full handler, as it did before capabilities.
-    this.snapshotHandler = handlers.snapshot as SnapshotHandler;
-    this.sharedHandler = shared.create(this) as SharedHandler;
+    this.sharedHandler = sharedHandler as SharedHandler;
     this.remoteHandler = handlers.remote as RemoteHandler;
     this.shareScopeMap = this.sharedHandler.shareScopeMap;
     this.registerPlugins([

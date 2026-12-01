@@ -58,7 +58,7 @@ Essa combinação é adequada para um produtor mínimo que apenas expõe módulo
 
 ### Compor o runtime em um projeto sem ModuleFederationPlugin
 
-Se o seu projeto empacota o runtime diretamente, sem `ModuleFederationPlugin`, importe de `@module-federation/runtime/compose` apenas as capacidades que ele usa. Uma capacidade que você não importa não entra no grafo de módulos, em nenhum modo de otimização.
+Se o seu projeto empacota o runtime diretamente, sem `ModuleFederationPlugin`, use a entrada ESM de `@module-federation/runtime/compose` e importe as capacidades necessárias. As capacidades omitidas ficam fora desse grafo ESM em qualquer modo de otimização. As entradas de compatibilidade CommonJS não oferecem a mesma garantia estrutural; importar a raiz completa em outro módulo também inclui suas dependências.
 
 Por exemplo, um host web que apenas consome Remotes:
 
@@ -73,8 +73,12 @@ await host.loadRemote('shop/Button');
 
 Adicione `shared` de `@module-federation/runtime-core/shared` e `snapshot` de `@module-federation/runtime-core/snapshot` quando o build precisar deles. `import { init } from '@module-federation/runtime'` continua fornecendo o runtime completo.
 
+Outros módulos da aplicação podem importar `getInstance`, `loadRemote` e as APIs de registro de `@module-federation/runtime/instance` para acessar a composição inicializada sem incluir o construtor completo.
+
+As capacidades e a plataforma são definidas na criação da instância. Chamar `init` da entrada de composição novamente com o mesmo nome e versão reutiliza uma instância compatível; uma composição incompatível falha antes de alterar as opções. Use outro nome ou `createInstance` quando precisar de uma composição independente.
+
 :::info
-Os defines `FEDERATION_OPTIMIZE_NO_REMOTE`, `FEDERATION_OPTIMIZE_NO_SHARED`, `FEDERATION_OPTIMIZE_NO_SNAPSHOT_PLUGIN` e `FEDERATION_HAS_EXPOSES` foram removidos. O runtime não os lê mais.
+Enhanced e Rspack não emitem mais defines de capacidades. A raiz pública de runtime-core mantém temporariamente a leitura dos defines obsoletos `FEDERATION_OPTIMIZE_NO_REMOTE`, `FEDERATION_OPTIMIZE_NO_SHARED` e `FEDERATION_OPTIMIZE_NO_SNAPSHOT_PLUGIN` para integrações como Vite que ainda os emitem. Composições explícitas ignoram esses defines. As leituras de `FEDERATION_HAS_EXPOSES` e `FEDERATION_BUILD_IDENTIFIER` foram removidas.
 :::
 
 ## O que cada opção remove
@@ -104,7 +108,7 @@ Mantenha esse recurso quando React, Vue, uma biblioteca de componentes ou outra 
 
 ### disableSnapshot
 
-Remove Manifest / Snapshot e os recursos relacionados de preloading. Isso pode reduzir ainda mais o resultado, mas o impacto é mais amplo que o das outras opções.
+Remove a descoberta automática de Manifest / Snapshot e os plugins de preloading relacionados. Um runtime com capacidade remota ainda contém o serviço de snapshot usado pelo manipulador remoto; portanto, essa opção não garante a remoção de todos os módulos relacionados a snapshots.
 
 Habilite apenas ao usar Remotes JavaScript comuns, sem sincronização de tipos, atualizações a quente, preloading, DevTools, descoberta dinâmica ou outro recurso que dependa de Snapshot. Consulte o [guia de Manifest / Snapshot](/guide/basic/manifest-snapshot.html#impact-de-disablesnapshot) para ver o impacto completo.
 
@@ -150,7 +154,7 @@ O consumo de módulos remotos deve permanecer habilitado.
 
 `externalRuntime` extrai o código de runtime de cada `remoteEntry.js` para que vários builds reutilizem um único runtime externo. Ele reduz principalmente downloads duplicados. `disableRemote`, `disableShared` e `disableSnapshot` removem recursos de que o build não precisa.
 
-As duas abordagens podem ser combinadas: primeiro remova os recursos não utilizados e depois use `externalRuntime` para reduzir código duplicado entre os resultados. Ao usar um runtime externo, a página deve fornecer antecipadamente um runtime compatível. Consulte [experiments.externalRuntime](/configure/experiments.html#externalruntime) para ver os detalhes de configuração.
+`externalRuntime` e `provideExternalRuntime` selecionam o caminho de runtime completo. As opções `disableRemote`, `disableShared` e `disableSnapshot` do consumidor não removem código do runtime fornecido. O build avisa quando essas opções são combinadas; o provedor deve disponibilizar capacidades compatíveis antes de a página carregar. Outros caminhos de runtime completo, incluindo aliases ou externals, têm a mesma limitação. Consulte [experiments.externalRuntime](/configure/experiments.html#externalruntime) para ver os detalhes de configuração.
 
 ## Verifique se a otimização funciona
 
@@ -162,7 +166,7 @@ Registre o tamanho do resultado antes da otimização usando o mesmo modo de bui
 
 Faça o build e registre o tamanho do `remoteEntry.js` ou do arquivo que realmente contém o runtime. Confirme cada redução antes de combinar opções. Isso facilita identificar tanto o benefício quanto a perda de algum comportamento necessário.
 
-O caso de teste do repositório produziu os resultados abaixo. Os três builds usam o alvo web e desabilitam Snapshot para isolar as duas opções. Os valores demonstram a redução relativa; os resultados reais variam conforme o projeto e a versão.
+Os números abaixo são medições históricas da implementação anterior baseada em defines, e não do runtime composto descrito acima. Os três builds usam o alvo web e desabilitam Snapshot para isolar as duas opções. Meça novamente a composição atual com as mesmas dependências e configurações antes de usar esses valores como orçamento de tamanho.
 
 | Configuração | Tamanho minificado | Redução |
 | --- | ---: | ---: |

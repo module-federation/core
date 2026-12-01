@@ -32,6 +32,7 @@ function config(
     singleChunk,
     noVirtualModules,
     alias,
+    ruleAlias,
     externalsPattern,
     referenceRemotes,
   },
@@ -54,6 +55,11 @@ function config(
     },
     resolve: {
       alias: { 'shared-lib': path.join(FIXTURE, 'shared-lib'), ...alias },
+    },
+    module: {
+      rules: ruleAlias
+        ? [{ test: /\.m?js$/, resolve: { alias: ruleAlias } }]
+        : [],
     },
     optimization: { minimize: false },
     performance: false,

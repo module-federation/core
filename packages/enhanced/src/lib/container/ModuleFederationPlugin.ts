@@ -5,10 +5,7 @@
 
 'use strict';
 import { DtsPlugin } from '@module-federation/dts-plugin';
-import {
-  ContainerManager,
-  optionsParticipant,
-} from '@module-federation/managers';
+import { ContainerManager } from '@module-federation/managers';
 import { StatsPlugin } from '@module-federation/manifest';
 import {
   bindLoggerToCompiler,
@@ -142,6 +139,7 @@ class ModuleFederationPlugin implements WebpackPluginInstance {
     if (!name) {
       throw new Error('ModuleFederationPlugin name is required');
     }
+    FederationCompositionPlugin.registerOwner(compiler, options);
     // must before ModuleFederationPlugin
     (new RemoteEntryPlugin(options) as unknown as WebpackPluginInstance).apply(
       compiler,
@@ -169,7 +167,6 @@ class ModuleFederationPlugin implements WebpackPluginInstance {
 
     // federation hooks
     new FederationModulesPlugin().apply(compiler);
-    FederationCompositionPlugin.register(compiler, optionsParticipant(options));
 
     if (experiments?.asyncStartup) {
       new StartupChunkDependenciesPlugin({

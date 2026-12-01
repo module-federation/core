@@ -5,6 +5,10 @@ import {
 } from '@module-federation/runtime-core/kernel';
 import { init as composeInit } from '../src/compose';
 import { init } from '../src/index';
+import { remote } from '@module-federation/runtime-core/remote';
+import { shared } from '@module-federation/runtime-core/shared';
+import { snapshot } from '@module-federation/runtime-core/snapshot';
+import { web } from '@module-federation/runtime-core/platform/web';
 
 function registerForeignInstance(name: string) {
   const foreign = new FederationKernel({ name });
@@ -63,5 +67,99 @@ describe('runtime/compose', () => {
 
     expect(composeInit({ name: 'shared-current' }, {})).toBe(first);
     expect(init({ name: 'shared-current' })).toBe(first);
+  });
+
+  it('rejects adding an unavailable capability before changing the instance', () => {
+    const first = composeInit({ name: 'immutable-composition' }, {});
+
+    expect(() =>
+      composeInit(
+        {
+          name: first.name,
+          plugins: [{ name: 'must-not-register' }],
+          remotes: [{ name: 'app', entry: 'https://example.test/remote.js' }],
+        },
+        { remote, platform: web },
+      ),
+    ).toThrow('the requested remote capability is unavailable');
+    expect(first.options.plugins).toEqual([]);
+    expect(first.options.remotes).toEqual([]);
+    expect(composeInit({ name: first.name }, {})).toBe(first);
+  });
+
+  it('rejects adding snapshot plugins to an already constructed composition', () => {
+    const first = composeInit(
+      { name: 'immutable-snapshot' },
+      { remote, platform: web },
+    );
+    expect(() =>
+      composeInit({ name: first.name }, { remote, snapshot, platform: web }),
+    ).toThrow('the requested snapshot capability is unavailable');
+    expect(first.options.plugins).toEqual([]);
+  });
+
+  it('accepts compatible subsets and equivalent built-in package copies', () => {
+    const first = init({ name: 'compatible-subset' });
+    const copiedRemote = {
+      id: remote.id,
+      create: (host: Parameters<typeof remote.create>[0]) =>
+        remote.create(host),
+    };
+    expect(
+      composeInit(
+        { name: first.name },
+        { remote: copiedRemote, platform: { ...web } },
+      ),
+    ).toBe(first);
+    expect(composeInit({ name: first.name }, { shared })).toBe(first);
+    expect(init({ name: first.name })).toBe(first);
+  });
+
+  it('rejects a different capability implementation', () => {
+    const first = composeInit({ name: 'different-sharing' }, { shared });
+    expect(() =>
+      composeInit(
+        { name: first.name },
+        { shared: { ...shared, id: 'custom-shared/1' } },
+      ),
+    ).toThrow('the requested shared capability has a different implementation');
+  });
+
+  it('isolates unnamed custom platforms and accepts explicit evaluator compatibility', () => {
+    const platform = { ...web, entryCacheKey: undefined };
+    const first = composeInit(
+      { name: 'custom-platform' },
+      { remote, platform },
+    );
+    expect(composeInit({ name: first.name }, { remote, platform })).toBe(first);
+    expect(() =>
+      composeInit({ name: first.name }, { remote, platform: { ...platform } }),
+    ).toThrow('the requested platform uses a different evaluator');
+
+    const compatible = { ...platform, entryCacheKey: 'custom-evaluator/1' };
+    const second = composeInit(
+      { name: 'compatible-platform' },
+      { remote, platform: compatible },
+    );
+    expect(
+      composeInit(
+        { name: second.name },
+        { remote, platform: { ...compatible } },
+      ),
+    ).toBe(second);
+  });
+
+  it('does not infer the composition of an older registered runtime', () => {
+    const first = init({ name: 'older-runtime' });
+    Reflect.deleteProperty(first, 'capabilities');
+
+    expect(init({ name: first.name })).toBe(first);
+    expect(composeInit({ name: first.name }, {})).toBe(first);
+    expect(() => composeInit({ name: first.name }, { shared })).toThrow(
+      'the requested shared capability is unavailable',
+    );
+    expect(() => composeInit({ name: first.name }, { platform: web })).toThrow(
+      'the existing platform cannot be verified',
+    );
   });
 });

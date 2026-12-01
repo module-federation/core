@@ -1,18 +1,28 @@
+import { execFile } from 'node:child_process';
+import path from 'node:path';
+import { promisify } from 'node:util';
 import { afterEach, describe, expect, it, rs } from '@rstest/core';
 import { FederationKernel, getRemoteEntry } from '../src/kernel';
 import { remote } from '../src/remote/capability';
 import { shared } from '../src/shared/capability';
+import { snapshot } from '../src/plugins/snapshot/capability';
 import { CurrentGlobal } from '../src/global';
 import { PLATFORM_UNAVAILABLE_MESSAGE } from '../src/core';
 import { Module, ModuleFederation } from '../src';
 import { Module as RemoteModule } from '../src/module';
-import type { ModuleFederationRuntimePlugin, Platform } from '../src/type';
+import type {
+  ModuleFederationRuntimePlugin,
+  Platform,
+  RemoteCapability,
+} from '../src/type';
 
 declare global {
   // eslint-disable-next-line no-var
   var FEDERATION_OPTIMIZE_NO_REMOTE: boolean | undefined;
   // eslint-disable-next-line no-var
   var FEDERATION_OPTIMIZE_NO_SHARED: boolean | undefined;
+  // eslint-disable-next-line no-var
+  var FEDERATION_OPTIMIZE_NO_SNAPSHOT_PLUGIN: boolean | undefined;
   // eslint-disable-next-line no-var
   var FEDERATION_BUILD_IDENTIFIER: string | undefined;
 }
@@ -32,6 +42,7 @@ describe('FederationKernel', () => {
   afterEach(() => {
     delete globalThis.FEDERATION_OPTIMIZE_NO_REMOTE;
     delete globalThis.FEDERATION_OPTIMIZE_NO_SHARED;
+    delete globalThis.FEDERATION_OPTIMIZE_NO_SNAPSHOT_PLUGIN;
     delete globalThis.FEDERATION_BUILD_IDENTIFIER;
   });
 
@@ -78,6 +89,40 @@ describe('FederationKernel', () => {
     expect(platform.loadEntry).toHaveBeenCalledTimes(1);
     expect(entry.get).toHaveBeenCalledWith('./Button');
     expect(pluginNames(kernel)).toEqual([]);
+  });
+
+  it('uses explicit capabilities independently of the legacy optimization defines', async () => {
+    globalThis.FEDERATION_OPTIMIZE_NO_REMOTE = true;
+    globalThis.FEDERATION_OPTIMIZE_NO_SHARED = true;
+    globalThis.FEDERATION_OPTIMIZE_NO_SNAPSHOT_PLUGIN = true;
+    const entry = {
+      init: rs.fn(),
+      get: async () => () => 'composed-result',
+    };
+    const kernel = new FederationKernel(
+      {
+        name: 'explicit-capabilities',
+        remotes: [{ name: 'app', entry: remoteInfo.entry }],
+        shared: { react: { version: '18.0.0', lib: () => 'shared-result' } },
+      },
+      {
+        remote,
+        shared,
+        snapshot,
+        platform: {
+          isBrowser: () => true,
+          loadScript: async () => undefined,
+          loadEntry: async () => entry,
+        },
+      },
+    );
+
+    expect(pluginNames(kernel)).toEqual([
+      'snapshot-plugin',
+      'generate-preload-assets-plugin',
+    ]);
+    expect(await kernel.loadRemote('app/Button')).toBe('composed-result');
+    expect(kernel.loadShareSync<string>('react')()).toBe('shared-result');
   });
 
   it('loads a shared fallback entry through the platform without remote', async () => {
@@ -162,12 +207,42 @@ describe('FederationKernel', () => {
       undefined,
     );
   });
+
+  it('rejects a custom remote with an incomplete snapshot service at construction', () => {
+    const incomplete = {
+      create(host: Parameters<typeof remote.create>[0]) {
+        const handlers = remote.create(host);
+        return {
+          remote: handlers.remote,
+          snapshot: { hooks: handlers.snapshot.hooks },
+        };
+      },
+    } as unknown as RemoteCapability;
+
+    expect(
+      () =>
+        new FederationKernel(
+          { name: 'incomplete-snapshot' },
+          {
+            remote: incomplete,
+            platform: {
+              isBrowser: () => false,
+              loadScript: async () => undefined,
+              loadEntry: async () => undefined,
+            },
+          },
+        ),
+    ).toThrow(
+      'Invalid remote snapshot capability: loadRemoteSnapshotInfo must be a function',
+    );
+  });
 });
 
 describe('root ModuleFederation', () => {
   afterEach(() => {
     delete globalThis.FEDERATION_OPTIMIZE_NO_REMOTE;
     delete globalThis.FEDERATION_OPTIMIZE_NO_SHARED;
+    delete globalThis.FEDERATION_OPTIMIZE_NO_SNAPSHOT_PLUGIN;
     delete globalThis.FEDERATION_BUILD_IDENTIFIER;
   });
 
@@ -192,10 +267,9 @@ describe('root ModuleFederation', () => {
     expect(instance.options.inBrowser).toBe(true);
   });
 
-  it('ignores the removed capability and build-id defines', () => {
+  it('honors legacy remote and sharing defines at the public root', async () => {
     globalThis.FEDERATION_OPTIMIZE_NO_REMOTE = true;
     globalThis.FEDERATION_OPTIMIZE_NO_SHARED = true;
-    globalThis.FEDERATION_BUILD_IDENTIFIER = 'root:1.0.0';
 
     const instance = new ModuleFederation({
       name: 'root-defines',
@@ -205,15 +279,57 @@ describe('root ModuleFederation', () => {
       },
     });
 
-    expect(pluginNames(instance)).toEqual([
-      'snapshot-plugin',
-      'generate-preload-assets-plugin',
-    ]);
-    expect(instance.options.remotes.map((r) => r.name)).toEqual(['app']);
-    expect(instance.loadShareSync<{ root: boolean }>('react')()).toEqual({
-      root: true,
+    expect(pluginNames(instance)).toEqual([]);
+    expect(instance.options.remotes).toEqual([]);
+    expect(() => instance.loadShareSync('react')).toThrow(
+      'Shared dependency loading is disabled',
+    );
+    await expect(instance.loadRemote('app/Button')).rejects.toThrow(
+      'Remote loading is disabled',
+    );
+    await expect(
+      instance.platform.loadEntry({
+        remoteInfo,
+        loaderHook: instance.loaderHook,
+      }),
+    ).rejects.toThrow(PLATFORM_UNAVAILABLE_MESSAGE);
+  });
+
+  it('honors the legacy snapshot define without disabling remote or shared capabilities', () => {
+    globalThis.FEDERATION_OPTIMIZE_NO_SNAPSHOT_PLUGIN = true;
+    const instance = new ModuleFederation({
+      name: 'root-no-snapshot',
+      remotes: [{ name: 'app', entry: remoteInfo.entry }],
+      shared: { react: { version: '18.0.0', lib: () => 'shared-result' } },
     });
+
+    expect(pluginNames(instance)).toEqual([]);
+    expect(instance.options.remotes.map((value) => value.name)).toEqual([
+      'app',
+    ]);
+    expect(instance.loadShareSync<string>('react')()).toBe('shared-result');
+  });
+
+  it('continues to ignore the removed build-id define', () => {
+    globalThis.FEDERATION_BUILD_IDENTIFIER = 'obsolete-build-id:1.0.0';
+    const instance = new ModuleFederation({ name: 'root-no-build-define' });
+
     expect(instance.options.id).toBe('');
+    expect(CurrentGlobal.__FEDERATION__.__SHARE__['root-no-build-define']).toBe(
+      instance.shareScopeMap,
+    );
+    expect(
+      CurrentGlobal.__FEDERATION__.__SHARE__['obsolete-build-id:1.0.0'],
+    ).toBeUndefined();
     expect(Module).toBe(RemoteModule);
   });
+
+  it('keeps the public Module switch for integrations defining flags before loading', async () => {
+    const { stdout } = await promisify(execFile)(
+      process.execPath,
+      [path.join(__dirname, 'fixtures/legacy-root.cjs')],
+      { timeout: 10_000 },
+    );
+    expect(JSON.parse(stdout)).toEqual({ disabledModule: true });
+  }, 15_000);
 });

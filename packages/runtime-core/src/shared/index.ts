@@ -857,5 +857,6 @@ export class SharedHandler {
 }
 
 export const shared: SharedCapability = {
+  id: '@module-federation/shared/1',
   create: (host) => new SharedHandler(host),
 };

@@ -22,9 +22,11 @@ module.exports = (options, argv) => {
   options = handleExport(options);
 
   if (Array.isArray(options)) {
-    options = options.map((_options) => handleFunction(_options, argv));
-  } else {
-    options = handleFunction(options, argv);
+    const prepared = options.map((option) => handleFunction(option, argv));
+    if (options.parallelism !== undefined) {
+      prepared.parallelism = options.parallelism;
+    }
+    return prepared;
   }
-  return options;
+  return handleFunction(options, argv);
 };
