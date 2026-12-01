@@ -6,6 +6,10 @@ import {
 } from '@module-federation/runtime-core';
 import { createInstance as createInstanceWith, initInstance } from './instance';
 import { getInstance as getComposedInstance } from './api';
+import {
+  assertExternalRuntimeCapabilities,
+  constructWithExternalRuntimeValidation,
+} from './external-runtime';
 
 export {
   loadRemote,
@@ -32,15 +36,22 @@ export {
 
 export { ModuleFederation };
 
-const constructWithDebugOverride = (options: UserOptions): ModuleFederation =>
-  new (getGlobalFederationConstructor() || ModuleFederation)(options);
+const constructWithDebugOverride = (options: UserOptions): ModuleFederation => {
+  return constructWithExternalRuntimeValidation(
+    () => new (getGlobalFederationConstructor() || ModuleFederation)(options),
+  );
+};
 
 export function createInstance(options: UserOptions): ModuleFederation {
   return createInstanceWith(options, constructWithDebugOverride);
 }
 
 export function init(options: UserOptions): ModuleFederation {
-  return initInstance(options, constructWithDebugOverride);
+  return initInstance(
+    options,
+    constructWithDebugOverride,
+    assertExternalRuntimeCapabilities,
+  );
 }
 
 export function getInstance(): ModuleFederation | null;

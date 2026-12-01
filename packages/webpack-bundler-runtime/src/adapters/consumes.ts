@@ -5,7 +5,6 @@ import type { Adapter } from '../types';
 
 export const consumes: Adapter = {
   bundlerRuntime: {
-    supportsSharedIdentity: true,
     consumes: loadConsumes,
     getSharedFallbackGetter,
   },
