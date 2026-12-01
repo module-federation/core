@@ -22,6 +22,8 @@ overrides:
 
 packageExtensionsChecksum: sha256-dc0ihB89gBy2XL4xo2K492TI+xzi1Ee9shVNPumEr9s=
 
+pnpmfileChecksum: sha256-0uQ0RTlRYFELZOGHLXtDAOX2Q5RysM252fOK7T9zGIw=
+
 importers:
 
   .:
@@ -4602,7 +4604,7 @@ importers:
         version: 2.6.0
       tailwindcss-animate:
         specifier: 1.0.7
-        version: 1.0.7(tailwindcss@3.4.16(ts-node@10.9.2(@swc/core@1.15.41(@swc/helpers@0.5.17))(@types/node@22.19.15)(typescript@6.0.3)))
+        version: 1.0.7(tailwindcss@3.4.16(ts-node@10.9.2(@swc/core@1.15.41(@swc/helpers@0.5.24))(@types/node@22.19.15)(typescript@6.0.3)))
       vaul:
         specifier: 1.1.2
         version: 1.1.2(@types/react-dom@18.3.7(@types/react@18.3.28))(@types/react@18.3.28)(react-dom@18.3.1(react@18.3.1))(react@18.3.1)
@@ -4624,7 +4626,7 @@ importers:
         version: 2.1.4(@module-federation/runtime-tools@2.9.5)(core-js@3.49.0)
       '@rsbuild/plugin-react':
         specifier: ^2.1.0
-        version: 2.1.0(@rsbuild/core@2.1.4(@module-federation/runtime-tools@2.9.5)(core-js@3.49.0))(@rspack/core@2.3.3(@module-federation/runtime-tools@2.9.5)(@swc/helpers@0.5.17))
+        version: 2.1.0(@rsbuild/core@2.1.4(@module-federation/runtime-tools@2.9.5)(core-js@3.49.0))(@rspack/core@2.3.3(@module-federation/runtime-tools@2.9.5)(@swc/helpers@0.5.24))
       '@rslib/core':
         specifier: ^0.23.2
         version: 0.23.2(@microsoft/api-extractor@7.57.7(@types/node@22.19.15))(@module-federation/runtime-tools@2.9.5)(core-js@3.49.0)(typescript@6.0.3)
@@ -4666,7 +4668,7 @@ importers:
         version: 8.5.24
       tailwindcss:
         specifier: v3.4.16
-        version: 3.4.16(ts-node@10.9.2(@swc/core@1.15.41(@swc/helpers@0.5.17))(@types/node@22.19.15)(typescript@6.0.3))
+        version: 3.4.16(ts-node@10.9.2(@swc/core@1.15.41(@swc/helpers@0.5.24))(@types/node@22.19.15)(typescript@6.0.3))
       typescript:
         specifier: ^6.0.3
         version: 6.0.3
@@ -4727,7 +4729,7 @@ importers:
         version: 13.1.3
       ts-node:
         specifier: ^10.9.2
-        version: 10.9.2(@swc/core@1.15.41(@swc/helpers@0.5.24))(@types/node@20.19.5)(typescript@7.0.2)
+        version: 10.9.2(@swc/core@1.15.41(@swc/helpers@0.5.17))(@types/node@20.19.5)(typescript@7.0.2)
       typescript:
         specifier: 7.0.2
         version: 7.0.2
@@ -13392,8 +13394,8 @@ packages:
     cpu: [arm64]
     os: [darwin]
 
-  '@rspack/binding-darwin-arm64@https://pkg.pr.new/web-infra-dev/rspack/@rspack/binding-darwin-arm64@de68d66':
-    resolution: {integrity: sha512-R0f9AStfQpr6zI8tOngW+ORlH044WCyZb3GryXHn7qnVcElbZUeVh99gvoGE+2iDyYXTvutS8UCagTGQ3qS4Pg==, tarball: https://pkg.pr.new/web-infra-dev/rspack/@rspack/binding-darwin-arm64@de68d66}
+  '@rspack/binding-darwin-arm64@https://pkg.pr.new/web-infra-dev/rspack/@rspack/binding-darwin-arm64@de68d66cfdd4a4e2d473140ded9ab19bdce76fc6':
+    resolution: {integrity: sha512-R0f9AStfQpr6zI8tOngW+ORlH044WCyZb3GryXHn7qnVcElbZUeVh99gvoGE+2iDyYXTvutS8UCagTGQ3qS4Pg==, tarball: https://pkg.pr.new/web-infra-dev/rspack/@rspack/binding-darwin-arm64@de68d66cfdd4a4e2d473140ded9ab19bdce76fc6}
     version: 2.3.3
     cpu: [arm64]
     os: [darwin]
@@ -13724,6 +13726,12 @@ packages:
     cpu: [x64]
     os: [linux]
 
+  '@rspack/binding-linux-x64-gnu@https://pkg.pr.new/web-infra-dev/rspack/@rspack/binding-linux-x64-gnu@de68d66cfdd4a4e2d473140ded9ab19bdce76fc6':
+    resolution: {integrity: sha512-Ig0h94Y1vT68NHCKPXtzGhxvuVHZxvC4dSLFBP4Q2pNEnVXnAF1M+DAs0o2uRcNDaYoJkTQ7HgBlXWID2Hfh8g==, tarball: https://pkg.pr.new/web-infra-dev/rspack/@rspack/binding-linux-x64-gnu@de68d66cfdd4a4e2d473140ded9ab19bdce76fc6}
+    version: 2.3.3
+    cpu: [x64]
+    os: [linux]
+
   '@rspack/binding-linux-x64-musl@0.7.5':
     resolution: {integrity: sha512-dDgi/ThikMy1m4llxPeEXDCA2I8F8ezFS/eCPLZGU2/J1b4ALwDjuRsMmo+VXSlFCKgIt98V6h1woeg7nu96yg==}
     cpu: [x64]
@@ -14043,6 +14051,12 @@ packages:
   '@rspack/binding-win32-x64-msvc@https://pkg.pr.new/web-infra-dev/rspack/@rspack/binding-win32-x64-msvc@44017e21f108fa7abec1c3631a3a7efc7a8f334b':
     resolution: {integrity: sha512-g1kb7+yugvQ6xOsghzyehCcsjLKYHwar6miD0ve+NZr9mQiI1+UqZEgnipZni19W8vEEQYKS6l7gSaJ1OyWtuw==, tarball: https://pkg.pr.new/web-infra-dev/rspack/@rspack/binding-win32-x64-msvc@44017e21f108fa7abec1c3631a3a7efc7a8f334b}
     version: 2.3.0-beta.1
+    cpu: [x64]
+    os: [win32]
+
+  '@rspack/binding-win32-x64-msvc@https://pkg.pr.new/web-infra-dev/rspack/@rspack/binding-win32-x64-msvc@de68d66cfdd4a4e2d473140ded9ab19bdce76fc6':
+    resolution: {integrity: sha512-/aQSA9DnCnJgPWQC+JsLDcrk1R+Koz+EXjn3a8DjjHndDbI2p0yS/U9vmIRBkAnxKbrEiVsK9IJoUawYTkMajg==, tarball: https://pkg.pr.new/web-infra-dev/rspack/@rspack/binding-win32-x64-msvc@de68d66cfdd4a4e2d473140ded9ab19bdce76fc6}
+    version: 2.3.3
     cpu: [x64]
     os: [win32]
 
@@ -42515,15 +42529,6 @@ snapshots:
     transitivePeerDependencies:
       - '@rspack/core'
 
-  '@rsbuild/plugin-react@2.1.0(@rsbuild/core@2.1.4(@module-federation/runtime-tools@2.9.5)(core-js@3.49.0))(@rspack/core@2.3.3(@module-federation/runtime-tools@2.9.5)(@swc/helpers@0.5.17))':
-    dependencies:
-      '@rspack/plugin-react-refresh': 2.0.2(@rspack/core@2.3.3(@module-federation/runtime-tools@2.9.5)(@swc/helpers@0.5.17))(react-refresh@0.18.0)
-      react-refresh: 0.18.0
-    optionalDependencies:
-      '@rsbuild/core': 2.1.4(@module-federation/runtime-tools@2.9.5)(core-js@3.49.0)
-    transitivePeerDependencies:
-      - '@rspack/core'
-
   '@rsbuild/plugin-react@2.1.0(@rsbuild/core@2.1.4(@module-federation/runtime-tools@2.9.5)(core-js@3.49.0))(@rspack/core@2.3.3(@module-federation/runtime-tools@2.9.5)(@swc/helpers@0.5.23))':
     dependencies:
       '@rspack/plugin-react-refresh': 2.0.2(@rspack/core@2.3.3(@module-federation/runtime-tools@2.9.5)(@swc/helpers@0.5.23))(react-refresh@0.18.0)
@@ -43069,7 +43074,7 @@ snapshots:
   '@rspack/binding-darwin-arm64@https://pkg.pr.new/web-infra-dev/rspack/@rspack/binding-darwin-arm64@44017e21f108fa7abec1c3631a3a7efc7a8f334b':
     optional: true
 
-  '@rspack/binding-darwin-arm64@https://pkg.pr.new/web-infra-dev/rspack/@rspack/binding-darwin-arm64@de68d66':
+  '@rspack/binding-darwin-arm64@https://pkg.pr.new/web-infra-dev/rspack/@rspack/binding-darwin-arm64@de68d66cfdd4a4e2d473140ded9ab19bdce76fc6':
     optional: true
 
   '@rspack/binding-darwin-x64@0.7.5':
@@ -43265,6 +43270,9 @@ snapshots:
     optional: true
 
   '@rspack/binding-linux-x64-gnu@https://pkg.pr.new/web-infra-dev/rspack/@rspack/binding-linux-x64-gnu@44017e21f108fa7abec1c3631a3a7efc7a8f334b':
+    optional: true
+
+  '@rspack/binding-linux-x64-gnu@https://pkg.pr.new/web-infra-dev/rspack/@rspack/binding-linux-x64-gnu@de68d66cfdd4a4e2d473140ded9ab19bdce76fc6':
     optional: true
 
   '@rspack/binding-linux-x64-musl@0.7.5':
@@ -43494,6 +43502,9 @@ snapshots:
   '@rspack/binding-win32-x64-msvc@https://pkg.pr.new/web-infra-dev/rspack/@rspack/binding-win32-x64-msvc@44017e21f108fa7abec1c3631a3a7efc7a8f334b':
     optional: true
 
+  '@rspack/binding-win32-x64-msvc@https://pkg.pr.new/web-infra-dev/rspack/@rspack/binding-win32-x64-msvc@de68d66cfdd4a4e2d473140ded9ab19bdce76fc6':
+    optional: true
+
   '@rspack/binding@0.7.5':
     optionalDependencies:
       '@rspack/binding-darwin-arm64': 0.7.5
@@ -43690,7 +43701,9 @@ snapshots:
 
   '@rspack/binding@https://pkg.pr.new/web-infra-dev/rspack/@rspack/binding@de68d66':
     optionalDependencies:
-      '@rspack/binding-darwin-arm64': https://pkg.pr.new/web-infra-dev/rspack/@rspack/binding-darwin-arm64@de68d66
+      '@rspack/binding-darwin-arm64': https://pkg.pr.new/web-infra-dev/rspack/@rspack/binding-darwin-arm64@de68d66cfdd4a4e2d473140ded9ab19bdce76fc6
+      '@rspack/binding-linux-x64-gnu': https://pkg.pr.new/web-infra-dev/rspack/@rspack/binding-linux-x64-gnu@de68d66cfdd4a4e2d473140ded9ab19bdce76fc6
+      '@rspack/binding-win32-x64-msvc': https://pkg.pr.new/web-infra-dev/rspack/@rspack/binding-win32-x64-msvc@de68d66cfdd4a4e2d473140ded9ab19bdce76fc6
 
   '@rspack/cli@2.1.10(@rspack/core@2.1.10(@module-federation/runtime-tools@2.9.5)(@swc/helpers@0.5.13))(@rspack/dev-server@2.2.1(@rspack/core@2.1.10(@module-federation/runtime-tools@2.9.5)(@swc/helpers@0.5.13))(selfsigned@5.5.0))':
     dependencies:
@@ -43860,14 +43873,6 @@ snapshots:
       '@module-federation/runtime-tools': link:packages/runtime-tools
       '@swc/helpers': 0.5.24
 
-  '@rspack/core@2.3.3(@module-federation/runtime-tools@2.9.5)(@swc/helpers@0.5.17)':
-    dependencies:
-      '@rspack/binding': 2.3.3
-    optionalDependencies:
-      '@module-federation/runtime-tools': 2.9.5
-      '@swc/helpers': 0.5.17
-    optional: true
-
   '@rspack/core@2.3.3(@module-federation/runtime-tools@2.9.5)(@swc/helpers@0.5.23)':
     dependencies:
       '@rspack/binding': 2.3.3
@@ -43982,12 +43987,6 @@ snapshots:
       react-refresh: 0.18.0
     optionalDependencies:
       '@rspack/core': 2.1.10(@module-federation/runtime-tools@2.9.5)(@swc/helpers@0.5.24)
-
-  '@rspack/plugin-react-refresh@2.0.2(@rspack/core@2.3.3(@module-federation/runtime-tools@2.9.5)(@swc/helpers@0.5.17))(react-refresh@0.18.0)':
-    dependencies:
-      react-refresh: 0.18.0
-    optionalDependencies:
-      '@rspack/core': 2.3.3(@module-federation/runtime-tools@2.9.5)(@swc/helpers@0.5.17)
 
   '@rspack/plugin-react-refresh@2.0.2(@rspack/core@2.3.3(@module-federation/runtime-tools@2.9.5)(@swc/helpers@0.5.23))(react-refresh@0.18.0)':
     dependencies:
@@ -58927,14 +58926,6 @@ snapshots:
       postcss: 8.4.49
       ts-node: 10.9.2(@swc/core@1.15.41(@swc/helpers@0.5.24))(@types/node@20.19.5)(typescript@7.0.2)
 
-  postcss-load-config@4.0.2(postcss@8.5.23)(ts-node@10.9.2(@swc/core@1.15.41(@swc/helpers@0.5.17))(@types/node@22.19.15)(typescript@6.0.3)):
-    dependencies:
-      lilconfig: 3.1.3
-      yaml: 2.9.0
-    optionalDependencies:
-      postcss: 8.5.23
-      ts-node: 10.9.2(@swc/core@1.15.41(@swc/helpers@0.5.17))(@types/node@22.19.15)(typescript@6.0.3)
-
   postcss-load-config@4.0.2(postcss@8.5.23)(ts-node@10.9.2(@swc/core@1.15.41(@swc/helpers@0.5.24))(@types/node@20.19.5)(typescript@7.0.2)):
     dependencies:
       lilconfig: 3.1.3
@@ -58942,6 +58933,14 @@ snapshots:
     optionalDependencies:
       postcss: 8.5.23
       ts-node: 10.9.2(@swc/core@1.15.41(@swc/helpers@0.5.24))(@types/node@20.19.5)(typescript@7.0.2)
+
+  postcss-load-config@4.0.2(postcss@8.5.23)(ts-node@10.9.2(@swc/core@1.15.41(@swc/helpers@0.5.24))(@types/node@22.19.15)(typescript@6.0.3)):
+    dependencies:
+      lilconfig: 3.1.3
+      yaml: 2.9.0
+    optionalDependencies:
+      postcss: 8.5.23
+      ts-node: 10.9.2(@swc/core@1.15.41(@swc/helpers@0.5.24))(@types/node@22.19.15)(typescript@6.0.3)
 
   postcss-load-config@4.0.2(postcss@8.5.28)(ts-node@10.9.1(@swc/core@1.7.26(@swc/helpers@0.5.13))(@types/node@20.19.5)(typescript@6.0.3)):
     dependencies:
@@ -64336,9 +64335,9 @@ snapshots:
 
   tailwind-merge@3.6.0: {}
 
-  tailwindcss-animate@1.0.7(tailwindcss@3.4.16(ts-node@10.9.2(@swc/core@1.15.41(@swc/helpers@0.5.17))(@types/node@22.19.15)(typescript@6.0.3))):
+  tailwindcss-animate@1.0.7(tailwindcss@3.4.16(ts-node@10.9.2(@swc/core@1.15.41(@swc/helpers@0.5.24))(@types/node@22.19.15)(typescript@6.0.3))):
     dependencies:
-      tailwindcss: 3.4.16(ts-node@10.9.2(@swc/core@1.15.41(@swc/helpers@0.5.17))(@types/node@22.19.15)(typescript@6.0.3))
+      tailwindcss: 3.4.16(ts-node@10.9.2(@swc/core@1.15.41(@swc/helpers@0.5.24))(@types/node@22.19.15)(typescript@6.0.3))
 
   tailwindcss@3.4.13(ts-node@10.9.1(@swc/core@1.7.26(@swc/helpers@0.5.13))(@types/node@20.19.5)(typescript@6.0.3)):
     dependencies:
@@ -64448,7 +64447,7 @@ snapshots:
     transitivePeerDependencies:
       - ts-node
 
-  tailwindcss@3.4.16(ts-node@10.9.2(@swc/core@1.15.41(@swc/helpers@0.5.17))(@types/node@22.19.15)(typescript@6.0.3)):
+  tailwindcss@3.4.16(ts-node@10.9.2(@swc/core@1.15.41(@swc/helpers@0.5.24))(@types/node@22.19.15)(typescript@6.0.3)):
     dependencies:
       '@alloc/quick-lru': 5.2.0
       arg: 5.0.2
@@ -64467,7 +64466,7 @@ snapshots:
       postcss: 8.5.23
       postcss-import: 15.1.0(postcss@8.5.23)
       postcss-js: 4.1.0(postcss@8.5.23)
-      postcss-load-config: 4.0.2(postcss@8.5.23)(ts-node@10.9.2(@swc/core@1.15.41(@swc/helpers@0.5.17))(@types/node@22.19.15)(typescript@6.0.3))
+      postcss-load-config: 4.0.2(postcss@8.5.23)(ts-node@10.9.2(@swc/core@1.15.41(@swc/helpers@0.5.24))(@types/node@22.19.15)(typescript@6.0.3))
       postcss-nested: 6.2.0(postcss@8.5.23)
       postcss-selector-parser: 6.1.2
       resolve: 1.22.8
@@ -65134,28 +65133,6 @@ snapshots:
       yn: 3.1.1
     optionalDependencies:
       '@swc/core': 1.15.41(@swc/helpers@0.5.17)
-    optional: true
-
-  ts-node@10.9.2(@swc/core@1.15.41(@swc/helpers@0.5.17))(@types/node@22.19.15)(typescript@6.0.3):
-    dependencies:
-      '@cspotcode/source-map-support': 0.8.1
-      '@tsconfig/node10': 1.0.12
-      '@tsconfig/node12': 1.0.11
-      '@tsconfig/node14': 1.0.3
-      '@tsconfig/node16': 1.0.4
-      '@types/node': 22.19.15
-      acorn: 8.17.0
-      acorn-walk: 8.3.5
-      arg: 4.1.3
-      create-require: 1.1.1
-      diff: 4.0.4
-      make-error: 1.3.6
-      typescript: 6.0.3
-      v8-compile-cache-lib: 3.0.1
-      yn: 3.1.1
-    optionalDependencies:
-      '@swc/core': 1.15.41(@swc/helpers@0.5.17)
-    optional: true
 
   ts-node@10.9.2(@swc/core@1.15.41(@swc/helpers@0.5.19))(@types/node@20.19.5)(typescript@7.0.2):
     dependencies:
@@ -65258,6 +65235,27 @@ snapshots:
       yn: 3.1.1
     optionalDependencies:
       '@swc/core': 1.15.41(@swc/helpers@0.5.24)
+
+  ts-node@10.9.2(@swc/core@1.15.41(@swc/helpers@0.5.24))(@types/node@22.19.15)(typescript@6.0.3):
+    dependencies:
+      '@cspotcode/source-map-support': 0.8.1
+      '@tsconfig/node10': 1.0.12
+      '@tsconfig/node12': 1.0.11
+      '@tsconfig/node14': 1.0.3
+      '@tsconfig/node16': 1.0.4
+      '@types/node': 22.19.15
+      acorn: 8.17.0
+      acorn-walk: 8.3.5
+      arg: 4.1.3
+      create-require: 1.1.1
+      diff: 4.0.4
+      make-error: 1.3.6
+      typescript: 6.0.3
+      v8-compile-cache-lib: 3.0.1
+      yn: 3.1.1
+    optionalDependencies:
+      '@swc/core': 1.15.41(@swc/helpers@0.5.24)
+    optional: true
 
   ts-node@10.9.2(@swc/core@1.15.41(@swc/helpers@0.5.24))(@types/node@26.6.6)(typescript@7.0.2):
     dependencies:
