@@ -65,22 +65,30 @@ describe('createRewriteRequest', () => {
     );
   });
 
-  it.each(['', 'http://localhost:8081'])(
-    'maps an Expo virtual entry after the configured rewrite for origin %j',
-    (origin) => {
+  // Input/output pairs recorded from @expo/metro-config 58.0.24
+  // getRewriteRequestUrl() for a project whose package.json "main" is index.js.
+  const expoQuery =
+    'dev=true&minify=false&modulesOnly=false&runModule=true&app=com.example';
+  const expoTransformQuery =
+    'transform.routerRoot=app&transform.engine=hermes&transform.bytecode=1&unstable_transformProfile=hermes-stable';
+  it.each([
+    ['', 'ios'],
+    ['http://localhost:8081', 'android'],
+  ])(
+    'routes the Expo native entry for origin %j (%s) to the generated host entry',
+    (origin, platform) => {
+      const query = `platform=${platform}&${expoQuery}`;
+      const request = `${origin}/.expo/.virtual-metro-entry.bundle?${query}`;
+      const expoRewrite = `${origin}/index.bundle?${query}&${expoTransformQuery}`;
       const originalRewrite = rs.fn((url: string) =>
-        url
-          .replace('/.expo/.virtual-metro-entry.bundle', '/index.bundle')
-          .replace('platform=ios', 'platform=ios&transform.engine=hermes'),
+        url === request ? expoRewrite : url,
       );
       const rewriteRequest = createWithOriginalRewrite(originalRewrite);
-      const url = `${origin}/.expo/.virtual-metro-entry.bundle?platform=ios&dev=true#frame`;
 
-      expect(rewriteRequest(url)).toBe(
-        `${origin}/node_modules/.mf-metro/index.bundle?platform=ios&transform.engine=hermes&dev=true#frame`,
+      expect(rewriteRequest(request)).toBe(
+        `${origin}/node_modules/.mf-metro/index.bundle?${query}&${expoTransformQuery}`,
       );
       expect(originalRewrite).toHaveBeenCalledTimes(1);
-      expect(originalRewrite).toHaveBeenCalledWith(url);
     },
   );
 

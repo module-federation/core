@@ -44,7 +44,7 @@ const buildUrlForEntryBundle = (entry: string) => {
 
 const MetroCorePlugin: () => ModuleFederationRuntimePlugin = () => ({
   name: 'metro-core-plugin',
-  loadEntry: async ({ origin, remoteInfo }) => {
+  loadEntry: async ({ remoteInfo }) => {
     const { entry, entryGlobalName } = remoteInfo;
 
     const __loadBundleAsync =
@@ -64,21 +64,24 @@ const MetroCorePlugin: () => ModuleFederationRuntimePlugin = () => ({
           loads: { provider: string }[];
         }
       | undefined;
+
     try {
       if (__DEV__) {
         const native = (globalThis.__FEDERATION__.__NATIVE__ ??= {});
-        // Entry preludes overwrite the global Metro prefix. Keep the actual
-        // renderer owner before evaluating a remote, including nested remotes.
-        // The adapter itself is read lazily because InitializeCore may still
-        // be installing it when remote loading starts.
+        // React Native installs Refresh under the renderer's prefix, while
+        // every entry prelude overwrites the global prefix. Record
+        // the host before the remote evaluates so its require runtime can find
+        // the adapter; nested remotes inherit it from the bundle loading them.
+        // A public runtime instance can have a different name from its bundle.
+        const prefix = __METRO_GLOBAL_PREFIX__ ?? '';
         const remote = (native[entryGlobalName] ??=
           {} as Federation['__NATIVE__'][string]);
+        const provider = native[prefix]?.refreshProvider ?? prefix;
+        remote.refreshProvider ??= provider;
         if (!remote.exports) {
-          const provider = native[origin.name]?.refreshProvider ?? origin.name;
           const load = { provider };
           const loads = (remote.refreshLoads ??= []);
           loads.push(load);
-          remote.refreshProvider ??= provider;
           pendingRefresh = { state: remote, load, loads };
         }
       }
@@ -90,8 +93,8 @@ const MetroCorePlugin: () => ModuleFederationRuntimePlugin = () => ({
         throw new Error(`Remote entry ${entryGlobalName} failed to register.`);
       }
 
-      // The first completed acquisition chooses the renderer before exposed
-      // modules execute. Later aliases cannot replace that committed owner.
+      // The first successful acquisition owns the registered entry. Removing
+      // its reservation list prevents later aliases from replacing that owner.
       if (
         pendingRefresh &&
         pendingRefresh.state.refreshLoads === pendingRefresh.loads
@@ -111,9 +114,6 @@ const MetroCorePlugin: () => ModuleFederationRuntimePlugin = () => ({
       if (pendingRefresh) {
         const { state, load, loads } = pendingRefresh;
         loads.splice(loads.indexOf(load), 1);
-        // Runtime acquisition is keyed by name + URL, while native registries
-        // are keyed by entryGlobalName. A failed alias must not discard another
-        // alias's pending owner or replace an already registered renderer.
         if (state.refreshLoads === loads) {
           if (!state.exports) {
             if (loads.length) state.refreshProvider = loads[0].provider;

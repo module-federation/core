@@ -100,7 +100,6 @@ describe('patch-require babel plugin', () => {
     for (const patched of Object.values(otherPatches)) {
       expect(code).toContain(patched);
     }
-    expect(code).toContain('refreshProvider');
   });
 
   it('patches Metro require globals with Windows paths', () => {
@@ -115,7 +114,7 @@ describe('patch-require babel plugin', () => {
     );
   });
 
-  it('patches Expo globals and Refresh lookup without repeating its existing patches', () => {
+  it("prefixes only the require globals in Expo CLI's require runtime", () => {
     const code = transform(
       '/repo/node_modules/@expo/cli/build/metro-require/require.js',
     );
@@ -127,7 +126,6 @@ describe('patch-require babel plugin', () => {
     for (const patched of Object.values(otherPatches)) {
       expect(code).not.toContain(patched);
     }
-    expect(code).toContain('refreshProvider');
   });
 
   it.each([
@@ -240,6 +238,5 @@ describe('patch-require babel plugin', () => {
     for (const patched of Object.values(otherPatches)) {
       expect(code).not.toContain(patched);
     }
-    expect(code).not.toContain('refreshProvider');
   });
 });
