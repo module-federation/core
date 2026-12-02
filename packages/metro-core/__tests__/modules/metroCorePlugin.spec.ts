@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { createContext, runInContext } from 'node:vm';
 import { describe, expect, it, rs } from '@rstest/core';
+import { createInstance } from '@module-federation/runtime';
 import ts from 'typescript';
 
 const require = createRequire(import.meta.url);
@@ -49,6 +50,16 @@ function createRefreshAdapter() {
     performReactRefresh: rs.fn(),
     performFullRefresh: rs.fn(),
   };
+}
+
+function deferred() {
+  let resolve!: () => void;
+  let reject!: (error: Error) => void;
+  const promise = new Promise<void>((onResolve, onReject) => {
+    resolve = onResolve;
+    reject = onReject;
+  });
+  return { promise, resolve, reject };
 }
 
 // One JS realm in which each Metro bundle runs its prelude and its own
@@ -125,8 +136,11 @@ function createRealm() {
       [],
       { [id]: [] },
     );
-  const remote = (name: string, register = true) => {
-    const entry = `http://${name}:8082/${name}.bundle`;
+  const remote = (
+    name: string,
+    register = true,
+    entry = `http://${name}:8082/${name}.bundle`,
+  ) => {
     bundles.set(entry, () =>
       runBundle(name, () => {
         if (register) realm.__FEDERATION__.__NATIVE__[name] ??= {};
@@ -147,6 +161,200 @@ function createRealm() {
 }
 
 describe('Metro remote Fast Refresh', () => {
+  it('uses the bundle owner when a successful public runtime has another name', async () => {
+    const { realm, runBundle, createFederationPlugin, ...app } = createRealm();
+    const hostRefresh = createRefreshAdapter();
+    runBundle('host', () => {
+      realm.host__ReactRefresh = hostRefresh;
+    });
+    const entry = app.remote('auxiliary');
+    const plugin = createFederationPlugin('host');
+    const evaluateBundle = realm.host__loadBundleAsync;
+    realm.host__loadBundleAsync = async (url: string) => {
+      await evaluateBundle(url);
+      realm.__FEDERATION__.__NATIVE__.auxiliary.exports = {
+        init() {},
+        get: async () => () => {
+          app.defineComponent('auxiliary', 1, 'Card');
+          return realm.auxiliary__r(1);
+        },
+      };
+    };
+    const preloader = createInstance({
+      name: 'independent-runtime',
+      remotes: [{ ...entry, name: 'auxiliaryAlias', type: 'global' }],
+      plugins: [plugin],
+    });
+
+    const remote = await preloader.loadRemote<{ Card: () => string }>(
+      'auxiliaryAlias/Card',
+    );
+    expect(remote?.Card()).toBe('Card');
+    expect(
+      hostRefresh.register.mock.calls
+        .filter(([type]) => typeof type === 'function')
+        .map(([type]) => type()),
+    ).toContain('Card');
+    app.editComponent('auxiliary', 1, 'Card');
+    expect(hostRefresh.performReactRefresh).toHaveBeenCalledTimes(1);
+  });
+
+  it('uses the renderer adapter after an auxiliary runtime failed to acquire the entry', async () => {
+    const { realm, runBundle, createFederationPlugin, ...app } = createRealm();
+    const hostRefresh = createRefreshAdapter();
+    runBundle('host', () => {
+      realm.__FEDERATION__.__NATIVE__.host = {};
+      realm.host__ReactRefresh = hostRefresh;
+    });
+    const entry = app.remote('recovered');
+    const plugin = createFederationPlugin('host');
+    const evaluateBundle = realm.host__loadBundleAsync;
+    let attempts = 0;
+    realm.host__loadBundleAsync = async (url: string) => {
+      if (++attempts === 1) throw new Error('offline');
+      await evaluateBundle(url);
+      realm.__FEDERATION__.__NATIVE__.recovered.exports = {
+        init() {},
+        get: async () => () => {
+          app.defineComponent('recovered', 1, 'Card');
+          return realm.recovered__r(1);
+        },
+      };
+    };
+    const preloader = createInstance({
+      name: 'preloader',
+      remotes: [{ ...entry, name: 'failedAlias', type: 'global' }],
+      plugins: [plugin],
+    });
+    const host = createInstance({
+      name: 'host',
+      remotes: [{ ...entry, name: 'recoveredAlias', type: 'global' }],
+      plugins: [plugin],
+    });
+
+    await expect(preloader.loadRemote('failedAlias/Card')).rejects.toThrow(
+      'offline',
+    );
+    const remote = await host.loadRemote<{ Card: () => string }>(
+      'recoveredAlias/Card',
+    );
+    expect(remote?.Card()).toBe('Card');
+    expect(
+      hostRefresh.register.mock.calls
+        .filter(([type]) => typeof type === 'function')
+        .map(([type]) => type()),
+    ).toContain('Card');
+    app.editComponent('recovered', 1, 'Card');
+    expect(hostRefresh.performReactRefresh).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    'first fails before second succeeds',
+    'second succeeds before first fails',
+    'second succeeds before first succeeds',
+    'both fail',
+  ])('handles overlapping bundle acquisitions when %s', async (order) => {
+    const { realm, runBundle, createFederationPlugin, ...app } = createRealm();
+    const firstRefresh = createRefreshAdapter();
+    const secondRefresh = createRefreshAdapter();
+    runBundle('firstHost', () => {
+      realm.firstHost__ReactRefresh = firstRefresh;
+    });
+    runBundle('secondHost', () => {
+      realm.secondHost__ReactRefresh = secondRefresh;
+    });
+    const name = order.replaceAll(' ', '_');
+    const firstEntry = app.remote(
+      name,
+      true,
+      `http://first:8082/${name}.bundle`,
+    );
+    const secondEntry = app.remote(
+      name,
+      true,
+      `http://second:8082/${name}.bundle`,
+    );
+    const startLoad = async (
+      prefix: string,
+      entry: typeof firstEntry,
+      alias: string,
+    ) => {
+      const gate = deferred();
+      const started = deferred();
+      const plugin = createFederationPlugin(prefix);
+      const evaluateBundle = realm[`${prefix}__loadBundleAsync`];
+      realm[`${prefix}__loadBundleAsync`] = async (url: string) => {
+        started.resolve();
+        await gate.promise;
+        await evaluateBundle(url);
+        realm.__FEDERATION__.__NATIVE__[name].exports = {
+          init() {},
+          get: async () => () => {
+            app.defineComponent(name, 1, 'Card');
+            return realm[`${name}__r`](1);
+          },
+        };
+      };
+      const instance = createInstance({
+        name: `${alias}-runtime`,
+        remotes: [{ ...entry, name: alias, type: 'global' }],
+        plugins: [plugin],
+      });
+      const settled = instance
+        .loadRemote<{ Card: () => string }>(`${alias}/Card`)
+        .then(
+          (value) => ({ value, error: undefined }),
+          (error: Error) => ({ value: undefined, error }),
+        );
+      await started.promise;
+      return { ...gate, settled };
+    };
+    const first = await startLoad('firstHost', firstEntry, `${name}-first`);
+    const second = await startLoad('secondHost', secondEntry, `${name}-second`);
+
+    if (order.startsWith('first') || order === 'both fail') {
+      first.reject(new Error('offline'));
+      expect((await first.settled).error?.message).toContain('offline');
+    }
+    if (order === 'both fail') {
+      second.reject(new Error('offline'));
+      expect((await second.settled).error?.message).toContain('offline');
+      expect(realm.__FEDERATION__.__NATIVE__[name].exports).toBeUndefined();
+      expect(
+        realm.__FEDERATION__.__NATIVE__[name].refreshProvider,
+      ).toBeUndefined();
+      expect(
+        realm.__FEDERATION__.__NATIVE__[name].refreshLoads,
+      ).toBeUndefined();
+      expect(firstRefresh.register).not.toHaveBeenCalled();
+      expect(secondRefresh.register).not.toHaveBeenCalled();
+      return;
+    }
+
+    second.resolve();
+    expect((await second.settled).value?.Card()).toBe('Card');
+    if (order === 'second succeeds before first fails') {
+      first.reject(new Error('offline'));
+      expect((await first.settled).error?.message).toContain('offline');
+    } else if (order === 'second succeeds before first succeeds') {
+      first.resolve();
+      expect((await first.settled).value?.Card()).toBe('Card');
+    }
+    expect(
+      secondRefresh.register.mock.calls
+        .filter(([type]) => typeof type === 'function')
+        .map(([type]) => type()),
+    ).toContain('Card');
+    app.editComponent(name, 1, 'Card');
+    expect(secondRefresh.performReactRefresh).toHaveBeenCalledTimes(1);
+    expect(firstRefresh.register).not.toHaveBeenCalled();
+    expect(firstRefresh.performReactRefresh).not.toHaveBeenCalled();
+    expect(realm.__FEDERATION__.__NATIVE__[name].refreshProvider).toBe(
+      'secondHost',
+    );
+    expect(realm.__FEDERATION__.__NATIVE__[name].refreshLoads).toBeUndefined();
+  });
+
   it("refreshes host, remote, and nested remote edits with the host's adapter", async () => {
     const { realm, runBundle, createFederationPlugin, ...app } = createRealm();
     const hostRefresh = createRefreshAdapter();
