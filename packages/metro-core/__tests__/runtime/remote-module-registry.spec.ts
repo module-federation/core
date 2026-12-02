@@ -253,6 +253,69 @@ describe('remote module registry', () => {
     },
   );
 
+  it('keeps a namespace-copy failure cached after publishing a partial export', async () => {
+    const name = 'namespaceRemote';
+    const id = `${name}/Card`;
+    const state = { provider: 'original' };
+    const copyError = new Error('namespace descriptor failed');
+    const original = Object.defineProperties(
+      {},
+      {
+        state: { value: state, enumerable: true },
+        broken: { value: true, enumerable: true },
+      },
+    );
+    let remoteModule: SharedModule = new Proxy(original, {
+      getOwnPropertyDescriptor(target, key) {
+        if (key === 'broken') throw copyError;
+        return Object.getOwnPropertyDescriptor(target, key);
+      },
+    });
+    const loads: string[] = [];
+    init({
+      name: 'namespaceHost',
+      remotes: [{ name, entry: `http://localhost/${name}.bundle` }],
+      plugins: [
+        {
+          name: 'namespace-container',
+          beforeRequest: (args) => {
+            loads.push(args.id);
+            return args;
+          },
+          loadEntry: () => ({
+            init() {},
+            get: async () => () => remoteModule,
+          }),
+        },
+      ],
+    });
+    const { registry, requireShared } = evaluateRegistry(runtime);
+    const first = registry.loadRemoteToRegistry(id);
+    const imported = requireShared(id);
+
+    await expect(first).rejects.toBe(copyError);
+    expect(imported.state).toBe(state);
+    expect(Object.getOwnPropertyDescriptor(imported, 'state')).toMatchObject({
+      configurable: false,
+    });
+    // loadRemote succeeded, but copying the namespace published an immutable
+    // export before failing. A later namespace must not be mixed into it.
+    remoteModule = { newOnly: true, state: { provider: 'replacement' } };
+    const retries = await Promise.allSettled([
+      registry.loadRemoteToRegistry(id),
+      registry.loadRemoteToRegistry(id),
+    ]);
+
+    for (const retry of retries) {
+      expect(retry.status).toBe('rejected');
+      expect(retry.status === 'rejected' && retry.reason).toBe(copyError);
+    }
+    expect(loads).toEqual([id]);
+    expect(requireShared(id)).toBe(imported);
+    expect(imported.state).toBe(state);
+    expect('newOnly' in imported).toBe(false);
+  });
+
   it('gives a synchronous require an eager shared module that is still loading', async () => {
     const factory = rs.fn(() => ({ greeting: 'hello' }));
     const { registry, requireShared } = createRegistry(() => ({
