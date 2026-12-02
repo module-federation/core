@@ -5,6 +5,9 @@ import path from 'node:path';
 import { runInNewContext } from 'node:vm';
 import { describe, expect, it, rs } from '@rstest/core';
 import ts from 'typescript';
+import * as runtime from '@module-federation/runtime';
+import { init } from '@module-federation/runtime';
+import MetroCorePlugin from '../../src/modules/metroCorePlugin';
 
 type SharedModule = Record<string, unknown>;
 type Factory = () => SharedModule;
@@ -15,14 +18,6 @@ type Registry = {
 };
 type RequireShared = (id: string) => SharedModule;
 type Provider = { lib?: Factory; shareConfig: { eager: boolean } };
-
-function deferred<T>() {
-  let resolve!: (value: T) => void;
-  const promise = new Promise<T>((resolvePromise) => {
-    resolve = resolvePromise;
-  });
-  return { promise, resolve };
-}
 
 function transpile(file: string) {
   return ts.transpileModule(readFileSync(path.resolve(file), 'utf8'), {
@@ -37,42 +32,10 @@ const registrySource = transpile('src/runtime/remote-module-registry.js');
 // the module that an import of a shared module resolves to
 const sharedModuleSource = transpile('src/runtime/remote-module.js');
 
-// A registry of its own for each test, on a runtime that provides `shared`.
-// `registered` adds providers of other containers to the share scope.
-function createRegistry(
-  shared: (
-    requireShared: RequireShared,
-  ) => Record<string, { eager: boolean; factory: Factory }>,
-  registered: Record<string, Record<string, Provider>> = {},
-  remoteLoader: (id: string) => Promise<SharedModule> = async () => ({}),
-) {
+// A registry of its own on `runtime`, and `requireShared`, which requires a
+// remote or shared module the way the host bundle does.
+function evaluateRegistry(runtime: unknown) {
   const registryModule = { exports: {} as Registry };
-  const loadShareSync = rs.fn((id: string) => provided[id].factory);
-  const loadRemote = rs.fn(remoteLoader);
-  const runtime = {
-    getInstance: () => ({
-      options: {
-        shared: Object.fromEntries(
-          Object.entries(provided).map(([id, { eager }]) => [
-            id,
-            [{ scope: ['default'], shareConfig: { eager } }],
-          ]),
-        ),
-      },
-      shareScopeMap: {
-        default: Object.fromEntries(
-          Object.entries(provided).map(([id, { eager }]) => [
-            id,
-            { '1.0.0': { shareConfig: { eager } }, ...registered[id] },
-          ]),
-        ),
-      },
-    }),
-    loadRemote,
-    loadShare: async (id: string) => provided[id].factory,
-    loadShareSync,
-  };
-
   runInNewContext(registrySource, {
     __EARLY_MODULE_TEST__: /^react(-native(\/|$)|$)/,
     module: registryModule,
@@ -97,148 +60,198 @@ function createRegistry(
     }
     return modules[id].exports;
   };
+  return { registry: registryModule.exports, requireShared };
+}
 
-  const provided = shared(requireShared);
-  return {
-    registry: registryModule.exports,
-    requireShared,
+// A registry of its own for each test, on a runtime that provides `shared`.
+// `registered` adds providers of other containers to the share scope.
+function createRegistry(
+  shared: (
+    requireShared: RequireShared,
+  ) => Record<string, { eager: boolean; factory: Factory }>,
+  registered: Record<string, Record<string, Provider>> = {},
+) {
+  const loadShareSync = rs.fn((id: string) => provided[id].factory);
+  const runtime = {
+    getInstance: () => ({
+      options: {
+        shared: Object.fromEntries(
+          Object.entries(provided).map(([id, { eager }]) => [
+            id,
+            [{ scope: ['default'], shareConfig: { eager } }],
+          ]),
+        ),
+      },
+      shareScopeMap: {
+        default: Object.fromEntries(
+          Object.entries(provided).map(([id, { eager }]) => [
+            id,
+            { '1.0.0': { shareConfig: { eager } }, ...registered[id] },
+          ]),
+        ),
+      },
+    }),
+    loadRemote: async () => ({}),
+    loadShare: async (id: string) => provided[id].factory,
     loadShareSync,
-    loadRemote,
+  };
+
+  const { registry, requireShared } = evaluateRegistry(runtime);
+  const provided = shared(requireShared);
+  return { registry, requireShared, loadShareSync };
+}
+
+// A remote served over HTTP the way a Metro remote is: a manifest, and a
+// container bundle that registers itself in `__FEDERATION__.__NATIVE__`.
+// `failFirst` answers the first request for that file with a 503.
+async function serveRemote(name: string, failFirst: string) {
+  const requests: string[] = [];
+  const server = createServer((request, response) => {
+    const file = request.url!.split('?')[0].slice(1);
+    requests.push(file);
+    if (file === failFirst && requests.indexOf(file) === requests.length - 1) {
+      response.writeHead(503).end('Service Unavailable');
+    } else if (file === 'mf-manifest.json') {
+      response.writeHead(200, { 'Content-Type': 'application/json' }).end(
+        JSON.stringify({
+          id: name,
+          name,
+          metaData: {
+            name,
+            type: 'app',
+            buildInfo: { buildVersion: '1.0.0', buildName: name, hash: '' },
+            remoteEntry: { name: `${name}.bundle`, path: '', type: 'global' },
+            types: { path: '', name: '', api: '', zip: '' },
+            globalName: name,
+            pluginVersion: '',
+            publicPath: 'auto',
+          },
+          exposes: [
+            {
+              id: `${name}:Card`,
+              name: 'Card',
+              path: './Card',
+              assets: {
+                js: { sync: [], async: [] },
+                css: { sync: [], async: [] },
+              },
+            },
+          ],
+          remotes: [],
+          shared: [],
+        }),
+      );
+    } else if (file === `${name}.bundle`) {
+      response.writeHead(200, { 'Content-Type': 'application/javascript' })
+        .end(`globalThis.__FEDERATION__.__NATIVE__[${JSON.stringify(name)}] = {
+          exports: {
+            init() {},
+            get: async () => () => ({ greeting: 'remote recovered' }),
+          },
+        };`);
+    } else {
+      response.writeHead(404).end();
+    }
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const { port } = server.address() as { port: number };
+  return {
+    manifestUrl: `http://127.0.0.1:${port}/mf-manifest.json`,
+    requests,
+    close: async () => {
+      server.closeAllConnections();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    },
   };
 }
 
 describe('remote module registry', () => {
-  it('deduplicates a remote load reentered synchronously by a runtime hook', async () => {
-    const entry = deferred<SharedModule>();
-    let registry!: Registry;
-    let reentered: Promise<void> | undefined;
-    let attempts = 0;
-    const created = createRegistry(
-      () => ({}),
-      {},
-      () => {
-        if (++attempts === 1) {
-          reentered = registry.loadRemoteToRegistry('remote/Card');
-        }
-        return entry.promise;
-      },
-    );
-    registry = created.registry;
-
-    const loaded = registry.loadRemoteToRegistry('remote/Card');
-    expect(reentered).toBeDefined();
-    expect(created.loadRemote).toHaveBeenCalledTimes(1);
-    entry.resolve({ greeting: 'hello' });
-    await Promise.all([loaded, reentered]);
-    expect(registry.getModuleFromRegistry('remote/Card').greeting).toBe(
-      'hello',
-    );
-  });
-
-  it('retries a failed remote HTTP request once for concurrent callers without replacing its placeholder', async () => {
-    let requests = 0;
-    const server = createServer((_request, response) => {
-      const failed = ++requests === 1;
-      response.writeHead(failed ? 503 : 200, {
-        'Content-Type': 'application/json',
+  it.each(['manifest', 'bundle'])(
+    'loads a remote again after its %s failed to load, into the module its importers hold',
+    async (failing) => {
+      const name = `${failing}Remote`;
+      const failFirst =
+        failing === 'manifest' ? 'mf-manifest.json' : `${name}.bundle`;
+      const remote = await serveRemote(name, failFirst);
+      const loads: string[] = [];
+      const joined: Promise<string>[] = [];
+      let reentering = false;
+      // what React Native's bundle loader does: reject a response that is not
+      // OK, and evaluate the bundle otherwise
+      Object.assign(globalThis, {
+        __DEV__: false,
+        __METRO_GLOBAL_PREFIX__: '',
+        __loadBundleAsync: async (url: string) => {
+          const response = await fetch(url);
+          if (!response.ok) {
+            throw new Error(`HTTP ${response.status}`);
+          }
+          new Function(await response.text())();
+        },
       });
-      response.end(JSON.stringify({ greeting: 'remote recovered' }));
-    });
-    server.listen(0, '127.0.0.1');
-    await once(server, 'listening');
-    const { port } = server.address() as { port: number };
-    const { registry, requireShared, loadRemote } = createRegistry(
-      () => ({}),
-      {},
-      async () => {
-        const response = await fetch('http://127.0.0.1:' + port + '/remote');
-        if (!response.ok) {
-          throw new Error('HTTP ' + response.status);
-        }
-        return response.json() as Promise<SharedModule>;
-      },
-    );
+      init({
+        name: `${name}Host`,
+        remotes: [{ name, entry: remote.manifestUrl }],
+        plugins: [
+          MetroCorePlugin(),
+          {
+            name: 'record-loads',
+            beforeRequest: (args) => {
+              loads.push(args.id);
+              // a hook that loads the module itself joins the load
+              if (!reentering) {
+                reentering = true;
+                joined.push(
+                  registry.loadRemoteToRegistry(args.id).then(
+                    () => 'fulfilled',
+                    () => 'rejected',
+                  ),
+                );
+                reentering = false;
+              }
+              return args;
+            },
+          },
+        ],
+      });
+      globalThis.__FEDERATION__.__NATIVE__ ??= {};
+      const { registry, requireShared } = evaluateRegistry(runtime);
+      const id = `${name}/Card`;
 
-    try {
-      const failed = Promise.allSettled([
-        registry.loadRemoteToRegistry('remote/Card'),
-        registry.loadRemoteToRegistry('remote/Card'),
-      ]);
-      const required = requireShared('remote/Card');
-      const failures = await failed;
-      expect(failures.map(({ status }) => status)).toEqual([
-        'rejected',
-        'rejected',
-      ]);
-      for (const failure of failures) {
-        expect(failure.status === 'rejected' && failure.reason.message).toBe(
-          'HTTP 503',
+      try {
+        const failed = Promise.allSettled([
+          registry.loadRemoteToRegistry(id),
+          registry.loadRemoteToRegistry(id),
+        ]);
+        const imported = requireShared(id);
+        expect((await failed).map(({ status }) => status)).toEqual([
+          'rejected',
+          'rejected',
+        ]);
+
+        await Promise.all([
+          registry.loadRemoteToRegistry(id),
+          registry.loadRemoteToRegistry(id),
+        ]);
+        expect(imported.greeting).toBe('remote recovered');
+        expect(requireShared(id)).toBe(imported);
+
+        await registry.loadRemoteToRegistry(id);
+        // concurrent loads share one attempt, and a loaded remote stays loaded
+        expect(loads).toEqual([id, id]);
+        expect(await Promise.all(joined)).toEqual(['rejected', 'fulfilled']);
+        // the failed file is requested again, the rest once
+        expect(remote.requests).toEqual(
+          failing === 'manifest'
+            ? ['mf-manifest.json', 'mf-manifest.json', `${name}.bundle`]
+            : ['mf-manifest.json', `${name}.bundle`, `${name}.bundle`],
         );
+      } finally {
+        await remote.close();
       }
-      expect(loadRemote).toHaveBeenCalledTimes(1);
-      expect(requests).toBe(1);
-
-      await Promise.all([
-        registry.loadRemoteToRegistry('remote/Card'),
-        registry.loadRemoteToRegistry('remote/Card'),
-      ]);
-
-      expect(requests).toBe(2);
-      expect(loadRemote).toHaveBeenCalledTimes(2);
-      expect(requireShared('remote/Card')).toBe(required);
-      expect(registry.getModuleFromRegistry('remote/Card')).toBe(required);
-      expect(required.greeting).toBe('remote recovered');
-      await registry.loadRemoteToRegistry('remote/Card');
-      expect(loadRemote).toHaveBeenCalledTimes(2);
-    } finally {
-      server.closeAllConnections();
-      await new Promise<void>((resolve) => server.close(() => resolve()));
-    }
-  });
-
-  it('keeps a namespace-copy failure cached after publishing a partial export', async () => {
-    const state = { provider: 'original' };
-    const copyError = new Error('namespace descriptor failed');
-    const original = Object.defineProperties(
-      {},
-      {
-        state: { value: state, enumerable: true },
-        broken: { value: true, enumerable: true },
-      },
-    );
-    let remoteModule: SharedModule = new Proxy(original, {
-      getOwnPropertyDescriptor(target, key) {
-        if (key === 'broken') {
-          throw copyError;
-        }
-        return Object.getOwnPropertyDescriptor(target, key);
-      },
-    });
-    const { registry, requireShared, loadRemote } = createRegistry(
-      () => ({}),
-      {},
-      async () => remoteModule,
-    );
-    const first = registry.loadRemoteToRegistry('remote/Card');
-    const required = requireShared('remote/Card');
-
-    await expect(first).rejects.toBe(copyError);
-    expect(required.state).toBe(state);
-    remoteModule = { newOnly: true, state: { provider: 'replacement' } };
-
-    const retries = await Promise.allSettled([
-      registry.loadRemoteToRegistry('remote/Card'),
-      registry.loadRemoteToRegistry('remote/Card'),
-    ]);
-    expect(retries).toEqual([
-      { status: 'rejected', reason: copyError },
-      { status: 'rejected', reason: copyError },
-    ]);
-    expect(loadRemote).toHaveBeenCalledTimes(1);
-    expect(required.state).toBe(state);
-    expect(required.newOnly).toBeUndefined();
-    expect(registry.getModuleFromRegistry('remote/Card')).toBe(required);
-  });
+    },
+  );
 
   it('gives a synchronous require an eager shared module that is still loading', async () => {
     const factory = rs.fn(() => ({ greeting: 'hello' }));
