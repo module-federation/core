@@ -1,5 +1,7 @@
+import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { runInNewContext } from 'node:vm';
+import path from 'node:path';
+import { createContext, runInContext, runInNewContext } from 'node:vm';
 import { describe, expect, it } from '@rstest/core';
 
 const require = createRequire(import.meta.url);
@@ -45,14 +47,52 @@ function run(
   return runInNewContext(result?.code ?? '', context);
 }
 
-describe('module federation babel plugin', () => {
-  it("gives a read of __METRO_GLOBAL_PREFIX__ the bundle's own name", () => {
-    expect(run("__METRO_GLOBAL_PREFIX__ + '__x'", 'host')).toBe('host__x');
-    expect(run('`${__METRO_GLOBAL_PREFIX__}__loadBundleAsync`', 'host')).toBe(
-      'host__loadBundleAsync',
-    );
-  });
+// by directory, as Metro 0.83+ only exports these files under `private/`
+const packageDir = (name: string, paths?: string[]) =>
+  path.dirname(require.resolve(`${name}/package.json`, { paths }));
+const metroDir = packageDir('metro');
+const getPreludeCode = require(`${metroDir}/src/lib/getPreludeCode.js`);
+const metroRuntime = (file: string) =>
+  `${packageDir('metro-runtime', [metroDir])}/src/${file}`;
 
+// A production entry bundle as Metro serializes it for a federated app named
+// `name`: the prelude, the require runtime, and the modules behind `import()`
+function bundle(name: string) {
+  const transform = (filename: string, plugins: unknown[] = []) =>
+    transformSync(readFileSync(filename, 'utf8'), {
+      babelrc: false,
+      configFile: false,
+      filename,
+      plugins: [
+        transformTypescript,
+        [
+          federationPlugin,
+          { blacklistedPaths: [], remotes: {}, shared: {}, globalPrefix: name },
+        ],
+        ...plugins,
+      ],
+    })?.code;
+  const define = (id: string, filename: string) =>
+    `${name}__d(function (global, require, _i, _a, module, exports) {${transform(
+      filename,
+    )}\n}, ${JSON.stringify(id)}, []);`;
+
+  return [
+    getPreludeCode({ isDev: false, globalPrefix: name }),
+    `(function (global) {${transform(metroRuntime('polyfills/require.js'), [
+      patchRequire,
+    ])}\n})(globalThis);`,
+    `${name}__d(function (global, require, _i, _a, module) { module.exports = {}; }, 'mf:remote-module-registry', []);`,
+    define(
+      'metro-runtime/asyncRequire',
+      metroRuntime('modules/asyncRequire.js'),
+    ),
+    define('mf:async-require', path.resolve('src/modules/asyncRequire.ts')),
+    `${name}__r('mf:async-require');`,
+  ].join('\n');
+}
+
+describe('module federation babel plugin', () => {
   it('leaves global.__METRO_GLOBAL_PREFIX__ and a key of that name as they are', () => {
     expect(run("global.__METRO_GLOBAL_PREFIX__ + '__x'", 'host')).toBe(
       'remote__x',
@@ -120,6 +160,51 @@ describe('module federation babel plugin', () => {
       ).toBe('local');
     },
   );
+
+  it("loads a host's split bundle with the host's loader after a remote's entry ran", async () => {
+    const realm: Record<string, any> = { process: { env: { EXPO_OS: 'ios' } } };
+    realm.globalThis = realm;
+    createContext(realm);
+
+    const requested: string[] = [];
+    // Expo's loader for each bundle; the host's one defines the split module
+    realm.host__loadBundleAsync = async (bundlePath: string) => {
+      requested.push(`host loader: ${bundlePath}`);
+      realm.host__d(
+        (_g: unknown, _r: unknown, _d: unknown, _a: unknown, module: any) => {
+          module.exports = { from: 'host' };
+        },
+        'split',
+        [],
+      );
+    };
+    realm.remote__loadBundleAsync = async (bundlePath: string) => {
+      requested.push(`remote loader: ${bundlePath}`);
+    };
+    realm.__FEDERATION__ = {
+      __NATIVE__: {
+        host: { origin: 'https://host.example/index.bundle' },
+        remote: { origin: 'https://remote.example/remote.bundle' },
+      },
+    };
+    for (const name of ['host', 'remote']) {
+      realm.__FEDERATION__.__NATIVE__[name].deps = { shared: {}, remotes: {} };
+    }
+
+    // the host's entry bundle, then the remote's entry bundle
+    runInContext(bundle('host'), realm);
+    runInContext(bundle('remote'), realm);
+
+    // what `import('./split')` compiles to in a module of the host
+    const asyncRequire = realm.host__r('metro-runtime/asyncRequire');
+    const split = asyncRequire('split', { split: '/split.bundle' });
+    await split.catch(() => {});
+
+    expect(requested).toEqual([
+      'host loader: https://host.example/split.bundle',
+    ]);
+    expect((await split).from).toBe('host');
+  });
 
   it("keeps the bundle's local Refresh adapter ahead of the global fallback", () => {
     const refresh = run(
