@@ -350,8 +350,24 @@ export class SharedHandler {
           loadContext,
         ) || {};
 
+      if (!registeredShared && extraOptions?.customShareInfo) {
+        this.emitErrorLoadShare({
+          lifecycle: 'loadShare',
+          pkgName,
+          shareInfo: resolvedShareOptions,
+          recovered: true,
+          loadContext,
+        });
+        return false;
+      }
+
+      const selectedShared = registeredShared || resolvedShareOptions;
+      const useTreeShaking = registeredShared
+        ? useTreesShaking
+        : shouldUseTreeShaking(resolvedShareOptions.treeShaking);
+      const targetShared = directShare(selectedShared, useTreeShaking);
+
       if (registeredShared) {
-        const targetShared = directShare(registeredShared, useTreesShaking);
         if (targetShared.lib) {
           addUseIn(targetShared, host.options.name);
           notify(registeredShared);
@@ -365,48 +381,16 @@ export class SharedHandler {
           addUseIn(targetShared, host.options.name);
           notify(registeredShared);
           return factory;
-        } else {
-          const asyncLoadProcess = async () => {
-            const factory = await targetShared.get!();
-            addUseIn(targetShared, host.options.name);
-            targetShared.loaded = true;
-            targetShared.lib = factory;
-            return factory as () => T;
-          };
-          const loading = asyncLoadProcess();
-          this.setShared({
-            pkgName,
-            loaded: false,
-            shared: registeredShared,
-            from: host.options.name,
-            lib: null,
-            loading,
-            treeShaking: useTreesShaking
-              ? (targetShared as TreeShakingArgs)
-              : undefined,
-          });
-          const factory = await loading;
-          notify(registeredShared);
-          return factory;
         }
-      } else {
-        if (extraOptions?.customShareInfo) {
-          this.emitErrorLoadShare({
-            lifecycle: 'loadShare',
-            pkgName,
-            shareInfo: resolvedShareOptions,
-            recovered: true,
-            loadContext,
-          });
-          return false;
-        }
-        const _useTreeShaking = shouldUseTreeShaking(
-          resolvedShareOptions.treeShaking,
-        );
-        const targetShared = directShare(resolvedShareOptions, _useTreeShaking);
+      }
 
-        const asyncLoadProcess = async () => {
-          const factory = await targetShared.get!();
+      const asyncLoadProcess = async () => {
+        const factory = await targetShared.get!();
+        if (registeredShared) {
+          addUseIn(targetShared, host.options.name);
+          targetShared.loaded = true;
+          targetShared.lib = factory;
+        } else {
           targetShared.lib = factory;
           targetShared.loaded = true;
           addUseIn(targetShared, host.options.name);
@@ -424,24 +408,24 @@ export class SharedHandler {
             targetGShared.loaded = true;
             gShared.from = resolvedShareOptions.from;
           }
-          return factory as () => T;
-        };
-        const loading = asyncLoadProcess();
-        this.setShared({
-          pkgName,
-          loaded: false,
-          shared: resolvedShareOptions,
-          from: host.options.name,
-          lib: null,
-          loading,
-          treeShaking: _useTreeShaking
-            ? (targetShared as TreeShakingArgs)
-            : undefined,
-        });
-        const factory = await loading;
-        notify(resolvedShareOptions);
-        return factory;
-      }
+        }
+        return factory as () => T;
+      };
+      const loading = asyncLoadProcess();
+      this.setShared({
+        pkgName,
+        loaded: false,
+        shared: selectedShared,
+        from: host.options.name,
+        lib: null,
+        loading,
+        treeShaking: useTreeShaking
+          ? (targetShared as TreeShakingArgs)
+          : undefined,
+      });
+      const factory = await loading;
+      notify(selectedShared);
+      return factory;
     } catch (shareError) {
       this.emitErrorLoadShare({
         lifecycle: 'loadShare',
