@@ -61,8 +61,8 @@ jobs:
           cache: pnpm
       - name: Install fixture and local package build dependencies
         run: pnpm install --frozen-lockfile --filter metro-expo-host... --filter metro-expo-remote... --filter .
-      - name: Test the fixture's transient failure control
-        run: node --test tools/scripts/metro-expo-fixture.test.mjs tools/scripts/metro-expo-native.test.mjs tools/scripts/metro-expo-go.test.mjs
+      - name: Test fixture transport and native orchestration
+        run: node --test tools/scripts/metro-expo-fixture.test.mjs tools/scripts/metro-expo-native.test.mjs tools/scripts/metro-expo-go.test.mjs tools/scripts/metro-expo-emulator.test.mjs tools/scripts/metro-expo-emulator-runner.test.mjs
       - name: Compile real Expo bundles and verify file watching
         run: node tools/scripts/run-metro-expo-e2e.mjs --bundles --platform=${{ matrix.platform }}
       - name: Upload bundle contract evidence
@@ -114,21 +114,12 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
-      - name: Build a native Debug app and assert development behavior
-        uses: reactivecircus/android-emulator-runner@e89f39f1abbbd05b1113a29cf4db69e7540cae5a # v2
-        with:
-          api-level: '35'
-          target: default
-          profile: pixel_6
-          cores: 4
-          arch: x86_64
-          ram-size: 2048M
-          heap-size: 512M
-          disk-size: 4096M
-          emulator-boot-timeout: 900
-          disable-animations: true
-          emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
-          script: node tools/scripts/run-metro-expo-e2e.mjs --platform=android
+      - name: Install the standard Android 35 emulator image
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
+            'emulator' 'system-images;android-35;default;x86_64'
+      - name: Boot a ready emulator and assert native Debug behavior
+        run: node tools/scripts/run-metro-expo-android-emulator.mjs
       - name: Upload native results and diagnostics
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4

@@ -206,7 +206,7 @@ const jobs = [
     steps: [
       installDependenciesStep(),
       checkAffectedStep(null, 'metroExpo'),
-      step('Test Expo fixture transport control', (ctx) =>
+      step('Test Expo fixture and native orchestration', (ctx) =>
         runWhenAffected(ctx, () =>
           runCommand(
             'node',
@@ -215,6 +215,8 @@ const jobs = [
               'tools/scripts/metro-expo-fixture.test.mjs',
               'tools/scripts/metro-expo-native.test.mjs',
               'tools/scripts/metro-expo-go.test.mjs',
+              'tools/scripts/metro-expo-emulator.test.mjs',
+              'tools/scripts/metro-expo-emulator-runner.test.mjs',
             ],
             ctx,
           ),
