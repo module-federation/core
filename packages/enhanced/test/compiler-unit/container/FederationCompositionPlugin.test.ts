@@ -73,6 +73,21 @@ function customRuntime(
       fs.readFileSync(path.join(member.root, 'package.json'), 'utf8'),
     );
     if (name === '@module-federation/webpack-bundler-runtime') {
+      // The copied package still needs its declared non-family dependency.
+      const errorCodesEntry = createRequire(
+        path.join(member.root, 'package.json'),
+      ).resolve('@module-federation/error-codes');
+      const errorCodesRoot = path.dirname(path.dirname(errorCodesEntry));
+      expect(
+        JSON.parse(
+          fs.readFileSync(path.join(errorCodesRoot, 'package.json'), 'utf8'),
+        ).name,
+      ).toBe('@module-federation/error-codes');
+      fs.symlinkSync(
+        errorCodesRoot,
+        path.join(context, 'node_modules/@module-federation/error-codes'),
+        'junction',
+      );
       manifest.exports['./compose'] =
         composition === 'require-only'
           ? { require: manifest.exports['./compose'].require }
