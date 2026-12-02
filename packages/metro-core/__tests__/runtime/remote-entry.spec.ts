@@ -76,4 +76,24 @@ describe('remote entry', () => {
 
     expect(loaded()).toEqual(['react']);
   });
+
+  it('does not treat inherited object properties as declared shared modules', async () => {
+    const { container, loaded } = createContainer({
+      react: { version: '19.0.0' },
+    });
+
+    await container.init({ react: {}, constructor: {}, toString: {} });
+
+    expect(loaded()).toEqual(['react']);
+  });
+
+  it('loads a declared module even when its name matches an object property', async () => {
+    const { container, loaded } = createContainer({
+      constructor: { version: '1.0.0' },
+    });
+
+    await container.init({ constructor: {}, toString: {} });
+
+    expect(loaded()).toEqual(['constructor']);
+  });
 });

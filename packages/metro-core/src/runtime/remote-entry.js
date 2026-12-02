@@ -72,7 +72,7 @@ async function init(shared = {}, initScope = []) {
   // can hold packages of other containers that it has no config for
   await Promise.all(
     Object.keys(shared)
-      .filter((id) => id in usedShared)
+      .filter((id) => Object.prototype.hasOwnProperty.call(usedShared, id))
       .map(loadSharedToRegistry),
   );
 
