@@ -11,6 +11,7 @@ import { ModuleFederation } from '../src';
 import { getSharedVersions } from '../src/utils/share';
 import type {
   ModuleFederationRuntimePlugin,
+  Shared,
   SharedGetter,
   ShareStrategy,
 } from '../src/type';
@@ -93,6 +94,89 @@ const policies = [
   { strategy: 'loaded-first', singleton: true },
   { strategy: 'loaded-first', singleton: false },
 ] satisfies Array<{ strategy: ShareStrategy; singleton: boolean }>;
+
+describe('shared acquisition callback boundaries', () => {
+  it.each(['registered', 'local'] as const)(
+    'preserves callback mutations while acquiring a %s share',
+    async (mode) => {
+      const acquisition = deferred<Factory>();
+      const entered = deferred<void>();
+      let selected!: Shared;
+      let receiver: unknown;
+      let observedSelected: Shared | undefined;
+      let resolutions = 0;
+      const federation = new ModuleFederation({
+        name: 'before-get',
+        shared: {
+          pkg: {
+            version: '1.0.0',
+            shareConfig: { requiredVersion: false },
+            get: function (this: unknown) {
+              receiver = this;
+              federation.options.name = 'renamed-during-get';
+              entered.resolve();
+              return acquisition.promise;
+            },
+          },
+        },
+        plugins: [
+          {
+            name: 'observe-acquisition-callbacks',
+            beforeLoadShare(args) {
+              selected = { ...args.shareInfo, useIn: [] };
+              if (mode === 'registered') {
+                federation.shareScopeMap.default.pkg['1.0.0'] = selected;
+              }
+              return { ...args, shareInfo: selected };
+            },
+            resolveShare(args) {
+              if (++resolutions === 1 && mode === 'local') {
+                return { ...args, resolver: () => undefined };
+              }
+              return args;
+            },
+            afterLoadShare(args) {
+              observedSelected = args.selectedShared;
+            },
+          },
+        ],
+      });
+
+      const pending = federation.loadShare<SharedValue>('pkg');
+      await entered.promise;
+      expect(receiver).toBe(selected);
+      const registered = federation.shareScopeMap.default.pkg['1.0.0'];
+      expect(registered.from).toBe('renamed-during-get');
+      expect(registered.loading).toBeInstanceOf(Promise);
+
+      // A local acquisition must update the current global record, even if
+      // another callback replaces it while this getter remains pending.
+      const replacement = { ...registered, from: 'replacement', useIn: [] };
+      if (mode === 'local') {
+        federation.shareScopeMap.default.pkg['1.0.0'] = replacement;
+      }
+      federation.options.name = 'renamed-while-loading';
+      const factory = () => ({ provider: 'selected', state: { count: 1 } });
+      acquisition.resolve(factory);
+
+      expect(await pending).toBe(factory);
+      expect(selected.useIn).toEqual(['renamed-while-loading']);
+      expect(selected.lib).toBe(factory);
+      expect(selected.loaded).toBe(true);
+      expect(observedSelected).toBe(selected);
+      if (mode === 'local') {
+        expect(resolutions).toBe(2);
+        expect(federation.shareScopeMap.default.pkg['1.0.0']).toBe(replacement);
+        expect(replacement.lib).toBe(factory);
+        expect(replacement.loaded).toBe(true);
+        expect(replacement.from).toBe(selected.from);
+      } else {
+        expect(resolutions).toBe(1);
+        expect(federation.shareScopeMap.default.pkg['1.0.0']).toBe(selected);
+      }
+    },
+  );
+});
 
 describe.each(policies)(
   'shared acquisition: $strategy, singleton=$singleton',
