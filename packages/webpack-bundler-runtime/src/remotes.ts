@@ -1,3 +1,4 @@
+import { getDeclaredShareScopes } from './getDeclaredShareScopes';
 import { attachShareScopeMap } from './attachShareScopeMap';
 import type { RemoteEntryExports } from './types';
 import { RemotesOptions } from './types';
@@ -116,16 +117,16 @@ export function remotes(options: RemotesOptions) {
             });
 
           if (instance.options.shareStrategy === 'version-first') {
-            const shareScopeDispatch =
-              webpackRequire.federation.shareScopeDispatch;
+            const declared =
+              getDeclaredShareScopes(webpackRequire.federation) !== undefined;
             const shareScopes = Array.isArray(data[0]) ? data[0] : [data[0]];
 
             return Promise.all(
               shareScopes.map((shareScope) =>
                 instance.sharedHandler.initializeSharing(
                   shareScope,
-                  shareScopeDispatch === 'declared'
-                    ? { context: { shareScopeDispatch } }
+                  declared
+                    ? { context: { shareScopeDispatch: 'declared' } }
                     : undefined,
                 ),
               ),

@@ -124,7 +124,12 @@ describe('createFederation', () => {
     [
       'share-scope',
       shareScope,
-      ['supportsSharedIdentity', 'I', 'installInitialConsumes'],
+      [
+        'supportsSharedIdentity',
+        'supportsDeclaredShareScopes',
+        'I',
+        'installInitialConsumes',
+      ],
     ],
     ['container', container, ['initContainerEntry']],
   ])('%s exposes exactly its bundlerRuntime keys', (_, adapter, keys) => {
@@ -149,6 +154,16 @@ describe('createFederation', () => {
       'init',
     ]);
     expect(Object.keys(federation.runtime)).toEqual(['init']);
+  });
+
+  test('other adapters do not claim declared scope support without share-scope', () => {
+    const { bundlerRuntime } = createFederation({
+      buildId: 'host:1.0.0',
+      capabilities: { shared },
+      adapters: [remotes, consumes, container],
+    });
+    expect(bundlerRuntime).not.toHaveProperty('supportsDeclaredShareScopes');
+    expect(bundlerRuntime).not.toHaveProperty('supportsSharedIdentity');
   });
 
   test('init passes buildId as the default id', () => {
@@ -261,7 +276,9 @@ describe('adapters against enabled and disabled handlers', () => {
     });
 
     expect(federation.bundlerRuntime.supportsSharedIdentity).toBe(true);
+    expect(federation.bundlerRuntime.supportsDeclaredShareScopes).toBe(true);
     expect(federation.bundlerRuntime.consumes).toBeUndefined();
+    federation.declaredShareScopes = ['default'];
     await webpackRequire.I('default');
     expect(webpackRequire.S).toBe(federation.instance!.shareScopeMap);
     for (const layer of ['server', 'client']) {
@@ -274,6 +291,51 @@ describe('adapters against enabled and disabled handlers', () => {
       expect(factory && factory()).toBe(layer);
     }
   });
+
+  test.each([{ declaredShareScopes: [] }, { declaredShareScopes: ['extra'] }])(
+    'container uses the composed declared record $declaredShareScopes before published fields',
+    async ({ declaredShareScopes }) => {
+      const { federation, webpackRequire } = boot(
+        { shared },
+        [container, shareScope],
+        {
+          shared: {
+            widget: {
+              version: '1.0.0',
+              scope: ['container', 'extra', 'private'],
+              get: () => () => 'widget',
+            },
+          },
+        },
+      );
+      const S = federation.instance!.shareScopeMap;
+      for (const scope of Object.keys(S)) delete S[scope];
+      federation.declaredShareScopes = declaredShareScopes;
+      federation.shareScopeDispatch = 'declared';
+      federation.additionalShareScopeKeys = ['private'];
+      const hostMap = { host: {}, extra: {} };
+
+      await federation.bundlerRuntime.initContainerEntry({
+        webpackRequire,
+        shareScopeKey: 'container',
+        shareScope: hostMap.host,
+        initScope: [],
+        remoteEntryInitOptions: Object.defineProperty(
+          { version: '', shareScopeKeys: 'host' },
+          'shareScopeMap',
+          { value: hostMap },
+        ),
+      });
+
+      expect(S.container).toBe(hostMap.host);
+      expect(Object.keys(S)).toEqual(['container', ...declaredShareScopes]);
+      expect(S.private).toBeUndefined();
+      if (declaredShareScopes.length) {
+        expect(S.extra).toBe(hostMap.extra);
+        expect(Object.keys(hostMap.extra)).toContain('widget');
+      }
+    },
+  );
 
   test('share-scope installInitialConsumes fails with the disabled shared error without it', () => {
     const { webpackRequire } = boot({}, [shareScope]);

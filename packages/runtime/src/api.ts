@@ -6,6 +6,11 @@ import {
 import { runtimeDescMap, RUNTIME_009 } from '@module-federation/error-codes';
 import { bundleInstance } from './instance';
 
+function requireInstance(): FederationKernel {
+  assert(bundleInstance, RUNTIME_009, runtimeDescMap);
+  return bundleInstance;
+}
+
 /** Access the initialized instance without importing the full runtime constructor. */
 export function getInstance(): FederationKernel | null;
 export function getInstance(
@@ -20,48 +25,41 @@ export function getInstance(finder?: (instance: FederationKernel) => boolean) {
 export function loadRemote<T>(
   ...args: Parameters<FederationKernel['loadRemote']>
 ): Promise<T | null> {
-  assert(bundleInstance, RUNTIME_009, runtimeDescMap);
-  return bundleInstance.loadRemote<T>(...args);
+  return requireInstance().loadRemote<T>(...args);
 }
 
 export function loadShare<T>(
   ...args: Parameters<FederationKernel['loadShare']>
 ): Promise<false | (() => T | undefined)> {
-  assert(bundleInstance, RUNTIME_009, runtimeDescMap);
-  return bundleInstance.loadShare<T>(...args);
+  return requireInstance().loadShare<T>(...args);
 }
 
 export function loadShareSync<T>(
   ...args: Parameters<FederationKernel['loadShareSync']>
 ): () => T | never {
-  assert(bundleInstance, RUNTIME_009, runtimeDescMap);
-  return bundleInstance.loadShareSync<T>(...args);
+  return requireInstance().loadShareSync<T>(...args);
 }
 
 export function preloadRemote(
   ...args: Parameters<FederationKernel['preloadRemote']>
 ): ReturnType<FederationKernel['preloadRemote']> {
-  assert(bundleInstance, RUNTIME_009, runtimeDescMap);
-  return bundleInstance.preloadRemote(...args);
+  return requireInstance().preloadRemote(...args);
 }
 
 export function registerRemotes(
   ...args: Parameters<FederationKernel['registerRemotes']>
 ): ReturnType<FederationKernel['registerRemotes']> {
-  assert(bundleInstance, RUNTIME_009, runtimeDescMap);
-  return bundleInstance.registerRemotes(...args);
+  return requireInstance().registerRemotes(...args);
 }
 
 export function registerPlugins(
   ...args: Parameters<FederationKernel['registerPlugins']>
 ): ReturnType<FederationKernel['registerPlugins']> {
-  assert(bundleInstance, RUNTIME_009, runtimeDescMap);
-  return bundleInstance.registerPlugins(...args);
+  return requireInstance().registerPlugins(...args);
 }
 
 export function registerShared(
   ...args: Parameters<FederationKernel['registerShared']>
 ): ReturnType<FederationKernel['registerShared']> {
-  assert(bundleInstance, RUNTIME_009, runtimeDescMap);
-  return bundleInstance.registerShared(...args);
+  return requireInstance().registerShared(...args);
 }
