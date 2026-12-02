@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
+import { mkdir, stat, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
+import { join } from 'node:path';
 import test from 'node:test';
 import {
   EXPO_GO_APP_ID,
@@ -29,6 +31,99 @@ const devices = (ios, other = []) =>
       'com.apple.CoreSimulator.SimRuntime.tvOS-26-4': other,
     },
   });
+
+function provisioningFixture() {
+  const events = [];
+  const state = {};
+  let output = '› Opening exp://127.0.0.1:8083 on iPhone\n';
+  const process = { output: () => output };
+  const options = {
+    device: 'selected',
+    cwd: '/fixture',
+    env: { TEST_ENV: 'preserved' },
+    async runPnpm(args, options) {
+      events.push('download');
+      assert.deepEqual(args, [
+        '--reporter=silent',
+        'dlx',
+        'expo-go@0.2.0',
+        'download',
+        'ios',
+        '58',
+        '--json',
+      ]);
+      assert.equal(options.env.TEST_ENV, 'preserved');
+      assert.equal(options.log, 'expo-go-download.log');
+      state.directory = options.cwd;
+      state.app = join(options.cwd, 'Expo-Go-58.0.7.tar.app');
+      await mkdir(state.app);
+      return JSON.stringify({ path: state.app }) + '\n';
+    },
+    async launchShell() {
+      events.push('home-visible');
+    },
+    startPnpm(args, options) {
+      events.push('cli-start');
+      assert.deepEqual(args.slice(0, 3), ['exec', 'expo', 'start']);
+      assert.ok(args.includes('--ios') && args.includes('--go'));
+      assert.equal(args[args.indexOf('--port') + 1], '8083');
+      assert.equal(options.cwd, '/fixture');
+      assert.equal(options.env.EXPO_NO_DEV_MENU, '1');
+      assert.equal(options.env.TEST_ENV, 'preserved');
+      return process;
+    },
+    async until(predicate) {
+      assert.equal(predicate(), false);
+      output = ready;
+      assert.equal(predicate(), true);
+      events.push('cli-ready');
+    },
+    async run(command, args, options) {
+      if (command === 'plutil') {
+        if (args[1] === 'CFBundleIdentifier') {
+          events.push(
+            args.at(-1) === join(state.app, 'Info.plist')
+              ? 'metadata-download'
+              : 'metadata-installed',
+          );
+        }
+        return (
+          {
+            CFBundleIdentifier: EXPO_GO_APP_ID,
+            CFBundleExecutable: 'Expo Go',
+            CFBundleShortVersionString: '58.0.7',
+            CFBundleVersion: '58.0.7',
+          }[args[1]] + '\n'
+        );
+      }
+      assert.equal(command, 'xcrun');
+      if (args[1] === 'list') {
+        events.push('device-check');
+        return devices([{ udid: 'selected', state: 'Booted' }]);
+      }
+      assert.equal(args[2], 'selected');
+      if (args[1] === 'install') {
+        assert.equal(args[3], state.app);
+        assert.equal(options.log, 'expo-go-install.log');
+        events.push('install');
+        return '';
+      }
+      assert.equal(args[3], EXPO_GO_APP_ID);
+      if (args[1] === 'get_app_container') {
+        events.push('read-container');
+        return '/simulator/Expo Go.app\n';
+      }
+      assert.equal(args[1], 'terminate');
+      events.push('go-stop');
+      return '';
+    },
+    async stop(item) {
+      assert.equal(item, process);
+      events.push('cli-stop');
+    },
+  };
+  return { options, events, state };
+}
 
 test('Expo Go provisioning refuses a second booted iOS device, including an iPad', () => {
   const selected = { udid: 'selected', state: 'Booted', name: 'iPhone 17' };
@@ -97,72 +192,34 @@ test('the acceptance deep link targets localhost with SDK 58 onboarding suppress
   }
 });
 
-test('provisioning records the selected Go app only after CLI completion and stops CLI before Go', async () => {
-  const events = [];
-  let output = '› Opening exp://127.0.0.1:8083 on iPhone\n';
-  const process = { output: () => output };
-  const info = await provisionExpoGo({
-    device: 'selected',
-    cwd: '/fixture',
-    env: {},
-    startPnpm(args, options) {
-      events.push('cli-start');
-      assert.deepEqual(args.slice(0, 3), ['exec', 'expo', 'start']);
-      assert.ok(args.includes('--ios') && args.includes('--go'));
-      assert.equal(args[args.indexOf('--port') + 1], '8083');
-      assert.equal(options.env.EXPO_NO_DEV_MENU, '1');
-      return process;
-    },
-    async until(predicate) {
-      assert.equal(predicate(), false);
-      output = ready;
-      assert.equal(predicate(), true);
-      events.push('cli-ready');
-    },
-    async run(command, args) {
-      if (command === 'xcrun' && args[1] === 'list') {
-        events.push('device-check');
-        return devices([{ udid: 'selected', state: 'Booted' }]);
-      }
-      assert.ok(events.includes('cli-ready'));
-      if (command === 'plutil') {
-        return (
-          {
-            CFBundleIdentifier: EXPO_GO_APP_ID,
-            CFBundleExecutable: 'Expo Go',
-            CFBundleShortVersionString: '58.0.1',
-            CFBundleVersion: '580001',
-          }[args[1]] + '\n'
-        );
-      }
-      assert.equal(args[2], 'selected');
-      assert.equal(args[3], EXPO_GO_APP_ID);
-      if (args[1] === 'get_app_container') {
-        events.push('read-container');
-        return '/simulator/Expo Go.app\n';
-      }
-      assert.equal(args[1], 'terminate');
-      events.push('go-stop');
-      return '';
-    },
-    async stop(item) {
-      assert.equal(item, process);
-      events.push('cli-stop');
-    },
-  });
+test('provisioning installs pinned Go and sees Home before the CLI URL, then stops CLI before Go', async () => {
+  const { options, events, state } = provisioningFixture();
+  const info = await provisionExpoGo(options);
   assert.deepEqual(events, [
+    'device-check',
+    'download',
+    'metadata-download',
+    'install',
+    'read-container',
+    'metadata-installed',
+    'home-visible',
     'device-check',
     'cli-start',
     'cli-ready',
     'device-check',
     'read-container',
+    'metadata-installed',
     'cli-stop',
     'go-stop',
   ]);
   assert.equal(info.appId, EXPO_GO_APP_ID);
   assert.equal(info.executable, 'Expo Go');
-  assert.equal(info.version, '58.0.1');
+  assert.equal(info.version, '58.0.7');
+  assert.equal(info.build, '58.0.7');
+  assert.equal(info.downloader, 'expo-go@0.2.0');
+  assert.equal(info.sdk, '58');
   assert.equal(info.acceptanceExecuted, false);
+  await assert.rejects(stat(state.directory), { code: 'ENOENT' });
 });
 
 for (const phase of ['startup', 'restart']) {
@@ -293,97 +350,149 @@ test('failed native diagnostics are reported separately and still collect the ot
   assert.match(expoGoLogPredicate(), /process == "Expo Go"/);
 });
 
-test('a failed Go upgrade cannot become accepted provisioning and still stops the CLI', async () => {
-  const failure = new Error('Expo Go download failed');
-  let stopped = false;
-  await assert.rejects(
-    provisionExpoGo({
-      device: 'selected',
-      cwd: '/fixture',
-      env: {},
-      startPnpm: () => ({ output: () => 'Opening existing Expo Go' }),
-      until: async () => {
+for (const failurePhase of ['download', 'install', 'home', 'cli']) {
+  test(`a Go ${failurePhase} failure preserves its error, cleans up, and never retries`, async () => {
+    const { options, events, state } = provisioningFixture();
+    const failure = new Error(`${failurePhase} failed`);
+    const download = options.runPnpm;
+    options.runPnpm = async (...args) => {
+      const result = await download(...args);
+      if (failurePhase === 'download') throw failure;
+      return result;
+    };
+    const run = options.run;
+    options.run = async (command, args, options) => {
+      const result = await run(command, args, options);
+      if (failurePhase === 'install' && args[1] === 'install') throw failure;
+      return result;
+    };
+    if (failurePhase === 'home')
+      options.launchShell = async () => {
+        events.push('home-failed');
         throw failure;
-      },
-      stop: async () => {
-        stopped = true;
-      },
-      run: async (_command, args) => {
-        if (args[1] === 'list')
-          return devices([{ udid: 'selected', state: 'Booted' }]);
-        assert.fail(
-          'A preexisting container must not bypass the failed upgrade.',
-        );
-      },
-    }),
-    (error) => error === failure,
-  );
-  assert.equal(stopped, true);
-});
+      };
+    if (failurePhase === 'cli')
+      options.until = async () => {
+        throw failure;
+      };
+    await assert.rejects(
+      provisionExpoGo(options),
+      (error) => error === failure,
+    );
+    assert.equal(events.filter((event) => event === 'download').length, 1);
+    assert.equal(events.includes('cli-start'), failurePhase === 'cli');
+    assert.deepEqual(
+      events.filter((event) => event.endsWith('-stop')),
+      failurePhase === 'cli'
+        ? ['cli-stop', 'go-stop']
+        : failurePhase === 'home'
+          ? ['go-stop']
+          : [],
+    );
+    await assert.rejects(stat(state.directory), { code: 'ENOENT' });
+  });
+}
 
-test('a simulator opened during provisioning is rejected before app metadata is accepted', async () => {
-  let deviceChecks = 0;
-  const cleanup = [];
-  await assert.rejects(
-    provisionExpoGo({
-      device: 'selected',
-      cwd: '/fixture',
-      env: {},
-      startPnpm: () => ({ output: () => ready }),
-      until: async (predicate) => assert.equal(predicate(), true),
-      stop: async () => cleanup.push('cli-stop'),
-      run: async (_command, args) => {
-        if (args[1] === 'list') {
-          deviceChecks += 1;
-          return devices([
-            { udid: 'selected', state: 'Booted' },
-            ...(deviceChecks === 2
-              ? [{ udid: 'new-ipad', state: 'Booted' }]
-              : []),
-          ]);
-        }
-        assert.equal(args[1], 'terminate');
-        cleanup.push('go-stop');
-        return '';
-      },
-    }),
-    /only booted iOS device/,
-  );
-  assert.deepEqual(cleanup, ['cli-stop', 'go-stop']);
-});
+for (const invalid of ['chatter', 'relative', 'outside', 'not-app', 'file']) {
+  test(`a ${invalid} downloader result cannot install or launch Go`, async () => {
+    const { options, events, state } = provisioningFixture();
+    const download = options.runPnpm;
+    options.runPnpm = async (...args) => {
+      const output = await download(...args);
+      if (invalid === 'chatter') return `Downloading...\n${output}`;
+      if (invalid === 'relative') return JSON.stringify({ path: 'Expo.app' });
+      if (invalid === 'outside')
+        return JSON.stringify({ path: '/other/Expo.app' });
+      if (invalid === 'not-app')
+        return JSON.stringify({ path: join(state.directory, 'Expo') });
+      const file = join(state.directory, 'file.app');
+      await writeFile(file, 'not a directory');
+      return JSON.stringify({ path: file });
+    };
+    await assert.rejects(provisionExpoGo(options));
+    assert.deepEqual(events, ['device-check', 'download']);
+    await assert.rejects(stat(state.directory), { code: 'ENOENT' });
+  });
+}
+
+for (const phase of ['download', 'installed', 'cli']) {
+  test(`unexpected Go identity/version at ${phase} cannot satisfy provisioning`, async () => {
+    const { options, events, state } = provisioningFixture();
+    const [key, wrongValue] = {
+      download: ['CFBundleIdentifier', 'com.example.another-app'],
+      installed: ['CFBundleShortVersionString', '59.0.0'],
+      cli: ['CFBundleVersion', '58.0.8'],
+    }[phase];
+    const run = options.run;
+    options.run = async (command, args, options) => {
+      const output = await run(command, args, options);
+      if (command === 'plutil' && args[1] === key) {
+        const isDownload = args.at(-1) === join(state.app, 'Info.plist');
+        if (
+          (phase === 'download' && isDownload) ||
+          (phase === 'installed' && !isDownload) ||
+          (phase === 'cli' && events.includes('cli-ready'))
+        )
+          return wrongValue;
+      }
+      return output;
+    };
+    await assert.rejects(
+      provisionExpoGo(options),
+      /Expected Expo Go .*58\.0\.7.*SDK 58/,
+    );
+    assert.equal(events.includes('install'), phase !== 'download');
+    assert.equal(events.includes('home-visible'), phase === 'cli');
+    assert.equal(events.includes('cli-start'), phase === 'cli');
+    await assert.rejects(stat(state.directory), { code: 'ENOENT' });
+  });
+}
+
+for (const check of [2, 3]) {
+  test(`a second simulator at device check ${check} is rejected and cleans up started processes`, async () => {
+    const { options, events, state } = provisioningFixture();
+    let deviceChecks = 0;
+    const run = options.run;
+    options.run = async (command, args, options) => {
+      const output = await run(command, args, options);
+      if (args[1] === 'list' && ++deviceChecks === check) {
+        return devices([
+          { udid: 'selected', state: 'Booted' },
+          { udid: 'new-ipad', state: 'Booted' },
+        ]);
+      }
+      return output;
+    };
+    await assert.rejects(provisionExpoGo(options), /only booted iOS device/);
+    assert.deepEqual(
+      events.filter((event) => event.endsWith('-stop')),
+      check === 2 ? ['go-stop'] : ['cli-stop', 'go-stop'],
+    );
+    await assert.rejects(stat(state.directory), { code: 'ENOENT' });
+  });
+}
 
 for (const cleanupFails of [false, true]) {
-  test(`metadata failure stops Go after CLI and preserves the original error (cleanup fails: ${cleanupFails})`, async () => {
+  test(`final metadata failure stops Go after CLI and preserves the original error (cleanup fails: ${cleanupFails})`, async () => {
+    const { options, events, state } = provisioningFixture();
     const failure = new Error('Info.plist read failed');
     const cleanupFailure = new Error('simctl termination failed');
-    const cleanup = [];
-    await assert.rejects(
-      provisionExpoGo({
-        device: 'selected',
-        cwd: '/fixture',
-        env: {},
-        startPnpm: () => ({ output: () => ready }),
-        until: async (predicate) => assert.equal(predicate(), true),
-        stop: async () => cleanup.push('cli-stop'),
-        run: async (command, args) => {
-          if (command === 'plutil') throw failure;
-          if (args[1] === 'list')
-            return devices([{ udid: 'selected', state: 'Booted' }]);
-          if (args[1] === 'get_app_container') return '/simulator/Expo Go.app';
-          assert.equal(args[1], 'terminate');
-          cleanup.push('go-stop');
-          if (cleanupFails) throw cleanupFailure;
-          return '';
-        },
-      }),
-      (error) =>
-        cleanupFails
-          ? error instanceof AggregateError &&
-            error.errors[0] === failure &&
-            error.errors[1] === cleanupFailure
-          : error === failure,
+    const run = options.run;
+    options.run = async (command, args, options) => {
+      const output = await run(command, args, options);
+      if (command === 'plutil' && events.includes('cli-ready')) throw failure;
+      if (args[1] === 'terminate' && cleanupFails) throw cleanupFailure;
+      return output;
+    };
+    await assert.rejects(provisionExpoGo(options), (error) =>
+      cleanupFails
+        ? error instanceof AggregateError &&
+          error.errors[0] === failure &&
+          error.errors[1] === cleanupFailure
+        : error === failure,
     );
-    assert.deepEqual(cleanup, ['cli-stop', 'go-stop']);
+    assert.deepEqual(events.slice(-2), ['cli-stop', 'go-stop']);
+    await assert.rejects(stat(state.directory), { code: 'ENOENT' });
   });
 }
 

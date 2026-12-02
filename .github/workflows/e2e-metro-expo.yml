@@ -120,6 +120,7 @@ jobs:
           api-level: '35'
           target: google_apis
           profile: pixel_6
+          cores: 4
           arch: x86_64
           ram-size: 2048M
           heap-size: 512M

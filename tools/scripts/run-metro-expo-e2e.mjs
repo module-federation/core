@@ -274,6 +274,13 @@ async function main() {
           device,
           cwd: HOST,
           env: metroEnv,
+          runPnpm: pnpm,
+          launchShell: () =>
+            flow(
+              'expo-go-shell',
+              { platform: 'ios', device, appId: EXPO_GO_APP_ID },
+              'expo-go-provision-shell',
+            ),
           startPnpm: (...args) => {
             const process = packageManager.start(...args);
             servers.push(process);
@@ -296,12 +303,13 @@ async function main() {
           join(HOST, 'package.json'),
           'utf8',
         );
-        // Expo launches after installing, even with --no-bundler. Build
-        // before starting Metro, then stop that launch so Maestro makes the first
-        // request to fresh host/remote graphs. --no-install preserves the lock.
-        await buildNativeApp({
+        // Build before starting Metro so Maestro makes the first request to
+        // fresh graphs. iOS installs without launching; Android's Expo launch
+        // is stopped below. --no-install preserves the locked JS dependencies.
+        const nativeBuild = await buildNativeApp({
           platform: options.platform,
           device,
+          appId: APP_ID,
           cwd: HOST,
           run,
           pnpm,
@@ -314,9 +322,12 @@ async function main() {
               signal: abort.signal,
             }),
         });
-        if (options.platform === 'ios')
-          await run('xcrun', ['simctl', 'terminate', device, APP_ID]);
-        else
+        if (options.platform === 'ios') {
+          await writeFile(
+            join(artifacts, 'native-ios-install.json'),
+            JSON.stringify(nativeBuild, null, 2) + '\n',
+          );
+        } else
           await run('adb', ['-s', device, 'shell', 'am', 'force-stop', APP_ID]);
       }
     }

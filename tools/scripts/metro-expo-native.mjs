@@ -1,5 +1,5 @@
-import { mkdir } from 'node:fs/promises';
-import { homedir } from 'node:os';
+import { mkdir, mkdtemp, readdir, rm } from 'node:fs/promises';
+import { homedir, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
 export async function collectExpoRequestDiagnostics({
@@ -195,6 +195,7 @@ export function selectIosSimulator(output, requested) {
 export async function buildNativeApp({
   platform,
   device,
+  appId,
   cwd,
   run,
   pnpm,
@@ -203,6 +204,8 @@ export async function buildNativeApp({
   if (!['android', 'ios'].includes(platform))
     throw new Error(`Unsupported native platform: ${platform}`);
   if (platform === 'ios') {
+    if (typeof appId !== 'string' || !appId)
+      throw new Error('The iOS build requires the expected app bundle ID.');
     // --no-install skips both JS dependencies and CocoaPods in Expo CLI.
     // Generate the project without resolving another JS dependency graph,
     // then explicitly install its native dependencies before the Debug build.
@@ -217,6 +220,7 @@ export async function buildNativeApp({
       cwd: join(cwd, 'ios'),
       log: 'native-pods.log',
     });
+    return buildIosSimulatorApp({ appId, device, cwd, run, pnpm });
   }
   let buildOutput;
   try {
@@ -227,8 +231,6 @@ export async function buildNativeApp({
         `run:${platform}`,
         '--no-install',
         '--no-bundler',
-        // CLI 58.1.22 defaults iOS to Debug. Supplying it explicitly overrides
-        // --no-bundler and keeps run:ios in an unintended Metro/log session.
         ...(platform === 'android' ? ['--variant', 'debug'] : []),
         '--device',
         device,
@@ -256,5 +258,81 @@ export async function buildNativeApp({
       }
     }
     throw error;
+  }
+}
+
+async function buildIosSimulatorApp({ appId, device, cwd, run, pnpm }) {
+  const output = await mkdtemp(join(tmpdir(), 'metro-expo-ios-build-'));
+  let failed = false;
+  try {
+    // CLI 58.1.22 documents generic simulator builds and returns before any
+    // install, Metro startup, or launch. Default Debug honors --no-bundler.
+    await pnpm(
+      [
+        'exec',
+        'expo',
+        'run:ios',
+        '--no-install',
+        '--no-bundler',
+        '--device',
+        'generic',
+        '--output',
+        output,
+      ],
+      { cwd, log: 'native-build.log' },
+    );
+    const apps = (await readdir(output, { withFileTypes: true })).filter(
+      (entry) => entry.isDirectory() && entry.name.endsWith('.app'),
+    );
+    if (apps.length !== 1)
+      throw new Error(
+        'Expected exactly one .app in the fresh iOS build output.',
+      );
+    const binary = join(output, apps[0].name);
+    const metadata = JSON.parse(
+      await run(
+        'plutil',
+        ['-convert', 'json', '-o', '-', join(binary, 'Info.plist')],
+        {
+          cwd,
+          quiet: true,
+        },
+      ),
+    );
+    if (metadata.CFBundleIdentifier !== appId)
+      throw new Error(
+        'The built iOS app bundle ID does not match the fixture.',
+      );
+    if (
+      metadata.DTPlatformName !== 'iphonesimulator' ||
+      !Array.isArray(metadata.CFBundleSupportedPlatforms) ||
+      metadata.CFBundleSupportedPlatforms.length !== 1 ||
+      metadata.CFBundleSupportedPlatforms[0] !== 'iPhoneSimulator'
+    )
+      throw new Error('The built iOS app is not an iOS Simulator binary.');
+    await run('xcrun', ['simctl', 'install', device, binary], {
+      cwd,
+      log: 'native-install.log',
+    });
+    return {
+      configuration: 'Debug',
+      buildDestination: 'generic/platform=iOS Simulator',
+      appBundle: apps[0].name,
+      bundleIdentifier: metadata.CFBundleIdentifier,
+      platform: metadata.DTPlatformName,
+      device,
+      installed: true,
+      launched: false,
+    };
+  } catch (error) {
+    failed = true;
+    throw error;
+  } finally {
+    try {
+      await rm(output, { recursive: true, force: true });
+    } catch (error) {
+      if (!failed) throw error;
+      console.warn('[metro-expo-e2e] iOS build output cleanup failed:', error);
+    }
   }
 }

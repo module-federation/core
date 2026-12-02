@@ -1,8 +1,13 @@
-import { isAbsolute, join } from 'node:path';
+import { lstat, mkdtemp, realpath, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { dirname, isAbsolute, join } from 'node:path';
 import { stripVTControlCharacters } from 'node:util';
 
 export const EXPO_GO_APP_ID = 'host.exp.Exponent';
 export const EXPO_GO_PROVISION_PORT = 8083;
+const EXPO_GO_DOWNLOADER = 'expo-go@0.2.0';
+const EXPO_GO_SDK = '58';
+const EXPO_GO_VERSION = '58.0.7';
 
 export function expoGoLaunchUrl(port = 8081) {
   const url = new URL(`exp://127.0.0.1:${port}`);
@@ -49,11 +54,39 @@ export function expoGoProvisioningCompleted(output) {
   );
 }
 
+async function readExpoGoMetadata(container, run) {
+  if (!isAbsolute(container) || container.includes('\n')) {
+    throw new Error(`Unexpected Expo Go app container: ${container}`);
+  }
+  const plist = join(container, 'Info.plist');
+  const readPlist = async (key) =>
+    (await run('plutil', ['-extract', key, 'raw', '-o', '-', plist])).trim();
+  const metadata = {
+    appId: await readPlist('CFBundleIdentifier'),
+    executable: await readPlist('CFBundleExecutable'),
+    version: await readPlist('CFBundleShortVersionString'),
+    build: await readPlist('CFBundleVersion'),
+    container,
+  };
+  if (
+    metadata.appId !== EXPO_GO_APP_ID ||
+    metadata.version !== EXPO_GO_VERSION ||
+    metadata.build !== EXPO_GO_VERSION
+  ) {
+    throw new Error(
+      `Expected Expo Go ${EXPO_GO_APP_ID} ${EXPO_GO_VERSION} for SDK ${EXPO_GO_SDK}, got ${JSON.stringify(metadata)}.`,
+    );
+  }
+  return metadata;
+}
+
 export async function provisionExpoGo({
   device,
   cwd,
   env,
+  runPnpm,
   startPnpm,
+  launchShell,
   stop,
   until,
   run,
@@ -63,63 +96,100 @@ export async function provisionExpoGo({
       await run('xcrun', ['simctl', 'list', 'devices', 'available', '--json']),
       device,
     );
-  // The build can take several minutes after simulator selection. Validate at
-  // the actual public CLI launch, then again before accepting its result.
   await validateDevice();
-  const process = startPnpm(
-    [
-      'exec',
-      'expo',
-      'start',
-      '--ios',
-      '--go',
-      '--localhost',
-      '--port',
-      String(EXPO_GO_PROVISION_PORT),
-      '--clear',
-    ],
-    {
-      cwd,
-      env: { ...env, EXPO_NO_DEV_MENU: '1' },
-      log: 'expo-go-provision.log',
-    },
-  );
+  let directory;
+  let process;
   let metadata;
   let opened = false;
   const failures = [];
   try {
+    // The documented standalone downloader separates installation from URL
+    // delivery. Keep its copied binary outside the uploaded artifact tree.
+    // https://docs.expo.dev/workflow/ios-simulator/#install-a-specific-version-of-expo-go
+    directory = await mkdtemp(join(tmpdir(), 'mf-expo-go-'));
+    // macOS may expose its temporary directory through /var -> /private/var.
+    // Compare the downloader's process.cwd() output with the canonical path.
+    directory = await realpath(directory);
+    const output = await runPnpm(
+      [
+        '--reporter=silent',
+        'dlx',
+        EXPO_GO_DOWNLOADER,
+        'download',
+        'ios',
+        EXPO_GO_SDK,
+        '--json',
+      ],
+      { cwd: directory, env, log: 'expo-go-download.log' },
+    );
+    // Both the pinned downloader's JSON mode and pnpm's silent reporter are
+    // needed because the command runner captures stdout and stderr together.
+    const { path: app } = JSON.parse(output);
+    if (
+      typeof app !== 'string' ||
+      !isAbsolute(app) ||
+      dirname(app) !== directory ||
+      !app.endsWith('.app') ||
+      !(await lstat(app)).isDirectory()
+    ) {
+      throw new Error(`Unexpected Expo Go download path: ${app}`);
+    }
+    await readExpoGoMetadata(app, run);
+    await run('xcrun', ['simctl', 'install', device, app], {
+      log: 'expo-go-install.log',
+    });
+    const installedMetadata = async () => {
+      const container = (
+        await run('xcrun', [
+          'simctl',
+          'get_app_container',
+          device,
+          EXPO_GO_APP_ID,
+          'app',
+        ])
+      ).trim();
+      return readExpoGoMetadata(container, run);
+    };
+    await installedMetadata();
+    // SDK 58 simulator builds default to completed onboarding without a URL.
+    // See HomeRootView.swift at expo/expo commit 7899c7de (Go 58.0.7).
+    // A visible Home scene must precede even the provisioning CLI's URL: real
+    // CI timed out in that first openurl before Go became running-active-Visible.
+    opened = true;
+    await launchShell();
+    // Downloads and foreground readiness can take minutes. Check selection
+    // immediately before the CLI chooses its sole booted simulator.
+    await validateDevice();
+    process = startPnpm(
+      [
+        'exec',
+        'expo',
+        'start',
+        '--ios',
+        '--go',
+        '--localhost',
+        '--port',
+        String(EXPO_GO_PROVISION_PORT),
+        '--clear',
+      ],
+      {
+        cwd,
+        env: { ...env, EXPO_NO_DEV_MENU: '1' },
+        log: 'expo-go-provision.log',
+      },
+    );
+    // Retain the public CLI open operation, including its first-open scheme
+    // approval. Do not reproduce its private simulator preference handling.
     await until(
       () => expoGoProvisioningCompleted(process.output()),
       300_000,
       'Expo Go installation and project launch on the selected simulator',
     );
-    opened = true;
     await validateDevice();
-    const container = (
-      await run('xcrun', [
-        'simctl',
-        'get_app_container',
-        device,
-        EXPO_GO_APP_ID,
-        'app',
-      ])
-    ).trim();
-    if (!isAbsolute(container) || container.includes('\n')) {
-      throw new Error(`Unexpected Expo Go app container: ${container}`);
-    }
-    const plist = join(container, 'Info.plist');
-    const readPlist = async (key) =>
-      (await run('plutil', ['-extract', key, 'raw', '-o', '-', plist])).trim();
-    const appId = await readPlist('CFBundleIdentifier');
-    if (appId !== EXPO_GO_APP_ID) {
-      throw new Error(`Expected Expo Go ${EXPO_GO_APP_ID}, got ${appId}.`);
-    }
     metadata = {
-      appId,
-      executable: await readPlist('CFBundleExecutable'),
-      version: await readPlist('CFBundleShortVersionString'),
-      build: await readPlist('CFBundleVersion'),
-      container,
+      ...(await installedMetadata()),
+      downloader: EXPO_GO_DOWNLOADER,
+      sdk: EXPO_GO_SDK,
       provisioningPort: EXPO_GO_PROVISION_PORT,
       acceptancePort: 8081,
       acceptanceExecuted: false,
@@ -128,14 +198,23 @@ export async function provisionExpoGo({
     failures.push(error);
   } finally {
     // Stop CLI first so an in-flight CLI launch cannot reopen Go after teardown.
-    try {
-      await stop(process);
-    } catch (error) {
-      failures.push(error);
+    if (process) {
+      try {
+        await stop(process);
+      } catch (error) {
+        failures.push(error);
+      }
     }
     if (opened) {
       try {
         await run('xcrun', ['simctl', 'terminate', device, EXPO_GO_APP_ID]);
+      } catch (error) {
+        failures.push(error);
+      }
+    }
+    if (directory) {
+      try {
+        await rm(directory, { recursive: true, force: true });
       } catch (error) {
         failures.push(error);
       }

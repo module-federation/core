@@ -450,6 +450,7 @@ for (const platform of ['android', 'ios']) {
       buildNativeApp({
         platform,
         device: platform === 'ios' ? 'simulator-udid' : 'emulator-5554',
+        appId: 'com.modulefederation.expoe2e',
         cwd: '/fixture',
         pnpm: async (args) => {
           calls.push(args);
@@ -473,6 +474,7 @@ test('iOS installs CocoaPods after prebuild and never attempts a build when pods
     buildNativeApp({
       platform: 'ios',
       device: 'simulator-udid',
+      appId: 'com.modulefederation.expoe2e',
       cwd: '/fixture',
       pnpm: async (args) => calls.push(args),
       run: async (command, args, options) => {
@@ -491,28 +493,191 @@ test('iOS installs CocoaPods after prebuild and never attempts a build when pods
 
 test('iOS uses the default Debug configuration so the pinned CLI honors --no-bundler', async () => {
   const failure = new Error('Xcode build failed');
+  let output;
   await assert.rejects(
     buildNativeApp({
       platform: 'ios',
       device: 'simulator-udid',
+      appId: 'com.modulefederation.expoe2e',
       cwd: '/fixture',
       run: async () => {},
       pnpm: async (args) => {
         if (args[2] === 'prebuild') return;
-        assert.deepEqual(args, [
+        output = args.at(-1);
+        assert.deepEqual(args.slice(0, -1), [
           'exec',
           'expo',
           'run:ios',
           '--no-install',
           '--no-bundler',
           '--device',
-          'simulator-udid',
+          'generic',
+          '--output',
         ]);
         throw failure;
       },
     }),
     (error) => error === failure,
   );
+  await assert.rejects(readdir(output), { code: 'ENOENT' });
+});
+
+const iosAppId = 'com.modulefederation.expoe2e';
+const simulatorAppMetadata = {
+  CFBundleIdentifier: iosAppId,
+  CFBundleSupportedPlatforms: ['iPhoneSimulator'],
+  DTPlatformName: 'iphonesimulator',
+};
+
+function iosBuildFixture(
+  t,
+  {
+    entries = ['Fixture.app'],
+    metadata = simulatorAppMetadata,
+    installFailure,
+  } = {},
+) {
+  const calls = [];
+  let output;
+  t.after(async () => {
+    if (output) await rm(output, { recursive: true, force: true });
+  });
+  return {
+    calls,
+    output: () => output,
+    options: {
+      platform: 'ios',
+      device: 'selected-simulator',
+      appId: iosAppId,
+      cwd: '/fixture',
+      pnpm: async (args, options) => {
+        calls.push({ command: 'pnpm', args, options });
+        if (args[2] === 'prebuild') return;
+        assert.equal(args[2], 'run:ios');
+        assert.equal(args.at(-2), '--output');
+        output = args.at(-1);
+        assert.deepEqual(
+          await readdir(output),
+          [],
+          'Output must be fresh, not a cached app search.',
+        );
+        for (const name of entries) {
+          if (!name.endsWith('.app')) {
+            await writeFile(join(output, name), 'not an app');
+            continue;
+          }
+          const binary = join(output, name);
+          await mkdir(binary);
+          await writeFile(
+            join(binary, 'Info.plist'),
+            typeof metadata === 'string' ? metadata : JSON.stringify(metadata),
+          );
+        }
+      },
+      run: async (command, args, options) => {
+        calls.push({ command, args, options });
+        if (command === 'pod') return;
+        if (command === 'plutil') return readFile(args.at(-1), 'utf8');
+        assert.equal(command, 'xcrun');
+        assert.deepEqual(args.slice(0, 3), [
+          'simctl',
+          'install',
+          'selected-simulator',
+        ]);
+        if (installFailure) throw installFailure;
+      },
+      onAndroidBuildFailure: () =>
+        assert.fail('iOS must not invoke Gradle diagnostics'),
+    },
+  };
+}
+
+test('iOS builds one fresh Debug simulator app, validates it, and installs without launching', async (t) => {
+  const fixture = iosBuildFixture(t);
+  const result = await buildNativeApp(fixture.options);
+  assert.deepEqual(
+    fixture.calls.map(({ command, args }) => [command, args[0], args[1]]),
+    [
+      ['pnpm', 'exec', 'expo'],
+      ['pod', 'install', undefined],
+      ['pnpm', 'exec', 'expo'],
+      ['plutil', '-convert', 'json'],
+      ['xcrun', 'simctl', 'install'],
+    ],
+  );
+  const build = fixture.calls[2];
+  assert.equal(build.args[build.args.indexOf('--device') + 1], 'generic');
+  assert.ok(build.args.includes('--no-install'));
+  assert.ok(build.args.includes('--no-bundler'));
+  assert.ok(!build.args.includes('--configuration'));
+  assert.equal(fixture.calls[4].args[3], join(fixture.output(), 'Fixture.app'));
+  assert.deepEqual(result, {
+    configuration: 'Debug',
+    buildDestination: 'generic/platform=iOS Simulator',
+    appBundle: 'Fixture.app',
+    bundleIdentifier: iosAppId,
+    platform: 'iphonesimulator',
+    device: 'selected-simulator',
+    installed: true,
+    launched: false,
+  });
+  await assert.rejects(readdir(fixture.output()), { code: 'ENOENT' });
+});
+
+for (const entries of [[], ['notes.txt'], ['First.app', 'Second.app']]) {
+  test(`iOS refuses missing or ambiguous app output: ${entries.join(',') || 'empty'}`, async (t) => {
+    const fixture = iosBuildFixture(t, { entries });
+    await assert.rejects(buildNativeApp(fixture.options), /exactly one \.app/);
+    assert.ok(!fixture.calls.some(({ command }) => command === 'xcrun'));
+    await assert.rejects(readdir(fixture.output()), { code: 'ENOENT' });
+  });
+}
+
+for (const [name, metadata, error] of [
+  [
+    'wrong bundle',
+    { ...simulatorAppMetadata, CFBundleIdentifier: 'other.app' },
+    /bundle ID/,
+  ],
+  [
+    'physical device',
+    {
+      ...simulatorAppMetadata,
+      CFBundleSupportedPlatforms: ['iPhoneOS'],
+      DTPlatformName: 'iphoneos',
+    },
+    /Simulator binary/,
+  ],
+  [
+    'mixed platforms',
+    {
+      ...simulatorAppMetadata,
+      CFBundleSupportedPlatforms: ['iPhoneSimulator', 'iPhoneOS'],
+    },
+    /Simulator binary/,
+  ],
+  ['malformed metadata', 'not JSON', /JSON/],
+]) {
+  test(`iOS refuses ${name} before installation`, async (t) => {
+    const fixture = iosBuildFixture(t, { metadata });
+    await assert.rejects(buildNativeApp(fixture.options), error);
+    assert.ok(!fixture.calls.some(({ command }) => command === 'xcrun'));
+    await assert.rejects(readdir(fixture.output()), { code: 'ENOENT' });
+  });
+}
+
+test('iOS preserves an install failure and removes the temporary binary without launching', async (t) => {
+  const failure = new Error('Simulator install failed');
+  const fixture = iosBuildFixture(t, { installFailure: failure });
+  await assert.rejects(
+    buildNativeApp(fixture.options),
+    (error) => error === failure,
+  );
+  assert.equal(
+    fixture.calls.filter(({ command }) => command === 'xcrun').length,
+    1,
+  );
+  await assert.rejects(readdir(fixture.output()), { code: 'ENOENT' });
 });
 
 const markerFailure =
@@ -924,22 +1089,21 @@ test(
   },
 );
 
-test('successful builds and iOS build failures never invoke Android diagnostics', async () => {
-  for (const platform of ['android', 'ios']) {
-    await buildNativeApp({
-      platform,
-      cwd: '/fixture',
-      device: 'selected-device',
-      pnpm: async () => {},
-      run: async () => {},
-      onAndroidBuildFailure: () =>
-        assert.fail('Successful builds need no diagnostic'),
-    });
-  }
+test('successful Android builds and iOS build failures never invoke Android diagnostics', async () => {
+  await buildNativeApp({
+    platform: 'android',
+    cwd: '/fixture',
+    device: 'selected-device',
+    pnpm: async () => {},
+    run: async () => {},
+    onAndroidBuildFailure: () =>
+      assert.fail('Successful builds need no diagnostic'),
+  });
   const failure = new Error('iOS build failed');
   await assert.rejects(
     buildNativeApp({
       platform: 'ios',
+      appId: iosAppId,
       cwd: '/fixture',
       device: 'simulator-udid',
       pnpm: async (args) => {
