@@ -1,5 +1,25 @@
 # @module-federation/sdk
 
+## 2.9.5
+
+### Patch Changes
+
+- 394619a: Preserve same-scope, same-version shared layer variants during runtime registration, selection, remote replacement, and snapshot asset matching. Keep unlayered share-scope entries compatible with older runtimes; layered requests prefer an exact layer and use an unlayered provider only when the requested layer is absent.
+
+  Keep shared-scope initialization compatible with the native Lynx bytecode parser.
+
+  Register packages and versions as own entries without reusing inherited properties on share scopes.
+
+- 5c54699: Preserve same-version shared implementations in different scalar share scopes during Webpack runtime registration and manifest generation. Keep each scope’s assets separate while retaining legacy public shared IDs. Resolve aliased shared configuration by share key, scope, and layer, and preserve disabled version requirements. Emit the public share key in `mf-stats.json` and `mf-manifest.json` even when `disableAssetsAnalyze` is enabled.
+
+  Shares without their own scope inherit the plugin's scope. Both manifest readers use the matching prefix's options for subpath shares in default and custom scopes.
+
+- 394619a: Preserve shared and exposed module layers when reading Rspack and webpack stats or regenerating manifests. Keep public expose aliases, resolved imports, requirements, and chunk assets associated, including multi-import exposes and disabled asset analysis.
+
+  Support named expose layers in enhanced Webpack. Preserve module-rule precedence and assets for merged expose chunks, and accept the same layer configuration with manifests enabled or disabled.
+
+  Resolve relative shared requests and fallbacks with an explicit issuer layer from the importing module's directory.
+
 ## 2.9.4
 
 ### Patch Changes

@@ -198,6 +198,53 @@ describe.each(policies)(
       expect(get).toHaveBeenCalledTimes(1);
       expect(getUnusedFull).not.toHaveBeenCalled();
     });
+
+    it('publishes a completed fallback to each owning scope', async () => {
+      const factory = () => ({ provider: 'local', state: { count: 1 } });
+      const get = rs.fn(async () => factory);
+      const getUnusedFull = rs.fn(async () => () => ({ provider: 'full' }));
+      let firstSelection = true;
+      const host = new ModuleFederation({
+        name: 'fallback-across-scopes',
+        shareStrategy: strategy,
+        remotes: [],
+        plugins: [
+          {
+            name: 'force-first-local-fallback',
+            resolveShare(args) {
+              if (firstSelection) {
+                firstSelection = false;
+                args.resolver = () => undefined;
+              }
+              return args;
+            },
+          },
+        ],
+        shared: {
+          pkg: {
+            ...share('1.0.0', get, getUnusedFull),
+            scope: ['default', 'secondary'],
+            shareConfig: { singleton: false, requiredVersion: '^1.0.0' },
+          },
+        },
+      });
+
+      expect(await host.loadShare('pkg')).toBe(factory);
+      for (const scope of ['default', 'secondary']) {
+        const record = host.shareScopeMap[scope].pkg['1.0.0'];
+        const target = treeShaken ? record.treeShaking! : record;
+        expect(target.lib).toBe(factory);
+        expect(target.loaded).toBe(true);
+        const options = { customShareInfo: { scope: [scope] } };
+        expect(
+          treeShaken
+            ? await host.loadShare('pkg', options)
+            : host.loadShareSync('pkg', options),
+        ).toBe(factory);
+      }
+      expect(get).toHaveBeenCalledTimes(1);
+      expect(getUnusedFull).not.toHaveBeenCalled();
+    });
   },
 );
 
@@ -227,3 +274,62 @@ it('makes a completed fallback available to the next synchronous load', async ()
   expect(host.loadShareSync('pkg')).toBe(factory);
   expect(get).toHaveBeenCalledTimes(1);
 });
+
+it.each<ShareStrategy>(['version-first', 'loaded-first'])(
+  'keeps a synchronous factory when the older local fallback completes (%s)',
+  async (strategy) => {
+    const started = deferred<void>();
+    const acquisition = deferred<Factory>();
+    const synchronousFactory = () => ({
+      provider: 'synchronous',
+      state: { count: 2 },
+    });
+    const get = rs
+      .fn()
+      .mockImplementationOnce(() => {
+        started.resolve();
+        return acquisition.promise;
+      })
+      .mockReturnValue(synchronousFactory);
+    let firstSelection = true;
+    const host = new ModuleFederation({
+      name: 'synchronous-during-fallback',
+      shareStrategy: strategy,
+      remotes: [],
+      plugins: [
+        {
+          name: 'force-first-local-fallback',
+          resolveShare(args) {
+            if (firstSelection) {
+              firstSelection = false;
+              args.resolver = () => undefined;
+            }
+            return args;
+          },
+        },
+      ],
+      shared: {
+        pkg: {
+          version: '1.0.0',
+          get,
+          shareConfig: { singleton: false, requiredVersion: '^1.0.0' },
+        },
+      },
+    });
+
+    const original = host.loadShare('pkg');
+    await started.promise;
+    expect(host.loadShareSync('pkg')).toBe(synchronousFactory);
+    const originalFactory = () => ({
+      provider: 'original',
+      state: { count: 1 },
+    });
+    acquisition.resolve(originalFactory);
+    expect(await original).toBe(originalFactory);
+    expect(await host.loadShare('pkg')).toBe(synchronousFactory);
+    const record = host.shareScopeMap.default.pkg['1.0.0'];
+    expect(record.lib).toBe(synchronousFactory);
+    expect(record.loaded).toBe(true);
+    expect(get).toHaveBeenCalledTimes(2);
+  },
+);
