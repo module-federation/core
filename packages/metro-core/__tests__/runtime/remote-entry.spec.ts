@@ -4,6 +4,7 @@ import path from 'node:path';
 import { runInNewContext } from 'node:vm';
 import { describe, expect, it } from '@rstest/core';
 import ts from 'typescript';
+import type { ModuleFederationRuntimePlugin } from '@module-federation/runtime';
 
 type Factory = () => Record<string, unknown>;
 type Runtime = typeof import('@module-federation/runtime');
@@ -49,7 +50,10 @@ let id = 0;
 
 // The remote's entry from remote-entry.js, on a real runtime and the real
 // module registry. `shared` is the remote's own shared config.
-function createRemote(shared: Record<string, SharedEntry>) {
+function createRemote(
+  shared: Record<string, SharedEntry>,
+  plugins: ModuleFederationRuntimePlugin[] = [],
+) {
   const name = `remote${++id}`;
   const runtime = loadRuntime();
   const registryModule = { exports: {} as Registry };
@@ -84,7 +88,7 @@ function createRemote(shared: Record<string, SharedEntry>) {
     __SHARE_STRATEGY__: 'loaded-first',
     __EARLY_SHARED__: [],
     __PLUGINS__: undefined,
-    plugins: [],
+    plugins,
     __DEV__: false,
     module,
     exports: module.exports,
@@ -157,5 +161,30 @@ describe('remote entry', () => {
 
     // Metro modules read shared packages synchronously from the registry
     expect(remote.registry.getModuleFromRegistry('lodash')).toEqual(lodash);
+  });
+
+  it('does not preload a generated declaration removed by a beforeInit plugin', async () => {
+    const remote = createRemote(
+      { filtered: { version: '1.0.0', get: provide({ name: 'unused' }) } },
+      [
+        {
+          name: 'filter-shared-declaration',
+          beforeInit(args) {
+            return {
+              ...args,
+              userOptions: { ...args.userOptions, shared: {} },
+            };
+          },
+        },
+      ],
+    );
+    const host = createHost(remote, {});
+
+    await expect(host.loadRemote(`${remote.name}/App`)).resolves.toEqual({
+      default: 'remote app',
+    });
+    expect(() => remote.registry.getModuleFromRegistry('filtered')).toThrow(
+      'Module filtered not found in registry',
+    );
   });
 });
