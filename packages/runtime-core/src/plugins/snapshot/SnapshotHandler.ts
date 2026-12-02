@@ -373,6 +373,11 @@ export class SnapshotHandler {
           res = await fetch(manifestUrl, {});
         }
         response = res;
+        if (!res.ok) {
+          throw new Error(
+            `HTTP ${res.status} while fetching manifest "${manifestUrl}".`,
+          );
+        }
         manifestJson = (await res.json()) as Manifest;
       } catch (err) {
         loadError = err;
@@ -389,7 +394,6 @@ export class SnapshotHandler {
           )) as Manifest | undefined;
 
         if (!manifestJson) {
-          delete this.manifestLoading[manifestUrl];
           await this.hooks.lifecycle.afterLoadManifest.emit({
             manifestUrl,
             moduleInfo,
@@ -486,9 +490,19 @@ export class SnapshotHandler {
         extraOptions,
         resourceOptions,
       );
-      const remoteSnapshot = generateSnapshotFromManifest(manifestJson, {
-        version: manifestUrl,
-      });
+      let remoteSnapshot: ModuleInfo;
+      try {
+        remoteSnapshot = generateSnapshotFromManifest(manifestJson, {
+          version: manifestUrl,
+        });
+      } catch (err) {
+        // A parsed manifest can still contain invalid snapshot metadata. Do
+        // not reuse it on retry or remove a newer cached manifest.
+        if (this.manifestCache.get(manifestUrl) === manifestJson) {
+          this.manifestCache.delete(manifestUrl);
+        }
+        throw err;
+      }
 
       const { remoteSnapshot: remoteSnapshotRes } =
         await this.hooks.lifecycle.loadRemoteSnapshot.emit({
@@ -503,7 +517,15 @@ export class SnapshotHandler {
     };
 
     if (!this.manifestLoading[manifestUrl]) {
-      this.manifestLoading[manifestUrl] = asyncLoadProcess().then((res) => res);
+      const loading: Promise<ModuleInfo> = asyncLoadProcess().catch((err) => {
+        // Release failures from every loading stage, including validation and
+        // snapshot hooks, only while this attempt still owns the URL cache.
+        if (this.manifestLoading[manifestUrl] === loading) {
+          delete this.manifestLoading[manifestUrl];
+        }
+        throw err;
+      });
+      this.manifestLoading[manifestUrl] = loading;
     }
     return this.manifestLoading[manifestUrl];
   }
