@@ -1,3 +1,4 @@
+import { createHooks } from '../../utils/hooks/createHooks';
 import {
   GlobalModuleInfo,
   Manifest,
@@ -74,73 +75,78 @@ export class SnapshotHandler {
   loadingHostSnapshot: Promise<GlobalModuleInfo | void> | null = null;
   HostInstance: ModuleFederation;
   manifestCache: Map<string, Manifest> = new Map();
-  hooks = new PluginSystem({
-    beforeLoadRemoteSnapshot: new AsyncHook<
-      [
-        {
+  hooks = new PluginSystem(
+    createHooks({
+      beforeLoadRemoteSnapshot: AsyncHook<
+        [
+          {
+            options: Options;
+            moduleInfo: Remote;
+            origin: ModuleFederation;
+          },
+        ],
+        void
+      >,
+      loadSnapshot: [
+        AsyncWaterfallHook<{
           options: Options;
           moduleInfo: Remote;
-          origin: ModuleFederation;
-        },
+          hostGlobalSnapshot: GlobalModuleInfo[string] | undefined;
+          globalSnapshot: ReturnType<typeof getGlobalSnapshot>;
+          remoteSnapshot?: GlobalModuleInfo[string] | undefined;
+        }>,
+        'loadGlobalSnapshot',
       ],
-      void
-    >('beforeLoadRemoteSnapshot'),
-    loadSnapshot: new AsyncWaterfallHook<{
-      options: Options;
-      moduleInfo: Remote;
-      hostGlobalSnapshot: GlobalModuleInfo[string] | undefined;
-      globalSnapshot: ReturnType<typeof getGlobalSnapshot>;
-      remoteSnapshot?: GlobalModuleInfo[string] | undefined;
-    }>('loadGlobalSnapshot'),
-    loadRemoteSnapshot: new AsyncWaterfallHook<{
-      options: Options;
-      moduleInfo: Remote;
-      manifestJson?: Manifest;
-      manifestUrl?: string;
-      remoteSnapshot: ModuleInfo;
-      from: 'global' | 'manifest';
-    }>('loadRemoteSnapshot'),
-    afterLoadSnapshot: new AsyncWaterfallHook<{
-      id?: string;
-      host: ModuleFederation;
-      options: Options;
-      moduleInfo: Remote;
-      remoteSnapshot: ModuleInfo;
-    }>('afterLoadSnapshot'),
-    beforeLoadManifest: new AsyncHook<
-      [
-        {
-          manifestUrl: string;
-          moduleInfo: Remote;
-          resourceOptions?: {
-            initiator: ResourceLoadInitiator;
-            id: string;
-          };
-          origin: ModuleFederation;
-        },
-      ],
-      void
-    >('beforeLoadManifest'),
-    afterLoadManifest: new AsyncHook<
-      [
-        {
-          manifestUrl: string;
-          moduleInfo: Remote;
-          resourceOptions?: {
-            initiator: ResourceLoadInitiator;
-            id: string;
-          };
-          manifestJson?: Manifest;
-          response?: Response;
-          error?: unknown;
-          cached?: boolean;
-          recovered?: boolean;
-          origin: ModuleFederation;
-        },
-      ],
-      void
-    >('afterLoadManifest'),
-  });
+      loadRemoteSnapshot: AsyncWaterfallHook<{
+        options: Options;
+        moduleInfo: Remote;
+        manifestJson?: Manifest;
+        manifestUrl?: string;
+        remoteSnapshot: ModuleInfo;
+        from: 'global' | 'manifest';
+      }>,
+      afterLoadSnapshot: AsyncWaterfallHook<{
+        id?: string;
+        host: ModuleFederation;
+        options: Options;
+        moduleInfo: Remote;
+        remoteSnapshot: ModuleInfo;
+      }>,
+      beforeLoadManifest: AsyncHook<
+        [
+          {
+            manifestUrl: string;
+            moduleInfo: Remote;
+            resourceOptions?: {
+              initiator: ResourceLoadInitiator;
+              id: string;
+            };
+            origin: ModuleFederation;
+          },
+        ],
+        void
+      >,
+      afterLoadManifest: AsyncHook<
+        [
+          {
+            manifestUrl: string;
+            moduleInfo: Remote;
+            resourceOptions?: {
+              initiator: ResourceLoadInitiator;
+              id: string;
+            };
+            manifestJson?: Manifest;
+            response?: Response;
+            error?: unknown;
+            cached?: boolean;
+            recovered?: boolean;
+            origin: ModuleFederation;
+          },
+        ],
+        void
+      >,
+    }),
+  );
   loaderHook: ModuleFederation['loaderHook'];
   manifestLoading: Record<string, Promise<ModuleInfo>> =
     Global.__FEDERATION__.__MANIFEST_LOADING__;
