@@ -84,6 +84,36 @@ function moduleFederationMetroBabelPlugin() {
   return {
     name: 'module-federation-metro-babel-plugin',
     visitor: {
+      // `__METRO_GLOBAL_PREFIX__` is a global that every entry bundle sets when it
+      // runs, so once a remote's entry has run, the host reads the remote's name.
+      // Code that reads it when it is called (Metro's and Expo's async require,
+      // the federation loader, the dev server lookup) would then load the host's
+      // split bundles through the remote's loader. A module only ever means its
+      // own bundle, so its name is inlined.
+      Identifier(path, state) {
+        if (
+          path.node.name !== '__METRO_GLOBAL_PREFIX__' ||
+          !state.opts.globalPrefix ||
+          !path.isReferencedIdentifier()
+        ) {
+          return;
+        }
+
+        const binding = path.scope.getBinding(path.node.name);
+        // Expo declares the global for TypeScript before its type-stripping
+        // plugin removes the declaration. A real local binding must keep its
+        // value, regardless of the order in which the plugins visit the file.
+        if (
+          binding &&
+          !(
+            binding.path.isVariableDeclarator() &&
+            binding.path.parentPath.isVariableDeclaration({ declare: true })
+          )
+        ) {
+          return;
+        }
+        path.replaceWith(t.stringLiteral(state.opts.globalPrefix));
+      },
       CallExpression(path, state) {
         if (state.opts.blacklistedPaths.includes(state.filename)) {
           return;

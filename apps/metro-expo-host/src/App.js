@@ -1,5 +1,6 @@
 import { Component, Suspense, lazy, useState } from 'react';
 import { Button, ScrollView, StyleSheet, Text, View } from 'react-native';
+import identity from '@babel/runtime/helpers/identity';
 
 const hostPrefix = globalThis.__METRO_GLOBAL_PREFIX__ ?? '';
 const hostRefresh = globalThis[hostPrefix + '__ReactRefresh'];
@@ -17,6 +18,11 @@ console.info(
 );
 
 const RemoteCard = lazy(() => import('expo_e2e_remote/Card'));
+const HostSplitAfterRemote = lazy(async () => {
+  // The host's loader must still belong to the host after the remote entry runs.
+  await import('expo_e2e_remote/Card');
+  return import('./HostChunk');
+});
 
 class RemoteBoundary extends Component {
   state = { error: null };
@@ -57,11 +63,13 @@ export default function App() {
     <ScrollView contentContainerStyle={styles.container}>
       <Text style={styles.title}>Federation Expo native development</Text>
       <Text>Host Refresh: {hostRefresh ? 'ready' : 'missing'}</Text>
+      <Text>{identity('Host-only share loaded')}</Text>
       <Text>Host count: {count}</Text>
       <Button title="Increment host" onPress={() => setCount(count + 1)} />
       <RemoteBoundary>
         <Suspense fallback={<Text>Remote loading</Text>}>
           <RemoteCard />
+          <HostSplitAfterRemote />
         </Suspense>
       </RemoteBoundary>
       <View style={styles.card}>

@@ -4,12 +4,37 @@ appId: com.modulefederation.expoe2e
 - stopApp
 - launchApp
 - extendedWaitUntil:
-    visible: 'Remote revision B'
+    visible: 'Host Refresh: ready'
     timeout: 120000
+- assertVisible: 'Host-only share loaded'
 - assertVisible: 'Host count: 0'
-- assertVisible: 'Remote count: 0'
-- assertVisible: 'Host Refresh: ready'
-- assertVisible: 'Remote Refresh: host'
-- extendedWaitUntil:
-    visible: 'Remote split loaded'
+- scrollUntilVisible:
+    element:
+      text: 'Remote revision C'
+    direction: DOWN
+    timeout: 120000
+    centerElement: true
+- scrollUntilVisible:
+    element:
+      text: 'Remote Refresh: host'
+    direction: DOWN
     timeout: 60000
+    centerElement: true
+- scrollUntilVisible:
+    element:
+      text: 'Remote count: 0'
+    direction: DOWN
+    timeout: 60000
+    centerElement: true
+- scrollUntilVisible:
+    element:
+      text: 'Remote split loaded'
+    direction: DOWN
+    timeout: 60000
+    centerElement: true
+- scrollUntilVisible:
+    element:
+      text: 'Host split loaded'
+    direction: DOWN
+    timeout: 60000
+    centerElement: true

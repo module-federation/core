@@ -6,6 +6,7 @@
   "scripts": {
     "start": "expo start --localhost --port 8081",
     "e2e:android": "node ../../tools/scripts/run-metro-expo-e2e.mjs --platform=android",
+    "e2e:ios": "node ../../tools/scripts/run-metro-expo-e2e.mjs --platform=ios",
     "e2e:bundles": "node ../../tools/scripts/run-metro-expo-e2e.mjs --bundles",
     "e2e:check": "node ../../tools/scripts/run-metro-expo-e2e.mjs --check"
   },
@@ -18,6 +19,7 @@
   "devDependencies": {
     "@babel/core": "7.29.13",
     "@babel/runtime": "7.29.15",
+    "@babel/types": "7.29.15",
     "@expo/cli": "58.1.22",
     "@expo/metro-config": "58.0.24",
     "@module-federation/metro": "workspace:*",

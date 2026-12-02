@@ -1,9 +1,30 @@
 appId: com.modulefederation.expoe2e
 ---
+- scrollUntilVisible:
+    element:
+      text: 'Load retry remote'
+    direction: DOWN
+    timeout: 60000
+    centerElement: true
 - tapOn: 'Load retry remote'
 - extendedWaitUntil:
     visible: 'Retry import succeeded'
     timeout: 60000
-- assertVisible: 'Retried remote rendered'
-- assertVisible: 'Host count: 1'
-- assertVisible: 'Remote count: 1'
+- scrollUntilVisible:
+    element:
+      text: 'Retried remote rendered'
+    direction: DOWN
+    timeout: 60000
+    centerElement: true
+- scrollUntilVisible:
+    element:
+      text: 'Host count: 1'
+    direction: UP
+    timeout: 60000
+    centerElement: true
+- scrollUntilVisible:
+    element:
+      text: 'Remote count: 1'
+    direction: DOWN
+    timeout: 60000
+    centerElement: true

@@ -13,15 +13,22 @@ import {
   shutdownServe,
   spawnWithPromise,
 } from './e2e-process-utils.mjs';
+import {
+  buildNativeApp,
+  selectAndroidEmulator,
+  selectIosSimulator,
+} from './metro-expo-native.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const HOST = join(ROOT, 'apps/metro-expo-host');
 const REMOTE = join(ROOT, 'apps/metro-expo-remote');
 const CARD = join(REMOTE, 'src/Card.js');
+const APP_ID = 'com.modulefederation.expoe2e';
 const EXPECTED = {
   expo: '58.1.0',
   '@expo/cli': '58.1.22',
   '@expo/metro-config': '58.0.24',
+  '@babel/types': '7.29.15',
   'expo-modules-core': '58.2.0',
   react: '19.3.0',
   'react-native': '0.88.1',
@@ -61,7 +68,7 @@ async function main() {
   if (options.help) {
     console.log(
       'Usage: node tools/scripts/run-metro-expo-e2e.mjs ' +
-        '--platform=android [--device=emulator-5554]\n' +
+        '--platform=android|ios [--device=<emulator serial or simulator UDID>]\n' +
         '       --check verifies installed packages and built source only.\n' +
         '       --bundles compiles real Expo bundles and verifies remote file watching.\n' +
         '       --serve runs the two real Expo dev servers until interrupted.\n' +
@@ -70,8 +77,16 @@ async function main() {
     return;
   }
   const native = !options.check && !options.serve && !options.bundles;
-  if (native && options.platform !== 'android') {
-    throw new Error('This native lane requires --platform=android.');
+  if (options.platform && !['android', 'ios'].includes(options.platform)) {
+    throw new Error(`Unsupported platform: ${options.platform}`);
+  }
+  if (native && !['android', 'ios'].includes(options.platform)) {
+    throw new Error(
+      'This native lane requires --platform=android or --platform=ios.',
+    );
+  }
+  if (native && options.platform === 'ios' && process.platform !== 'darwin') {
+    throw new Error('The iOS development-build lane requires macOS and Xcode.');
   }
 
   const mode =
@@ -79,15 +94,36 @@ async function main() {
   artifacts = join(
     HOST,
     'e2e/artifacts',
-    `${new Date().toISOString().replaceAll(':', '-')}-${mode}`,
+    `${new Date().toISOString().replaceAll(':', '-')}-${options.platform ?? 'bundles'}-${mode}`,
   );
   await mkdir(artifacts, { recursive: true });
   let device;
+  let deviceInfo;
 
   try {
     if (native) {
       await run('maestro', ['--version']);
-      device = await selectEmulator(options.device);
+      if (options.platform === 'ios') {
+        deviceInfo = selectIosSimulator(
+          await run('xcrun', [
+            'simctl',
+            'list',
+            'devices',
+            'available',
+            '--json',
+          ]),
+          options.device,
+        );
+        device = deviceInfo.udid;
+        if (deviceInfo.state !== 'Booted')
+          await run('xcrun', ['simctl', 'boot', device]);
+        await run('xcrun', ['simctl', 'bootstatus', device, '-b']);
+      } else {
+        device = selectAndroidEmulator(
+          await run('adb', ['devices']),
+          options.device,
+        );
+      }
     }
     if (!options.check) {
       // Build the checkout, then let pnpm sync the injected workspace dependency.
@@ -102,7 +138,16 @@ async function main() {
     const versions = await verifyFixture();
     await writeFile(
       join(artifacts, 'versions.json'),
-      JSON.stringify({ mode, device, versions }, null, 2) + '\n',
+      JSON.stringify(
+        {
+          mode,
+          platform: options.platform,
+          device: deviceInfo ?? device,
+          versions,
+        },
+        null,
+        2,
+      ) + '\n',
     );
     if (options.check) {
       console.log(
@@ -114,45 +159,54 @@ async function main() {
     await assertPortFree(8081);
     await assertPortFree(8082);
     if (native) {
-      for (const port of [8081, 8082]) {
-        await run('adb', [
-          '-s',
-          device,
-          'reverse',
-          `tcp:${port}`,
-          `tcp:${port}`,
-        ]);
+      if (options.platform === 'android') {
+        for (const port of [8081, 8082]) {
+          await run('adb', [
+            '-s',
+            device,
+            'reverse',
+            `tcp:${port}`,
+            `tcp:${port}`,
+          ]);
+        }
+        start('adb', ['-s', device, 'logcat', '-v', 'threadtime'], {
+          log: 'android-logcat.log',
+          quiet: true,
+        });
+      } else {
+        start(
+          'xcrun',
+          [
+            'simctl',
+            'spawn',
+            device,
+            'log',
+            'stream',
+            '--level',
+            'debug',
+            '--style',
+            'compact',
+            '--predicate',
+            'process CONTAINS "Federation" OR subsystem CONTAINS "react"',
+          ],
+          { log: 'ios-simulator.log', quiet: true },
+        );
       }
-      start('adb', ['-s', device, 'logcat', '-v', 'threadtime'], {
-        log: 'android-logcat.log',
-        quiet: true,
-      });
       originalHostManifest = await readFile(join(HOST, 'package.json'), 'utf8');
-      // run:android launches after installing, even with --no-bundler. Build
+      // Expo launches after installing, even with --no-bundler. Build
       // before starting Metro, then stop that launch so Maestro makes the first
       // request to fresh host/remote graphs. --no-install preserves the lock.
-      await pnpm(
-        [
-          'exec',
-          'expo',
-          'run:android',
-          '--no-install',
-          '--no-bundler',
-          '--variant',
-          'debug',
-          '--device',
-          device,
-        ],
-        { cwd: HOST, log: 'native-build.log' },
-      );
-      await run('adb', [
-        '-s',
+      await buildNativeApp({
+        platform: options.platform,
         device,
-        'shell',
-        'am',
-        'force-stop',
-        'com.modulefederation.expoe2e',
-      ]);
+        cwd: HOST,
+        run,
+        pnpm,
+      });
+      if (options.platform === 'ios')
+        await run('xcrun', ['simctl', 'terminate', device, APP_ID]);
+      else
+        await run('adb', ['-s', device, 'shell', 'am', 'force-stop', APP_ID]);
     }
     const metroEnv = {
       ...process.env,
@@ -228,14 +282,17 @@ async function main() {
       'Remote revision B',
     );
     if (options.bundles) {
-      await checkBundles(revisionB);
+      const platform = options.platform ?? 'android';
+      await checkBundles(revisionB, platform);
       await writeResult({
         kind: 'bundle-contract',
+        platform,
         mode,
         gates: [
           'host-bundle',
           'remote-entry',
           'remote-component',
+          'host-split',
           'nested-split',
           'file-watching',
         ],
@@ -247,12 +304,13 @@ async function main() {
       return;
     }
 
-    await flow('startup', device);
+    const target = { platform: options.platform, device };
+    await flow('startup', target);
 
     // Real source edit through the remote's Metro watcher. A full reload would
     // reset either counter and fail the flow, even if the new text appears.
     await writeFile(CARD, revisionB);
-    await flow('refresh', device);
+    await flow('refresh', target);
 
     const armedRetry = await requestControl('POST');
     if (
@@ -264,7 +322,7 @@ async function main() {
         `Remote split retry requires a fresh request: ${JSON.stringify(armedRetry)}`,
       );
     }
-    await flow('retry-failure', device);
+    await flow('retry-failure', target);
     const failedRetry = await requestControl('GET');
     if (
       failedRetry.armed ||
@@ -275,7 +333,7 @@ async function main() {
         `Expected exactly one rejected remote split request before retry: ${JSON.stringify(failedRetry)}`,
       );
     }
-    await flow('retry-success', device);
+    await flow('retry-success', target);
     const retry = await requestControl('GET');
     if (retry.armed || retry.rejected !== 1 || retry.requests < 2) {
       throw new Error(
@@ -305,18 +363,26 @@ async function main() {
       60_000,
       'remote syntax-error report',
     );
-    await writeFile(CARD, revisionB);
-    await flow('refresh', device, 'syntax-recovery');
-    await flow('restart', device);
+    // The mounted revision B could still satisfy the previous Refresh flow
+    // while a repaired update is never delivered. Require new visible code.
+    const revisionC = originalCard.replace(
+      'Remote revision A',
+      'Remote revision C',
+    );
+    await writeFile(CARD, revisionC);
+    await flow('syntax-recovery', target);
+    await flow('restart', target);
 
     await writeResult({
       kind: 'native-development',
-      platform: 'android',
+      platform: options.platform,
       build: 'Debug native application',
       mode,
       gates: [
         'cold-start',
         'nested-import',
+        'host-only-share',
+        'host-split-after-remote',
         'shared-refresh-adapter',
         'state-preserving-edit',
         'remote-split-http-retry',
@@ -338,7 +404,7 @@ async function main() {
   }
 }
 
-async function checkBundles(revisionB) {
+async function checkBundles(revisionB, platform) {
   const response = await fetch('http://127.0.0.1:8082/mf-manifest.json', {
     signal: AbortSignal.any([abort.signal, AbortSignal.timeout(120_000)]),
   });
@@ -359,7 +425,7 @@ async function checkBundles(revisionB) {
     join(artifacts, 'mf-manifest.json'),
     JSON.stringify(manifest, null, 2) + '\n',
   );
-  const options = 'platform=android&dev=true&minify=false&lazy=true';
+  const options = `platform=${platform}&dev=true&minify=false&lazy=true`;
   const componentUrl = `http://127.0.0.1:8082/src/Card.bundle?${options}&modulesOnly=true&runModule=false`;
   await checkBundle(`http://127.0.0.1:8081/index.bundle?${options}`, 'host');
   await checkBundle(
@@ -367,6 +433,11 @@ async function checkBundles(revisionB) {
     'remote-entry',
   );
   await checkBundle(componentUrl, 'remote-card-A', 'Remote revision A');
+  await checkBundle(
+    `http://127.0.0.1:8081/src/HostChunk.bundle?${options}&modulesOnly=true&runModule=false`,
+    'host-split',
+    'Host split loaded',
+  );
   await checkBundle(
     `http://127.0.0.1:8082/src/chunk.bundle?${options}&modulesOnly=true&runModule=false`,
     'remote-split',
@@ -466,13 +537,17 @@ async function verifyFixture() {
     for (const file of [
       'dist/index.js',
       'dist/plugin/index.js',
+      'dist/plugin/babel-transformer.js',
       'dist/plugin/resolver.js',
       'dist/plugin/serializer.js',
       'dist/modules/asyncRequire.ts',
+      'dist/modules/metroCorePlugin.ts',
+      'dist/runtime/remote-entry.js',
       'dist/runtime/remote-hmr.js',
       'dist/runtime/remote-module-registry.js',
       'dist/modules/getDevServer.ts',
       'babel-plugin/patch-require.js',
+      'babel-plugin/index.js',
     ]) {
       const installed = await readFile(join(coreRoot, file));
       const built = await readFile(join(ROOT, 'packages/metro-core', file));
@@ -515,11 +590,11 @@ async function findPackageRoot(entry, expectedName) {
   throw new Error(`Cannot locate ${expectedName} from ${entry}`);
 }
 
-async function flow(name, device, label = name) {
+async function flow(name, { platform, device }, label = name) {
   await run(
     'maestro',
     [
-      '--platform=android',
+      `--platform=${platform}`,
       '--device',
       device,
       'test',
@@ -543,22 +618,6 @@ async function requestControl(method) {
   if (!response.ok)
     throw new Error(`Retry control returned ${response.status}`);
   return response.json();
-}
-
-async function selectEmulator(requested) {
-  const output = await run('adb', ['devices']);
-  const emulators = output
-    .split('\n')
-    .map((line) => line.trim().split(/\s+/))
-    .filter(
-      ([serial, state]) => serial.startsWith('emulator-') && state === 'device',
-    )
-    .map(([serial]) => serial);
-  if (requested && emulators.includes(requested)) return requested;
-  if (!requested && emulators.length === 1) return emulators[0];
-  throw new Error(
-    'Start one Android emulator, or select an online emulator with --device=<serial>. Physical devices are not selected automatically.',
-  );
 }
 
 function start(command, args, options = {}) {

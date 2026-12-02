@@ -1,5 +1,44 @@
 # @module-federation/enhanced
 
+## 2.9.5
+
+### Patch Changes
+
+- d6cd24b: Initialize remotes in their declared share scopes when a build uses layered sharing and a scope list is involved. Layered containers can register providers in additional scopes supplied by the host. Unlayered builds keep the existing initialization behavior.
+- 394619a: Preserve resolveShare version-map replacement and provider layers during registration. Match full shared fallbacks by scope, layer and version, and keep Webpack fallback bundles and manifest entries distinct across these identities, including filesystem cache restores.
+
+  Prefer the exact scalar or ordered scope for full fallbacks. Disambiguate default snapshot rows from other scopes when choosing secondary entries and preload assets, without changing legacy snapshots that omit scope metadata. Bundlers can detect these capabilities through `bundlerRuntime.supportsSharedIdentity`.
+
+- 5c54699: Preserve same-version shared implementations in different scalar share scopes during Webpack runtime registration and manifest generation. Keep each scope’s assets separate while retaining legacy public shared IDs. Resolve aliased shared configuration by share key, scope, and layer, and preserve disabled version requirements. Emit the public share key in `mf-stats.json` and `mf-manifest.json` even when `disableAssetsAnalyze` is enabled.
+
+  Shares without their own scope inherit the plugin's scope. Both manifest readers use the matching prefix's options for subpath shares in default and custom scopes.
+
+- 394619a: Match relative and absolute shared requests by issuer layer so configurations for the same resolved source do not overwrite each other.
+- 394619a: Preserve shared and exposed module layers when reading Rspack and webpack stats or regenerating manifests. Keep public expose aliases, resolved imports, requirements, and chunk assets associated, including multi-import exposes and disabled asset analysis.
+
+  Support named expose layers in enhanced Webpack. Preserve module-rule precedence and assets for merged expose chunks, and accept the same layer configuration with manifests enabled or disabled.
+
+  Resolve relative shared requests and fallbacks with an explicit issuer layer from the importing module's directory.
+
+- Updated dependencies [d6cd24b]
+- Updated dependencies [394619a]
+- Updated dependencies [394619a]
+- Updated dependencies [394619a]
+- Updated dependencies [5c54699]
+- Updated dependencies [394619a]
+- Updated dependencies [9a3257d]
+  - @module-federation/webpack-bundler-runtime@2.9.5
+  - @module-federation/managers@2.9.5
+  - @module-federation/sdk@2.9.5
+  - @module-federation/manifest@2.9.5
+  - @module-federation/runtime-tools@2.9.5
+  - @module-federation/dts-plugin@2.9.5
+  - @module-federation/rspack@2.9.5
+  - @module-federation/bridge-react-webpack-plugin@2.9.5
+  - @module-federation/cli@2.9.5
+  - @module-federation/inject-external-runtime-core-plugin@2.9.5
+  - @module-federation/error-codes@2.9.5
+
 ## 2.9.4
 
 ### Patch Changes

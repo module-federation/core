@@ -6,10 +6,13 @@ export default function Card() {
   const [split, setSplit] = useState('Remote split pending');
   const localPrefix =
     typeof __METRO_GLOBAL_PREFIX__ === 'string' ? __METRO_GLOBAL_PREFIX__ : '';
-  const hostPrefix = globalThis.__METRO_GLOBAL_PREFIX__ ?? '';
+  const globalPrefix = globalThis.__METRO_GLOBAL_PREFIX__ ?? '';
+  const refreshProvider =
+    globalThis.__FEDERATION__?.__NATIVE__?.[localPrefix]?.refreshProvider ??
+    globalPrefix;
   const refresh =
     globalThis[localPrefix + '__ReactRefresh'] ||
-    globalThis[hostPrefix + '__ReactRefresh'] ||
+    globalThis[refreshProvider + '__ReactRefresh'] ||
     require.Refresh;
   const hasHostRefresh =
     !!refresh && refresh === globalThis.__MF_EXPO_E2E_HOST_REFRESH__;
@@ -19,7 +22,8 @@ export default function Card() {
       '[expo-e2e:remote-refresh]',
       JSON.stringify({
         localPrefix,
-        hostPrefix,
+        globalPrefix,
+        refreshProvider,
         ready: !!refresh,
         hasHostRefresh,
       }),
