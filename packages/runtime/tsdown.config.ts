@@ -31,10 +31,13 @@ const buildConfig = {
       types: 'src/types.ts',
       core: 'src/core.ts',
       bundler: 'src/bundler.ts',
+      'bundler-interop': 'src/bundler-interop.ts',
       compose: 'src/compose.ts',
       api: 'src/api.ts',
     },
-    external: ['@module-federation/*'],
+    // Keep the interop facade attached to the real root namespace. Bundling
+    // that namespace here would synthesize an extra public root export.
+    external: ['@module-federation/*', './index.js'],
     dts: {
       resolver: 'tsc',
     },

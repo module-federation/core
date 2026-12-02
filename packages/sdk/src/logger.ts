@@ -183,8 +183,8 @@ function bindLoggerToCompiler(
   }
 }
 
-const logger = createLogger(PREFIX);
-const infrastructureLogger = createInfrastructureLogger(PREFIX);
+const logger = /* @__PURE__ */ createLogger(PREFIX);
+const infrastructureLogger = /* @__PURE__ */ createInfrastructureLogger(PREFIX);
 
 export {
   logger,
