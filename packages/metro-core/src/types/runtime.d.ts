@@ -14,7 +14,6 @@ declare module '@module-federation/runtime' {
         init: Promise<void>;
         origin: string;
         refreshProvider?: string;
-        refreshLoads?: { provider: string }[];
       };
     };
   }
