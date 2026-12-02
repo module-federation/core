@@ -328,6 +328,8 @@ test('failed native diagnostics are reported separately and still collect the ot
       assert.equal(options.guardServers, false);
       captured.push(options.log);
       if (args.includes('log')) {
+        assert.equal(args[args.indexOf('--last') + 1], '10m');
+        assert.equal(options.quiet, true);
         assert.match(
           args[args.indexOf('--predicate') + 1],
           /process == "Verified Go Executable"/,
@@ -336,6 +338,13 @@ test('failed native diagnostics are reported separately and still collect the ot
           args[args.indexOf('--predicate') + 1],
           /SpringBoard|runningboardd|ReportCrash/,
         );
+        for (const process of ['backboardd', 'testmanagerd']) {
+          assert.ok(
+            args[args.indexOf('--predicate') + 1].includes(
+              `process == "${process}"`,
+            ),
+          );
+        }
         throw new Error('Simulator log service unavailable');
       }
       return '';

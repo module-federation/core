@@ -238,6 +238,9 @@ export function expoGoLogPredicate(executable = 'Expo Go') {
     'process == "Exponent"',
     'process == "SpringBoard"',
     'process == "runningboardd"',
+    // Synthetic-touch registration failures can omit the app's bundle ID.
+    'process == "backboardd"',
+    'process == "testmanagerd"',
     'process == "ReportCrash"',
     'eventMessage CONTAINS "host.exp.Exponent"',
     'subsystem CONTAINS "react"',

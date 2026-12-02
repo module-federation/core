@@ -30,38 +30,23 @@ export async function loadAndGetRemote(id) {
 }
 
 export async function loadRemoteToRegistry(id) {
-  const promise = loading[id];
-  if (promise) {
-    await promise;
-  } else {
-    // A previous attempt may have exported this placeholder before it failed.
-    // Fill the same object on retry so existing imports and cycles see it.
-    const registeredModule = (registry[id] ??= {});
-    let resolveLoad;
-    let rejectLoad;
-    const loadPromise = new Promise((resolve, reject) => {
-      resolveLoad = resolve;
-      rejectLoad = reject;
-    });
-    // Publish the attempt before runtime hooks can synchronously reenter it.
-    loading[id] = loadPromise;
-    const load = async () => {
-      let remoteModule;
-      try {
-        remoteModule = await loadRemote(id);
-      } catch (error) {
-        if (loading[id] === loadPromise) {
+  if (!loading[id]) {
+    // importers of a failed load hold this placeholder, so a retry fills it
+    const placeholder = (registry[id] ??= {});
+    // loadRemote is called once this is in `loading`, so a runtime hook that
+    // loads the same module joins this load
+    loading[id] = Promise.resolve()
+      .then(() => loadRemote(id))
+      .then(
+        (remoteModule) => cloneModule(remoteModule, placeholder),
+        (error) => {
+          // the remote may be reachable later
           delete loading[id];
-        }
-        throw error;
-      }
-      // A failed copy may have published non-configurable exports. Keep that
-      // failure cached instead of mixing them with a later namespace.
-      cloneModule(remoteModule, registeredModule);
-    };
-    void load().then(resolveLoad, rejectLoad);
-    await loadPromise;
+          throw error;
+        },
+      );
   }
+  await loading[id];
 }
 
 export function loadSharedToRegistry(id) {

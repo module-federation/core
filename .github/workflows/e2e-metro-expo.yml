@@ -118,7 +118,7 @@ jobs:
         uses: reactivecircus/android-emulator-runner@e89f39f1abbbd05b1113a29cf4db69e7540cae5a # v2
         with:
           api-level: '35'
-          target: google_apis
+          target: default
           profile: pixel_6
           cores: 4
           arch: x86_64

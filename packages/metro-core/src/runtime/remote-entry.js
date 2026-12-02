@@ -68,11 +68,15 @@ async function init(shared = {}, initScope = []) {
     hmrInitialized = true;
   }
 
-  // load the rest of the shared deps that this container declares; the share scope
-  // can hold packages of other containers that it has no config for
+  // Preload declared shares that remain in the initialized scope and runtime
+  // config. beforeInit can remove a declaration even if the host provides it.
   await Promise.all(
     Object.keys(shared)
-      .filter((id) => Object.prototype.hasOwnProperty.call(usedShared, id))
+      .filter(
+        (id) =>
+          Object.prototype.hasOwnProperty.call(usedShared, id) &&
+          Object.prototype.hasOwnProperty.call(instance.options.shared, id),
+      )
       .map(loadSharedToRegistry),
   );
 
