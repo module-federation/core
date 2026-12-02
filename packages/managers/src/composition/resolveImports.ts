@@ -21,9 +21,9 @@ export function resolveImports(
   const runtime = resolveRuntimeImport(
     family,
     '@module-federation/runtime',
-    './bundler',
+    './bundler-interop',
   );
   if (runtime.type === 'unavailable') throw new Error(runtime.reason);
-  imports['@module-federation/runtime/bundler'] = runtime.path;
+  imports['@module-federation/runtime/bundler-interop'] = runtime.path;
   return imports;
 }
