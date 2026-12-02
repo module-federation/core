@@ -336,9 +336,35 @@ That hook retains its existing observation behavior and does not acknowledge tha
 a Router's loaders have completed. Older providers keep their existing routing
 behavior, and independent `memoryRoute` cards do not attach a browser connector.
 
-`memoryRoute` preserves the existing Bridge option for independent navigation
-with an initial `entryPath`. Existing Router wrappers use it to select a memory
-Router instead of browser history. It does not select a producer route scope.
+### Memory routing
+
+Pass `memoryRoute` to `createReactRemote` or `<ReactRemote>` to run a remote application on an in-memory history stack without modifying browser URLs:
+
+```tsx
+import { createReactRemote } from '@module-federation/bridge-react';
+import { loadRemote } from '@module-federation/enhanced/runtime';
+
+const ProductCard = createReactRemote({
+  remote: () => loadRemote('shop/ProductApp'),
+  memoryRoute: {
+    initialEntries: ['/', { pathname: '/detail/42', search: '?tab=specs', state: { from: 'card' } }],
+    initialIndex: 1,
+    basename: '/shop',
+  },
+});
+```
+
+- Supported fields: `entryPath`, `initialEntries`, `initialIndex`, `initialState`, and `basename`. It does not select a producer route scope.
+- **React Router apps (v5/v6/v7 Router alias)**: the Bridge Router wrappers switch to a memory router automatically and memoize the router instance across Host rerenders so internal navigation state and history are preserved.
+- **Framework adapters (`/base` & `/server`)**: read `info.memoryRoute` inside `render`, `hydrate`, and `renderStream`, and call `normalizeBridgeMemoryRoute(info.memoryRoute)` to obtain `{ initialEntries, initialIndex, activePath, basename }`:
+
+```ts
+import { normalizeBridgeMemoryRoute } from '@module-federation/bridge-react/server';
+
+const memory = normalizeBridgeMemoryRoute(info.memoryRoute);
+// memory?.activePath -> initial SSR target URL
+// memory?.initialEntries / memory?.initialIndex / memory?.basename -> client memory router
+```
 
 No routing metadata is added to manifests or Snapshots. These routing controls do
 not select an SSR implementation, execute a service, or replace a remote version.

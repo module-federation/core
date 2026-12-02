@@ -100,7 +100,9 @@ The same-origin ingress must select upstreams from trusted configuration and val
 
 Caching is disabled by default. `cache.maxAgeMs` is required when enabled and starts at successful completion. Defaults are 128 entries, 32 MiB retained transcripts and min(1 MiB, maxBytes) per entry. Entries expire without extending on access and capacity uses LRU eviction. Exceeding one entry's limit stops recording while live rendering continues.
 
-The exact serialized request is the cache key, including build identity, module, URL, basename, props, user headers, instance identity, React prefix and nonce. Hits skip the renderer, loader and producer stream processing. The handler retains complete successful message sequences, including progressive ready and updates. This does not require a final snapshot. Failed, cancelled, truncated or illegal sequences are not saved. Replays have independent bytes and cancellation.
+The exact serialized request is the cache key, including build identity, module, URL, basename, `memoryRoute`, props, user headers, instance identity, React prefix and nonce. Hits skip the renderer, loader and producer stream processing. The handler retains complete successful message sequences, including progressive ready and updates. This does not require a final snapshot. Failed, cancelled, truncated or illegal sequences are not saved. Replays have independent bytes and cancellation.
+
+When `memoryRoute` is provided on a Service request, the HTTP boundary validates and forwards `entryPath` (starting with `/`), `initialEntries` (up to 256 entries with `/`-prefixed pathnames), integer `initialIndex` within bounds, JSON-serializable `initialState`, and `basename` (starting with `/`) to `render(info)`.
 
 Responses use `Cache-Control: no-store`. That HTTP behavior is independent of the internal result cache. Cache hits do not replay the original data delays. Every-request authentication must precede the cache, and valid input or nonce must not be removed to manufacture hits.
 
