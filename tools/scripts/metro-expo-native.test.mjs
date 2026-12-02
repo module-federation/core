@@ -1,14 +1,31 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { execFile, spawn } from 'node:child_process';
+import {
+  chmod,
+  mkdir,
+  mkdtemp,
+  readFile,
+  readdir,
+  rm,
+  writeFile,
+} from 'node:fs/promises';
+import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
+import { promisify } from 'node:util';
 import {
   buildNativeApp,
+  collectExpoRequestDiagnostics,
+  createPnpmCommands,
   prepareExpoHome,
   selectAndroidEmulator,
   selectIosSimulator,
 } from './metro-expo-native.mjs';
+import {
+  captureNativeFailureOutput,
+  collectAndroidGradleDiagnostics,
+} from './metro-expo-gradle.mjs';
 
 const runtime = (version) =>
   `com.apple.CoreSimulator.SimRuntime.iOS-${version}`;
@@ -20,6 +37,282 @@ const phone = (udid, overrides = {}) => ({
   ...overrides,
 });
 const devices = (values) => JSON.stringify({ devices: values });
+
+async function diagnosticServer(t, handler) {
+  const requests = [];
+  const server = createServer((request, response) => {
+    requests.push({ method: request.method, path: request.url });
+    handler(request, response);
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(async () => {
+    server.closeAllConnections();
+    await new Promise((resolve) => server.close(resolve));
+  });
+  return {
+    origin: `http://127.0.0.1:${server.address().port}`,
+    requests,
+  };
+}
+
+test('failure diagnostics read retry and transport counts without arming or requesting a bundle', async (t) => {
+  const hostCounts = { '/index.bundle': 1, '/src/HostChunk.bundle': 1 };
+  const remoteCounts = { '/src/Card.bundle': 1, '/src/Retry.bundle': 2 };
+  const retry = { armed: false, rejected: 1, requests: 2 };
+  const host = await diagnosticServer(t, (_request, response) => {
+    response.end(JSON.stringify(hostCounts));
+  });
+  const remote = await diagnosticServer(t, (request, response) => {
+    response.end(
+      JSON.stringify(
+        request.url === '/__mf_e2e__/retry' ? retry : remoteCounts,
+      ),
+    );
+  });
+  const result = await collectExpoRequestDiagnostics({
+    hostOrigin: host.origin,
+    remoteOrigin: remote.origin,
+  });
+  assert.ok(Number.isFinite(Date.parse(result.capturedAt)));
+  for (const [name, expected] of Object.entries({
+    retry,
+    host: hostCounts,
+    remote: remoteCounts,
+  })) {
+    assert.equal(result.endpoints[name].status, 'fulfilled');
+    assert.deepEqual(result.endpoints[name].value, expected);
+  }
+  assert.deepEqual(host.requests, [
+    { method: 'GET', path: '/__mf_e2e__/requests' },
+  ]);
+  assert.deepEqual(remote.requests, [
+    { method: 'GET', path: '/__mf_e2e__/retry' },
+    { method: 'GET', path: '/__mf_e2e__/requests' },
+  ]);
+});
+
+test('HTTP and JSON failures are reported without discarding another request snapshot', async (t) => {
+  const host = await diagnosticServer(t, (_request, response) => {
+    response.writeHead(503);
+    response.end('host unavailable');
+  });
+  const remote = await diagnosticServer(t, (request, response) => {
+    response.end(
+      request.url === '/__mf_e2e__/retry'
+        ? 'not JSON'
+        : JSON.stringify({ '/src/Retry.bundle': 1 }),
+    );
+  });
+  const { endpoints } = await collectExpoRequestDiagnostics({
+    hostOrigin: host.origin,
+    remoteOrigin: remote.origin,
+  });
+  assert.equal(endpoints.host.status, 'rejected');
+  assert.match(endpoints.host.error, /HTTP 503/);
+  assert.equal(endpoints.retry.status, 'rejected');
+  assert.match(endpoints.retry.error, /SyntaxError/);
+  assert.equal(endpoints.remote.status, 'fulfilled');
+  assert.deepEqual(endpoints.remote.value, { '/src/Retry.bundle': 1 });
+});
+
+test(
+  'request diagnostics bound both stalled headers and stalled JSON bodies',
+  { timeout: 7000 },
+  async (t) => {
+    const host = await diagnosticServer(t, () => {});
+    const remote = await diagnosticServer(t, (request, response) => {
+      if (request.url === '/__mf_e2e__/retry') {
+        response.writeHead(200, { 'Content-Type': 'application/json' });
+        response.flushHeaders();
+        response.write('{"armed":');
+        return;
+      }
+      response.end(JSON.stringify({ '/src/Retry.bundle': 1 }));
+    });
+    const started = Date.now();
+    const { endpoints } = await collectExpoRequestDiagnostics({
+      hostOrigin: host.origin,
+      remoteOrigin: remote.origin,
+      timeoutMs: 1000,
+    });
+    assert.ok(
+      Date.now() - started < 5000,
+      'stalled reads must have a deadline',
+    );
+    for (const name of ['host', 'retry']) {
+      assert.equal(endpoints[name].status, 'rejected');
+      assert.match(endpoints[name].error, /abort|timeout|timed out/i);
+    }
+    assert.equal(endpoints.remote.status, 'fulfilled');
+    assert.deepEqual(endpoints.remote.value, { '/src/Retry.bundle': 1 });
+  },
+);
+
+const execFileAsync = promisify(execFile);
+async function packageManagerExecutables(
+  t,
+  {
+    pathVersion = '10.28.0',
+    corepackVersion = '10.28.0',
+    corepackExit = 0,
+  } = {},
+) {
+  const directory = await mkdtemp(join(tmpdir(), 'metro-expo-pnpm-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  for (const [command, version] of [
+    ['pnpm', pathVersion],
+    ['corepack', corepackVersion],
+  ]) {
+    if (version === null) continue;
+    await writeFile(
+      join(directory, command),
+      `#!/usr/bin/env node
+const args = process.argv.slice(2);
+if (${JSON.stringify(command)} === 'corepack') {
+  if (args.shift() !== 'pnpm@10.28.0') process.exit(77);
+  if (${corepackExit}) process.exit(${corepackExit});
+}
+if (args[0] === '--version') console.log(${JSON.stringify(version)});
+else if (args.includes('fixture-failure')) process.exit(23);
+else console.log(JSON.stringify(args));
+`,
+      { mode: 0o755 },
+    );
+  }
+  const calls = [];
+  const run = async (command, args, options) => {
+    calls.push({ command, args, options });
+    return (await execFileAsync(join(directory, command), args)).stdout;
+  };
+  return {
+    calls,
+    run,
+    start: (command, args, options) => ({
+      promise: run(command, args, options),
+    }),
+  };
+}
+
+test('a matching installed pnpm runs foreground and server commands without Corepack bootstrap', async (t) => {
+  const executables = await packageManagerExecutables(t, { corepackExit: 99 });
+  const pnpm = await createPnpmCommands({
+    packageManager: 'pnpm@10.28.0',
+    ...executables,
+  });
+  assert.equal(pnpm.version, '10.28.0');
+  const options = { cwd: '/fixture', env: { CI: 'true' } };
+  assert.deepEqual(JSON.parse(await pnpm.run(['exec', 'turbo'], options)), [
+    'exec',
+    'turbo',
+  ]);
+  assert.deepEqual(
+    JSON.parse(await pnpm.start(['exec', 'expo', 'start'], options).promise),
+    ['exec', 'expo', 'start'],
+  );
+  assert.ok(executables.calls.every(({ command }) => command === 'pnpm'));
+  assert.equal(executables.calls[1].options, options);
+  assert.equal(executables.calls[2].options, options);
+});
+
+for (const pathVersion of ['11.25.0', null]) {
+  test(`${pathVersion === null ? 'absent' : 'mismatched'} PATH pnpm falls back to the exact root pin for every command`, async (t) => {
+    const executables = await packageManagerExecutables(t, { pathVersion });
+    const pnpm = await createPnpmCommands({
+      packageManager: 'pnpm@10.28.0',
+      ...executables,
+    });
+    assert.equal(pnpm.command, 'corepack');
+    assert.deepEqual(JSON.parse(await pnpm.run(['exec', 'turbo'])), [
+      'exec',
+      'turbo',
+    ]);
+    assert.deepEqual(
+      JSON.parse(await pnpm.start(['exec', 'expo', 'start']).promise),
+      ['exec', 'expo', 'start'],
+    );
+    assert.equal(
+      executables.calls.filter(({ command }) => command === 'pnpm').length,
+      1,
+    );
+    assert.ok(
+      executables.calls
+        .slice(1)
+        .every(
+          ({ command, args }) =>
+            command === 'corepack' && args[0] === 'pnpm@10.28.0',
+        ),
+    );
+  });
+}
+
+test('a failed pinned Corepack bootstrap reports both probe failures', async (t) => {
+  const executables = await packageManagerExecutables(t, {
+    pathVersion: null,
+    corepackExit: 42,
+  });
+  await assert.rejects(
+    createPnpmCommands({ packageManager: 'pnpm@10.28.0', ...executables }),
+    (error) => {
+      assert.ok(error instanceof AggregateError);
+      assert.equal(error.errors[0].code, 'ENOENT');
+      assert.equal(error.errors[1].code, 42);
+      return true;
+    },
+  );
+});
+
+test('a Corepack binary that reports the wrong version is rejected before commands run', async (t) => {
+  const executables = await packageManagerExecutables(t, {
+    pathVersion: '11.25.0',
+    corepackVersion: '10.29.0',
+  });
+  await assert.rejects(
+    createPnpmCommands({ packageManager: 'pnpm@10.28.0', ...executables }),
+    (error) => {
+      assert.ok(error instanceof AggregateError);
+      assert.match(error.errors[1].message, /corepack reports 10\.29\.0/);
+      return true;
+    },
+  );
+  assert.equal(executables.calls.length, 2);
+});
+
+test('a failed command from the selected pnpm is not retried through Corepack', async (t) => {
+  const executables = await packageManagerExecutables(t);
+  const pnpm = await createPnpmCommands({
+    packageManager: 'pnpm@10.28.0',
+    ...executables,
+  });
+  await assert.rejects(pnpm.run(['exec', 'fixture-failure']), { code: 23 });
+  assert.ok(executables.calls.every(({ command }) => command === 'pnpm'));
+  assert.equal(executables.calls.length, 2);
+});
+
+test('invalid pins and cancellation cannot launch a fallback package manager', async () => {
+  const forbidden = () => assert.fail('No package-manager command may run');
+  for (const packageManager of [
+    'pnpm@latest',
+    'pnpm@^10.28.0',
+    'npm@10.28.0',
+  ]) {
+    await assert.rejects(
+      createPnpmCommands({ packageManager, run: forbidden, start: forbidden }),
+      /exact pnpm packageManager pin/,
+    );
+  }
+  const controller = new AbortController();
+  const interrupted = new Error('Fixture interrupted');
+  controller.abort(interrupted);
+  await assert.rejects(
+    createPnpmCommands({
+      packageManager: 'pnpm@10.28.0',
+      run: forbidden,
+      start: forbidden,
+      signal: controller.signal,
+    }),
+    (error) => error === interrupted,
+  );
+});
 
 test('Expo home setup creates only the real parent directory and preserves existing files', async (t) => {
   const home = await mkdtemp(join(tmpdir(), 'metro-expo-home-'));
@@ -217,6 +510,443 @@ test('iOS uses the default Debug configuration so the pinned CLI honors --no-bun
         ]);
         throw failure;
       },
+    }),
+    (error) => error === failure,
+  );
+});
+
+const markerFailure =
+  "Plugin [id: 'org.gradle.toolchains.foojay-resolver-convention', version: '1.0.0'] was not found";
+
+async function gradleDiagnosticFixture(t, source) {
+  const cwd = await mkdtemp(join(tmpdir(), 'metro-expo-gradle-test-'));
+  t.after(() => rm(cwd, { recursive: true, force: true }));
+  const artifacts = join(cwd, 'artifacts');
+  const plugin = join(cwd, 'node_modules/@react-native/gradle-plugin');
+  await Promise.all([
+    mkdir(artifacts),
+    mkdir(plugin, { recursive: true }),
+    mkdir(join(cwd, 'node_modules/react-native'), { recursive: true }),
+    mkdir(join(cwd, 'android/gradle/wrapper'), { recursive: true }),
+  ]);
+  await Promise.all([
+    writeFile(join(cwd, 'package.json'), '{"private":true}'),
+    writeFile(
+      join(cwd, 'node_modules/react-native/package.json'),
+      '{"name":"react-native","version":"0.88.1"}',
+    ),
+    writeFile(
+      join(plugin, 'package.json'),
+      '{"name":"@react-native/gradle-plugin","version":"0.88.1"}',
+    ),
+    writeFile(
+      join(plugin, 'settings.gradle.kts'),
+      'pluginManagement {\n  repositories {\n    mavenCentral()\n    google()\n    gradlePluginPortal()\n  }\n}\n',
+    ),
+    writeFile(
+      join(cwd, 'android/gradle/wrapper/gradle-wrapper.properties'),
+      'distributionUrl=https\\://services.gradle.org/distributions/gradle-9.4.1-bin.zip\n',
+    ),
+    writeFile(
+      join(cwd, 'android/gradle.properties'),
+      'org.gradle.jvmargs=-Xmx2g\nsystemProp.http.connectionTimeout=10000\n',
+    ),
+    writeFile(join(artifacts, 'native-build.log'), markerFailure),
+    writeFile(
+      join(cwd, 'android/gradlew'),
+      '#!' + process.execPath + '\n' + source + '\n',
+    ),
+  ]);
+  await chmod(join(cwd, 'android/gradlew'), 0o755);
+  return {
+    cwd,
+    artifacts,
+    plugin,
+    env: { ...process.env, GRADLE_USER_HOME: join(cwd, 'gradle-user-home') },
+    buildOutput: { complete: true, text: markerFailure },
+  };
+}
+
+test('unrelated or absent native build failures do not launch Gradle diagnostics', async (t) => {
+  const fixture = await gradleDiagnosticFixture(
+    t,
+    "require('node:fs').writeFileSync('unexpected-diagnostic', 'started');",
+  );
+  for (const content of [
+    'Java compilation failed',
+    'Plugin another.plugin was not found',
+    '',
+  ]) {
+    await writeFile(join(fixture.artifacts, 'native-build.log'), content);
+    fixture.buildOutput = { complete: true, text: content };
+    assert.equal(await collectAndroidGradleDiagnostics(fixture), null);
+  }
+  await rm(join(fixture.artifacts, 'native-build.log'));
+  assert.equal(await collectAndroidGradleDiagnostics(fixture), null);
+  assert.ok(!(await readdir(fixture.cwd)).includes('unexpected-diagnostic'));
+  assert.deepEqual(await readdir(fixture.artifacts), []);
+});
+
+test('native failure capture waits for delayed output and log drainage', async () => {
+  let text = '';
+  const capture = await captureNativeFailureOutput({
+    drained: new Promise((done) =>
+      setTimeout(() => {
+        text = markerFailure;
+        done();
+      }, 30),
+    ),
+    output: () => text,
+  });
+  assert.deepEqual(capture, { complete: true, text: markerFailure });
+});
+
+test('unsupported process registries record a skip before starting Gradle', async (t) => {
+  const fixture = await gradleDiagnosticFixture(
+    t,
+    "require('node:fs').writeFileSync('unexpected-diagnostic', 'started');",
+  );
+  const platform = Object.getOwnPropertyDescriptor(process, 'platform');
+  try {
+    Object.defineProperty(process, 'platform', { value: 'darwin' });
+    const report = await collectAndroidGradleDiagnostics(fixture);
+    assert.equal(report.status, 'unsupported_process_registry');
+    assert.equal(report.platform, 'darwin');
+    assert.equal(report.originalBuildRemainsFailed, true);
+    assert.ok(!(await readdir(fixture.cwd)).includes('unexpected-diagnostic'));
+  } finally {
+    Object.defineProperty(process, 'platform', platform);
+  }
+});
+
+test('a native output drain timeout is explicit and cannot silently skip diagnostics', async (t) => {
+  const fixture = await gradleDiagnosticFixture(
+    t,
+    "throw new Error('must not run')",
+  );
+  const capture = await captureNativeFailureOutput(
+    {
+      drained: new Promise(() => {}),
+      output: () => '',
+    },
+    1000,
+  );
+  assert.equal(capture.complete, false);
+  const report = await collectAndroidGradleDiagnostics({
+    ...fixture,
+    buildOutput: capture,
+  });
+  assert.equal(report.status, 'native_output_incomplete');
+  assert.equal(report.originalBuildRemainsFailed, true);
+});
+
+for (const [name, source, status] of [
+  [
+    'resolves',
+    [
+      "const fs = require('node:fs');",
+      "const path = require('node:path');",
+      "const assert = require('node:assert/strict');",
+      'const args = process.argv.slice(2);',
+      "assert.equal(args.at(-1), 'resolveFoojayMarker');",
+      "assert.ok(!args.some(arg => arg.includes('assemble') || arg.includes('install')));",
+      "const project = args[args.indexOf('--project-dir') + 1];",
+      "const build = fs.readFileSync(path.join(project, 'build.gradle'), 'utf8');",
+      "assert.ok(build.includes('marker.transitive = false'));",
+      "assert.ok(build.includes('marker.resolve()'));",
+      "assert.equal(fs.readFileSync(path.join(project, 'gradle.properties'), 'utf8'), fs.readFileSync(path.join(process.cwd(), 'android/gradle.properties'), 'utf8'));",
+      "console.log('marker is currently available');",
+    ].join('\n'),
+    'resolved',
+  ],
+  [
+    'fails',
+    "console.error('Could not GET marker: TLS handshake failed'); process.exitCode = 1;",
+    'failed',
+  ],
+  [
+    'times out',
+    "require('node:fs').writeFileSync('diagnostic-pid', String(process.pid)); setInterval(() => {}, 1000);",
+    'timed_out',
+  ],
+]) {
+  test(
+    'original native error survives when marker diagnostic ' + name,
+    { timeout: 10_000, skip: process.platform !== 'linux' },
+    async (t) => {
+      const fixture = await gradleDiagnosticFixture(t, source);
+      const failure = new Error('original native build failed');
+      let builds = 0;
+      await assert.rejects(
+        buildNativeApp({
+          platform: 'android',
+          device: 'emulator-5554',
+          cwd: fixture.cwd,
+          run: () => assert.fail('No additional app build or install'),
+          pnpm: async () => {
+            builds++;
+            throw failure;
+          },
+          onAndroidBuildFailure: () =>
+            collectAndroidGradleDiagnostics({
+              ...fixture,
+              timeoutMs: 1000,
+            }),
+        }),
+        (error) => error === failure,
+      );
+      assert.equal(builds, 1);
+      const report = JSON.parse(
+        await readFile(
+          join(fixture.artifacts, 'gradle-marker-resolution.json'),
+          'utf8',
+        ),
+      );
+      assert.equal(report.status, status);
+      assert.equal(report.originalBuildRemainsFailed, true);
+      if (status === 'timed_out') {
+        const pid = Number(
+          await readFile(join(fixture.cwd, 'diagnostic-pid'), 'utf8'),
+        );
+        assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' });
+      }
+    },
+  );
+}
+
+test('a diagnostic setup error cannot replace the native error', async (t) => {
+  t.mock.method(console, 'warn', () => {});
+  const original = new Error('native failure');
+  await assert.rejects(
+    buildNativeApp({
+      platform: 'android',
+      cwd: '/fixture',
+      device: 'emulator-5554',
+      pnpm: async () => {
+        throw original;
+      },
+      onAndroidBuildFailure: async () => {
+        throw new Error('diagnostic failed');
+      },
+    }),
+    (error) => error === original,
+  );
+});
+
+test(
+  'Gradle diagnostic output is bounded while retaining terminal HTTP details',
+  { skip: process.platform !== 'linux' },
+  async (t) => {
+    const fixture = await gradleDiagnosticFixture(
+      t,
+      "process.stdout.write('x'.repeat(512 * 1024), () => { console.error('HTTP 503 from plugin portal'); process.exitCode = 1; });",
+    );
+    const report = await collectAndroidGradleDiagnostics(fixture);
+    const output = await readFile(
+      join(fixture.artifacts, 'gradle-marker-resolution.log'),
+      'utf8',
+    );
+    assert.equal(report.status, 'failed');
+    assert.equal(report.truncated, true);
+    assert.ok(output.length <= 256 * 1024 + 100);
+    assert.ok(output.endsWith('HTTP 503 from plugin portal\n'));
+  },
+);
+
+test(
+  'a completed diagnostic wrapper cannot leave a child daemon running',
+  {
+    skip: process.platform !== 'linux',
+    timeout: 10_000,
+  },
+  async (t) => {
+    const fixture = await gradleDiagnosticFixture(
+      t,
+      [
+        "const child = require('node:child_process').spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'inherit' });",
+        "require('node:fs').writeFileSync('diagnostic-descendant-pid', String(child.pid));",
+        'setTimeout(() => process.exit(0), 100);',
+      ].join('\n'),
+    );
+    const report = await collectAndroidGradleDiagnostics({
+      ...fixture,
+      timeoutMs: 2000,
+    });
+    assert.equal(report.status, 'resolved');
+    const pid = Number(
+      await readFile(join(fixture.cwd, 'diagnostic-descendant-pid'), 'utf8'),
+    );
+    try {
+      const status = await readFile('/proc/' + pid + '/stat', 'utf8');
+      // Container init may defer reaping an exited orphan; it must not be running.
+      assert.match(status, /\) Z /);
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw error;
+    }
+  },
+);
+
+test(
+  'a detached Gradle daemon is stopped by verified ownership, leaving other daemons alone',
+  {
+    skip: process.platform !== 'linux',
+    timeout: 10_000,
+  },
+  async (t) => {
+    const daemonClass = 'org.gradle.launcher.daemon.bootstrap.GradleDaemon';
+    const fixture = await gradleDiagnosticFixture(
+      t,
+      [
+        "const fs = require('node:fs');",
+        "const path = require('node:path');",
+        "const child = require('node:child_process').spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)', 'org.gradle.launcher.daemon.bootstrap.GradleDaemon'], { detached: true, stdio: 'inherit' });",
+        "const logs = path.join(process.env.GRADLE_USER_HOME, 'daemon/9.4.1');",
+        'fs.mkdirSync(logs, { recursive: true });',
+        "fs.writeFileSync(path.join(logs, 'daemon-' + child.pid + '.out.log'), 'owned single-use daemon');",
+        "fs.writeFileSync('diagnostic-detached-pid', String(child.pid));",
+        'setTimeout(() => process.exit(0), 100);',
+      ].join('\n'),
+    );
+    const foreign = spawn(
+      process.execPath,
+      ['-e', 'setInterval(() => {}, 1000)', daemonClass],
+      {
+        stdio: 'ignore',
+        detached: true,
+        env: {
+          ...process.env,
+          MF_EXPO_GRADLE_DIAGNOSTIC_ID: 'different-owner',
+        },
+      },
+    );
+    const foreignClosed = new Promise((done) => foreign.once('close', done));
+    t.after(async () => {
+      foreign.kill('SIGKILL');
+      await foreignClosed;
+    });
+    const logs = join(fixture.env.GRADLE_USER_HOME, 'daemon/9.4.1');
+    await mkdir(logs, { recursive: true });
+    await writeFile(
+      join(logs, 'daemon-' + foreign.pid + '.out.log'),
+      'another build',
+    );
+    const report = await collectAndroidGradleDiagnostics({
+      ...fixture,
+      timeoutMs: 1000,
+    });
+    const pid = Number(
+      await readFile(join(fixture.cwd, 'diagnostic-detached-pid'), 'utf8'),
+    );
+    assert.deepEqual(report.daemonPids, [pid]);
+    assert.equal(report.captureComplete, true);
+    assert.equal(report.cleanupErrors, undefined);
+    assert.doesNotThrow(() => process.kill(foreign.pid, 0));
+    try {
+      assert.match(await readFile('/proc/' + pid + '/stat', 'utf8'), /\) Z /);
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw error;
+    }
+  },
+);
+
+test(
+  'an unidentifiable detached pipe holder cannot make diagnostic completion unbounded',
+  { skip: process.platform !== 'linux', timeout: 10_000 },
+  async (t) => {
+    let fixture;
+    t.after(async () => {
+      if (!fixture) return;
+      const pid = Number(
+        await readFile(join(fixture.cwd, 'unidentified-pid'), 'utf8').catch(
+          () => 0,
+        ),
+      );
+      if (pid) process.kill(-pid, 'SIGKILL');
+    });
+    fixture = await gradleDiagnosticFixture(
+      t,
+      [
+        "const child = require('node:child_process').spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { detached: true, stdio: 'inherit' });",
+        "require('node:fs').writeFileSync('unidentified-pid', String(child.pid));",
+        'setTimeout(() => process.exit(0), 100);',
+      ].join('\n'),
+    );
+    const started = performance.now();
+    const report = await collectAndroidGradleDiagnostics({
+      ...fixture,
+      timeoutMs: 1000,
+    });
+    assert.ok(performance.now() - started < 4000);
+    assert.equal(report.captureComplete, false);
+    assert.deepEqual(report.daemonPids, []);
+    assert.match(report.cleanupErrors.join('\n'), /could not be identified/);
+  },
+);
+
+test(
+  'a changed Gradle wrapper cannot use an unverified daemon cleanup contract',
+  { skip: process.platform !== 'linux' },
+  async (t) => {
+    const fixture = await gradleDiagnosticFixture(
+      t,
+      "require('node:fs').writeFileSync('unexpected-diagnostic', 'started');",
+    );
+    await writeFile(
+      join(fixture.cwd, 'android/gradle/wrapper/gradle-wrapper.properties'),
+      'distributionUrl=https\\://services.gradle.org/distributions/gradle-9.5.0-bin.zip\n',
+    );
+    await assert.rejects(
+      collectAndroidGradleDiagnostics(fixture),
+      /daemon cleanup requires Gradle 9.4.1/,
+    );
+    assert.ok(!(await readdir(fixture.cwd)).includes('unexpected-diagnostic'));
+    assert.deepEqual(await readdir(fixture.artifacts), ['native-build.log']);
+  },
+);
+
+test(
+  'a changed native repository configuration is not silently substituted',
+  { skip: process.platform !== 'linux' },
+  async (t) => {
+    const fixture = await gradleDiagnosticFixture(
+      t,
+      "throw new Error('must not run')",
+    );
+    await writeFile(
+      join(fixture.plugin, 'settings.gradle.kts'),
+      'pluginManagement { repositories { mavenLocal() } }',
+    );
+    await assert.rejects(
+      collectAndroidGradleDiagnostics(fixture),
+      /repositories changed/,
+    );
+    assert.deepEqual(await readdir(fixture.artifacts), ['native-build.log']);
+  },
+);
+
+test('successful builds and iOS build failures never invoke Android diagnostics', async () => {
+  for (const platform of ['android', 'ios']) {
+    await buildNativeApp({
+      platform,
+      cwd: '/fixture',
+      device: 'selected-device',
+      pnpm: async () => {},
+      run: async () => {},
+      onAndroidBuildFailure: () =>
+        assert.fail('Successful builds need no diagnostic'),
+    });
+  }
+  const failure = new Error('iOS build failed');
+  await assert.rejects(
+    buildNativeApp({
+      platform: 'ios',
+      cwd: '/fixture',
+      device: 'simulator-udid',
+      pnpm: async (args) => {
+        if (args[2] === 'run:ios') throw failure;
+      },
+      run: async () => {},
+      onAndroidBuildFailure: () => assert.fail('iOS must not run Gradle'),
     }),
     (error) => error === failure,
   );

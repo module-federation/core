@@ -2,6 +2,96 @@ import { mkdir } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 
+export async function collectExpoRequestDiagnostics({
+  hostOrigin = 'http://127.0.0.1:8081',
+  remoteOrigin = 'http://127.0.0.1:8082',
+  timeoutMs = 5000,
+} = {}) {
+  const capturedAt = new Date().toISOString();
+  const endpoints = {
+    retry: `${remoteOrigin}/__mf_e2e__/retry`,
+    host: `${hostOrigin}/__mf_e2e__/requests`,
+    remote: `${remoteOrigin}/__mf_e2e__/requests`,
+  };
+  const entries = await Promise.all(
+    Object.entries(endpoints).map(async ([name, url]) => {
+      try {
+        // Each read has a deadline covering both headers and its JSON body.
+        // Never arm/reset a counter or request an application bundle here.
+        const response = await fetch(url, {
+          method: 'GET',
+          signal: AbortSignal.timeout(timeoutMs),
+        });
+        if (!response.ok)
+          throw new Error(`HTTP ${response.status} from ${url}`);
+        return [
+          name,
+          { url, status: 'fulfilled', value: await response.json() },
+        ];
+      } catch (error) {
+        // A dead server must not discard evidence from the other endpoints.
+        return [name, { url, status: 'rejected', error: String(error) }];
+      }
+    }),
+  );
+  return { capturedAt, endpoints: Object.fromEntries(entries) };
+}
+
+export async function createPnpmCommands({
+  packageManager,
+  run,
+  start,
+  signal,
+}) {
+  const match =
+    /^pnpm@(\d+\.\d+\.\d+(?:-[\w.-]+)?)(?:\+sha(?:224|256|384|512)\.[a-f0-9]+)?$/i.exec(
+      packageManager ?? '',
+    );
+  if (!match) {
+    throw new Error('The fixture requires an exact pnpm packageManager pin.');
+  }
+  const version = match[1];
+  const verify = async (command, prefix) => {
+    signal?.throwIfAborted();
+    const actual = (await run(command, [...prefix, '--version'])).trim();
+    signal?.throwIfAborted();
+    if (actual !== version) {
+      throw new Error(
+        `Expected ${packageManager}, but ${command} reports ${actual || 'no version'}.`,
+      );
+    }
+  };
+
+  let command = 'pnpm';
+  let prefix = [];
+  try {
+    // CI already installs the pinned binary with pnpm/action-setup. Reuse it
+    // instead of asking Corepack to bootstrap the same version a second time.
+    await verify(command, prefix);
+  } catch (pathError) {
+    signal?.throwIfAborted();
+    command = 'corepack';
+    prefix = [packageManager];
+    try {
+      await verify(command, prefix);
+    } catch (fallbackError) {
+      signal?.throwIfAborted();
+      throw new AggregateError(
+        [pathError, fallbackError],
+        `Neither PATH pnpm nor the pinned Corepack fallback can run ${packageManager}.`,
+      );
+    }
+  }
+  // Selection happens once. Never retry a failed build or server command with
+  // another package manager: its original failure must determine the result.
+  return {
+    command,
+    version,
+    run: (args, options) => run(command, [...prefix, ...args], options),
+    start: (args, options) => start(command, [...prefix, ...args], options),
+  };
+}
+
 export async function prepareExpoHome({
   env = process.env,
   home = homedir(),
@@ -102,7 +192,14 @@ export function selectIosSimulator(output, requested) {
   );
 }
 
-export async function buildNativeApp({ platform, device, cwd, run, pnpm }) {
+export async function buildNativeApp({
+  platform,
+  device,
+  cwd,
+  run,
+  pnpm,
+  onAndroidBuildFailure,
+}) {
   if (!['android', 'ios'].includes(platform))
     throw new Error(`Unsupported native platform: ${platform}`);
   if (platform === 'ios') {
@@ -121,19 +218,43 @@ export async function buildNativeApp({ platform, device, cwd, run, pnpm }) {
       log: 'native-pods.log',
     });
   }
-  await pnpm(
-    [
-      'exec',
-      'expo',
-      `run:${platform}`,
-      '--no-install',
-      '--no-bundler',
-      // CLI 58.1.22 defaults iOS to Debug. Supplying it explicitly overrides
-      // --no-bundler and keeps run:ios in an unintended Metro/log session.
-      ...(platform === 'android' ? ['--variant', 'debug'] : []),
-      '--device',
-      device,
-    ],
-    { cwd, log: 'native-build.log' },
-  );
+  let buildOutput;
+  try {
+    await pnpm(
+      [
+        'exec',
+        'expo',
+        `run:${platform}`,
+        '--no-install',
+        '--no-bundler',
+        // CLI 58.1.22 defaults iOS to Debug. Supplying it explicitly overrides
+        // --no-bundler and keeps run:ios in an unintended Metro/log session.
+        ...(platform === 'android' ? ['--variant', 'debug'] : []),
+        '--device',
+        device,
+      ],
+      {
+        cwd,
+        log: 'native-build.log',
+        ...(platform === 'android'
+          ? {
+              captureFailureOutput: (output) => {
+                buildOutput = output;
+              },
+            }
+          : {}),
+      },
+    );
+  } catch (error) {
+    if (platform === 'android' && onAndroidBuildFailure) {
+      try {
+        await onAndroidBuildFailure({ error, output: buildOutput });
+      } catch (diagnosticError) {
+        console.warn(
+          '[metro-expo-e2e] Gradle diagnostics failed: ' + diagnosticError,
+        );
+      }
+    }
+    throw error;
+  }
 }

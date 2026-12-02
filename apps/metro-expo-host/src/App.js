@@ -1,4 +1,4 @@
-import { Component, Suspense, lazy, useState } from 'react';
+import { Component, Suspense, lazy, useRef, useState } from 'react';
 import { Button, ScrollView, StyleSheet, Text, View } from 'react-native';
 import identity from '@babel/runtime/helpers/identity';
 
@@ -46,14 +46,33 @@ export default function App() {
   const [count, setCount] = useState(0);
   const [retryStatus, setRetryStatus] = useState('Retry import idle');
   const [Retry, setRetry] = useState(null);
+  const retryAttempt = useRef(0);
 
   async function loadRetry() {
+    const attempt = ++retryAttempt.current;
     setRetryStatus('Retry import pending');
+    console.info(
+      '[expo-e2e:retry-attempt]',
+      JSON.stringify({ attempt, phase: 'start' }),
+    );
     try {
       const module = await import('expo_e2e_remote/Retry');
+      console.info(
+        '[expo-e2e:retry-attempt]',
+        JSON.stringify({ attempt, phase: 'resolved' }),
+      );
       setRetry(() => module.default);
       setRetryStatus('Retry import succeeded');
     } catch (error) {
+      console.info(
+        '[expo-e2e:retry-attempt]',
+        JSON.stringify({
+          attempt,
+          phase: 'rejected',
+          error: String(error),
+          stack: error?.stack,
+        }),
+      );
       console.info('[expo-e2e:expected-import-error]', String(error));
       setRetryStatus('Retry import failed');
     }

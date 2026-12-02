@@ -53,7 +53,7 @@ export async function provisionExpoGo({
   device,
   cwd,
   env,
-  start,
+  startPnpm,
   stop,
   until,
   run,
@@ -66,10 +66,8 @@ export async function provisionExpoGo({
   // The build can take several minutes after simulator selection. Validate at
   // the actual public CLI launch, then again before accepting its result.
   await validateDevice();
-  const process = start(
-    'corepack',
+  const process = startPnpm(
     [
-      'pnpm',
       'exec',
       'expo',
       'start',

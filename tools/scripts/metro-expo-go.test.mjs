@@ -105,9 +105,9 @@ test('provisioning records the selected Go app only after CLI completion and sto
     device: 'selected',
     cwd: '/fixture',
     env: {},
-    start(command, args, options) {
+    startPnpm(args, options) {
       events.push('cli-start');
-      assert.equal(command, 'corepack');
+      assert.deepEqual(args.slice(0, 3), ['exec', 'expo', 'start']);
       assert.ok(args.includes('--ios') && args.includes('--go'));
       assert.equal(args[args.indexOf('--port') + 1], '8083');
       assert.equal(options.env.EXPO_NO_DEV_MENU, '1');
@@ -301,7 +301,7 @@ test('a failed Go upgrade cannot become accepted provisioning and still stops th
       device: 'selected',
       cwd: '/fixture',
       env: {},
-      start: () => ({ output: () => 'Opening existing Expo Go' }),
+      startPnpm: () => ({ output: () => 'Opening existing Expo Go' }),
       until: async () => {
         throw failure;
       },
@@ -329,7 +329,7 @@ test('a simulator opened during provisioning is rejected before app metadata is 
       device: 'selected',
       cwd: '/fixture',
       env: {},
-      start: () => ({ output: () => ready }),
+      startPnpm: () => ({ output: () => ready }),
       until: async (predicate) => assert.equal(predicate(), true),
       stop: async () => cleanup.push('cli-stop'),
       run: async (_command, args) => {
@@ -362,7 +362,7 @@ for (const cleanupFails of [false, true]) {
         device: 'selected',
         cwd: '/fixture',
         env: {},
-        start: () => ({ output: () => ready }),
+        startPnpm: () => ({ output: () => ready }),
         until: async (predicate) => assert.equal(predicate(), true),
         stop: async () => cleanup.push('cli-stop'),
         run: async (command, args) => {

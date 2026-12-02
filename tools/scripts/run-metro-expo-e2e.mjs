@@ -15,10 +15,16 @@ import {
 } from './e2e-process-utils.mjs';
 import {
   buildNativeApp,
+  collectExpoRequestDiagnostics,
+  createPnpmCommands,
   prepareExpoHome,
   selectAndroidEmulator,
   selectIosSimulator,
 } from './metro-expo-native.mjs';
+import {
+  captureNativeFailureOutput,
+  collectAndroidGradleDiagnostics,
+} from './metro-expo-gradle.mjs';
 import {
   EXPO_GO_APP_ID,
   EXPO_GO_PROVISION_PORT,
@@ -59,6 +65,7 @@ const children = [];
 const servers = [];
 const abort = new AbortController();
 let artifacts;
+let packageManager;
 let originalCard;
 let originalHostManifest;
 
@@ -142,6 +149,7 @@ async function main() {
   let device;
   let deviceInfo;
   let expoGoInfo;
+  let fixtureServersStarted = false;
   const metroEnv = {
     ...FIXTURE_ENV,
     EXPO_NO_TELEMETRY: '1',
@@ -153,6 +161,18 @@ async function main() {
   delete metroEnv.CI;
 
   try {
+    const manifest = JSON.parse(
+      await readFile(join(ROOT, 'package.json'), 'utf8'),
+    );
+    packageManager = await createPnpmCommands({
+      packageManager: manifest.packageManager,
+      run,
+      start,
+      signal: abort.signal,
+    });
+    console.log(
+      `[metro-expo-e2e] Using pnpm ${packageManager.version} via ${packageManager.command}.`,
+    );
     if (native) {
       await run('maestro', ['--version']);
       if (options.platform === 'ios') {
@@ -254,8 +274,8 @@ async function main() {
           device,
           cwd: HOST,
           env: metroEnv,
-          start: (...args) => {
-            const process = start(...args);
+          startPnpm: (...args) => {
+            const process = packageManager.start(...args);
             servers.push(process);
             return process;
           },
@@ -285,6 +305,14 @@ async function main() {
           cwd: HOST,
           run,
           pnpm,
+          onAndroidBuildFailure: ({ output }) =>
+            collectAndroidGradleDiagnostics({
+              cwd: HOST,
+              artifacts,
+              buildOutput: output,
+              env: FIXTURE_ENV,
+              signal: abort.signal,
+            }),
         });
         if (options.platform === 'ios')
           await run('xcrun', ['simctl', 'terminate', device, APP_ID]);
@@ -296,10 +324,8 @@ async function main() {
       ['remote', REMOTE, 8082],
       ['host', HOST, 8081],
     ]) {
-      const process = start(
-        'corepack',
+      const process = packageManager.start(
         [
-          'pnpm',
           'exec',
           'expo',
           'start',
@@ -335,6 +361,8 @@ async function main() {
         `${name} Metro startup`,
       );
     }
+
+    fixtureServersStarted = true;
 
     if (options.serve) {
       console.log(
@@ -517,6 +545,20 @@ async function main() {
       `[metro-expo-e2e] Native development gates passed. Artifacts: ${artifacts}`,
     );
   } catch (error) {
+    if (fixtureServersStarted) {
+      try {
+        const diagnostics = await collectExpoRequestDiagnostics();
+        await writeFile(
+          join(artifacts, 'failure-requests.json'),
+          JSON.stringify(diagnostics, null, 2) + '\n',
+        );
+      } catch (diagnosticError) {
+        console.error(
+          '[metro-expo-e2e] Could not capture request diagnostics:',
+          diagnosticError,
+        );
+      }
+    }
     if (expoGo && device) {
       try {
         const diagnostics = await collectExpoGoDiagnostics({
@@ -813,7 +855,12 @@ function start(command, args, options = {}) {
   };
   child.stdout.on('data', append);
   child.stderr.on('data', append);
-  child.once('close', () => stream?.end());
+  const drained = new Promise((done) => {
+    child.once('close', () => {
+      if (stream) stream.end(done);
+      else done();
+    });
+  });
   // Background servers can exit before the next phase starts. Observe failures
   // immediately while preserving the original rejecting promise for commands.
   const exited = promise.catch((error) => ({
@@ -821,7 +868,14 @@ function start(command, args, options = {}) {
     code: child.exitCode,
     signal: child.signalCode,
   }));
-  const item = { child, promise, exited, output: () => output, command };
+  const item = {
+    child,
+    promise,
+    exited,
+    drained,
+    output: () => output,
+    command,
+  };
   children.push(item);
   return item;
 }
@@ -835,19 +889,32 @@ async function run(command, args, options) {
     await withAbort(item.promise);
     return item.output();
   }
-  await withAbort(
-    runGuardedCommand(
-      command,
-      Promise.race(servers.map(({ exited }) => exited)),
-      () => item,
-      () => abort.signal.aborted,
-    ),
-  );
+  try {
+    await withAbort(
+      runGuardedCommand(
+        command,
+        Promise.race(servers.map(({ exited }) => exited)),
+        () => item,
+        () => abort.signal.aborted,
+      ),
+    );
+  } catch (error) {
+    if (options?.captureFailureOutput) {
+      try {
+        options.captureFailureOutput(await captureNativeFailureOutput(item));
+      } catch (captureError) {
+        console.warn(
+          '[metro-expo-e2e] Native failure capture failed: ' + captureError,
+        );
+      }
+    }
+    throw error;
+  }
   return item.output();
 }
 
 function pnpm(args, options) {
-  return run('corepack', ['pnpm', ...args], options);
+  return packageManager.run(args, options);
 }
 
 async function withAbort(promise) {
