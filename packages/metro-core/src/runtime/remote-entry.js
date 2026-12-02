@@ -68,11 +68,15 @@ async function init(shared = {}, initScope = []) {
     hmrInitialized = true;
   }
 
-  // Preload declared shares that remain in the initialized scope. A beforeInit
-  // plugin can remove a generated declaration from the runtime's shared config.
+  // Preload declared shares that remain in the initialized scope and runtime
+  // config. beforeInit can remove a declaration even if the host provides it.
   await Promise.all(
     Object.keys(shared)
-      .filter((id) => Object.prototype.hasOwnProperty.call(usedShared, id))
+      .filter(
+        (id) =>
+          Object.prototype.hasOwnProperty.call(usedShared, id) &&
+          Object.prototype.hasOwnProperty.call(instance.options.shared, id),
+      )
       .map(loadSharedToRegistry),
   );
 

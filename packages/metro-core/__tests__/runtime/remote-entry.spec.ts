@@ -163,28 +163,35 @@ describe('remote entry', () => {
     expect(remote.registry.getModuleFromRegistry('lodash')).toEqual(lodash);
   });
 
-  it('does not preload a generated declaration removed by a beforeInit plugin', async () => {
-    const remote = createRemote(
-      { filtered: { version: '1.0.0', get: provide({ name: 'unused' }) } },
-      [
-        {
-          name: 'filter-shared-declaration',
-          beforeInit(args) {
-            return {
-              ...args,
-              userOptions: { ...args.userOptions, shared: {} },
-            };
+  for (const hostProvidesFiltered of [false, true]) {
+    it(`does not preload a declaration removed by beforeInit (host provides it: ${hostProvidesFiltered})`, async () => {
+      const remote = createRemote(
+        { filtered: { version: '1.0.0', get: provide({ name: 'unused' }) } },
+        [
+          {
+            name: 'filter-shared-declaration',
+            beforeInit(args) {
+              return {
+                ...args,
+                userOptions: { ...args.userOptions, shared: {} },
+              };
+            },
           },
-        },
-      ],
-    );
-    const host = createHost(remote, {});
+        ],
+      );
+      const host = createHost(
+        remote,
+        hostProvidesFiltered
+          ? { filtered: { version: '1.0.0', lib: () => ({ name: 'host' }) } }
+          : {},
+      );
 
-    await expect(host.loadRemote(`${remote.name}/App`)).resolves.toEqual({
-      default: 'remote app',
+      await expect(host.loadRemote(`${remote.name}/App`)).resolves.toEqual({
+        default: 'remote app',
+      });
+      expect(() => remote.registry.getModuleFromRegistry('filtered')).toThrow(
+        'Module filtered not found in registry',
+      );
     });
-    expect(() => remote.registry.getModuleFromRegistry('filtered')).toThrow(
-      'Module filtered not found in registry',
-    );
-  });
+  }
 });
