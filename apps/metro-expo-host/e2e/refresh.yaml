@@ -1,4 +1,4 @@
-appId: com.modulefederation.expoe2e
+appId: ${APP_ID}
 ---
 # A full reload or remount loses either counter and must fail this gate.
 - scrollUntilVisible:

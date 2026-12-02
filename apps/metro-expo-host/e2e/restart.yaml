@@ -1,8 +1,6 @@
-appId: com.modulefederation.expoe2e
+appId: ${APP_ID}
 ---
 # This is an explicit native cold restart, separate from the Refresh gate.
-- stopApp
-- launchApp
 - extendedWaitUntil:
     visible: 'Host Refresh: ready'
     timeout: 120000

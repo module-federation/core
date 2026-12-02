@@ -1,7 +1,5 @@
-appId: com.modulefederation.expoe2e
+appId: ${APP_ID}
 ---
-- launchApp:
-    clearState: true
 - extendedWaitUntil:
     visible: 'Host Refresh: ready'
     timeout: 120000

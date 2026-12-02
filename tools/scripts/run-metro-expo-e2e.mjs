@@ -18,6 +18,14 @@ import {
   selectAndroidEmulator,
   selectIosSimulator,
 } from './metro-expo-native.mjs';
+import {
+  EXPO_GO_APP_ID,
+  EXPO_GO_PROVISION_PORT,
+  assertExpoGoColdRequests,
+  assertUnwarmedExpoGoServers,
+  expoGoLaunchUrl,
+  provisionExpoGo,
+} from './metro-expo-go.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const HOST = join(ROOT, 'apps/metro-expo-host');
@@ -54,7 +62,19 @@ main().catch(async (error) => {
     await writeFile(
       join(artifacts, 'failure.json'),
       JSON.stringify(
-        { passed: false, error: String(error), stack: error.stack },
+        {
+          passed: false,
+          error: String(error),
+          stack: error.stack,
+          ...(error instanceof AggregateError
+            ? {
+                causes: error.errors.map((cause) => ({
+                  error: String(cause),
+                  stack: cause?.stack,
+                })),
+              }
+            : {}),
+        },
         null,
         2,
       ) + '\n',
@@ -69,6 +89,7 @@ async function main() {
     console.log(
       'Usage: node tools/scripts/run-metro-expo-e2e.mjs ' +
         '--platform=android|ios [--device=<emulator serial or simulator UDID>]\n' +
+        '       --platform=ios --runtime=expo-go uses the real Expo Go simulator app.\n' +
         '       --check verifies installed packages and built source only.\n' +
         '       --bundles compiles real Expo bundles and verifies remote file watching.\n' +
         '       --serve runs the two real Expo dev servers until interrupted.\n' +
@@ -77,6 +98,18 @@ async function main() {
     return;
   }
   const native = !options.check && !options.serve && !options.bundles;
+  const expoGo = options.runtime === 'expo-go';
+  if (
+    options.runtime &&
+    !['development-build', 'expo-go'].includes(options.runtime)
+  ) {
+    throw new Error(`Unsupported runtime: ${options.runtime}`);
+  }
+  if (expoGo && (!native || options.platform !== 'ios')) {
+    throw new Error(
+      'Expo Go acceptance requires --platform=ios without --check, --serve, or --bundles.',
+    );
+  }
   if (options.platform && !['android', 'ios'].includes(options.platform)) {
     throw new Error(`Unsupported platform: ${options.platform}`);
   }
@@ -86,7 +119,7 @@ async function main() {
     );
   }
   if (native && options.platform === 'ios' && process.platform !== 'darwin') {
-    throw new Error('The iOS development-build lane requires macOS and Xcode.');
+    throw new Error('The iOS native lanes require macOS and Xcode.');
   }
 
   const mode =
@@ -94,11 +127,21 @@ async function main() {
   artifacts = join(
     HOST,
     'e2e/artifacts',
-    `${new Date().toISOString().replaceAll(':', '-')}-${options.platform ?? 'bundles'}-${mode}`,
+    `${new Date().toISOString().replaceAll(':', '-')}-${options.platform ?? 'bundles'}-${expoGo ? 'expo-go' : 'development-build'}-${mode}`,
   );
   await mkdir(artifacts, { recursive: true });
   let device;
   let deviceInfo;
+  let expoGoInfo;
+  const metroEnv = {
+    ...process.env,
+    EXPO_NO_TELEMETRY: '1',
+    REACT_NATIVE_PACKAGER_HOSTNAME: '127.0.0.1',
+    ...(expoGo ? { EXPO_NO_DEV_MENU: '1' } : {}),
+  };
+  // Expo deliberately disables Metro file watching when CI=true. Keep the
+  // outer job noninteractive, but enable actual HMR in these child servers.
+  delete metroEnv.CI;
 
   try {
     if (native) {
@@ -142,6 +185,7 @@ async function main() {
         {
           mode,
           platform: options.platform,
+          runtime: expoGo ? 'expo-go' : 'development-build',
           device: deviceInfo ?? device,
           versions,
         },
@@ -187,35 +231,57 @@ async function main() {
             '--style',
             'compact',
             '--predicate',
-            'process CONTAINS "Federation" OR subsystem CONTAINS "react"',
+            expoGo
+              ? 'process CONTAINS "Exponent" OR subsystem CONTAINS "react"'
+              : 'process CONTAINS "Federation" OR subsystem CONTAINS "react"',
           ],
           { log: 'ios-simulator.log', quiet: true },
         );
       }
-      originalHostManifest = await readFile(join(HOST, 'package.json'), 'utf8');
-      // Expo launches after installing, even with --no-bundler. Build
-      // before starting Metro, then stop that launch so Maestro makes the first
-      // request to fresh host/remote graphs. --no-install preserves the lock.
-      await buildNativeApp({
-        platform: options.platform,
-        device,
-        cwd: HOST,
-        run,
-        pnpm,
-      });
-      if (options.platform === 'ios')
-        await run('xcrun', ['simctl', 'terminate', device, APP_ID]);
-      else
-        await run('adb', ['-s', device, 'shell', 'am', 'force-stop', APP_ID]);
+      if (expoGo) {
+        await assertPortFree(EXPO_GO_PROVISION_PORT);
+        expoGoInfo = await provisionExpoGo({
+          device,
+          cwd: HOST,
+          env: metroEnv,
+          start: (...args) => {
+            const process = start(...args);
+            servers.push(process);
+            return process;
+          },
+          stop: async (process) => {
+            servers.splice(servers.indexOf(process), 1);
+            await shutdownServe(process.child, process.exited);
+          },
+          until,
+          run,
+        });
+        await assertPortFree(EXPO_GO_PROVISION_PORT);
+        await writeFile(
+          join(artifacts, 'expo-go-provision.json'),
+          JSON.stringify(expoGoInfo, null, 2) + '\n',
+        );
+      } else {
+        originalHostManifest = await readFile(
+          join(HOST, 'package.json'),
+          'utf8',
+        );
+        // Expo launches after installing, even with --no-bundler. Build
+        // before starting Metro, then stop that launch so Maestro makes the first
+        // request to fresh host/remote graphs. --no-install preserves the lock.
+        await buildNativeApp({
+          platform: options.platform,
+          device,
+          cwd: HOST,
+          run,
+          pnpm,
+        });
+        if (options.platform === 'ios')
+          await run('xcrun', ['simctl', 'terminate', device, APP_ID]);
+        else
+          await run('adb', ['-s', device, 'shell', 'am', 'force-stop', APP_ID]);
+      }
     }
-    const metroEnv = {
-      ...process.env,
-      EXPO_NO_TELEMETRY: '1',
-      REACT_NATIVE_PACKAGER_HOSTNAME: '127.0.0.1',
-    };
-    // Expo deliberately disables Metro file watching when CI=true. Keep the
-    // outer job noninteractive, but enable actual HMR in these child servers.
-    delete metroEnv.CI;
     for (const [name, cwd, port] of [
       ['remote', REMOTE, 8082],
       ['host', HOST, 8081],
@@ -227,6 +293,7 @@ async function main() {
           'exec',
           'expo',
           'start',
+          ...(expoGo ? ['--go'] : []),
           '--localhost',
           '--port',
           String(port),
@@ -304,8 +371,32 @@ async function main() {
       return;
     }
 
-    const target = { platform: options.platform, device };
+    const target = {
+      platform: options.platform,
+      device,
+      appId: expoGo ? EXPO_GO_APP_ID : APP_ID,
+    };
+    if (expoGo) {
+      // Provisioning used port 8083 and ended before these two processes began.
+      // A native process restart and empty transport maps exclude warmup evidence.
+      assertUnwarmedExpoGoServers(await readRequestCounts());
+      await run('xcrun', ['simctl', 'openurl', device, expoGoLaunchUrl()]);
+    } else {
+      await flow('launch', target);
+    }
     await flow('startup', target);
+    if (expoGo) {
+      const requests = await readRequestCounts();
+      assertExpoGoColdRequests(requests);
+      await writeFile(
+        join(artifacts, 'expo-go-cold-start.json'),
+        JSON.stringify(
+          { appId: EXPO_GO_APP_ID, device, url: expoGoLaunchUrl(), requests },
+          null,
+          2,
+        ) + '\n',
+      );
+    }
 
     // Real source edit through the remote's Metro watcher. A full reload would
     // reset either counter and fail the flow, even if the new text appears.
@@ -371,15 +462,25 @@ async function main() {
     );
     await writeFile(CARD, revisionC);
     await flow('syntax-recovery', target);
+    if (expoGo) {
+      await run('xcrun', ['simctl', 'terminate', device, EXPO_GO_APP_ID]);
+      await run('xcrun', ['simctl', 'openurl', device, expoGoLaunchUrl()]);
+    } else {
+      await flow('restart-app', target);
+    }
     await flow('restart', target);
 
     await writeResult({
-      kind: 'native-development',
+      kind: expoGo ? 'native-expo-go' : 'native-development',
       platform: options.platform,
-      build: 'Debug native application',
+      runtime: expoGo ? 'expo-go' : 'development-build',
+      build: expoGo
+        ? `Expo Go ${expoGoInfo.version} (${expoGoInfo.build})`
+        : 'Debug native application',
       mode,
       gates: [
         'cold-start',
+        ...(expoGo ? ['fresh-acceptance-transport'] : []),
         'nested-import',
         'host-only-share',
         'host-split-after-remote',
@@ -590,7 +691,7 @@ async function findPackageRoot(entry, expectedName) {
   throw new Error(`Cannot locate ${expectedName} from ${entry}`);
 }
 
-async function flow(name, { platform, device }, label = name) {
+async function flow(name, { platform, device, appId }, label = name) {
   await run(
     'maestro',
     [
@@ -598,6 +699,8 @@ async function flow(name, { platform, device }, label = name) {
       '--device',
       device,
       'test',
+      '-e',
+      `APP_ID=${appId}`,
       '--format',
       'junit',
       '--output',
@@ -618,6 +721,28 @@ async function requestControl(method) {
   if (!response.ok)
     throw new Error(`Retry control returned ${response.status}`);
   return response.json();
+}
+
+async function readRequestCounts() {
+  const entries = await Promise.all(
+    [
+      ['host', 8081],
+      ['remote', 8082],
+    ].map(async ([name, port]) => {
+      const response = await fetch(
+        `http://127.0.0.1:${port}/__mf_e2e__/requests`,
+        {
+          signal: AbortSignal.any([abort.signal, AbortSignal.timeout(5000)]),
+        },
+      );
+      if (!response.ok)
+        throw new Error(
+          `${name} request evidence returned ${response.status}.`,
+        );
+      return [name, await response.json()];
+    }),
+  );
+  return Object.fromEntries(entries);
 }
 
 function start(command, args, options = {}) {
@@ -722,6 +847,7 @@ function parseArgs(args) {
     else if (arg === '--serve') options.serve = true;
     else if (arg === '--bundles') options.bundles = true;
     else if (arg.startsWith('--platform=')) options.platform = arg.slice(11);
+    else if (arg.startsWith('--runtime=')) options.runtime = arg.slice(10);
     else if (arg.startsWith('--device=')) options.device = arg.slice(9);
     else throw new Error(`Unknown argument: ${arg}`);
   }

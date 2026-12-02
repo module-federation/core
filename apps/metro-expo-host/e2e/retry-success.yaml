@@ -1,4 +1,4 @@
-appId: com.modulefederation.expoe2e
+appId: ${APP_ID}
 ---
 - scrollUntilVisible:
     element:

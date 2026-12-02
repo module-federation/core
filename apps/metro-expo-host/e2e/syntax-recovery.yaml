@@ -1,4 +1,4 @@
-appId: com.modulefederation.expoe2e
+appId: ${APP_ID}
 ---
 # The repaired source must reach the device. Revision B was already mounted
 # before the syntax error and cannot establish successful recovery.

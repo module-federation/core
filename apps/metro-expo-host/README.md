@@ -1,6 +1,6 @@
 # Expo native development regression fixture
 
-This host and `../metro-expo-remote` exercise Federation Core against an exact Expo SDK 58 development baseline. The native acceptance gates use Android and iOS simulator **Debug** apps connected to two real Metro servers. Both require a remote component edit to preserve the host and remote counters.
+This host and `../metro-expo-remote` exercise Federation Core against an exact Expo SDK 58 development baseline. Native acceptance runs Android and iOS simulator **Debug** apps and a separate **iOS Expo Go** lane against two real Metro servers. Every lane requires a remote component edit to preserve the host and remote counters.
 
 SDK 58 development support remains gated on a passing native run. The fixture is intended to make the outstanding Refresh failure in [Core #5301](https://github.com/module-federation/core/issues/5301) reproducible and reviewable. The integration work includes [#5302](https://github.com/module-federation/core/pull/5302), [#5303](https://github.com/module-federation/core/pull/5303), and [#5304](https://github.com/module-federation/core/pull/5304); a successful bundle compilation alone cannot establish state-preserving Refresh.
 
@@ -19,6 +19,8 @@ SDK 58 development support remains gated on a passing native run. The fixture is
 | Maestro in the native workflow     | 2.13.0  |
 
 Both apps use workspace dependencies for `@module-federation/metro` and the Federation runtime. The harness builds the checkout with the repository's Turbo pipeline before starting Expo. The Metro dependency is injected by pnpm so that its serializer resolves the app's Metro 0.87.1 peer context. The harness verifies that resolution and compares the installed Core runtime files against the files built from the checkout. A stale injected copy fails preflight. `syncInjectedDepsAfterScripts` in the workspace configuration keeps injected files current after builds.
+
+Core's own declaration build remains on Metro 0.82.5. That release of `metro-config` imports `metro-resolver` types without declaring the dependency. The root pnpm package extension supplies its exact matching resolver, keeping the declaration build consistent when the fixture also installs Metro 0.87.1. This leaves both apps' injected 0.87.1 peer context intact.
 
 This baseline requires the pending Expo origin-filter fix from [expo/expo#54315](https://github.com/expo/expo/pull/54315), pinned to [commit cbccce666e5afaa76ffdc516b78d395100881b30](https://github.com/expo/expo/commit/cbccce666e5afaa76ffdc516b78d395100881b30). The committed pnpm patch applies that predicate to **both** the source and published JavaScript in `expo@58.1.0`. It compares normalized bundle origins with the host development server origin. This is the upstream PR implementation; the earlier public reproduction used a different host-string comparison.
 
@@ -73,9 +75,32 @@ The default configuration shares React and React Native between containers, matc
 MF_EXPO_SHARE_EXPO=1 node tools/scripts/run-metro-expo-e2e.mjs --platform=android
 ```
 
-Both sharing cases work with either native platform. They use a locally built Debug app. The original public report used Expo Go on iOS; an iOS simulator development build does not establish Expo Go compatibility.
+Both sharing cases work with either native platform. These commands use a locally built Debug app. The original public report used Expo Go on iOS; its separate acceptance lane is described below.
 
 The workflow **Expo Metro development regression** compiles both platforms in both sharing configurations. After those bundle jobs pass, its Android and iOS native matrices run on `workflow_dispatch`, or on a pull request with the `expo-native-e2e` label. The label allows a maintainer to run the gates on a draft PR before this workflow reaches the default branch. Each job tests the checked-out PR code and does not merge prerequisite branches automatically. Both platforms execute the same Maestro flows, source edits, request counters, and acceptance checks. The flows scroll to each control or assertion so smaller simulator viewports do not hide a required gate. No release binary, EAS account, or signing secret is needed.
+
+## Run the iOS Expo Go gate
+
+This lane executes the installed **Expo Go** app (`host.exp.Exponent`) to cover the original iOS reproduction. It uses the same package pins, upstream Expo patch, source edits, counter assertions, Refresh identity checks, retry fault, and container-isolation checks as the development-build lanes. A successful development build or bundle-only run does not satisfy this gate.
+
+Use macOS, Xcode, an available iPhone simulator, Java 17, and Maestro 2.13.0. CocoaPods and a locally compiled native app are unnecessary. Ports 8081, 8082, and 8083 must be free. The selected iPhone must be the **only booted iOS simulator**, including iPads: the public `expo start --ios` command chooses a booted simulator and has no UDID option. The harness refuses ambiguous selection and never shuts down another simulator automatically.
+
+```sh
+node tools/scripts/run-metro-expo-e2e.mjs --platform=ios --runtime=expo-go
+MF_EXPO_SHARE_EXPO=1 node tools/scripts/run-metro-expo-e2e.mjs --platform=ios --runtime=expo-go
+
+# Select an exact simulator, or run both sharing configurations through local CI.
+node tools/scripts/run-metro-expo-e2e.mjs --platform=ios --runtime=expo-go --device=<simulator-UDID>
+corepack pnpm run ci:local --only=e2e-metro-expo-go
+```
+
+The runner first provisions the SDK-compatible Expo Go app through pinned Expo CLI 58.1.22 using `expo start --ios --go --localhost --port 8083`. It waits for the CLI's final ready messages, which occur after installation or upgrade and project opening finish, and records the installed app's bundle identifier, version, and build. An existing app container or the earlier `Opening` message cannot satisfy provisioning. This phase is saved separately and explicitly records `acceptanceExecuted: false`.
+
+The provisioning CLI and Expo Go process then stop. Only afterward does the runner start fresh host and remote Metro processes on 8081 and 8082. Both fixture transport maps must be empty before the selected UDID is opened with `simctl openurl` and the host's `exp://127.0.0.1:8081` link. After the app renders, transport evidence must show new requests for the host entry, host split, remote manifest, remote entry, remote component, and nested remote split. Provisioning traffic cannot satisfy these counters. The read-only request endpoint has no reset operation.
+
+The launch URL uses the [public SDK 58 development-menu options](https://docs.expo.dev/develop/development-builds/development-workflows/) to suppress onboarding, the floating button, and automatic menu opening. The pinned CLI applies the same options to its provisioning launch. The runner uses public CLI and `simctl` commands; it does not import Expo CLI internals or edit simulator preferences.
+
+The separate workflow **Expo Go iOS development regression** runs both sharing configurations on `workflow_dispatch` or a pull request labeled `expo-go-e2e`. It has its own concurrency group and does not cancel the development-build workflow. `result.json` reports `kind: "native-expo-go"`, the installed Expo Go version, and `nativeRuntimeExecuted: true` only after all acceptance gates pass. Native compatibility remains unverified until this job succeeds on the tested commit.
 
 ### Native assertions
 
@@ -91,16 +116,17 @@ The workflow **Expo Metro development regression** compiles both platforms in bo
 | Syntax recovery           | The harness inserts invalid remote JavaScript, waits for Metro to report the syntax failure, repairs it to revision C, and requires the new code with both counters still 1.                                                                                         |
 | Native restart            | An explicit native stop/start renders revision C with both counters reset to 0 and the split loaded again.                                                                                                                                                           |
 
-Syntax recovery requires a new **revision C**, with both counters still 1. Previously mounted revision B cannot satisfy that gate. The final native restart then requires revision C with both counters reset to 0. JavaScript's full-refresh fallback, remote replacement during an active download, asynchronous shared-provider retries, and Expo Go require additional coverage.
+Syntax recovery requires a new **revision C**, with both counters still 1. Previously mounted revision B cannot satisfy that gate. The final native restart then requires revision C with both counters reset to 0. JavaScript's full-refresh fallback, remote replacement during an active download, and asynchronous shared-provider retries require additional coverage.
 
 Expo disables watching when `CI` is set. The harness removes that variable only from the two development-server child processes and closes their stdin; the outer CI job remains noninteractive. Servers are started with `--clear`. The native build runs with `--no-install` so Expo does not resolve a second dependency graph. Source edits and Expo's generated package-manifest edits are restored in `finally`; generated native projects remain ignored.
 
 ## Diagnostics and scope
 
-Artifacts are written under `e2e/artifacts/<timestamp>-<platform>-<sharing-mode>/`:
+Artifacts are written under `e2e/artifacts/<timestamp>-<platform>-<runtime>-<sharing-mode>/`:
 
 - `versions.json` records the exact package versions, injected Core location, Metro peer resolution, fallback runtime version, and upstream patch commit.
 - Host and remote Metro logs, Android logcat or iOS simulator logs, native build logs, Maestro JUnit files, and per-flow debug output support native failures.
+- Expo Go adds `expo-go-provision.log`, `expo-go-provision.json`, and `expo-go-cold-start.json` to distinguish app provisioning from fresh acceptance traffic.
 - Bundle mode saves the emitted JavaScript and remote manifest for source inspection.
 - `result.json` is written only after the requested gates pass; a failed run writes `failure.json` and exits nonzero.
 
@@ -117,5 +143,7 @@ node tools/scripts/run-metro-expo-e2e.mjs --serve
 ```
 
 This is an explicit-entry, native, localhost fixture with each app's server root set to its project root. Web, Expo Router, production export, EAS Update, HTTPS/tunnels, and different server/project roots need their own integration cases. The test-only `/__mf_e2e__/retry` middleware is part of the remote fixture and is covered by `tools/scripts/metro-expo-fixture.test.mjs`.
+
+The shared Maestro flows receive `APP_ID` from the harness. The harness owns application launch/restart: development builds use their native bundle identifier, while Expo Go is opened with the selected simulator's project deep link. The fixture-only `/__mf_e2e__/requests` endpoint records real bundle/manifest requests for the lifetime of each server and is covered by `tools/scripts/metro-expo-go.test.mjs`.
 
 The runner reuses `e2e-process-utils.mjs` for child processes, unexpected-server-exit guards, and process-group cleanup. The existing Rock release runner remains useful for its release-app tests; this fixture uses a separate orchestration path because it must keep Metro watching while it edits source and drives a Debug app.

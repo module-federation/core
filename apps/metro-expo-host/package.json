@@ -7,6 +7,7 @@
     "start": "expo start --localhost --port 8081",
     "e2e:android": "node ../../tools/scripts/run-metro-expo-e2e.mjs --platform=android",
     "e2e:ios": "node ../../tools/scripts/run-metro-expo-e2e.mjs --platform=ios",
+    "e2e:ios:go": "node ../../tools/scripts/run-metro-expo-e2e.mjs --platform=ios --runtime=expo-go",
     "e2e:bundles": "node ../../tools/scripts/run-metro-expo-e2e.mjs --bundles",
     "e2e:check": "node ../../tools/scripts/run-metro-expo-e2e.mjs --check"
   },

@@ -14,7 +14,7 @@ overrides:
   '@remix-run/router': 1.23.2
   webpack@5.104.1>enhanced-resolve: 5.20.1
 
-packageExtensionsChecksum: sha256-dc0ihB89gBy2XL4xo2K492TI+xzi1Ee9shVNPumEr9s=
+packageExtensionsChecksum: sha256-1SH6c6KStrdnMsyB9JAQw90Gg8l9llWbZmkM6/1Ak/8=
 
 patchedDependencies:
   expo@58.1.0:
@@ -57483,6 +57483,7 @@ snapshots:
       metro: 0.82.5
       metro-cache: 0.82.5
       metro-core: 0.82.5
+      metro-resolver: 0.82.5
       metro-runtime: 0.82.5
     transitivePeerDependencies:
       - bufferutil

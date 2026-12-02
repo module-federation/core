@@ -62,7 +62,7 @@ jobs:
       - name: Install fixture and local package build dependencies
         run: pnpm install --frozen-lockfile --filter metro-expo-host... --filter metro-expo-remote... --filter .
       - name: Test the fixture's transient failure control
-        run: node --test tools/scripts/metro-expo-fixture.test.mjs tools/scripts/metro-expo-native.test.mjs
+        run: node --test tools/scripts/metro-expo-fixture.test.mjs tools/scripts/metro-expo-native.test.mjs tools/scripts/metro-expo-go.test.mjs
       - name: Compile real Expo bundles and verify file watching
         run: node tools/scripts/run-metro-expo-e2e.mjs --bundles --platform=${{ matrix.platform }}
       - name: Upload bundle contract evidence
