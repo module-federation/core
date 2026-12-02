@@ -40,7 +40,7 @@ describe('resolveImports', () => {
       [`${CORE}/remote`]: `${core}/dist/remote.js`,
       [`${CORE}/snapshot`]: `${core}/dist/snapshot.js`,
       [`${CORE}/platform/node`]: `${core}/dist/platform/node.js`,
-      [`${RUNTIME}/bundler`]: `${packageDir(root, RUNTIME)}/dist/bundler.js`,
+      [`${RUNTIME}/bundler-interop`]: `${packageDir(root, RUNTIME)}/dist/bundler-interop.js`,
     });
   });
 
@@ -63,7 +63,7 @@ describe('resolveImports', () => {
       `${WBR}/compose`,
       `${WBR}/adapters/container`,
       `${WBR}/adapters/share-scope`,
-      `${RUNTIME}/bundler`,
+      `${RUNTIME}/bundler-interop`,
     ]);
   });
 
@@ -118,17 +118,19 @@ describe('resolveImports', () => {
     const nested = writePackage(
       packageDir(packageDir(root, WBR), RUNTIME),
       RUNTIME,
-      dualExports(['./compose', './bundler']),
+      dualExports(['./compose', './bundler-interop']),
     );
     const imports = resolveImports(
       planComposition([], 'web'),
       resolveRuntimeFamily(root),
     );
 
-    expect(imports[`${RUNTIME}/bundler`]).toBe(`${nested}/dist/bundler.js`);
-    expect(require.resolve(`${RUNTIME}/bundler`, { paths: [nested] })).toBe(
-      `${nested}/dist/bundler.cjs`,
+    expect(imports[`${RUNTIME}/bundler-interop`]).toBe(
+      `${nested}/dist/bundler-interop.js`,
     );
+    expect(
+      require.resolve(`${RUNTIME}/bundler-interop`, { paths: [nested] }),
+    ).toBe(`${nested}/dist/bundler-interop.cjs`);
   });
 
   it('propagates invalid package metadata instead of treating it as an unsupported export', async () => {

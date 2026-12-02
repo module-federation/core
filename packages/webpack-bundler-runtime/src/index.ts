@@ -13,6 +13,7 @@ export * from './types';
 
 const bundlerRuntime = {
   supportsSharedIdentity: true,
+  supportsDeclaredShareScopes: true,
   remotes,
   consumes,
   I: initializeSharing,

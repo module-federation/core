@@ -3,7 +3,6 @@ import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import * as defaultCore from '@rspack/core';
 
 const FIXTURE = path.dirname(fileURLToPath(import.meta.url));
 const { ModuleFederationPlugin } = createRequire(import.meta.url)(
@@ -37,6 +36,7 @@ function config(
     referenceRemotes,
     provides,
     publicInstance,
+    publicRoot,
   },
 ) {
   const isHost = Boolean(mf.remotes || referenceRemotes);
@@ -47,7 +47,13 @@ function config(
     devtool: false,
     ...(provides && { experiments: { layers: true } }),
     entry: isHost
-      ? { main: publicInstance ? './host/identity.js' : './host/index.js' }
+      ? {
+          main: publicRoot
+            ? './host/interop.js'
+            : publicInstance
+              ? './host/identity.js'
+              : './host/index.js',
+        }
       : {},
     output: {
       path: path.join(outRoot, out),
@@ -183,7 +189,7 @@ const { outRoot, builds, multi, watch, rspackCore } = JSON.parse(
 // Resolve the package name so export-map-only compiler previews also load.
 const { rspack } = rspackCore
   ? createRequire(path.join(rspackCore, 'package.json'))('@rspack/core')
-  : defaultCore;
+  : await import('@rspack/core');
 const results = [];
 if (multi) {
   results.push(

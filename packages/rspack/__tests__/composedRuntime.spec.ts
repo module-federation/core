@@ -472,7 +472,7 @@ describe('composed runtime', () => {
     expect(b.errors.join('\n')).toMatch(/disableRemote.*remote.*capability/);
   });
 
-  it('fails when the selected family has no runtime/bundler export', async () => {
+  it('fails when the selected family has no runtime/bundler-interop export', async () => {
     const family = resolveRuntimeFamily(resolveRspackRuntimeImplementation());
     const familyRoot = path.join(outRoot, 'family-without-runtime-bundler');
     for (const [name, member] of Object.entries(family.members)) {
@@ -493,7 +493,7 @@ describe('composed runtime', () => {
         fs.readFileSync(path.join(member!.root, 'package.json'), 'utf8'),
       );
       if (name === '@module-federation/runtime')
-        delete manifest.exports['./bundler'];
+        delete manifest.exports['./bundler-interop'];
       fs.writeFileSync(
         path.join(target, 'package.json'),
         JSON.stringify(manifest),
@@ -521,7 +521,7 @@ describe('composed runtime', () => {
     );
     expect(composedEntries(b)).toEqual([]);
     expect(b.errors.join('\n')).toMatch(
-      /The federation runtime cannot be composed:.*runtime.*does not export "\.\/bundler"/,
+      /The federation runtime cannot be composed:.*runtime.*does not export "\.\/bundler-interop"/,
     );
     expect(b.warnings).toEqual([]);
   });

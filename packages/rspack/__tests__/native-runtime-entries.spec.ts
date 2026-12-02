@@ -21,7 +21,11 @@ const experiments = {};
 const fullRoot =
   /\/(?:runtime|runtime-core|webpack-bundler-runtime)\/dist\/index\.(?:js|cjs)$/;
 
-async function compileAndRun(expectedNativeEntry: string, rspackCore?: string) {
+async function compileAndRun(
+  expectedNativeEntry: string,
+  rspackCore?: string,
+  publicRoot = false,
+) {
   const outRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'mf-native-bridge-'));
   const server = http.createServer((request, response) => {
     const filename = path.join(
@@ -62,7 +66,8 @@ async function compileAndRun(expectedNativeEntry: string, rspackCore?: string) {
             {
               out: 'host',
               target: 'node',
-              publicInstance: true,
+              publicInstance: !publicRoot,
+              publicRoot,
               mf: {
                 name: 'host',
                 remotes: {
@@ -83,7 +88,7 @@ async function compileAndRun(expectedNativeEntry: string, rspackCore?: string) {
     const line = stdout.split('\n').find((item) => item.startsWith('RESULT '));
     expect(line).toBeDefined();
     const builds = JSON.parse(line!.slice('RESULT '.length));
-    for (const build of builds) {
+    for (const [index, build] of builds.entries()) {
       expect(build.errors).toEqual([]);
       expect(build.warnings).toEqual([]);
       expect(build.bootstrapRequests).toEqual([
@@ -94,9 +99,14 @@ async function compileAndRun(expectedNativeEntry: string, rspackCore?: string) {
           filename.includes('/.federation/rspack/'),
         ),
       ).toHaveLength(1);
-      expect(
-        build.modules.filter((filename: string) => fullRoot.test(filename)),
-      ).toEqual([]);
+      const fullRoots = build.modules.filter((filename: string) =>
+        fullRoot.test(filename),
+      );
+      if (publicRoot && index === 1) {
+        expect(fullRoots.length).toBeGreaterThan(0);
+      } else {
+        expect(fullRoots).toEqual([]);
+      }
     }
     const execution = await promisify(execFile)(process.execPath, [
       '-e',
@@ -109,6 +119,25 @@ async function compileAndRun(expectedNativeEntry: string, rspackCore?: string) {
     );
     expect(value.evaluations).toBe(1);
     expect(value.instanceIdentity).toBe(true);
+    if (publicRoot) {
+      expect(value.exports).toEqual(value.namedExports);
+      expect(value.exports).toEqual(
+        expect.arrayContaining([
+          'ModuleFederation',
+          'createInstance',
+          'getInstance',
+          'init',
+          'loadRemote',
+          'loadShare',
+          'loadShareSync',
+          'preloadRemote',
+          'registerRemotes',
+          'registerShared',
+        ]),
+      );
+      expect(value.apiIdentity).toBe(true);
+      expect(value.namespaceIdentity).toBe(true);
+    }
   } finally {
     await new Promise<void>((resolve, reject) =>
       server.close((error) => (error ? reject(error) : resolve())),
@@ -120,6 +149,13 @@ async function compileAndRun(expectedNativeEntry: string, rspackCore?: string) {
 it('composes the installed native require-root bootstrap with public instance identity', () =>
   compileAndRun(
     localRequire.resolve('@module-federation/webpack-bundler-runtime', paths),
+  ));
+
+it('preserves legacy default and named full-runtime imports with the installed native compiler', () =>
+  compileAndRun(
+    localRequire.resolve('@module-federation/webpack-bundler-runtime', paths),
+    undefined,
+    true,
   ));
 
 // Set this to an installed compiler preview containing Rspack #17001. This
@@ -137,4 +173,17 @@ it('composes the installed native require-root bootstrap with public instance id
       nativeEsmCompiler,
     );
   },
+);
+
+(nativeEsmCompiler ? it : it.skip)(
+  'preserves default and named full-runtime imports with the native public-entry compiler',
+  () =>
+    compileAndRun(
+      localRequire.resolve(
+        '@module-federation/webpack-bundler-runtime/bundler',
+        paths,
+      ),
+      nativeEsmCompiler,
+      true,
+    ),
 );

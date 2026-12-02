@@ -236,6 +236,11 @@ class FederationRuntimePlugin {
         `import federation from ${JSON.stringify(normalizedBundlerRuntimePath)};`,
       runtimePluginTemplates,
       embedRuntimeLines,
+      `if (${federationGlobal}.declaredShareScopes !== undefined && (!${federationGlobal}.bundlerRuntime || ${federationGlobal}.bundlerRuntime.supportsDeclaredShareScopes !== true)) {`,
+      Template.indent([
+        `throw new Error("Layered sharing requires a bundler runtime with supportsDeclaredShareScopes. Upgrade the aligned Module Federation runtime family used by this build.");`,
+      ]),
+      '}',
       `if(!${federationGlobal}.instance){`,
       Template.indent([
         buildId
