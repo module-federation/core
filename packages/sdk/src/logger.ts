@@ -9,17 +9,8 @@ type LoggerDelegate = Partial<Record<LogMethod, (...args: any[]) => void>> & {
 };
 
 const DEFAULT_DELEGATE: LoggerDelegate = console as unknown as LoggerDelegate;
-const LOGGER_STACK_SKIP_TOKENS = [
-  'logger.ts',
-  'logger.js',
-  'captureStackTrace',
-  'Logger.emit',
-  'Logger.log',
-  'Logger.info',
-  'Logger.warn',
-  'Logger.error',
-  'Logger.debug',
-];
+const LOGGER_STACK_SKIP =
+  /logger\.(ts|js)|captureStackTrace|Logger\.(emit|log|info|warn|error|debug)/;
 
 function captureStackTrace(): string | undefined {
   try {
@@ -29,9 +20,7 @@ function captureStackTrace(): string | undefined {
     }
 
     const [, ...rawLines] = stack.split('\n');
-    const filtered = rawLines.filter(
-      (line) => !LOGGER_STACK_SKIP_TOKENS.some((token) => line.includes(token)),
-    );
+    const filtered = rawLines.filter((line) => !LOGGER_STACK_SKIP.test(line));
 
     if (!filtered.length) {
       return undefined;
@@ -83,19 +72,13 @@ class Logger {
       }
     })();
 
-    for (const candidate of order) {
-      const handler = delegate[candidate];
-      if (typeof handler === 'function') {
-        handler.call(delegate, this.prefix, ...enrichedArgs);
-        return;
-      }
-    }
-
-    for (const candidate of order) {
-      const handler = DEFAULT_DELEGATE[candidate];
-      if (typeof handler === 'function') {
-        handler.call(DEFAULT_DELEGATE, this.prefix, ...enrichedArgs);
-        return;
+    for (const target of [delegate, DEFAULT_DELEGATE]) {
+      for (const candidate of order) {
+        const handler = target[candidate];
+        if (typeof handler === 'function') {
+          handler.call(target, this.prefix, ...enrichedArgs);
+          return;
+        }
       }
     }
   }
