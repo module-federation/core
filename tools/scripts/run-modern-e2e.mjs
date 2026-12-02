@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { spawn } from 'node:child_process';
+import { pathToFileURL } from 'node:url';
 import {
   DETACHED_PROCESS_GROUP,
   formatExit,
@@ -184,21 +185,66 @@ async function runKillPort() {
   }
 }
 
-function buildManifestValidationScript(urls) {
+export function buildManifestValidationScript(
+  urls,
+  { timeoutMs = MODERN_WAIT_TIMEOUT_MS, pollIntervalMs = 250 } = {},
+) {
+  if (!Number.isSafeInteger(timeoutMs) || timeoutMs <= 0) {
+    throw new Error('Manifest readiness timeout must be a positive integer.');
+  }
+  if (!Number.isSafeInteger(pollIntervalMs) || pollIntervalMs < 0) {
+    throw new Error(
+      'Manifest readiness interval must be a nonnegative integer.',
+    );
+  }
+
   return `
     (async () => {
       const urls = ${JSON.stringify(urls)};
+      const deadline = Date.now() + ${timeoutMs};
       await Promise.all(
         urls.map(async (url) => {
-          const response = await fetch(url);
-          if (!response.ok) {
-            throw new Error(\`\${url} responded with status \${response.status}\`);
-          }
-          const payload = await response.text();
-          try {
-            JSON.parse(payload);
-          } catch (error) {
-            throw new Error(\`\${url} did not return valid JSON\`);
+          let lastFailure = 'no response received';
+          let lastResponseFailure = '';
+          while (true) {
+            const remaining = deadline - Date.now();
+            if (remaining <= 0) {
+              throw new Error(
+                'Timed out after ${timeoutMs}ms waiting for valid JSON from ' +
+                url + ': ' + lastFailure,
+              );
+            }
+
+            let responseDetail = '';
+            try {
+              const response = await fetch(url, {
+                signal: AbortSignal.timeout(remaining),
+              });
+              const contentType = (response.headers.get('content-type') || 'unknown').slice(0, 80);
+              responseDetail = 'status ' + response.status + ' (' + contentType + ')';
+              const payload = await response.text();
+              responseDetail += '; body ' + JSON.stringify(payload.replace(/\\s+/g, ' ').slice(0, 240));
+              if (response.ok) {
+                try {
+                  JSON.parse(payload);
+                  return;
+                } catch {
+                  lastResponseFailure = 'invalid JSON; ' + responseDetail;
+                }
+              } else {
+                lastResponseFailure = responseDetail;
+              }
+              lastFailure = lastResponseFailure;
+            } catch (error) {
+              const detail = responseDetail || lastResponseFailure;
+              lastFailure = (detail ? detail + '; ' : '') +
+                String(error.message || error).slice(0, 240);
+            }
+
+            const pause = Math.min(${pollIntervalMs}, deadline - Date.now());
+            if (pause > 0) {
+              await new Promise((resolve) => setTimeout(resolve, pause));
+            }
           }
         }),
       );
@@ -209,7 +255,12 @@ function buildManifestValidationScript(urls) {
   `;
 }
 
-main().catch((error) => {
-  console.error('[modern-e2e] Error:', error);
-  process.exitCode = 1;
-});
+if (
+  process.argv[1] &&
+  import.meta.url === pathToFileURL(process.argv[1]).href
+) {
+  main().catch((error) => {
+    console.error('[modern-e2e] Error:', error);
+    process.exitCode = 1;
+  });
+}
