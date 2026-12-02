@@ -1,5 +1,15 @@
 # @module-federation/runtime-tools
 
+## 2.9.5
+
+### Patch Changes
+
+- Updated dependencies [d6cd24b]
+- Updated dependencies [394619a]
+- Updated dependencies [394619a]
+  - @module-federation/webpack-bundler-runtime@2.9.5
+  - @module-federation/runtime@2.9.5
+
 ## 2.9.4
 
 ### Patch Changes
