@@ -121,7 +121,7 @@ describe('module federation babel plugin', () => {
     },
   );
 
-  it("keeps patch-require's read of the global in Metro's require runtime", () => {
+  it("keeps the bundle's local Refresh adapter ahead of the global fallback", () => {
     const refresh = run(
       `
         var requireRefresh = function requireRefresh() {
@@ -140,6 +140,6 @@ describe('module federation babel plugin', () => {
       },
     );
 
-    expect(refresh).toBe('the refresh of remote');
+    expect(refresh).toBe('the refresh of host');
   });
 });
