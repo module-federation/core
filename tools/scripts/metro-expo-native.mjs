@@ -1,4 +1,34 @@
-import { join } from 'node:path';
+import { mkdir } from 'node:fs/promises';
+import { homedir } from 'node:os';
+import { join, resolve } from 'node:path';
+
+export async function prepareExpoHome({
+  env = process.env,
+  home = homedir(),
+  cwd = process.cwd(),
+} = {}) {
+  const enabled = (name) => {
+    const value = (env[name] ?? 'false').toLowerCase();
+    if (['true', '1'].includes(value)) return true;
+    if (['false', '0'].includes(value)) return false;
+    throw new Error(`Invalid boolean environment variable ${name}.`);
+  };
+  // Match the pinned CLI's shell settings without importing its private API.
+  // Its first devicectl probe writes a cache marker before ensuring this parent
+  // exists on fresh machines. Leave the probe and all cache files to Expo.
+  const directory = env.__UNSAFE_EXPO_HOME_DIRECTORY
+    ? resolve(cwd, env.__UNSAFE_EXPO_HOME_DIRECTORY)
+    : join(
+        home,
+        enabled('EXPO_STAGING')
+          ? '.expo-staging'
+          : enabled('EXPO_LOCAL')
+            ? '.expo-local'
+            : '.expo',
+      );
+  await mkdir(directory, { recursive: true });
+  return directory;
+}
 
 export function selectAndroidEmulator(output, requested) {
   const emulators = output

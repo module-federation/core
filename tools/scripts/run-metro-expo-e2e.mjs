@@ -15,6 +15,7 @@ import {
 } from './e2e-process-utils.mjs';
 import {
   buildNativeApp,
+  prepareExpoHome,
   selectAndroidEmulator,
   selectIosSimulator,
 } from './metro-expo-native.mjs';
@@ -23,7 +24,9 @@ import {
   EXPO_GO_PROVISION_PORT,
   assertExpoGoColdRequests,
   assertUnwarmedExpoGoServers,
-  expoGoLaunchUrl,
+  collectExpoGoDiagnostics,
+  expoGoLogPredicate,
+  openExpoGoProject,
   provisionExpoGo,
 } from './metro-expo-go.mjs';
 
@@ -32,6 +35,12 @@ const HOST = join(ROOT, 'apps/metro-expo-host');
 const REMOTE = join(ROOT, 'apps/metro-expo-remote');
 const CARD = join(REMOTE, 'src/Card.js');
 const APP_ID = 'com.modulefederation.expoe2e';
+// Expo's CLI, native virtual-entry rewrite, and Metro must agree on the root.
+// Set the public opt-out before any child CLI starts, including provisioning.
+const FIXTURE_ENV = {
+  ...process.env,
+  EXPO_NO_METRO_WORKSPACE_ROOT: '1',
+};
 const EXPECTED = {
   expo: '58.1.0',
   '@expo/cli': '58.1.22',
@@ -134,7 +143,7 @@ async function main() {
   let deviceInfo;
   let expoGoInfo;
   const metroEnv = {
-    ...process.env,
+    ...FIXTURE_ENV,
     EXPO_NO_TELEMETRY: '1',
     REACT_NATIVE_PACKAGER_HOSTNAME: '127.0.0.1',
     ...(expoGo ? { EXPO_NO_DEV_MENU: '1' } : {}),
@@ -147,6 +156,7 @@ async function main() {
     if (native) {
       await run('maestro', ['--version']);
       if (options.platform === 'ios') {
+        await prepareExpoHome({ env: FIXTURE_ENV, cwd: HOST });
         deviceInfo = selectIosSimulator(
           await run('xcrun', [
             'simctl',
@@ -232,7 +242,7 @@ async function main() {
             'compact',
             '--predicate',
             expoGo
-              ? 'process CONTAINS "Exponent" OR subsystem CONTAINS "react"'
+              ? expoGoLogPredicate()
               : 'process CONTAINS "Federation" OR subsystem CONTAINS "react"',
           ],
           { log: 'ios-simulator.log', quiet: true },
@@ -356,6 +366,7 @@ async function main() {
         platform,
         mode,
         gates: [
+          'native-virtual-entry',
           'host-bundle',
           'remote-entry',
           'remote-component',
@@ -376,11 +387,17 @@ async function main() {
       device,
       appId: expoGo ? EXPO_GO_APP_ID : APP_ID,
     };
+    let expoGoLaunch;
     if (expoGo) {
       // Provisioning used port 8083 and ended before these two processes began.
       // A native process restart and empty transport maps exclude warmup evidence.
-      assertUnwarmedExpoGoServers(await readRequestCounts());
-      await run('xcrun', ['simctl', 'openurl', device, expoGoLaunchUrl()]);
+      expoGoLaunch = await openExpoGoProject({
+        device,
+        phase: 'startup',
+        run,
+        beforeOpen: async () =>
+          assertUnwarmedExpoGoServers(await readRequestCounts()),
+      });
     } else {
       await flow('launch', target);
     }
@@ -390,11 +407,7 @@ async function main() {
       assertExpoGoColdRequests(requests);
       await writeFile(
         join(artifacts, 'expo-go-cold-start.json'),
-        JSON.stringify(
-          { appId: EXPO_GO_APP_ID, device, url: expoGoLaunchUrl(), requests },
-          null,
-          2,
-        ) + '\n',
+        JSON.stringify({ ...expoGoLaunch, device, requests }, null, 2) + '\n',
       );
     }
 
@@ -464,7 +477,7 @@ async function main() {
     await flow('syntax-recovery', target);
     if (expoGo) {
       await run('xcrun', ['simctl', 'terminate', device, EXPO_GO_APP_ID]);
-      await run('xcrun', ['simctl', 'openurl', device, expoGoLaunchUrl()]);
+      await openExpoGoProject({ device, phase: 'restart', run });
     } else {
       await flow('restart-app', target);
     }
@@ -495,6 +508,27 @@ async function main() {
     console.log(
       `[metro-expo-e2e] Native development gates passed. Artifacts: ${artifacts}`,
     );
+  } catch (error) {
+    if (expoGo && device) {
+      try {
+        const diagnostics = await collectExpoGoDiagnostics({
+          device,
+          executable: expoGoInfo?.executable,
+          artifacts,
+          run,
+        });
+        await writeFile(
+          join(artifacts, 'expo-go-failure-diagnostics.json'),
+          JSON.stringify(diagnostics, null, 2) + '\n',
+        );
+      } catch (diagnosticError) {
+        console.error(
+          '[metro-expo-e2e] Could not capture Expo Go diagnostics:',
+          diagnosticError,
+        );
+      }
+    }
+    throw error;
   } finally {
     await Promise.allSettled(
       children.map(({ child, exited }) => shutdownServe(child, exited)),
@@ -506,6 +540,14 @@ async function main() {
 }
 
 async function checkBundles(revisionB, platform) {
+  const options = `platform=${platform}&dev=true&minify=false&lazy=true`;
+  // Native development builds and Expo Go request this public Expo entry.
+  // Request it before /index.bundle can warm a different Federation graph.
+  await checkBundle(
+    `http://127.0.0.1:8081/.expo/.virtual-metro-entry.bundle?${options}&app=${APP_ID}&modulesOnly=false&runModule=true&excludeSource=true&sourcePaths=url-server`,
+    'host-native-entry',
+    'globalThis.__FEDERATION__.__NATIVE__[name].init',
+  );
   const response = await fetch('http://127.0.0.1:8082/mf-manifest.json', {
     signal: AbortSignal.any([abort.signal, AbortSignal.timeout(120_000)]),
   });
@@ -526,7 +568,6 @@ async function checkBundles(revisionB, platform) {
     join(artifacts, 'mf-manifest.json'),
     JSON.stringify(manifest, null, 2) + '\n',
   );
-  const options = `platform=${platform}&dev=true&minify=false&lazy=true`;
   const componentUrl = `http://127.0.0.1:8082/src/Card.bundle?${options}&modulesOnly=true&runModule=false`;
   await checkBundle(`http://127.0.0.1:8081/index.bundle?${options}`, 'host');
   await checkBundle(
@@ -751,7 +792,7 @@ function start(command, args, options = {}) {
     : null;
   const { child, promise } = spawnWithPromise(command, args, {
     cwd: options.cwd ?? ROOT,
-    env: options.env ?? process.env,
+    env: options.env ?? FIXTURE_ENV,
     stdio: ['ignore', 'pipe', 'pipe'],
     detached: true,
   });
@@ -780,6 +821,12 @@ function start(command, args, options = {}) {
 async function run(command, args, options) {
   abort.signal.throwIfAborted();
   const item = start(command, args, options);
+  // Native failure evidence must remain collectible if a Metro server has
+  // already exited. The original failing operation still determines success.
+  if (options?.guardServers === false) {
+    await withAbort(item.promise);
+    return item.output();
+  }
   await withAbort(
     runGuardedCommand(
       command,

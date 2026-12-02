@@ -7,8 +7,11 @@ import {
   assertExpoGoColdRequests,
   assertSoleBootedIosSimulator,
   assertUnwarmedExpoGoServers,
+  collectExpoGoDiagnostics,
   expoGoLaunchUrl,
+  expoGoLogPredicate,
   expoGoProvisioningCompleted,
+  openExpoGoProject,
   provisionExpoGo,
 } from './metro-expo-go.mjs';
 
@@ -126,6 +129,7 @@ test('provisioning records the selected Go app only after CLI completion and sto
         return (
           {
             CFBundleIdentifier: EXPO_GO_APP_ID,
+            CFBundleExecutable: 'Expo Go',
             CFBundleShortVersionString: '58.0.1',
             CFBundleVersion: '580001',
           }[args[1]] + '\n'
@@ -156,8 +160,110 @@ test('provisioning records the selected Go app only after CLI completion and sto
     'go-stop',
   ]);
   assert.equal(info.appId, EXPO_GO_APP_ID);
+  assert.equal(info.executable, 'Expo Go');
   assert.equal(info.version, '58.0.1');
   assert.equal(info.acceptanceExecuted, false);
+});
+
+test('cold Go launch starts the shell, verifies empty transport, then opens the project once', async () => {
+  const order = [];
+  const launched = await openExpoGoProject({
+    device: 'selected',
+    phase: 'startup',
+    run: async (command, args, options) => {
+      assert.equal(command, 'xcrun');
+      assert.equal(args[2], 'selected');
+      order.push(args[1]);
+      if (args[1] === 'launch') {
+        assert.equal(args[3], EXPO_GO_APP_ID);
+        assert.equal(options.log, 'expo-go-startup-launch.log');
+        return 'host.exp.Exponent: 12345\n';
+      }
+      assert.equal(args[1], 'openurl');
+      assert.equal(args[3], expoGoLaunchUrl());
+      assert.equal(options.log, 'expo-go-startup-openurl.log');
+      return '';
+    },
+    beforeOpen: async () => order.push('empty-transports'),
+  });
+  assert.deepEqual(order, ['launch', 'empty-transports', 'openurl']);
+  assert.equal(launched.pid, 12345);
+});
+
+test('a Go shell that already warms acceptance cannot be hidden by reopening the project', async () => {
+  const failure = new Error('Host acceptance server was already warmed');
+  const calls = [];
+  await assert.rejects(
+    openExpoGoProject({
+      device: 'selected',
+      phase: 'startup',
+      run: async (_command, args) => {
+        calls.push(args[1]);
+        return 'host.exp.Exponent: 12345\n';
+      },
+      beforeOpen: async () => {
+        throw failure;
+      },
+    }),
+    (error) => error === failure,
+  );
+  assert.deepEqual(calls, ['launch']);
+});
+
+for (const failedCommand of ['launch', 'openurl']) {
+  test(`a Go ${failedCommand} timeout is preserved without an automatic retry`, async () => {
+    const failure = new Error(`${failedCommand} exited with code 60`);
+    const calls = [];
+    await assert.rejects(
+      openExpoGoProject({
+        device: 'selected',
+        phase: 'startup',
+        run: async (_command, args) => {
+          calls.push(args[1]);
+          if (args[1] === failedCommand) throw failure;
+          return 'host.exp.Exponent: 12345\n';
+        },
+      }),
+      (error) => error === failure,
+    );
+    assert.deepEqual(
+      calls,
+      failedCommand === 'launch' ? ['launch'] : ['launch', 'openurl'],
+    );
+  });
+}
+
+test('failed native diagnostics are reported separately and still collect the other evidence', async () => {
+  const captured = [];
+  const results = await collectExpoGoDiagnostics({
+    device: 'selected',
+    executable: 'Verified Go Executable',
+    artifacts: '/artifacts',
+    run: async (_command, args, options) => {
+      assert.equal(args[2], 'selected');
+      assert.equal(options.guardServers, false);
+      captured.push(options.log);
+      if (args.includes('log')) {
+        assert.match(
+          args[args.indexOf('--predicate') + 1],
+          /process == "Verified Go Executable"/,
+        );
+        assert.match(
+          args[args.indexOf('--predicate') + 1],
+          /SpringBoard|runningboardd|ReportCrash/,
+        );
+        throw new Error('Simulator log service unavailable');
+      }
+      return '';
+    },
+  });
+  assert.equal(captured.length, 3);
+  assert.deepEqual(
+    results.map(({ status }) => status),
+    ['rejected', 'fulfilled', 'fulfilled'],
+  );
+  assert.match(results[0].error, /log service unavailable/);
+  assert.match(expoGoLogPredicate(), /process == "Expo Go"/);
 });
 
 test('a failed Go upgrade cannot become accepted provisioning and still stops the CLI', async () => {

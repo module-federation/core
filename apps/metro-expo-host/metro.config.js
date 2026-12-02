@@ -4,9 +4,8 @@ const { shared, flags } = require('./federation');
 const { withRequestCounts } = require('./test-server');
 
 const config = getDefaultConfig(__dirname);
-// This fixture tests the explicit-entry native contract. Router and differing
-// project/server roots require separate fixtures.
-config.server.unstable_serverRoot = __dirname;
+// The harness and start script set EXPO_NO_METRO_WORKSPACE_ROOT before Expo
+// starts, so its native entry rewrite uses the same app root as this config.
 
 module.exports = withRequestCounts(
   withModuleFederation(

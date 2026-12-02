@@ -1,7 +1,11 @@
 import assert from 'node:assert/strict';
+import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import test from 'node:test';
 import {
   buildNativeApp,
+  prepareExpoHome,
   selectAndroidEmulator,
   selectIosSimulator,
 } from './metro-expo-native.mjs';
@@ -16,6 +20,48 @@ const phone = (udid, overrides = {}) => ({
   ...overrides,
 });
 const devices = (values) => JSON.stringify({ devices: values });
+
+test('Expo home setup creates only the real parent directory and preserves existing files', async (t) => {
+  const home = await mkdtemp(join(tmpdir(), 'metro-expo-home-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const directory = await prepareExpoHome({ env: {}, home });
+  assert.equal(directory, join(home, '.expo'));
+  assert.deepEqual(await readdir(directory), []);
+  const existing = join(directory, 'existing-file');
+  await writeFile(existing, 'preserve existing contents');
+  await prepareExpoHome({ env: {}, home });
+  assert.equal(await readFile(existing, 'utf8'), 'preserve existing contents');
+  assert.deepEqual(await readdir(directory), ['existing-file']);
+});
+
+test('Expo home setup honors the pinned CLI shell-directory precedence and rejects invalid flags', async (t) => {
+  const home = await mkdtemp(join(tmpdir(), 'metro-expo-home-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  for (const [env, expected] of [
+    [{ EXPO_STAGING: 'TRUE', EXPO_LOCAL: '1' }, '.expo-staging'],
+    [{ EXPO_STAGING: '0', EXPO_LOCAL: 'true' }, '.expo-local'],
+    [{ EXPO_STAGING: 'false', EXPO_LOCAL: '0' }, '.expo'],
+    [
+      {
+        __UNSAFE_EXPO_HOME_DIRECTORY: join(home, 'existing-shell-override'),
+        EXPO_STAGING: 'true',
+      },
+      'existing-shell-override',
+    ],
+    [
+      { __UNSAFE_EXPO_HOME_DIRECTORY: 'relative-shell-override' },
+      'relative-shell-override',
+    ],
+  ]) {
+    const directory = await prepareExpoHome({ env, home, cwd: home });
+    assert.equal(directory, join(home, expected));
+    assert.deepEqual(await readdir(directory), []);
+  }
+  await assert.rejects(
+    prepareExpoHome({ env: { EXPO_STAGING: 'invalid' }, home }),
+    /Invalid boolean environment variable EXPO_STAGING/,
+  );
+});
 
 test('iOS chooses the newest available iPhone runtime numerically, regardless of JSON order', () => {
   const candidates = {

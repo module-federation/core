@@ -71,6 +71,7 @@ jobs:
         with:
           name: expo-metro-bundle-contract-${{ matrix.platform }}-share-expo-${{ matrix.share-expo }}
           path: apps/metro-expo-host/e2e/artifacts/
+          include-hidden-files: true
 
   android:
     needs: bundles
@@ -135,6 +136,7 @@ jobs:
           path: |
             apps/metro-expo-host/e2e/artifacts/
             ~/.maestro/tests/
+          include-hidden-files: true
 
   ios:
     needs: bundles
@@ -197,3 +199,4 @@ jobs:
           path: |
             apps/metro-expo-host/e2e/artifacts/
             ~/.maestro/tests/
+          include-hidden-files: true

@@ -42,7 +42,7 @@ node tools/scripts/run-metro-expo-e2e.mjs --bundles
 node tools/scripts/run-metro-expo-e2e.mjs --bundles --platform=ios
 ```
 
-This starts actual Expo development servers, requests the selected platform's host bundle, remote entry, exposed component, host split, and nested remote split, and checks that each is valid JavaScript. Android is the default platform. It then changes `Remote revision A` to `Remote revision B` and waits for the **same component URL** to return the changed source. This catches disabled watching and stale transforms. The original source is restored when the harness exits.
+This starts actual Expo development servers and first requests the selected platform's native `/.expo/.virtual-metro-entry.bundle` URL. That bundle must include Federation host initialization; a direct `/index.bundle` request cannot substitute for the native path. The harness then requests the explicit host bundle, remote entry, exposed component, host split, and nested remote split, and checks that each is valid JavaScript. Android is the default platform. It then changes `Remote revision A` to `Remote revision B` and waits for the **same component URL** to return the changed source. This catches disabled watching and stale transforms. The original source is restored when the harness exits.
 
 The bundle contract runs on relevant pull requests. Its `result.json` explicitly records `nativeRuntimeExecuted: false`. It does not execute Hermes, mount React components, or verify a WebSocket update on a device.
 
@@ -68,6 +68,8 @@ node tools/scripts/run-metro-expo-e2e.mjs --platform=ios --device=<simulator-UDI
 ```
 
 The iOS build runs `expo prebuild --platform ios --no-install`, explicitly installs CocoaPods, then runs `expo run:ios --no-install --no-bundler --configuration Debug`. The explicit CocoaPods step is necessary because Expo's `--no-install` skips native dependencies as well as JavaScript dependencies. The generated native projects stay ignored; no signing account or physical device is used.
+
+Before either iOS lane starts, the harness creates Expo's user directory if necessary, respecting the pinned CLI's existing shell settings. On a fresh machine the CLI's first `devicectl` check otherwise attempts to write into a missing `~/.expo` directory. The harness creates only the parent directory; Expo still performs the real device-tool probe and owns its cache files.
 
 The default configuration shares React and React Native between containers, matching that aspect of the public reproduction. The host also shares the already installed `@babel/runtime/helpers/identity` helper, which the remote does not declare. This exercises [#5327](https://github.com/module-federation/core/issues/5327): the remote must not try to load unrelated host shares while initializing. A separate run also shares Expo and Expo modules core, matching that aspect of the private application discussed in the issue:
 
@@ -96,7 +98,7 @@ corepack pnpm run ci:local --only=e2e-metro-expo-go
 
 The runner first provisions the SDK-compatible Expo Go app through pinned Expo CLI 58.1.22 using `expo start --ios --go --localhost --port 8083`. It waits for the CLI's final ready messages, which occur after installation or upgrade and project opening finish, and records the installed app's bundle identifier, version, and build. An existing app container or the earlier `Opening` message cannot satisfy provisioning. This phase is saved separately and explicitly records `acceptanceExecuted: false`.
 
-The provisioning CLI and Expo Go process then stop. Only afterward does the runner start fresh host and remote Metro processes on 8081 and 8082. Both fixture transport maps must be empty before the selected UDID is opened with `simctl openurl` and the host's `exp://127.0.0.1:8081` link. After the app renders, transport evidence must show new requests for the host entry, host split, remote manifest, remote entry, remote component, and nested remote split. Provisioning traffic cannot satisfy these counters. The read-only request endpoint has no reset operation.
+The provisioning CLI and Expo Go process then stop. Only afterward does the runner start fresh host and remote Metro processes on 8081 and 8082. The runner starts the fresh Go shell with public `simctl launch`, records its PID, and requires both fixture transport maps to remain empty before delivering the host's `exp://127.0.0.1:8081` link with `simctl openurl`. The explicit shell launch separates native process startup from URL delivery; the first CI run timed out when `openurl` had to perform both operations. Neither operation is automatically retried. After the app renders, transport evidence must show new requests for the host entry, host split, remote manifest, remote entry, remote component, and nested remote split. Provisioning traffic cannot satisfy these counters. The read-only request endpoint has no reset operation.
 
 The launch URL uses the [public SDK 58 development-menu options](https://docs.expo.dev/develop/development-builds/development-workflows/) to suppress onboarding, the floating button, and automatic menu opening. The pinned CLI applies the same options to its provisioning launch. The runner uses public CLI and `simctl` commands; it does not import Expo CLI internals or edit simulator preferences.
 
@@ -126,7 +128,8 @@ Artifacts are written under `e2e/artifacts/<timestamp>-<platform>-<runtime>-<sha
 
 - `versions.json` records the exact package versions, injected Core location, Metro peer resolution, fallback runtime version, and upstream patch commit.
 - Host and remote Metro logs, Android logcat or iOS simulator logs, native build logs, Maestro JUnit files, and per-flow debug output support native failures.
-- Expo Go adds `expo-go-provision.log`, `expo-go-provision.json`, and `expo-go-cold-start.json` to distinguish app provisioning from fresh acceptance traffic.
+- Expo Go adds `expo-go-provision.log`, `expo-go-provision.json`, and `expo-go-cold-start.json` to distinguish app provisioning from fresh acceptance traffic. The metadata records the installed executable name as well as version/build; per-phase launch logs record the Go PID and deep-link result.
+- A failed Go run collects the simulator's recent system logs, process list, and screenshot before cleanup. The system-log predicate includes the verified Go executable, SpringBoard, RunningBoard, and crash reporting, so a native launch timeout can be distinguished from an app crash or a bundle failure. Diagnostic errors are recorded separately and never replace the failed acceptance result.
 - Bundle mode saves the emitted JavaScript and remote manifest for source inspection.
 - `result.json` is written only after the requested gates pass; a failed run writes `failure.json` and exits nonzero.
 
@@ -142,7 +145,7 @@ node tools/scripts/run-metro-expo-e2e.mjs --check
 node tools/scripts/run-metro-expo-e2e.mjs --serve
 ```
 
-This is an explicit-entry, native, localhost fixture with each app's server root set to its project root. Web, Expo Router, production export, EAS Update, HTTPS/tunnels, and different server/project roots need their own integration cases. The test-only `/__mf_e2e__/retry` middleware is part of the remote fixture and is covered by `tools/scripts/metro-expo-fixture.test.mjs`.
+This is an explicit-entry, native, localhost fixture. The harness and both app `start` scripts set Expo's public `EXPO_NO_METRO_WORKSPACE_ROOT=1` option **before the CLI starts**. Expo's native virtual-entry rewrite and Metro therefore both use each app's project root. Overriding only `server.unstable_serverRoot` leaves Expo rewriting relative to the workspace root and makes native requests resolve a duplicated `apps/metro-expo-host` path. To run the servers manually in separate terminals, use `corepack pnpm --filter metro-expo-host start` and `corepack pnpm --filter metro-expo-remote start` on the supported macOS/Linux shells. Web, Expo Router, production export, EAS Update, HTTPS/tunnels, and different server/project roots need their own integration cases. The test-only `/__mf_e2e__/retry` middleware is part of the remote fixture and is covered by `tools/scripts/metro-expo-fixture.test.mjs`.
 
 The shared Maestro flows receive `APP_ID` from the harness. The harness owns application launch/restart: development builds use their native bundle identifier, while Expo Go is opened with the selected simulator's project deep link. The fixture-only `/__mf_e2e__/requests` endpoint records real bundle/manifest requests for the lifetime of each server and is covered by `tools/scripts/metro-expo-go.test.mjs`.
 

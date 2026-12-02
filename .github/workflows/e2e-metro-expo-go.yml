@@ -88,3 +88,4 @@ jobs:
           path: |
             apps/metro-expo-host/e2e/artifacts/
             ~/.maestro/tests/
+          include-hidden-files: true

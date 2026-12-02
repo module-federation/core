@@ -4,7 +4,7 @@
   "private": true,
   "main": "index.js",
   "scripts": {
-    "start": "expo start --localhost --port 8082"
+    "start": "EXPO_NO_METRO_WORKSPACE_ROOT=1 expo start --localhost --port 8082"
   },
   "dependencies": {
     "expo": "58.1.0",

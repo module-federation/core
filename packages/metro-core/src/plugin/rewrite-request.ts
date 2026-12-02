@@ -32,7 +32,7 @@ export function createRewriteRequest({
   const hostEntryPathRegex = getEntryPathRegex(hostEntryName);
   const remoteEntryPathRegex = getEntryPathRegex(remoteEntryName);
 
-  return function rewriteRequest(url: string) {
+  function rewriteFederationRequest(url: string): string | undefined {
     const root = config.projectRoot;
     const { pathname } = new URL(url, 'protocol://host');
     // rewrite /index.bundle -> /<tmp-dir>/index.bundle
@@ -59,9 +59,19 @@ export function createRewriteRequest({
       const target = `${relativeTmpDirPath}/${dtsAssetName}`;
       return replaceInPath(url, dtsAssetName, target);
     }
-    // pass through to original rewriteRequestUrl
+  }
+
+  return function rewriteRequest(url: string) {
+    // Keep direct Federation routes ahead of the configured rewrite hook.
+    const federationUrl = rewriteFederationRequest(url);
+    if (federationUrl !== undefined) {
+      return federationUrl;
+    }
+    // Expo resolves its native virtual entry to the app entry here. Metro
+    // rewrites each request only once, so map that result before returning it.
     if (config.server.rewriteRequestUrl) {
-      return config.server.rewriteRequestUrl(url);
+      const rewrittenUrl = config.server.rewriteRequestUrl(url);
+      return rewriteFederationRequest(rewrittenUrl) ?? rewrittenUrl;
     }
     return url;
   };

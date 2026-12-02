@@ -118,6 +118,7 @@ export async function provisionExpoGo({
     }
     metadata = {
       appId,
+      executable: await readPlist('CFBundleExecutable'),
       version: await readPlist('CFBundleShortVersionString'),
       build: await readPlist('CFBundleVersion'),
       container,
@@ -150,6 +151,96 @@ export async function provisionExpoGo({
     );
   }
   return metadata;
+}
+
+export function expoGoLogPredicate(executable = 'Expo Go') {
+  // Expo Go's native PRODUCT_NAME is "Expo Go"; its bundle identifier is
+  // host.exp.Exponent. Matching only "Exponent" misses the actual process.
+  return [
+    `process == ${JSON.stringify(executable)}`,
+    'process == "Exponent"',
+    'process == "SpringBoard"',
+    'process == "runningboardd"',
+    'process == "ReportCrash"',
+    'eventMessage CONTAINS "host.exp.Exponent"',
+    'subsystem CONTAINS "react"',
+  ].join(' OR ');
+}
+
+export async function openExpoGoProject({ device, phase, run, beforeOpen }) {
+  // A cold simctl openurl timed out with NSPOSIXErrorDomain 60 in real CI.
+  // Launch the freshly terminated Go process explicitly before delivering the
+  // project URL. No project import or failed application assertion is retried.
+  const output = await run(
+    'xcrun',
+    ['simctl', 'launch', device, EXPO_GO_APP_ID],
+    {
+      log: `expo-go-${phase}-launch.log`,
+    },
+  );
+  const match = output.match(/(?:^|\n)host\.exp\.Exponent:\s*(\d+)\s*(?:\n|$)/);
+  if (!match || Number(match[1]) <= 0) {
+    throw new Error(`simctl did not report an Expo Go process ID: ${output}`);
+  }
+  // On first acceptance, the shell must not have opened the tested 8081/8082
+  // graphs itself. Provisioning only opened the separate project URL on 8083.
+  await beforeOpen?.();
+  const url = expoGoLaunchUrl();
+  await run('xcrun', ['simctl', 'openurl', device, url], {
+    log: `expo-go-${phase}-openurl.log`,
+  });
+  return { appId: EXPO_GO_APP_ID, pid: Number(match[1]), url };
+}
+
+export async function collectExpoGoDiagnostics({
+  device,
+  executable,
+  artifacts,
+  run,
+}) {
+  const commands = [
+    [
+      'system',
+      [
+        'simctl',
+        'spawn',
+        device,
+        'log',
+        'show',
+        '--last',
+        '10m',
+        '--style',
+        'compact',
+        '--predicate',
+        expoGoLogPredicate(executable),
+      ],
+    ],
+    ['processes', ['simctl', 'spawn', device, 'launchctl', 'list']],
+    [
+      'screenshot',
+      [
+        'simctl',
+        'io',
+        device,
+        'screenshot',
+        join(artifacts, 'expo-go-failure.png'),
+      ],
+    ],
+  ];
+  const results = await Promise.allSettled(
+    commands.map(([name, args]) =>
+      run('xcrun', args, {
+        log: `expo-go-failure-${name}.log`,
+        quiet: true,
+        guardServers: false,
+      }),
+    ),
+  );
+  return results.map((result, index) => ({
+    name: commands[index][0],
+    status: result.status,
+    ...(result.status === 'rejected' ? { error: String(result.reason) } : {}),
+  }));
 }
 
 export function assertUnwarmedExpoGoServers({ host, remote }) {
