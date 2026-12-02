@@ -221,6 +221,16 @@
         "default": "./dist/ssr-node.cjs"
       }
     },
+    "./ssr-server": {
+      "import": {
+        "types": "./dist/ssr-server.d.mts",
+        "default": "./dist/ssr-server.mjs"
+      },
+      "require": {
+        "types": "./dist/ssr-server.d.ts",
+        "default": "./dist/ssr-server.cjs"
+      }
+    },
     "./server": {
       "import": {
         "types": "./dist/server.d.mts",
@@ -324,6 +334,9 @@
       ],
       "ssr-node": [
         "./dist/ssr-node.d.ts"
+      ],
+      "ssr-server": [
+        "./dist/ssr-server.d.ts"
       ],
       "server": [
         "./dist/server.d.ts"

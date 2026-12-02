@@ -14,6 +14,7 @@ export default defineConfig({
         'index.node': path.resolve(__dirname, 'src/index.node.ts'),
         ssr: path.resolve(__dirname, 'src/ssr.ts'),
         'ssr-node': path.resolve(__dirname, 'src/ssr-node.ts'),
+        'ssr-server': path.resolve(__dirname, 'src/ssr-server.ts'),
         server: path.resolve(__dirname, 'src/server.ts'),
         service: path.resolve(__dirname, 'src/service.ts'),
         'service-node': path.resolve(__dirname, 'src/service-node.ts'),

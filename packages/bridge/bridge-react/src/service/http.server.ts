@@ -26,6 +26,7 @@ import {
   type Frame,
 } from './protocol';
 import { getHttpErrorStatus } from '../ssr-stream/protocol';
+import { concatBytes, encodeUtf8 } from '../ssr-stream/utf8';
 export type { BridgeServiceCacheOptions } from './cache.server';
 export interface BridgeServiceHandlerOptions {
   buildVersion: string | ((requested: string) => string | Promise<string>);
@@ -103,7 +104,7 @@ export function createBridgeServiceHandler(
           chunks.push(next.value);
         }
         serializedInput = new TextDecoder('utf-8', { fatal: true }).decode(
-          Buffer.concat(chunks),
+          concatBytes(chunks, size),
         );
         input = JSON.parse(serializedInput);
       } catch (reason) {
@@ -229,7 +230,8 @@ export function createBridgeServiceHandler(
     if (request.signal.aborted) onAbort();
     const send = (frame: Frame) => {
       const text = JSON.stringify(frame);
-      if (Buffer.byteLength(text) > bound.frame)
+      const bytes = encodeUtf8(`${text}\n`);
+      if (bytes.byteLength - 1 > bound.frame)
         throw new Error('Bridge service frame exceeds limit.');
       const requiredField =
         frame.type === 'update'
@@ -244,12 +246,11 @@ export function createBridgeServiceHandler(
         throw new Error(
           `Bridge service ${frame.type} frame lost its ${requiredField} during serialization.`,
         );
-      const bytes = Buffer.from(`${text}\n`);
       output.push(bytes, bytes.byteLength);
       if (recording && cache) {
         recordedBytes += bytes.byteLength;
         if (recordedBytes > cache.maxEntryBytes) recording = undefined;
-        else recording.push(Buffer.from(bytes));
+        else recording.push(new Uint8Array(bytes));
       }
     };
     try {

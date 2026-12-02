@@ -4,15 +4,88 @@ import { getServiceUrl } from '@module-federation/sdk';
 import {
   getBridgeService,
   registerBridgeServices,
+  type BridgeServicePluginOptions,
   type BridgeServices,
 } from './config';
 import { fetchBridgeService } from './fetch';
 
+const POLICY_KEYS = new Set([
+  'timeoutMs',
+  'forwardHeaders',
+  'serviceHeaders',
+  'fetch',
+  'resolveFetch',
+]);
+const PLUGIN_OPTION_KEYS = new Set(['services', 'fetch', 'resolveFetch']);
+
+function isPolicyObject(value: unknown): boolean {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const entries = Object.entries(value as Record<string, unknown>);
+  if (!entries.length) return false;
+  return entries.every(([key, item]) => {
+    if (!POLICY_KEYS.has(key)) return false;
+    if (key === 'timeoutMs') return typeof item === 'number';
+    if (key === 'forwardHeaders') return Array.isArray(item);
+    if (key === 'serviceHeaders')
+      return Boolean(item && typeof item === 'object' && !Array.isArray(item));
+    if (key === 'fetch' || key === 'resolveFetch')
+      return typeof item === 'function';
+    return false;
+  });
+}
+
+function normalizePluginOptions(
+  input: BridgeServices | (() => BridgeServices) | BridgeServicePluginOptions,
+): {
+  services: BridgeServices | (() => BridgeServices);
+  defaults?: Pick<BridgeServicePluginOptions, 'fetch' | 'resolveFetch'>;
+} {
+  if (typeof input === 'function') return { services: input };
+  if (!input || typeof input !== 'object') return { services: {} };
+  const record = input as Record<string, unknown>;
+  const keys = Object.keys(record);
+  const isOptions =
+    keys.length > 0 &&
+    keys.every((key) => PLUGIN_OPTION_KEYS.has(key)) &&
+    (typeof record.fetch === 'function' ||
+      typeof record.resolveFetch === 'function' ||
+      typeof record.services === 'function' ||
+      (record.services !== undefined &&
+        typeof record.services === 'object' &&
+        !isPolicyObject(record.services)));
+  if (!isOptions) return { services: input as BridgeServices };
+  const opts = input as BridgeServicePluginOptions;
+  return {
+    services: opts.services ?? {},
+    defaults:
+      opts.fetch || opts.resolveFetch
+        ? {
+            ...(opts.fetch ? { fetch: opts.fetch } : {}),
+            ...(opts.resolveFetch ? { resolveFetch: opts.resolveFetch } : {}),
+          }
+        : undefined,
+  };
+}
+
 /** Only module descriptions are shared. Every render owns a new HTTP session. */
 export default function bridgeServicePlugin(
-  services: BridgeServices | (() => BridgeServices) = {},
+  servicesOrOptions:
+    | BridgeServices
+    | (() => BridgeServices)
+    | BridgeServicePluginOptions = {},
 ): ModuleFederationRuntimePlugin {
+  const { services, defaults } = normalizePluginOptions(servicesOrOptions);
   const modules = new Map<string, { default: () => BridgeProviderInstance }>();
+  const fnIds = new WeakMap<(...args: any[]) => any, number>();
+  let nextFnId = 1;
+  const getFnId = (fn: (...args: any[]) => any) => {
+    let id = fnIds.get(fn);
+    if (!id) {
+      id = nextFnId++;
+      fnIds.set(fn, id);
+    }
+    return id;
+  };
   const checkSharing = (
     options: Parameters<
       NonNullable<ModuleFederationRuntimePlugin['init']>
@@ -31,7 +104,7 @@ export default function bridgeServicePlugin(
   return {
     name: 'bridge-service',
     apply(instance) {
-      registerBridgeServices(instance, services);
+      registerBridgeServices(instance, services, defaults);
     },
     afterResolve(match) {
       const snapshot = match.remoteSnapshot;
@@ -74,13 +147,11 @@ export default function bridgeServicePlugin(
           : undefined,
         metadata.servicePath!,
       );
-      const key = JSON.stringify([
-        match.remote.name,
-        expose,
-        match.remoteInfo.entry,
-        url,
-        binding,
-      ]);
+      const key = JSON.stringify(
+        [match.remote.name, expose, match.remoteInfo.entry, url, binding],
+        (_k, value) =>
+          typeof value === 'function' ? `__fn_${getFnId(value)}` : value,
+      );
       let module = modules.get(key);
       if (!module) {
         module = {
@@ -89,16 +160,30 @@ export default function bridgeServicePlugin(
               throw Error('A Service SSR provider cannot render into a DOM.');
             },
             destroy() {},
-            renderStream(info) {
+            async renderStream(info) {
               const headers: Record<string, string> = {};
               for (const name of binding.forwardHeaders || []) {
                 const value = new Headers(info.headers).get(name);
                 if (value !== null) headers[name.toLowerCase()] = value;
               }
-              return fetchBridgeService(
-                { ...info, moduleName: binding.moduleName, headers },
-                { ...binding, url },
-              );
+              const requestInfo = {
+                ...info,
+                moduleName: binding.moduleName,
+                headers,
+              };
+              const resolvedFetch =
+                (await binding.resolveFetch?.({
+                  id,
+                  remoteName: match.remote.name,
+                  expose,
+                  url,
+                  request: requestInfo,
+                })) ?? binding.fetch;
+              return fetchBridgeService(requestInfo, {
+                ...binding,
+                url,
+                ...(resolvedFetch ? { fetch: resolvedFetch } : {}),
+              });
             },
           }),
         };

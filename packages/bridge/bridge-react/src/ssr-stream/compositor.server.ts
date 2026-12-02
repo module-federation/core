@@ -1,6 +1,3 @@
-import { randomUUID } from 'node:crypto';
-import { PassThrough, type Readable } from 'node:stream';
-import { once } from 'node:events';
 import type { BridgeSSRContextValue, BridgeSSRReservation } from '../ssr';
 import type {
   BridgeProviderInstance,
@@ -10,12 +7,12 @@ import type {
   BridgeSSRRequest,
 } from '../types';
 import { bridgeStreamBootstrap } from './bootstrap';
-import { hostPieces } from './host-stream';
+import { createHostPieceSplitter } from './host-stream';
 import { bridgeIdentifierPrefix } from './identity.server';
 import { normalizeBridgeSSR } from './producer.server';
 import { createReactStreamScriptIsolator } from './script-isolation.server';
-import { bridgeErrorFrame } from './protocol';
 import {
+  bridgeErrorFrame,
   escapeHTMLAttribute,
   serializeBridgeFrame,
   type BridgeStreamFrame,
@@ -65,7 +62,19 @@ function withAbort<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
   });
 }
 
-/** Framework-independent composition of one Host stream and its Bridge roots. */
+function createHostNamespace(): string {
+  if (
+    typeof crypto !== 'undefined' &&
+    typeof crypto.randomUUID === 'function'
+  ) {
+    return `host-${crypto.randomUUID()}`;
+  }
+  const bytes = new Uint8Array(16);
+  crypto.getRandomValues(bytes);
+  return `host-${Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('')}`;
+}
+
+/** Framework-independent WinterTC Web Stream composition of one Host stream and its Bridge roots. */
 export function createBridgeSSRController(options: BridgeSSRControllerOptions) {
   if (!options.shellEndMarker || !options.identifierPrefix) {
     throw Error(
@@ -78,8 +87,9 @@ export function createBridgeSSRController(options: BridgeSSRControllerOptions) {
   }
   const jobs = new Map<string, Job>();
   let stopped = false;
+  let started = false;
   let startJob: ((id: string, job: Job) => void) | undefined;
-  let response: PassThrough | undefined;
+  let closeOutput: ((reason?: unknown) => void) | undefined;
   const headers = Object.fromEntries(options.request.headers.entries());
 
   const context: BridgeSSRContextValue = {
@@ -186,7 +196,7 @@ export function createBridgeSSRController(options: BridgeSSRControllerOptions) {
       job.controller.abort(reason);
       job.clear();
     }
-    response?.destroy();
+    closeOutput?.(reason);
   };
   const abortRequest = () => abort(options.request.signal.reason);
   options.request.signal.addEventListener('abort', abortRequest, {
@@ -216,17 +226,26 @@ export function createBridgeSSRController(options: BridgeSSRControllerOptions) {
             `<link rel="stylesheet" href="${escapeHTMLAttribute(href)}"${attribute}>`,
         )
         .join('');
-      return `${styles}<script${attribute}>(${bridgeStreamBootstrap.toString()})(${encoded})</script>`;
+      const bootstrapSource = bridgeStreamBootstrap.toString();
+      // Bundlers such as Wrangler/esbuild with keepNames:true inject __name(...)
+      // into serialized functions; supply a local no-op helper when present.
+      const invoke = /\b__name\s*\(/.test(bootstrapSource)
+        ? `(function(){var __name=function(f){return f};(${bootstrapSource})(${encoded})})()`
+        : `(${bootstrapSource})(${encoded})`;
+      return `${styles}<script${attribute}>${invoke}</script>`;
     },
-    processStream(input: Readable) {
+    processReadableStream(
+      input: ReadableStream<Uint8Array>,
+    ): ReadableStream<Uint8Array> {
       if (stopped) throw Error('Bridge SSR request is closed');
-      if (response)
+      if (started)
         throw Error('Bridge SSR can compose a Host stream only once');
-      const output = new PassThrough();
-      response = output;
+      started = true;
+
+      const encoder = new TextEncoder();
+      const decoder = new TextDecoder('utf-8');
       const closed = new AbortController();
-      const pieces = hostPieces(options.shellEndMarker);
-      const namespace = `host-${randomUUID()}`;
+      const namespace = createHostNamespace();
       const isolate = createReactStreamScriptIsolator(
         namespace,
         options.identifierPrefix,
@@ -235,11 +254,68 @@ export function createBridgeSSRController(options: BridgeSSRControllerOptions) {
       const shellReady = new Promise<void>((resolve) => {
         releaseShell = resolve;
       });
-      const write = async (chunk: string | Buffer) => {
-        if (output.destroyed) throw Error('Host response closed');
-        if (!output.write(chunk))
-          await once(output, 'drain', { signal: closed.signal });
+      let outputController!: ReadableStreamDefaultController<Uint8Array>;
+      let outputClosed = false;
+      let inputReader: ReadableStreamDefaultReader<Uint8Array> | undefined;
+      const drainWaiters: Array<{
+        resolve: () => void;
+        reject: (reason: unknown) => void;
+      }> = [];
+
+      const wakeDrain = (error?: unknown) => {
+        while (drainWaiters.length) {
+          const waiter = drainWaiters.shift()!;
+          if (error !== undefined) waiter.reject(error);
+          else waiter.resolve();
+        }
       };
+
+      const destroyOutput = (reason?: unknown) => {
+        if (outputClosed) return;
+        outputClosed = true;
+        const failure =
+          reason instanceof Error
+            ? reason
+            : Error(reason ? String(reason) : 'Host response closed');
+        options.request.signal.removeEventListener('abort', abortRequest);
+        closed.abort(failure);
+        releaseShell();
+        abort(failure);
+        wakeDrain(failure);
+        try {
+          outputController.error(failure);
+        } catch {
+          // Stream already closed or cancelled.
+        }
+        if (inputReader) void inputReader.cancel(failure).catch(() => {});
+        else void input.cancel(failure).catch(() => {});
+      };
+      closeOutput = destroyOutput;
+
+      const output = new ReadableStream<Uint8Array>({
+        start(streamController) {
+          outputController = streamController;
+        },
+        pull() {
+          wakeDrain();
+        },
+        cancel(reason) {
+          destroyOutput(reason ?? Error('Host response closed'));
+        },
+      });
+
+      const write = async (chunk: string | Uint8Array) => {
+        if (outputClosed || closed.signal.aborted)
+          throw Error('Host response closed');
+        const bytes = typeof chunk === 'string' ? encoder.encode(chunk) : chunk;
+        outputController.enqueue(bytes);
+        if ((outputController.desiredSize ?? 1) <= 0 && !outputClosed) {
+          await new Promise<void>((resolve, reject) => {
+            drainWaiters.push({ resolve, reject });
+          });
+        }
+      };
+
       const emit = (id: string, frame: BridgeStreamFrame) => {
         const attribute = options.nonce
           ? ` nonce="${escapeHTMLAttribute(options.nonce)}"`
@@ -248,13 +324,14 @@ export function createBridgeSSRController(options: BridgeSSRControllerOptions) {
           `<script${attribute}>window.__MF_BRIDGE_SSR__.accept.apply(window.__MF_BRIDGE_SSR__,${serializeBridgeFrame(id, frame)})</script>`,
         );
       };
+
       startJob = (id, job) => {
         job.done = (async () => {
           let reader: ReadableStreamDefaultReader<BridgeSSRMessage> | undefined;
           let complete = false;
           try {
             await shellReady;
-            if (stopped) return;
+            if (stopped || outputClosed) return;
             const result = await job.ready;
             if (!result) {
               complete = true;
@@ -287,7 +364,7 @@ export function createBridgeSSRController(options: BridgeSSRControllerOptions) {
             complete = false;
             // Preparation failures still belong to the ordinary consumer fallback.
             // Only a selected Bridge application has a stream session to fail.
-            if (job.activated && !stopped && !output.destroyed) {
+            if (job.activated && !stopped && !outputClosed) {
               try {
                 options.onError?.(error, id);
               } catch {
@@ -309,35 +386,58 @@ export function createBridgeSSRController(options: BridgeSSRControllerOptions) {
           }
         })();
         options.work?.track(job.done);
-        void job.done.catch((error: Error) => output.destroy(error));
+        void job.done.catch((error: Error) => destroyOutput(error));
       };
+
       for (const [id, job] of jobs) startJob(id, job);
-      output.on('close', () => {
-        options.request.signal.removeEventListener('abort', abortRequest);
-        closed.abort();
-        releaseShell();
-        abort(Error('Host response closed'));
-        input.destroy();
-        pieces.destroy();
-      });
-      input.on('error', (error) => output.destroy(error));
-      pieces.on('error', (error) => output.destroy(error));
-      input.pipe(pieces);
-      void (async () => {
-        for await (const piece of pieces) {
-          await write(isolate(String(piece)));
-          releaseShell();
+
+      const pendingPieces: string[] = [];
+      const splitter = createHostPieceSplitter(
+        options.shellEndMarker,
+        undefined,
+        (piece) => {
+          pendingPieces.push(piece);
+        },
+      );
+      inputReader = input.getReader();
+
+      const pump = (async () => {
+        try {
+          while (true) {
+            const next = await withAbort(inputReader.read(), closed.signal);
+            if (next.done) break;
+            splitter.write(decoder.decode(next.value, { stream: true }));
+            while (pendingPieces.length) {
+              await write(isolate(pendingPieces.shift()!));
+              releaseShell();
+            }
+          }
+          splitter.end(decoder.decode());
+          while (pendingPieces.length) {
+            await write(isolate(pendingPieces.shift()!));
+            releaseShell();
+          }
+          // The Host may finish before a reserved loader resolves. Continue serving
+          // its eventual Bridge output, including jobs discovered while it settles.
+          let count: number;
+          do {
+            count = jobs.size;
+            await Promise.all(Array.from(jobs.values(), (job) => job.done));
+          } while (jobs.size !== count);
+          if (!outputClosed) {
+            stopped = true;
+            outputClosed = true;
+            options.request.signal.removeEventListener('abort', abortRequest);
+            outputController.close();
+          }
+        } catch (error) {
+          destroyOutput(error);
+        } finally {
+          inputReader?.releaseLock();
         }
-        // The Host may finish before a reserved loader resolves. Continue serving
-        // its eventual Bridge output, including jobs discovered while it settles.
-        let count: number;
-        do {
-          count = jobs.size;
-          await Promise.all(Array.from(jobs.values(), (job) => job.done));
-        } while (jobs.size !== count);
-        stopped = true;
-        output.end();
-      })().catch((error) => output.destroy(error));
+      })();
+      options.work?.track(pump);
+
       return output;
     },
   };

@@ -1,6 +1,7 @@
 import { parse } from 'acorn';
 import { Parser } from 'htmlparser2';
 import type { HTMLScript } from './frames.server';
+import { encodeHex } from './utf8';
 
 type Edit = { start: number; end: number; value: string };
 
@@ -226,7 +227,7 @@ export function createReactStreamScriptIsolator(
   namespace: string,
   identifierPrefix?: string,
 ): (html: string, scripts?: HTMLScript[]) => string {
-  const jsPrefix = `$MF_${Buffer.from(namespace).toString('hex')}_`;
+  const jsPrefix = `$MF_${encodeHex(namespace)}_`;
   return (html, scripts) => {
     const edits: Edit[] = [];
     const isolate = ({ start, end, executable }: HTMLScript) => {

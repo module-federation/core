@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { afterEach, describe, expect, it, rstest } from '@rstest/core';
 import {
   createBridgeServiceCache,
@@ -219,5 +220,50 @@ describe('Bridge service transcript cache', () => {
         maxEntryBytes: 11,
       }),
     ).toThrow('maxEntryBytes');
+  });
+
+  it('produces standard SHA-256 hex digests matching node:crypto without node:crypto dependency', () => {
+    const cache = createBridgeServiceCache({ maxAgeMs: 1000 });
+    const samples = [
+      '',
+      'abc',
+      '{"protocol":"module-federation/bridge-ssr/producer/v1","props":{"city":"杭州 🌿"}}',
+      'a'.repeat(55),
+      'a'.repeat(56),
+      'a'.repeat(64),
+      '中🌿'.repeat(200),
+    ];
+    for (const sample of samples) {
+      const expected = createHash('sha256').update(sample).digest('hex');
+      expect(cache.key(sample)).toBe(expected);
+    }
+  });
+
+  it('uses smaller default memory limits for Edge isolates and preserves Node defaults', () => {
+    const nodeCache = createBridgeServiceCache({
+      maxAgeMs: 1000,
+      runtime: 'node',
+    });
+    expect(nodeCache.maxEntries).toBe(128);
+    expect(nodeCache.maxBytes).toBe(32 * 1024 * 1024);
+    expect(nodeCache.maxEntryBytes).toBe(1024 * 1024);
+
+    const edgeCache = createBridgeServiceCache({
+      maxAgeMs: 1000,
+      runtime: 'edge',
+    });
+    expect(edgeCache.maxEntries).toBe(64);
+    expect(edgeCache.maxBytes).toBe(4 * 1024 * 1024);
+    expect(edgeCache.maxEntryBytes).toBe(512 * 1024);
+
+    const customEdge = createBridgeServiceCache({
+      maxAgeMs: 1000,
+      runtime: 'edge',
+      maxBytes: 2 * 1024 * 1024,
+      maxEntries: 16,
+    });
+    expect(customEdge.maxEntries).toBe(16);
+    expect(customEdge.maxBytes).toBe(2 * 1024 * 1024);
+    expect(customEdge.maxEntryBytes).toBe(512 * 1024);
   });
 });

@@ -1,6 +1,5 @@
 import { Parser } from 'htmlparser2';
-import { Transform } from 'node:stream';
-import { StringDecoder } from 'node:string_decoder';
+import { utf8ByteLength } from './utf8';
 
 const VOID_ELEMENTS = new Set([
   'area',
@@ -31,20 +30,24 @@ export type HTMLFrame = {
   hasShellMarker: boolean;
 };
 
-/** Preserve original markup; each output is a complete top-level HTML fragment. */
-export function htmlFrames({
-  maxFrameBytes = 2 * 1024 * 1024,
-  includeMetadata = false,
-  shellMarker,
-  independentSuspense = false,
-}: {
+export interface HTMLFramesOptions {
   maxFrameBytes?: number;
   includeMetadata?: boolean;
   shellMarker?: string;
   /** React 19.2+ queues independent streams beyond the document lifetime. */
   independentSuspense?: boolean;
-} = {}): Transform {
-  const decoder = new StringDecoder('utf8');
+}
+
+/** Synchronous HTML fragment state machine backing Web TransformStreams. */
+export function createHTMLFramer<T extends string | HTMLFrame = string>(
+  {
+    maxFrameBytes = 2 * 1024 * 1024,
+    includeMetadata = false,
+    shellMarker,
+    independentSuspense = false,
+  }: HTMLFramesOptions,
+  onFrame: (frame: T) => void,
+) {
   let buffer = '';
   let bufferBytes = 0;
   let base = 0;
@@ -53,12 +56,12 @@ export function htmlFrames({
   let hasShellMarker = false;
   const stack: string[] = [];
   let ending = false;
-  let output: Transform;
+
   const emit = (end: number) => {
     const count = end - base;
     if (count <= 0) return;
     const html = buffer.slice(0, count);
-    const bytes = Buffer.byteLength(html);
+    const bytes = utf8ByteLength(html);
     if (bytes > maxFrameBytes) throw Error('HTML frame exceeds limit');
     buffer = buffer.slice(count);
     bufferBytes -= bytes;
@@ -66,8 +69,9 @@ export function htmlFrames({
     scripts = [];
     hasShellMarker = false;
     base = end;
-    output.push(includeMetadata ? frame : html);
+    onFrame((includeMetadata ? frame : html) as T);
   };
+
   const parser = new Parser(
     {
       onopentag(name, attributes) {
@@ -125,40 +129,64 @@ export function htmlFrames({
     },
     { decodeEntities: false },
   );
-  output = new Transform({
-    readableObjectMode: true,
-    transform(chunk, _encoding, callback) {
-      try {
-        const text = decoder.write(chunk);
-        buffer += text;
-        bufferBytes += Buffer.byteLength(text);
-        parser.write(text);
-        if (bufferBytes > maxFrameBytes)
-          throw Error('HTML frame exceeds limit');
-        callback();
-      } catch (error) {
-        callback(error as Error);
-      }
+
+  return {
+    write(text: string) {
+      if (!text) return;
+      buffer += text;
+      bufferBytes += utf8ByteLength(text);
+      parser.write(text);
+      if (bufferBytes > maxFrameBytes) throw Error('HTML frame exceeds limit');
     },
-    flush(callback) {
-      try {
-        const tail = decoder.end();
+    end(tail = '') {
+      if (tail) {
         buffer += tail;
-        bufferBytes += Buffer.byteLength(tail);
+        bufferBytes += utf8ByteLength(tail);
         parser.write(tail);
-        ending = true;
-        parser.end();
-        if (stack.length) throw Error('Incomplete HTML at stream end');
-        // Trailing text is a valid React Fragment. Incomplete lexical markup is not.
-        if (buffer.includes('<')) throw Error('Incomplete HTML at stream end');
-        emit(base + buffer.length);
-        callback();
-      } catch (error) {
-        callback(error as Error);
       }
+      ending = true;
+      parser.end();
+      if (stack.length) throw Error('Incomplete HTML at stream end');
+      // Trailing text is a valid React Fragment. Incomplete lexical markup is not.
+      if (buffer.includes('<')) throw Error('Incomplete HTML at stream end');
+      emit(base + buffer.length);
+    },
+  };
+}
+
+/** Preserve original markup; each output is a complete top-level HTML fragment. */
+export function htmlFrames(
+  options: HTMLFramesOptions & { includeMetadata: true },
+): TransformStream<Uint8Array | string, HTMLFrame>;
+export function htmlFrames(
+  options?: HTMLFramesOptions & { includeMetadata?: false },
+): TransformStream<Uint8Array | string, string>;
+export function htmlFrames(
+  options?: HTMLFramesOptions,
+): TransformStream<Uint8Array | string, string | HTMLFrame>;
+export function htmlFrames(
+  options: HTMLFramesOptions = {},
+): TransformStream<Uint8Array | string, string | HTMLFrame> {
+  const decoder = new TextDecoder('utf-8');
+  let activeController!: TransformStreamDefaultController<string | HTMLFrame>;
+  const framer = createHTMLFramer<string | HTMLFrame>(options, (frame) => {
+    activeController.enqueue(frame);
+  });
+
+  return new TransformStream<Uint8Array | string, string | HTMLFrame>({
+    transform(chunk, controller) {
+      activeController = controller;
+      const text =
+        typeof chunk === 'string'
+          ? chunk
+          : decoder.decode(chunk, { stream: true });
+      framer.write(text);
+    },
+    flush(controller) {
+      activeController = controller;
+      framer.end(decoder.decode());
     },
   });
-  return output;
 }
 
 export async function* readFrames(
@@ -176,12 +204,12 @@ export async function* readFrames(
       if (next.done) break;
       const text = decoder.decode(next.value, { stream: true });
       buffer += text;
-      bufferBytes += Buffer.byteLength(text);
+      bufferBytes += utf8ByteLength(text);
       let index: number;
       while ((index = buffer.indexOf('\n', searchFrom)) >= 0) {
         const line = buffer.slice(0, index);
         buffer = buffer.slice(index + 1);
-        const bytes = Buffer.byteLength(line);
+        const bytes = utf8ByteLength(line);
         bufferBytes -= bytes + 1;
         searchFrom = 0;
         if (bytes > maxFrameBytes) throw Error('Protocol frame exceeds limit');

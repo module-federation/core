@@ -1,19 +1,19 @@
 import { version as reactVersion } from 'react';
-import { Readable, type Transform } from 'node:stream';
 import type {
   BridgeSSRMessage,
   BridgeSSRMessageResult,
   BridgeSSRRequest,
   BridgeSSRResult,
 } from '../ssr';
-import { htmlFrames, type HTMLFrame } from './frames.server';
+import { createHTMLFramer, type HTMLFrame } from './frames.server';
 import { createReactStreamScriptIsolator } from './script-isolation.server';
 import { channel } from './message-channel.server';
+import { utf8ByteLength } from './utf8';
 
 import { BRIDGE_PRODUCER_PROTOCOL } from '../service/protocol';
 export { BRIDGE_PRODUCER_PROTOCOL } from '../service/protocol';
 
-/** Framework byte streams are normalized once, inside the producer's Node entry. */
+/** Framework byte streams are normalized once, inside the producer's server entry. */
 export async function normalizeBridgeSSR(
   result: BridgeSSRResult | BridgeSSRMessageResult,
   info: BridgeSSRRequest,
@@ -50,8 +50,7 @@ export async function normalizeBridgeSSR(
     rejectInterrupted = reject;
   });
   void interrupted.catch(() => {});
-  let source: Readable | undefined;
-  let framed: Transform | undefined;
+  let htmlReader: ReadableStreamDefaultReader<Uint8Array> | undefined;
   let updatesReader: ReadableStreamDefaultReader<unknown> | undefined;
   let started = false;
   let stopped = false;
@@ -70,9 +69,8 @@ export async function normalizeBridgeSSR(
     } catch {
       // Framework abort failure must not prevent stream cleanup.
     } finally {
-      source?.destroy(failure);
-      framed?.destroy(failure);
-      if (!source) void raw.stream.cancel(failure).catch(() => {});
+      if (htmlReader) void htmlReader.cancel(failure).catch(() => {});
+      else void raw.stream.cancel(failure).catch(() => {});
       if (updatesReader) void updatesReader.cancel(failure).catch(() => {});
       else void raw.hydration?.updates.cancel(failure).catch(() => {});
     }
@@ -108,7 +106,7 @@ export async function normalizeBridgeSSR(
   const send = (message: BridgeSSRMessage) => {
     if (stopped) throw Error('Bridge producer is closed');
     if (message.type === 'done') {
-      output.push(message, Buffer.byteLength('{"type":"done"}'));
+      output.push(message, 15);
       return;
     }
     const text = JSON.stringify(message);
@@ -126,7 +124,7 @@ export async function normalizeBridgeSSR(
           : undefined;
     if (required && !Object.hasOwn(serialized, required))
       throw Error(`Bridge producer ${message.type} lost its ${required}`);
-    output.push(serialized, Buffer.byteLength(text));
+    output.push(serialized, utf8ByteLength(text));
   };
   async function produce() {
     let updatesTask: Promise<void> | undefined;
@@ -146,31 +144,13 @@ export async function normalizeBridgeSSR(
       void updatesTask.catch(abort);
     };
     try {
-      source = Readable.fromWeb(
-        raw.stream as Parameters<typeof Readable.fromWeb>[0],
-      );
-      framed = htmlFrames({
-        maxFrameBytes,
-        includeMetadata: true,
-        shellMarker: hydration?.shellMarker,
-        // React 19.2+ treats $? as abandoned once its owner document finishes.
-        // $~ is its native queued boundary and retains _reactRetry after load.
-        independentSuspense:
-          Number(reactVersion.split('.')[0]) === 19 &&
-          Number(reactVersion.split('.')[1]) >= 2,
-      });
+      const decoder = new TextDecoder('utf-8');
       const isolate = createReactStreamScriptIsolator(
         info.identifierPrefix,
         info.identifierPrefix,
       );
-      source.on('error', (reason) => framed?.destroy(reason));
-      // Install error handlers even when cancellation races the first read.
-      framed.on('error', () => {});
-      source.pipe(framed);
-      if (!hydration) startUpdates(false);
       let ready = false;
-      for await (const piece of framed) {
-        const { html, scripts, hasShellMarker } = piece as HTMLFrame;
+      const emitFrame = ({ html, scripts, hasShellMarker }: HTMLFrame) => {
         send({
           type: 'html',
           html: isolate(html, scripts),
@@ -186,7 +166,28 @@ export async function normalizeBridgeSSR(
           })();
           void readyTask.catch(abort);
         }
+      };
+      const framer = createHTMLFramer<HTMLFrame>(
+        {
+          maxFrameBytes,
+          includeMetadata: true,
+          shellMarker: hydration?.shellMarker,
+          // React 19.2+ treats $? as abandoned once its owner document finishes.
+          // $~ is its native queued boundary and retains _reactRetry after load.
+          independentSuspense:
+            Number(reactVersion.split('.')[0]) === 19 &&
+            Number(reactVersion.split('.')[1]) >= 2,
+        },
+        emitFrame,
+      );
+      htmlReader = raw.stream.getReader();
+      if (!hydration) startUpdates(false);
+      while (true) {
+        const next = await wait(htmlReader.read());
+        if (next.done) break;
+        framer.write(decoder.decode(next.value, { stream: true }));
       }
+      framer.end(decoder.decode());
       if (hydration && !ready)
         throw Error('Missing Bridge application shell marker');
       await readyTask;
@@ -203,6 +204,7 @@ export async function normalizeBridgeSSR(
     } finally {
       await readyTask?.catch(() => {});
       await updatesTask?.catch(() => {});
+      htmlReader?.releaseLock();
       updatesReader?.releaseLock();
     }
   }
