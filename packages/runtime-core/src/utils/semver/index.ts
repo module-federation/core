@@ -64,39 +64,34 @@ function parseRange(range: string) {
     .join(' ');
 }
 
+function parseCompareAtom(value: string): CompareAtom | undefined {
+  const extracted = extractComparator(value);
+  if (!extracted) {
+    return undefined;
+  }
+
+  const [, operator, , major, minor, patch, preRelease] = extracted;
+  return {
+    operator,
+    version: combineVersion(major, minor, patch, preRelease), // exclude build atom
+    major,
+    minor,
+    patch,
+    preRelease: preRelease?.split('.'),
+  };
+}
+
 export function satisfy(version: string, range: string): boolean {
   if (!version) {
     return false;
   }
 
   // Extract version details once
-  const extractedVersion = extractComparator(version);
-  if (!extractedVersion) {
+  const versionAtom = parseCompareAtom(version);
+  if (!versionAtom) {
     // If the version string is invalid, it can't satisfy any range
     return false;
   }
-  const [
-    ,
-    versionOperator,
-    ,
-    versionMajor,
-    versionMinor,
-    versionPatch,
-    versionPreRelease,
-  ] = extractedVersion;
-  const versionAtom: CompareAtom = {
-    operator: versionOperator,
-    version: combineVersion(
-      versionMajor,
-      versionMinor,
-      versionPatch,
-      versionPreRelease,
-    ), // exclude build atom
-    major: versionMajor,
-    minor: versionMinor,
-    patch: versionPatch,
-    preRelease: versionPreRelease?.split('.'),
-  };
 
   // Split the range by || to handle OR conditions
   const orRanges = range.split('||');
@@ -151,36 +146,13 @@ export function satisfy(version: string, range: string): boolean {
 
       let subRangeSatisfied = true;
       for (const comparator of comparators) {
-        const extractedComparator = extractComparator(comparator);
+        const rangeAtom = parseCompareAtom(comparator);
 
         // If any part of the AND sub-range is invalid, the sub-range is not satisfied
-        if (!extractedComparator) {
+        if (!rangeAtom) {
           subRangeSatisfied = false;
           break;
         }
-
-        const [
-          ,
-          rangeOperator,
-          ,
-          rangeMajor,
-          rangeMinor,
-          rangePatch,
-          rangePreRelease,
-        ] = extractedComparator;
-        const rangeAtom: CompareAtom = {
-          operator: rangeOperator,
-          version: combineVersion(
-            rangeMajor,
-            rangeMinor,
-            rangePatch,
-            rangePreRelease,
-          ),
-          major: rangeMajor,
-          minor: rangeMinor,
-          patch: rangePatch,
-          preRelease: rangePreRelease?.split('.'),
-        };
 
         // Check if the version satisfies this specific comparator in the AND chain
         if (!compare(rangeAtom, versionAtom)) {
