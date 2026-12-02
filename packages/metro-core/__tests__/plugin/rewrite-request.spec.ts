@@ -1,6 +1,23 @@
-import { describe, expect, it } from '@rstest/core';
+import { describe, expect, it, rs } from '@rstest/core';
 import type { ConfigT } from 'metro-config';
 import { createRewriteRequest } from '../../src/plugin/rewrite-request';
+
+function createWithOriginalRewrite(rewriteRequestUrl: (url: string) => string) {
+  return createRewriteRequest({
+    config: {
+      projectRoot: '/repo/app',
+      server: { rewriteRequestUrl },
+    } as unknown as ConfigT,
+    originalEntryFilename: 'index.js',
+    remoteEntryFilename: 'host.bundle',
+    manifestPath: '/repo/app/node_modules/.mf-metro/mf-manifest.json',
+    tmpDirPath: '/repo/app/node_modules/.mf-metro',
+    getDtsAssetNames: () => ({
+      zipName: '@mf-types.zip',
+      apiFileName: '@mf-types.d.ts',
+    }),
+  });
+}
 
 describe('createRewriteRequest', () => {
   it('normalizes manifest rewrite paths to posix separators', () => {
@@ -46,5 +63,106 @@ describe('createRewriteRequest', () => {
     expect(rewriteRequest('http://host:8082/host.bundle?platform=ios')).toBe(
       'http://host:8082/node_modules/.mf-metro/host.bundle?platform=ios',
     );
+  });
+
+  it.each(['', 'http://localhost:8081'])(
+    'maps an Expo virtual entry after the configured rewrite for origin %j',
+    (origin) => {
+      const originalRewrite = rs.fn((url: string) =>
+        url
+          .replace('/.expo/.virtual-metro-entry.bundle', '/index.bundle')
+          .replace('platform=ios', 'platform=ios&transform.engine=hermes'),
+      );
+      const rewriteRequest = createWithOriginalRewrite(originalRewrite);
+      const url = `${origin}/.expo/.virtual-metro-entry.bundle?platform=ios&dev=true#frame`;
+
+      expect(rewriteRequest(url)).toBe(
+        `${origin}/node_modules/.mf-metro/index.bundle?platform=ios&transform.engine=hermes&dev=true#frame`,
+      );
+      expect(originalRewrite).toHaveBeenCalledTimes(1);
+      expect(originalRewrite).toHaveBeenCalledWith(url);
+    },
+  );
+
+  it.each([
+    ['host.bundle', '/node_modules/.mf-metro/host.bundle'],
+    [
+      'mf-manifest.json',
+      '/[metro-project]/node_modules/.mf-metro/mf-manifest.json',
+    ],
+    ['@mf-types.zip', '/node_modules/.mf-metro/@mf-types.zip'],
+    ['@mf-types.d.ts', '/node_modules/.mf-metro/@mf-types.d.ts'],
+  ])('maps a configured alias to the Federation %s route', (route, target) => {
+    const originalRewrite = rs.fn(
+      () => `http://host:8082/${route}?key=value#frame`,
+    );
+    const rewriteRequest = createWithOriginalRewrite(originalRewrite);
+
+    expect(rewriteRequest('/custom-alias')).toBe(
+      `http://host:8082${target}?key=value#frame`,
+    );
+    expect(originalRewrite).toHaveBeenCalledTimes(1);
+    expect(originalRewrite).toHaveBeenCalledWith('/custom-alias');
+  });
+
+  it.each([
+    ['index.bundle', '/node_modules/.mf-metro/index.bundle'],
+    ['index.js.bundle', '/node_modules/.mf-metro/index.js.bundle'],
+    ['host.bundle', '/node_modules/.mf-metro/host.bundle'],
+    [
+      'mf-manifest.json',
+      '/[metro-project]/node_modules/.mf-metro/mf-manifest.json',
+    ],
+    ['@mf-types.zip', '/node_modules/.mf-metro/@mf-types.zip'],
+    ['@mf-types.d.ts', '/node_modules/.mf-metro/@mf-types.d.ts'],
+  ])(
+    'keeps direct Federation %s routing ahead of the configured hook',
+    (route, target) => {
+      const originalRewrite = rs.fn(() => '/different-entry.bundle');
+      const rewriteRequest = createWithOriginalRewrite(originalRewrite);
+
+      expect(rewriteRequest(`http://host:8082/${route}?key=value#frame`)).toBe(
+        `http://host:8082${target}?key=value#frame`,
+      );
+      expect(originalRewrite).not.toHaveBeenCalled();
+    },
+  );
+
+  it('keeps a non-Federation rewrite result without calling the hook again', () => {
+    const output = 'https://cdn.example/src/screen.bundle?platform=ios#frame';
+    const originalRewrite = rs.fn(() => output);
+    const rewriteRequest = createWithOriginalRewrite(originalRewrite);
+
+    expect(rewriteRequest('/custom-screen')).toBe(output);
+    expect(originalRewrite).toHaveBeenCalledTimes(1);
+  });
+
+  it('preserves the configured rewrite method receiver', () => {
+    const server = {
+      entry: '/index.bundle?platform=ios',
+      rewriteRequestUrl() {
+        return this.entry;
+      },
+    };
+    const rewriteRequest = createRewriteRequest({
+      config: { projectRoot: '/repo/app', server } as unknown as ConfigT,
+      originalEntryFilename: 'index.js',
+      remoteEntryFilename: 'host.bundle',
+      manifestPath: '/repo/app/node_modules/.mf-metro/mf-manifest.json',
+      tmpDirPath: '/repo/app/node_modules/.mf-metro',
+    });
+
+    expect(rewriteRequest('/custom-entry')).toBe(
+      '/node_modules/.mf-metro/index.bundle?platform=ios',
+    );
+  });
+
+  it('does not add another generated-entry prefix to an already rewritten URL', () => {
+    const originalRewrite = rs.fn((url: string) => url);
+    const rewriteRequest = createWithOriginalRewrite(originalRewrite);
+    const url = '/node_modules/.mf-metro/index.bundle?platform=ios';
+
+    expect(rewriteRequest(url)).toBe(url);
+    expect(originalRewrite).toHaveBeenCalledTimes(1);
   });
 });
