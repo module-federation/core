@@ -30,7 +30,7 @@ describe('selectMode', () => {
       [RUNTIME]: { exports: dualExports(['./compose']) },
     });
     expect(await legacyReason({}, resolveRuntimeFamily(root))).toContain(
-      'does not export "./bundler"',
+      'does not export "./bundler-interop"',
     );
   });
 
@@ -39,12 +39,12 @@ describe('selectMode', () => {
       [RUNTIME]: {
         exports: {
           ...dualExports(RUNTIME_FAMILY[RUNTIME]),
-          './bundler': { require: './dist/bundler.cjs' },
+          './bundler-interop': { require: './dist/bundler-interop.cjs' },
         },
       },
     });
     expect(await legacyReason({}, resolveRuntimeFamily(root))).toMatch(
-      /runtime\/bundler.*cannot be imported for composition/,
+      /runtime\/bundler-interop.*cannot be imported for composition/,
     );
   });
 

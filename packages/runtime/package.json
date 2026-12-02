@@ -84,7 +84,8 @@
       }
     },
     "./bundler": "./dist/bundler.js",
-    "./*": "./*"
+    "./*": "./*",
+    "./bundler-interop": "./dist/bundler-interop.js"
   },
   "typesVersions": {
     "*": {
@@ -108,6 +109,9 @@
       ],
       "bundler": [
         "./dist/bundler.d.ts"
+      ],
+      "bundler-interop": [
+        "./dist/bundler-interop.d.ts"
       ]
     }
   },

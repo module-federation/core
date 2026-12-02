@@ -6,6 +6,7 @@ export const shareScope: Adapter = {
   bundlerRuntime: {
     // Native runtimes check layered providers as well as consumers.
     supportsSharedIdentity: true,
+    supportsDeclaredShareScopes: true,
     I: initializeSharing,
     installInitialConsumes,
   },
