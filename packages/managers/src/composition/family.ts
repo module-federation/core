@@ -13,7 +13,7 @@ export const RUNTIME_FAMILY = {
     './adapters/container',
   ],
   // Rspack also redirects the public runtime root to this ESM entry.
-  '@module-federation/runtime': ['./compose', './bundler'],
+  '@module-federation/runtime': ['./compose', './bundler-interop'],
   '@module-federation/runtime-core': [
     './kernel',
     './shared',

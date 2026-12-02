@@ -1,5 +1,5 @@
 import fs from 'node:fs';
-import { createRequire } from 'node:module';
+import { execFileSync } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
 import { resolveNativeRuntimeEntries } from '../src/resolveNativeRuntimeEntries';
@@ -12,7 +12,33 @@ beforeEach(() => {
   directory = fs.realpathSync(
     fs.mkdtempSync(path.join(os.tmpdir(), 'mf-native-entry-')),
   );
-  resolve = createRequire(path.join(directory, 'consumer.cjs')).resolve;
+  // Jest substitutes its own resolver for createRequire().resolve. Keep these
+  // export-map cases on Node's resolver, including the original error codes.
+  resolve = ((request, options) => {
+    const result = JSON.parse(
+      execFileSync(
+        process.execPath,
+        [
+          '-e',
+          `const { createRequire } = require('node:module');
+const [anchor, request, options] = process.argv.slice(1);
+try {
+  const resolved = createRequire(anchor).resolve(request, JSON.parse(options));
+  process.stdout.write(JSON.stringify({ resolved }));
+} catch (error) {
+  process.stdout.write(JSON.stringify({ error: { message: error.message, code: error.code } }));
+}`,
+          path.join(directory, 'consumer.cjs'),
+          request,
+          JSON.stringify(options || {}),
+        ],
+        { encoding: 'utf8' },
+      ),
+    );
+    if (result.error)
+      throw Object.assign(new Error(result.error.message), result.error);
+    return result.resolved;
+  }) as typeof require.resolve;
 });
 afterEach(() => fs.rmSync(directory, { recursive: true, force: true }));
 
@@ -50,6 +76,22 @@ function entries(from = directory) {
 }
 
 describe('native runtime bridge entries', () => {
+  it('prefers the advertised namespace-compatible runtime entry', () => {
+    const root = packageAt(
+      directory,
+      {
+        ...rootExports,
+        './bundler-interop': './interop.js',
+        './bundler': './bundler.js',
+      },
+      ['interop.js', 'bundler.js'],
+    );
+    expect(entries()).toEqual([
+      path.join(root, 'index.cjs'),
+      path.join(root, 'interop.js'),
+    ]);
+  });
+
   it('keeps the legacy root and the preferred public bundler entry', () => {
     const root = packageAt(
       directory,

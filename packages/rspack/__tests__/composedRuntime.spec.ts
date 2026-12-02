@@ -451,7 +451,7 @@ describe('experiments.composedRuntime', () => {
     expect(b.errors.join('\n')).toMatch(/disableRemote.*remote.*capability/);
   });
 
-  it('uses the minor fallback when the selected family has no runtime/bundler export', async () => {
+  it('uses the minor fallback when the selected family has no runtime/bundler-interop export', async () => {
     const family = resolveRuntimeFamily(resolveRspackRuntimeImplementation());
     const familyRoot = path.join(outRoot, 'family-without-runtime-bundler');
     for (const [name, member] of Object.entries(family.members)) {
@@ -472,7 +472,7 @@ describe('experiments.composedRuntime', () => {
         fs.readFileSync(path.join(member!.root, 'package.json'), 'utf8'),
       );
       if (name === '@module-federation/runtime')
-        delete manifest.exports['./bundler'];
+        delete manifest.exports['./bundler-interop'];
       fs.writeFileSync(
         path.join(target, 'package.json'),
         JSON.stringify(manifest),
@@ -498,7 +498,7 @@ describe('experiments.composedRuntime', () => {
     ]);
     expect(composedEntries(b)).toEqual([]);
     expect(b.warnings.join('\n')).toMatch(
-      /runtime.*does not export "\.\/bundler"/,
+      /runtime.*does not export "\.\/bundler-interop"/,
     );
   });
 

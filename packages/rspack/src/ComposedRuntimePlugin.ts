@@ -40,6 +40,7 @@ export class ComposedRuntimePlugin {
       bundlerRuntime: string;
       runtime: string;
       runtimeAlias?: unknown;
+      runtimeAliasKey?: string;
     },
     private readonly _buildId: string,
     private readonly _defines: Record<string, string | boolean>,
@@ -129,19 +130,22 @@ export class ComposedRuntimePlugin {
   ): Promise<string | undefined> {
     const { resolve } = compiler.options;
     const alias = (resolve.alias ?? {}) as Record<string, unknown>;
-    const runtimeAliases = [this._native.runtime];
+    const exactRoot = `${RUNTIME}$`;
     const nativeRuntimeAlias = this._native.runtimeAlias;
-    if (
+    const runtimeAliasKey = this._native.runtimeAliasKey;
+    // The entry must still belong to the alias added by the native plugin.
+    // A user may supply or replace even a known entry from this same family.
+    const nativeOwnsRuntimeAlias =
+      (runtimeAliasKey === RUNTIME || runtimeAliasKey === exactRoot) &&
       typeof nativeRuntimeAlias === 'string' &&
-      nativeRuntimeAlias !== this._native.runtime &&
-      resolveNativeRuntimeEntries(
-        RUNTIME,
-        this._native.runtime,
-        this._native.runtimeTools,
-      ).includes(nativeRuntimeAlias)
-    ) {
-      runtimeAliases.push(nativeRuntimeAlias);
-    }
+      alias[runtimeAliasKey] === nativeRuntimeAlias &&
+      (nativeRuntimeAlias === this._native.runtime ||
+        resolveNativeRuntimeEntries(
+          RUNTIME,
+          this._native.runtime,
+          this._native.runtimeTools,
+        ).includes(nativeRuntimeAlias));
+    const runtimeAliases = nativeOwnsRuntimeAlias ? [nativeRuntimeAlias] : [];
     const mode = await selectMode(family, {
       plan,
       experiments: this._options.experiments,
@@ -158,27 +162,36 @@ export class ComposedRuntimePlugin {
       this._native.bundlerRuntime,
       this._native.runtimeTools,
     );
-    for (const entry of bundlerEntries) {
+    // Any competing user root alias keeps authority over the native alias.
+    for (const entry of [
+      ...bundlerEntries,
+      ...[RUNTIME, exactRoot].filter(
+        (key) => !nativeOwnsRuntimeAlias || key !== runtimeAliasKey,
+      ),
+    ]) {
       if (alias[entry] !== undefined) {
         return `resolve.alias already maps ${entry}`;
       }
     }
-    const runtime = alias[RUNTIME];
-    const runtimeEntry = imports?.[`${RUNTIME}/bundler`];
+    const runtimeEntry = imports?.[`${RUNTIME}/bundler-interop`];
     if (!runtimeEntry) {
       throw new Error(
-        'The composed runtime family did not resolve @module-federation/runtime/bundler.',
+        'The composed runtime family did not resolve @module-federation/runtime/bundler-interop.',
       );
     }
-    resolve.alias = {
+    const composedAliases = {
       ...alias,
       ...Object.fromEntries(
         bundlerEntries.map((entry) => [entry, bootstrapPath]),
       ),
-      ...(runtimeAliases.includes(runtime as string) && {
-        [RUNTIME]: runtimeEntry,
-      }),
-    } as typeof resolve.alias;
+    };
+    if (nativeOwnsRuntimeAlias && runtimeAliasKey) {
+      // Native's package prefix alias points at one file. Restrict the redirect
+      // to the root so public subpaths keep their package export resolution.
+      delete composedAliases[runtimeAliasKey];
+      composedAliases[exactRoot] = runtimeEntry;
+    }
+    resolve.alias = composedAliases as typeof resolve.alias;
     return undefined;
   }
 

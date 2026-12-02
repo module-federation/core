@@ -239,12 +239,28 @@ export class ModuleFederationPlugin implements RspackPluginInstance {
       }
     }
 
-    const runtimeAliasBeforeNative = (
-      compiler.options.resolve.alias as Record<string, unknown> | undefined
-    )?.['@module-federation/runtime'];
+    const aliasesBeforeNative = compiler.options.resolve.alias as
+      | Record<string, unknown>
+      | undefined;
+    const runtimeAliasBeforeNative =
+      aliasesBeforeNative?.['@module-federation/runtime'];
+    const exactRuntimeAliasBeforeNative =
+      aliasesBeforeNative?.['@module-federation/runtime$'];
     new compiler.webpack.container.ModuleFederationPlugin(
       options as unknown as ModuleFederationPluginOptions,
     ).apply(compiler);
+
+    const aliasesAfterNative = compiler.options.resolve.alias as
+      | Record<string, unknown>
+      | undefined;
+    const runtimeAliasKey =
+      exactRuntimeAliasBeforeNative === undefined &&
+      aliasesAfterNative?.['@module-federation/runtime$'] !== undefined
+        ? '@module-federation/runtime$'
+        : runtimeAliasBeforeNative === undefined &&
+            aliasesAfterNative?.['@module-federation/runtime'] !== undefined
+          ? '@module-federation/runtime'
+          : undefined;
 
     if (options.experiments?.composedRuntime) {
       new ComposedRuntimePlugin(
@@ -260,14 +276,10 @@ export class ModuleFederationPlugin implements RspackPluginInstance {
             paths: [implementationPath],
           }),
           // Only aliases introduced by the native plugin may be exempted.
-          runtimeAlias:
-            runtimeAliasBeforeNative === undefined
-              ? (
-                  compiler.options.resolve.alias as
-                    | Record<string, unknown>
-                    | undefined
-                )?.['@module-federation/runtime']
-              : undefined,
+          runtimeAliasKey,
+          runtimeAlias: runtimeAliasKey
+            ? aliasesAfterNative?.[runtimeAliasKey]
+            : undefined,
         },
         composeKeyWithSeparator(options.name, utils.getBuildVersion()),
         defines,

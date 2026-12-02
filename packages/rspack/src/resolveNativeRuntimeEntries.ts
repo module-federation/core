@@ -28,7 +28,12 @@ export function resolveNativeRuntimeEntries(
   }
   if (!legacyEntry.startsWith(packageRoot)) return [legacyEntry];
 
-  for (const subpath of ['bundler', 'dist/index.js']) {
+  const subpaths = [
+    ...(request === '@module-federation/runtime' ? ['bundler-interop'] : []),
+    'bundler',
+    'dist/index.js',
+  ];
+  for (const subpath of subpaths) {
     try {
       const entry = resolve(request + '/' + subpath, options);
       if (entry.startsWith(packageRoot)) {
