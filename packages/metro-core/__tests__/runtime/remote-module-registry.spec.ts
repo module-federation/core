@@ -284,7 +284,7 @@ describe('remote module registry', () => {
           },
           loadEntry: () => ({
             init() {},
-            get: async () => () => remoteModule,
+            get: () => async () => remoteModule,
           }),
         },
       ],
