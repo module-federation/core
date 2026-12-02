@@ -72,10 +72,16 @@ function bundle(name: string) {
         ...plugins,
       ],
     })?.code;
-  const define = (id: string, filename: string) =>
-    `${name}__d(function (global, require, _i, _a, module, exports) {${transform(
+  const define = (id: string, filename: string) => {
+    const literalId = JSON.stringify(id)
+      .replace(/</g, '\\u003c')
+      .replace(/>/g, '\\u003e')
+      .replace(/\u2028/g, '\\u2028')
+      .replace(/\u2029/g, '\\u2029');
+    return `${name}__d(function (global, require, _i, _a, module, exports) {${transform(
       filename,
-    )}\n}, ${JSON.stringify(id)}, []);`;
+    )}\n}, ${literalId}, []);`;
+  };
 
   return [
     getPreludeCode({ isDev: false, globalPrefix: name }),
