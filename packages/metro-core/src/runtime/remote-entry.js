@@ -68,13 +68,9 @@ async function init(shared = {}, initScope = []) {
     hmrInitialized = true;
   }
 
-  // load the rest of the shared deps that this container declares; the share scope
-  // can hold packages of other containers that it has no config for
-  await Promise.all(
-    Object.keys(shared)
-      .filter((id) => Object.prototype.hasOwnProperty.call(usedShared, id))
-      .map(loadSharedToRegistry),
-  );
+  // load the rest of the shared deps this container declares, as the host does;
+  // the share scope also holds packages of other containers it has no config for
+  await Promise.all(Object.keys(usedShared).map(loadSharedToRegistry));
 
   return instance;
 }
