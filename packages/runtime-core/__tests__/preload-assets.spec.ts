@@ -462,6 +462,196 @@ describe('preloadAssets', () => {
     );
   });
 
+  const loaderCases = [
+    {
+      name: 'css preload',
+      resourceType: 'css',
+      type: 'global',
+      useLinkPreload: true,
+      attrs: { rel: 'preload', as: 'style' },
+      tag: 'link',
+      retained: false,
+    },
+    {
+      name: 'stylesheet',
+      resourceType: 'css',
+      type: 'module',
+      useLinkPreload: false,
+      attrs: { rel: 'stylesheet', type: 'text/css' },
+      tag: 'link',
+      retained: true,
+    },
+    {
+      name: 'script preload',
+      resourceType: 'js',
+      type: 'global',
+      useLinkPreload: true,
+      attrs: { rel: 'preload', as: 'script' },
+      tag: 'link',
+      retained: false,
+    },
+    {
+      name: 'module preload',
+      resourceType: 'js',
+      type: 'module',
+      useLinkPreload: false,
+      attrs: { rel: 'modulepreload', fetchpriority: 'high' },
+      tag: 'link',
+      retained: false,
+    },
+    {
+      name: 'classic script',
+      resourceType: 'js',
+      type: 'global',
+      useLinkPreload: false,
+      attrs: { fetchpriority: 'high', type: 'text/javascript' },
+      tag: 'script',
+      retained: false,
+    },
+  ] as const;
+
+  it.each(loaderCases)(
+    'honors $name hook timeouts and tag cleanup',
+    async ({
+      name,
+      resourceType,
+      type,
+      useLinkPreload,
+      attrs,
+      tag,
+      retained,
+    }) => {
+      const url = `https://remote.test/timeout-${name.replaceAll(' ', '-')}`;
+      const remoteInfo = createRemoteInfo(type);
+      const context = {
+        initiator: 'loadRemote' as const,
+        id: `${name}/Expose`,
+      };
+      const calls = createResourceCalls();
+      const link = document.createElement('link');
+      const script = document.createElement('script');
+      link.href = url;
+      script.src = url;
+      const host = new ModuleFederation({
+        name: 'preload-timeout-host',
+        plugins: [
+          {
+            name: 'preload-timeout-loader',
+            beforeInit(args) {
+              args.options.inBrowser = true;
+              return args;
+            },
+            createLink(args) {
+              calls.links.push(args as ResourceCall);
+              return { link, timeout: 25 };
+            },
+            createScript(args) {
+              calls.scripts.push(args as ResourceCall);
+              return { script, timeout: 25 };
+            },
+          },
+        ],
+      });
+      rs.useFakeTimers();
+      try {
+        const pending = preloadAssets(
+          remoteInfo,
+          host,
+          {
+            cssAssets: resourceType === 'css' ? [url] : [],
+            jsAssetsWithoutEntry: resourceType === 'js' ? [url] : [],
+            entryAssets: [],
+          },
+          useLinkPreload,
+          context,
+          false,
+        );
+        const selectedCalls = tag === 'link' ? calls.links : calls.scripts;
+        const otherCalls = tag === 'link' ? calls.scripts : calls.links;
+        expect(selectedCalls).toHaveLength(1);
+        expect(otherCalls).toEqual([]);
+        expect(selectedCalls[0].remoteInfo).toBe(remoteInfo);
+        expect(selectedCalls[0].attrs).toEqual(attrs);
+        expect(selectedCalls[0].resourceContext).toEqual({
+          ...context,
+          resourceType,
+          url,
+        });
+        const element = tag === 'link' ? link : script;
+        expect(element.parentNode).toBe(document.head);
+
+        await rs.advanceTimersByTimeAsync(25);
+        const [result] = await pending;
+        expect(result).toMatchObject({
+          url,
+          status: 'timeout',
+          resourceType,
+          ...context,
+        });
+        expect(result.error).toBeInstanceOf(Error);
+        expect((result.error as Error).name).toBe(
+          tag === 'link' ? 'LinkNetworkError' : 'ScriptNetworkError',
+        );
+        expect(element.parentNode).toBe(retained ? document.head : null);
+        expect(Global.__FEDERATION__.__PRELOADED_ASSETS__.has(url)).toBe(false);
+      } finally {
+        rs.useRealTimers();
+        link.remove();
+        script.remove();
+      }
+    },
+  );
+
+  it.each(loaderCases.filter(({ tag }) => tag === 'link'))(
+    'reuses an existing $name DOM link without invoking hooks or replacing handlers',
+    async ({ name, resourceType, type, useLinkPreload, attrs }) => {
+      const url = `https://remote.test/cached-${name.replaceAll(' ', '-')}`;
+      const calls = createResourceCalls();
+      const host = createHost(calls);
+      const link = document.createElement('link');
+      const onload = rs.fn();
+      const onerror = rs.fn();
+      link.href = url;
+      applyAttrs(link, attrs);
+      link.onload = onload;
+      link.onerror = onerror;
+      document.head.appendChild(link);
+      try {
+        const results = await preloadAssets(
+          createRemoteInfo(type),
+          host,
+          {
+            cssAssets: resourceType === 'css' ? [url] : [],
+            jsAssetsWithoutEntry: resourceType === 'js' ? [url] : [],
+            entryAssets: [],
+          },
+          useLinkPreload,
+          { initiator: 'loadRemote', id: `${name}/Existing` },
+          false,
+        );
+        expect(results).toEqual([
+          {
+            url,
+            status: 'cached',
+            resourceType,
+            initiator: 'loadRemote',
+            id: `${name}/Existing`,
+            error: undefined,
+          },
+        ]);
+        expect(calls).toEqual({ links: [], scripts: [] });
+        expect(link.parentNode).toBe(document.head);
+        expect(link.onload).toBe(onload);
+        expect(link.onerror).toBe(onerror);
+        expect(onload).not.toHaveBeenCalled();
+        expect(onerror).not.toHaveBeenCalled();
+        expect(Global.__FEDERATION__.__PRELOADED_ASSETS__.has(url)).toBe(false);
+      } finally {
+        link.remove();
+      }
+    },
+  );
+
   it('evicts the oldest preload asset URL when the cache reaches its limit', () => {
     const maximumPreloadedAssets = 2000;
     const urls = Array.from(

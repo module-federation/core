@@ -77,6 +77,10 @@ if (!includeOwnProperty(CurrentGlobal, '__GLOBAL_LOADING_REMOTE_ENTRY__')) {
 
 export const globalLoading = CurrentGlobal.__GLOBAL_LOADING_REMOTE_ENTRY__;
 
+function getFederation(target: typeof CurrentGlobal): Federation {
+  return target.__FEDERATION__;
+}
+
 function setGlobalDefaultVal(target: typeof CurrentGlobal) {
   if (
     includeOwnProperty(target, '__VMOK__') &&
@@ -96,28 +100,28 @@ function setGlobalDefaultVal(target: typeof CurrentGlobal) {
       __PRELOADED_ASSETS__: new Set(),
     });
 
-    definePropertyGlobalVal(target, '__VMOK__', target.__FEDERATION__);
+    definePropertyGlobalVal(target, '__VMOK__', getFederation(target));
   }
 
-  target.__FEDERATION__.__GLOBAL_PLUGIN__ ??= [];
-  target.__FEDERATION__.__INSTANCES__ ??= [];
-  target.__FEDERATION__.moduleInfo ??= {};
-  target.__FEDERATION__.__SHARE__ ??= {};
-  target.__FEDERATION__.__MANIFEST_LOADING__ ??= {};
-  target.__FEDERATION__.__PRELOADED_MAP__ ??= new Map();
-  target.__FEDERATION__.__PRELOADED_ASSETS__ ??= new Set();
+  getFederation(target).__GLOBAL_PLUGIN__ ??= [];
+  getFederation(target).__INSTANCES__ ??= [];
+  getFederation(target).moduleInfo ??= {};
+  getFederation(target).__SHARE__ ??= {};
+  getFederation(target).__MANIFEST_LOADING__ ??= {};
+  getFederation(target).__PRELOADED_MAP__ ??= new Map();
+  getFederation(target).__PRELOADED_ASSETS__ ??= new Set();
 }
 
 setGlobalDefaultVal(CurrentGlobal);
 setGlobalDefaultVal(nativeGlobal);
 
 export function resetFederationGlobalInfo(): void {
-  CurrentGlobal.__FEDERATION__.__GLOBAL_PLUGIN__ = [];
-  CurrentGlobal.__FEDERATION__.__INSTANCES__ = [];
-  CurrentGlobal.__FEDERATION__.moduleInfo = {};
-  CurrentGlobal.__FEDERATION__.__SHARE__ = {};
-  CurrentGlobal.__FEDERATION__.__MANIFEST_LOADING__ = {};
-  CurrentGlobal.__FEDERATION__.__PRELOADED_ASSETS__.clear();
+  getFederation(CurrentGlobal).__GLOBAL_PLUGIN__ = [];
+  getFederation(CurrentGlobal).__INSTANCES__ = [];
+  getFederation(CurrentGlobal).moduleInfo = {};
+  getFederation(CurrentGlobal).__SHARE__ = {};
+  getFederation(CurrentGlobal).__MANIFEST_LOADING__ = {};
+  getFederation(CurrentGlobal).__PRELOADED_ASSETS__.clear();
 
   Object.keys(globalLoading).forEach((key) => {
     delete globalLoading[key];
@@ -127,13 +131,13 @@ export function resetFederationGlobalInfo(): void {
 export function setGlobalFederationInstance(
   FederationInstance: ModuleFederation,
 ): void {
-  CurrentGlobal.__FEDERATION__.__INSTANCES__.push(FederationInstance);
+  getFederation(CurrentGlobal).__INSTANCES__.push(FederationInstance);
 }
 
 export function getGlobalFederationConstructor():
   | typeof ModuleFederation
   | undefined {
-  return CurrentGlobal.__FEDERATION__.__DEBUG_CONSTRUCTOR__;
+  return getFederation(CurrentGlobal).__DEBUG_CONSTRUCTOR__;
 }
 
 export function setGlobalFederationConstructor(
@@ -141,8 +145,8 @@ export function setGlobalFederationConstructor(
   isDebug = isDebugMode(),
 ): void {
   if (isDebug) {
-    CurrentGlobal.__FEDERATION__.__DEBUG_CONSTRUCTOR__ = FederationConstructor;
-    CurrentGlobal.__FEDERATION__.__DEBUG_CONSTRUCTOR_VERSION__ = __VERSION__;
+    getFederation(CurrentGlobal).__DEBUG_CONSTRUCTOR__ = FederationConstructor;
+    getFederation(CurrentGlobal).__DEBUG_CONSTRUCTOR_VERSION__ = __VERSION__;
   }
 }
 
@@ -183,7 +187,7 @@ export function getInfoWithoutType<T extends object>(
 }
 
 export const getGlobalSnapshot = (): GlobalModuleInfo =>
-  nativeGlobal.__FEDERATION__.moduleInfo;
+  getFederation(nativeGlobal).moduleInfo;
 
 export const getTargetSnapshotInfoByModuleInfo = (
   moduleInfo: Optional<Remote, 'alias'>,
@@ -212,7 +216,7 @@ export const getTargetSnapshotInfoByModuleInfo = (
     const { version, ...resModuleInfo } = moduleInfo;
     const moduleKeyWithoutVersion = getFMId(resModuleInfo);
     const getModuleInfoWithoutVersion = getInfoWithoutType(
-      nativeGlobal.__FEDERATION__.moduleInfo,
+      getFederation(nativeGlobal).moduleInfo,
       moduleKeyWithoutVersion,
     ).value;
 
@@ -229,7 +233,7 @@ export const getGlobalSnapshotInfoByModuleInfo = (
 ): GlobalModuleInfo[string] | undefined =>
   getTargetSnapshotInfoByModuleInfo(
     moduleInfo,
-    nativeGlobal.__FEDERATION__.moduleInfo,
+    getFederation(nativeGlobal).moduleInfo,
   );
 
 export const setGlobalSnapshotInfoByModuleInfo = (
@@ -237,21 +241,21 @@ export const setGlobalSnapshotInfoByModuleInfo = (
   moduleDetailInfo: GlobalModuleInfo[string],
 ): GlobalModuleInfo => {
   const moduleKey = getFMId(remoteInfo);
-  nativeGlobal.__FEDERATION__.moduleInfo[moduleKey] = moduleDetailInfo;
-  return nativeGlobal.__FEDERATION__.moduleInfo;
+  getFederation(nativeGlobal).moduleInfo[moduleKey] = moduleDetailInfo;
+  return getFederation(nativeGlobal).moduleInfo;
 };
 
 export const addGlobalSnapshot = (
   moduleInfos: GlobalModuleInfo,
 ): (() => void) => {
-  nativeGlobal.__FEDERATION__.moduleInfo = {
-    ...nativeGlobal.__FEDERATION__.moduleInfo,
+  getFederation(nativeGlobal).moduleInfo = {
+    ...getFederation(nativeGlobal).moduleInfo,
     ...moduleInfos,
   };
   return () => {
     const keys = Object.keys(moduleInfos);
     for (const key of keys) {
-      delete nativeGlobal.__FEDERATION__.moduleInfo[key];
+      delete getFederation(nativeGlobal).moduleInfo[key];
     }
   };
 };
@@ -278,7 +282,7 @@ export const getRemoteEntryExports = (
 export const registerGlobalPlugins = (
   plugins: Array<ModuleFederationRuntimePlugin>,
 ): void => {
-  const { __GLOBAL_PLUGIN__ } = nativeGlobal.__FEDERATION__;
+  const { __GLOBAL_PLUGIN__ } = getFederation(nativeGlobal);
 
   plugins.forEach((plugin) => {
     if (__GLOBAL_PLUGIN__.findIndex((p) => p.name === plugin.name) === -1) {
@@ -290,19 +294,19 @@ export const registerGlobalPlugins = (
 };
 
 export const getGlobalHostPlugins = (): Array<ModuleFederationRuntimePlugin> =>
-  nativeGlobal.__FEDERATION__.__GLOBAL_PLUGIN__;
+  getFederation(nativeGlobal).__GLOBAL_PLUGIN__;
 
 export const getPreloaded = (id: string) =>
-  CurrentGlobal.__FEDERATION__.__PRELOADED_MAP__.get(id);
+  getFederation(CurrentGlobal).__PRELOADED_MAP__.get(id);
 
 export const setPreloaded = (id: string) =>
-  CurrentGlobal.__FEDERATION__.__PRELOADED_MAP__.set(id, true);
+  getFederation(CurrentGlobal).__PRELOADED_MAP__.set(id, true);
 
 export const getPreloadedAsset = (url: string) =>
-  CurrentGlobal.__FEDERATION__.__PRELOADED_ASSETS__.has(url);
+  getFederation(CurrentGlobal).__PRELOADED_ASSETS__.has(url);
 
 export const setPreloadedAsset = (url: string): void => {
-  const preloadedAssets = CurrentGlobal.__FEDERATION__.__PRELOADED_ASSETS__;
+  const preloadedAssets = getFederation(CurrentGlobal).__PRELOADED_ASSETS__;
   preloadedAssets.add(url);
 
   if (preloadedAssets.size > MAX_PRELOADED_ASSETS) {
@@ -314,5 +318,5 @@ export const setPreloadedAsset = (url: string): void => {
 };
 
 export function getGlobalShareScope(): GlobalShareScopeMap {
-  return Global.__FEDERATION__.__SHARE__;
+  return getFederation(Global).__SHARE__;
 }
