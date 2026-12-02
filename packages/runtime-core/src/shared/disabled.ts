@@ -1,3 +1,4 @@
+import { createHooks } from '../utils/hooks/createHooks';
 import type { LoadRemoteMatch } from '../remote';
 import type {
   ShareScopeMap,
@@ -15,16 +16,18 @@ const SHARED_DISABLED_MESSAGE =
 
 export class DisabledSharedHandler implements SharedHandlerContract {
   shareScopeMap: ShareScopeMap = {};
-  hooks: SharedHandlerContract['hooks'] = new PluginSystem({
-    afterResolve: new AsyncWaterfallHook<LoadRemoteMatch>('afterResolve'),
-    // Published Vite bootstraps register this hook even without shared loading.
-    // Keep registration available; disabled methods never emit it.
-    resolveShare: new SyncWaterfallHook<
-      Parameters<
-        SharedHandlerContract['hooks']['lifecycle']['resolveShare']['emit']
-      >[0]
-    >('resolveShare'),
-  } as SharedHandlerContract['hooks']['lifecycle']);
+  hooks: SharedHandlerContract['hooks'] = new PluginSystem(
+    createHooks({
+      afterResolve: AsyncWaterfallHook<LoadRemoteMatch>,
+      // Published Vite bootstraps register this hook even without shared loading.
+      // Keep registration available; disabled methods never emit it.
+      resolveShare: SyncWaterfallHook<
+        Parameters<
+          SharedHandlerContract['hooks']['lifecycle']['resolveShare']['emit']
+        >[0]
+      >,
+    }) as SharedHandlerContract['hooks']['lifecycle'],
+  );
 
   formatShareInfos() {
     return {};
