@@ -226,8 +226,9 @@ export function isolateReactStreamScripts(
 export function createReactStreamScriptIsolator(
   namespace: string,
   identifierPrefix?: string,
+  encodeHexFn: (text: string) => string = encodeHex,
 ): (html: string, scripts?: HTMLScript[]) => string {
-  const jsPrefix = `$MF_${encodeHex(namespace)}_`;
+  const jsPrefix = `$MF_${encodeHexFn(namespace)}_`;
   return (html, scripts) => {
     const edits: Edit[] = [];
     const isolate = ({ start, end, executable }: HTMLScript) => {

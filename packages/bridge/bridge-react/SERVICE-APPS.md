@@ -25,7 +25,7 @@ bridgeServicePlugin({
 })
 ```
 
-You can also pass `{ services, fetch, resolveFetch }` to `bridgeServicePlugin` to configure runtime-wide custom `fetch` or dynamic per-service / per-request `resolveFetch` (such as Cloudflare Workers Service Bindings or Workers for Platforms). For pure WinterTC / Edge runtimes without `node:stream`, import `createBridgeSSRController` from `@module-federation/bridge-react/ssr-server` and compose Web streams with `controller.processReadableStream(readableStream)`.
+You can also pass `{ services, fetch, resolveFetch }` to `bridgeServicePlugin` to configure runtime-wide custom `fetch` or dynamic per-service / per-request `resolveFetch` (such as Cloudflare Workers Service Bindings or Workers for Platforms). For pure WinterTC / Edge runtimes without Node built-ins, use the dedicated Edge entries (`@module-federation/bridge-react/ssr-edge`, `/service-edge`, `/server-edge`, or conditional `workerd`/`worker`/`edge-light` exports) and compose Web streams with `controller.processReadableStream(readableStream)`. Node entries (`/ssr-node`, `/service-node`, `/server`) continue using native `node:stream`, `node:crypto`, and `Buffer` directly.
 
 `forwardHeaders` allows selected incoming business request headers into the serialized renderer request, for application loaders. Its default is an empty list. `serviceHeaders` authenticates the Host's HTTP request to the producer and is not passed to loaders as business headers. Install private policies from server-owned bootstrap configuration, not bundler runtime-plugin arguments. Node SSR bundles may also be downloadable. Neither credentials nor header forwarding policies belong in public discovery metadata.
 

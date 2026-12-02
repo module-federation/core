@@ -47,6 +47,7 @@ export function createHTMLFramer<T extends string | HTMLFrame = string>(
     independentSuspense = false,
   }: HTMLFramesOptions,
   onFrame: (frame: T) => void,
+  byteLength: (text: string) => number = utf8ByteLength,
 ) {
   let buffer = '';
   let bufferBytes = 0;
@@ -61,7 +62,7 @@ export function createHTMLFramer<T extends string | HTMLFrame = string>(
     const count = end - base;
     if (count <= 0) return;
     const html = buffer.slice(0, count);
-    const bytes = utf8ByteLength(html);
+    const bytes = byteLength(html);
     if (bytes > maxFrameBytes) throw Error('HTML frame exceeds limit');
     buffer = buffer.slice(count);
     bufferBytes -= bytes;
@@ -134,14 +135,14 @@ export function createHTMLFramer<T extends string | HTMLFrame = string>(
     write(text: string) {
       if (!text) return;
       buffer += text;
-      bufferBytes += utf8ByteLength(text);
+      bufferBytes += byteLength(text);
       parser.write(text);
       if (bufferBytes > maxFrameBytes) throw Error('HTML frame exceeds limit');
     },
     end(tail = '') {
       if (tail) {
         buffer += tail;
-        bufferBytes += utf8ByteLength(tail);
+        bufferBytes += byteLength(tail);
         parser.write(tail);
       }
       ending = true;

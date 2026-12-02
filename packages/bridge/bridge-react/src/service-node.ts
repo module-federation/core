@@ -1,4 +1,8 @@
-export { createBridgeServiceHandler } from './service/http.server';
+import { createBridgeServiceHandlerForPlatform } from './service/http.server';
+import { nodePlatform } from './ssr-stream/platform.node';
+
+export const createBridgeServiceHandler =
+  createBridgeServiceHandlerForPlatform(nodePlatform);
 export type {
   BridgeServiceHandlerOptions,
   BridgeServiceCacheOptions,

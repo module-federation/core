@@ -197,14 +197,14 @@ for (const format of ['es', 'cjs']) {
   console.log(`${format}: public Parser dependency boundary passed`);
 }
 
-// WinterTC / Edge server entries must have zero node:* imports and zero Buffer globals.
+// WinterTC / Edge entries must have zero node:* imports and zero Buffer globals.
 for (const entry of [
-  'server',
-  'ssr-server',
-  'service-node',
+  'server.edge',
+  'ssr-edge',
+  'service-edge',
   'service-runtime-plugin.node',
-  'base.node',
-  'index.node',
+  'base.edge',
+  'index.edge',
 ]) {
   const file = resolve(directory, `dist/${entry}.mjs`);
   const result = await build({
