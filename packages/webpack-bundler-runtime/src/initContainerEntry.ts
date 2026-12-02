@@ -1,3 +1,4 @@
+import { getDeclaredShareScopes } from './getDeclaredShareScopes';
 import { InitContainerEntryOptions, WebpackRequire } from './types';
 
 export function initContainerEntry(
@@ -53,15 +54,10 @@ export function initContainerEntry(
     : hostArray;
   primaryKeys.forEach((key) => bindScope(key, fromHostMap));
 
-  const { shareScopeDispatch, additionalShareScopeKeys } =
-    webpackRequire.federation;
+  const declaredShareScopes = getDeclaredShareScopes(webpackRequire.federation);
   const additionalScopes: string[] = [];
-  if (
-    shareScopeDispatch === 'declared' &&
-    hostShareScopeMap &&
-    additionalShareScopeKeys?.length
-  ) {
-    for (const key of additionalShareScopeKeys) {
+  if (hostShareScopeMap && declaredShareScopes?.length) {
+    for (const key of declaredShareScopes) {
       if (
         ownsArray
           ? shareScopeKey.includes(key)
@@ -99,7 +95,7 @@ export function initContainerEntry(
           from: 'build',
           strategy: federationInstance.options.shareStrategy,
           initScope,
-          context: { shareScopeDispatch },
+          context: { shareScopeDispatch: 'declared' },
         }),
       ),
     ).then(() => true);
