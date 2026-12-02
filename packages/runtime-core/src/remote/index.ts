@@ -1,16 +1,16 @@
+import { createHooks } from '../utils/hooks/createHooks';
 import {
-  isBrowserEnvValue,
   warn,
   composeKeyWithSeparator,
   ModuleInfo,
   GlobalModuleInfo,
-} from '@module-federation/sdk';
+} from '@module-federation/sdk/core';
 import { RUNTIME_004, runtimeDescMap } from '@module-federation/error-codes';
 import {
   Global,
   getInfoWithoutType,
-  globalLoading,
   CurrentGlobal,
+  getGlobalShareScope,
 } from '../global';
 import {
   Options,
@@ -23,10 +23,11 @@ import {
   RemoteInfo,
   RemoteEntryExports,
   CallFrom,
+  RemoteCapability,
   ShareScopeMap,
   ResourceLoadContext,
 } from '../type';
-import { ModuleFederation } from '../core';
+import type { ModuleFederation } from '../index';
 import {
   PluginSystem,
   AsyncHook,
@@ -38,7 +39,7 @@ import {
   assert,
   error,
   getRemoteInfo,
-  getRemoteEntryUniqueKey,
+  removeRemoteEntry,
   getFMId,
   composeRemoteRequestId,
   matchRemoteWithNameAndExpose,
@@ -49,11 +50,13 @@ import { DEFAULT_REMOTE_TYPE, DEFAULT_SCOPE } from '../constant';
 import { Module, ModuleOptions } from '../module';
 import { formatPreloadArgs, preloadAssets } from '../utils/preload';
 import {
+  getGlobalRemoteInfo,
+  SnapshotHandler,
+} from '../plugins/snapshot/SnapshotHandler';
+import {
   getAllSharedVersions,
-  getGlobalShareScope,
   removeSharedVersion,
-} from '../utils/share';
-import { getGlobalRemoteInfo } from '../plugins/snapshot/SnapshotHandler';
+} from '../utils/shareRegistry';
 
 export interface LoadRemoteMatch {
   id: string;
@@ -70,146 +73,150 @@ export class RemoteHandler {
   host: ModuleFederation;
   idToRemoteMap: Record<string, { name: string; expose: string }>;
 
-  hooks = new PluginSystem({
-    beforeRegisterRemote: new SyncWaterfallHook<{
-      remote: Remote;
-      origin: ModuleFederation;
-    }>('beforeRegisterRemote'),
-    registerRemote: new SyncWaterfallHook<{
-      remote: Remote;
-      origin: ModuleFederation;
-    }>('registerRemote'),
-    beforeRequest: new AsyncWaterfallHook<{
-      id: string;
-      options: Options;
-      origin: ModuleFederation;
-    }>('beforeRequest'),
-    afterMatchRemote: new AsyncHook<
-      [
-        {
-          id: string;
-          options: Options;
-          remote?: Remote;
-          expose?: string;
-          remoteInfo?: RemoteInfo;
-          error?: unknown;
-          origin: ModuleFederation;
-        },
+  hooks = new PluginSystem(
+    createHooks({
+      beforeRegisterRemote: SyncWaterfallHook<{
+        remote: Remote;
+        origin: ModuleFederation;
+      }>,
+      registerRemote: SyncWaterfallHook<{
+        remote: Remote;
+        origin: ModuleFederation;
+      }>,
+      beforeRequest: AsyncWaterfallHook<{
+        id: string;
+        options: Options;
+        origin: ModuleFederation;
+      }>,
+      afterMatchRemote: AsyncHook<
+        [
+          {
+            id: string;
+            options: Options;
+            remote?: Remote;
+            expose?: string;
+            remoteInfo?: RemoteInfo;
+            error?: unknown;
+            origin: ModuleFederation;
+          },
+        ],
+        void
+      >,
+      onLoad: AsyncHook<
+        [
+          {
+            id: string;
+            expose: string;
+            pkgNameOrAlias: string;
+            remote: Remote;
+            options: ModuleOptions;
+            origin: ModuleFederation;
+            exposeModule: any;
+            exposeModuleFactory: any;
+            moduleInstance: Module;
+          },
+        ],
+        unknown
+      >,
+      afterLoadRemote: AsyncHook<
+        [
+          {
+            id: string;
+            expose?: string;
+            remote?: RemoteInfo;
+            options?: {
+              loadFactory?: boolean;
+              from?: CallFrom;
+            };
+            error?: unknown;
+            recovered?: boolean;
+            origin: ModuleFederation;
+          },
+        ],
+        void
+      >,
+      handlePreloadModule: SyncHook<
+        [
+          {
+            id: string;
+            name: string;
+            remote: Remote;
+            remoteSnapshot: ModuleInfo;
+            preloadConfig: PreloadRemoteArgs;
+            origin: ModuleFederation;
+          },
+        ],
+        void
+      >,
+      errorLoadRemote: AsyncHook<
+        [
+          {
+            id: string;
+            error: unknown;
+            options?: any;
+            from: CallFrom;
+            lifecycle:
+              | 'beforeRequest'
+              | 'beforeLoadShare'
+              | 'afterResolve'
+              | 'onLoad';
+            remote?: RemoteInfo;
+            expose?: string;
+            origin: ModuleFederation;
+          },
+        ],
+        void | unknown
+      >,
+      beforePreloadRemote: AsyncHook<
+        [
+          {
+            preloadOps: Array<PreloadRemoteArgs>;
+            options: Options;
+            origin: ModuleFederation;
+          },
+        ]
+      >,
+      generatePreloadAssets: AsyncHook<
+        [
+          {
+            origin: ModuleFederation;
+            preloadOptions: PreloadOptions[number];
+            remote: Remote;
+            remoteInfo: RemoteInfo;
+            remoteSnapshot: ModuleInfo;
+            globalSnapshot: GlobalModuleInfo;
+          },
+        ],
+        Promise<PreloadAssets>
+      >,
+      afterPreloadRemote: AsyncHook<
+        [
+          {
+            preloadOps: Array<PreloadRemoteArgs>;
+            options: Options;
+            origin: ModuleFederation;
+            results: PreloadRemoteResult[];
+            error?: unknown;
+          },
+        ]
+      >,
+      // TODO: Move to loaderHook
+      loadEntry: [
+        AsyncHook<
+          [
+            {
+              origin: ModuleFederation;
+              loaderHook: ModuleFederation['loaderHook'];
+              remoteInfo: RemoteInfo;
+              remoteEntryExports?: RemoteEntryExports;
+              resourceContext?: ResourceLoadContext;
+            },
+          ],
+          Promise<RemoteEntryExports | void> | RemoteEntryExports | void
+        >,
       ],
-      void
-    >('afterMatchRemote'),
-    onLoad: new AsyncHook<
-      [
-        {
-          id: string;
-          expose: string;
-          pkgNameOrAlias: string;
-          remote: Remote;
-          options: ModuleOptions;
-          origin: ModuleFederation;
-          exposeModule: any;
-          exposeModuleFactory: any;
-          moduleInstance: Module;
-        },
-      ],
-      unknown
-    >('onLoad'),
-    afterLoadRemote: new AsyncHook<
-      [
-        {
-          id: string;
-          expose?: string;
-          remote?: RemoteInfo;
-          options?: {
-            loadFactory?: boolean;
-            from?: CallFrom;
-          };
-          error?: unknown;
-          recovered?: boolean;
-          origin: ModuleFederation;
-        },
-      ],
-      void
-    >('afterLoadRemote'),
-    handlePreloadModule: new SyncHook<
-      [
-        {
-          id: string;
-          name: string;
-          remote: Remote;
-          remoteSnapshot: ModuleInfo;
-          preloadConfig: PreloadRemoteArgs;
-          origin: ModuleFederation;
-        },
-      ],
-      void
-    >('handlePreloadModule'),
-    errorLoadRemote: new AsyncHook<
-      [
-        {
-          id: string;
-          error: unknown;
-          options?: any;
-          from: CallFrom;
-          lifecycle:
-            | 'beforeRequest'
-            | 'beforeLoadShare'
-            | 'afterResolve'
-            | 'onLoad';
-          remote?: RemoteInfo;
-          expose?: string;
-          origin: ModuleFederation;
-        },
-      ],
-      void | unknown
-    >('errorLoadRemote'),
-    beforePreloadRemote: new AsyncHook<
-      [
-        {
-          preloadOps: Array<PreloadRemoteArgs>;
-          options: Options;
-          origin: ModuleFederation;
-        },
-      ]
-    >('beforePreloadRemote'),
-    generatePreloadAssets: new AsyncHook<
-      [
-        {
-          origin: ModuleFederation;
-          preloadOptions: PreloadOptions[number];
-          remote: Remote;
-          remoteInfo: RemoteInfo;
-          remoteSnapshot: ModuleInfo;
-          globalSnapshot: GlobalModuleInfo;
-        },
-      ],
-      Promise<PreloadAssets>
-    >('generatePreloadAssets'),
-    afterPreloadRemote: new AsyncHook<
-      [
-        {
-          preloadOps: Array<PreloadRemoteArgs>;
-          options: Options;
-          origin: ModuleFederation;
-          results: PreloadRemoteResult[];
-          error?: unknown;
-        },
-      ]
-    >('afterPreloadRemote'),
-    // TODO: Move to loaderHook
-    loadEntry: new AsyncHook<
-      [
-        {
-          origin: ModuleFederation;
-          loaderHook: ModuleFederation['loaderHook'];
-          remoteInfo: RemoteInfo;
-          remoteEntryExports?: RemoteEntryExports;
-          resourceContext?: ResourceLoadContext;
-        },
-      ],
-      Promise<RemoteEntryExports | void> | RemoteEntryExports | void
-    >(),
-  });
+    }),
+  );
 
   constructor(host: ModuleFederation) {
     this.host = host;
@@ -257,10 +264,8 @@ export class RemoteHandler {
     let completeRemote = startMatchInfo
       ? getRemoteInfo(startMatchInfo.remote)
       : undefined;
-    let afterLoadRemoteArgs:
-      | Parameters<
-          RemoteHandler['hooks']['lifecycle']['afterLoadRemote']['emit']
-        >[0]
+    let afterLoadRemoteResult:
+      | { error?: unknown; origin: ModuleFederation; recovered?: boolean }
       | undefined;
 
     try {
@@ -309,13 +314,7 @@ export class RemoteHandler {
       });
 
       this.setIdToRemoteMap(id, remoteMatchInfo);
-      afterLoadRemoteArgs = {
-        id: completeRequestId,
-        expose: completeExpose,
-        remote: completeRemote,
-        options,
-        origin: host,
-      };
+      afterLoadRemoteResult = { origin: host };
 
       if (typeof moduleWrapper === 'function') {
         return moduleWrapper as T;
@@ -337,43 +336,27 @@ export class RemoteHandler {
           origin: host,
         });
       } catch (hookError) {
-        afterLoadRemoteArgs = {
-          id: completeRequestId,
-          expose: completeExpose,
-          remote: completeRemote,
-          options,
-          error: hookError,
-          origin: host,
-        };
+        afterLoadRemoteResult = { error: hookError, origin: host };
         throw hookError;
       }
 
       if (!failOver) {
-        afterLoadRemoteArgs = {
+        afterLoadRemoteResult = { error, origin: host };
+        throw error;
+      }
+
+      afterLoadRemoteResult = { error, origin: host, recovered: true };
+
+      return failOver as T;
+    } finally {
+      if (afterLoadRemoteResult) {
+        await this.hooks.lifecycle.afterLoadRemote.emit({
           id: completeRequestId,
           expose: completeExpose,
           remote: completeRemote,
           options,
-          error,
-          origin: host,
-        };
-        throw error;
-      }
-
-      afterLoadRemoteArgs = {
-        id: completeRequestId,
-        expose: completeExpose,
-        remote: completeRemote,
-        options,
-        error,
-        origin: host,
-        recovered: true,
-      };
-
-      return failOver as T;
-    } finally {
-      if (afterLoadRemoteArgs) {
-        await this.hooks.lifecycle.afterLoadRemote.emit(afterLoadRemoteArgs);
+          ...afterLoadRemoteResult,
+        });
       }
     }
   }
@@ -670,7 +653,7 @@ export class RemoteHandler {
       // Set the remote entry to a complete path
       if ('entry' in remote) {
         if (
-          isBrowserEnvValue &&
+          host.platform.isBrowser() &&
           typeof window !== 'undefined' &&
           !remote.entry.startsWith('http')
         ) {
@@ -756,13 +739,7 @@ export class RemoteHandler {
             CurrentGlobal[key] = undefined;
           }
         }
-        const remoteEntryUniqueKey = getRemoteEntryUniqueKey(
-          loadedModule.remoteInfo,
-        );
-
-        if (globalLoading[remoteEntryUniqueKey]) {
-          delete globalLoading[remoteEntryUniqueKey];
-        }
+        removeRemoteEntry(host, loadedModule.remoteInfo);
 
         // delete unloaded shared and instance
         let remoteInsId = remoteInfo.buildVersion
@@ -851,3 +828,11 @@ export class RemoteHandler {
     }
   }
 }
+
+export const remote: RemoteCapability = {
+  id: '@module-federation/remote/1',
+  create: (host) => ({
+    snapshot: new SnapshotHandler(host),
+    remote: new RemoteHandler(host),
+  }),
+};

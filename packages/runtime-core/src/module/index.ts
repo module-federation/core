@@ -5,7 +5,7 @@ import {
   optionsToMFContext,
   composeRemoteRequestId,
 } from '../utils';
-import { safeToString, ModuleInfo } from '@module-federation/sdk';
+import { safeToString, ModuleInfo } from '@module-federation/sdk/core';
 import {
   RUNTIME_002,
   RUNTIME_014,
@@ -13,7 +13,7 @@ import {
   runtimeDescMap,
 } from '@module-federation/error-codes';
 import { getRemoteEntry } from '../utils/load';
-import { ModuleFederation } from '../core';
+import type { ModuleFederation } from '../index';
 import {
   RemoteEntryExports,
   RemoteInfo,
@@ -146,40 +146,27 @@ class Module {
   ) {
     // Get remoteEntry.js
     const remoteEntryExports = await this.getEntry(expose, resourceContext);
-
-    if (this.inited) {
-      await this.host.loaderHook.lifecycle.afterInitRemote.emit({
+    const notify = (details: { cached?: boolean; error?: unknown } = {}) =>
+      this.host.loaderHook.lifecycle.afterInitRemote.emit({
         id,
         remoteInfo: this.remoteInfo,
         remoteSnapshot,
         remoteEntryExports,
-        cached: true,
+        ...details,
         origin: this.host,
       });
+
+    if (this.inited) {
+      await notify({ cached: true });
       return remoteEntryExports;
     }
 
     if (this.initPromise) {
       try {
         await this.initPromise;
-        await this.host.loaderHook.lifecycle.afterInitRemote.emit({
-          id,
-          remoteInfo: this.remoteInfo,
-          remoteSnapshot,
-          remoteEntryExports,
-          cached: true,
-          origin: this.host,
-        });
+        await notify({ cached: true });
       } catch (initError) {
-        await this.host.loaderHook.lifecycle.afterInitRemote.emit({
-          id,
-          remoteInfo: this.remoteInfo,
-          remoteSnapshot,
-          remoteEntryExports,
-          error: initError,
-          cached: true,
-          origin: this.host,
-        });
+        await notify({ error: initError, cached: true });
         throw initError;
       }
       return remoteEntryExports;
@@ -259,22 +246,9 @@ class Module {
 
     try {
       await this.initPromise;
-      await this.host.loaderHook.lifecycle.afterInitRemote.emit({
-        id,
-        remoteInfo: this.remoteInfo,
-        remoteSnapshot,
-        remoteEntryExports,
-        origin: this.host,
-      });
+      await notify();
     } catch (initError) {
-      await this.host.loaderHook.lifecycle.afterInitRemote.emit({
-        id,
-        remoteInfo: this.remoteInfo,
-        remoteSnapshot,
-        remoteEntryExports,
-        error: initError,
-        origin: this.host,
-      });
+      await notify({ error: initError });
       throw initError;
     } finally {
       this.initing = false;
@@ -300,14 +274,17 @@ class Module {
       expose,
     );
     this.lib = remoteEntryExports;
-
-    await this.host.loaderHook.lifecycle.beforeGetExpose.emit({
+    const context = <T extends object>(details: T) => ({
       id,
       expose,
       moduleInfo: this.remoteInfo,
-      remoteEntryExports,
+      ...details,
       origin: this.host,
     });
+
+    await this.host.loaderHook.lifecycle.beforeGetExpose.emit(
+      context({ remoteEntryExports }),
+    );
 
     let moduleFactory: RemoteModuleFactory | undefined;
     try {
@@ -342,23 +319,13 @@ class Module {
         );
       }
 
-      await this.host.loaderHook.lifecycle.afterGetExpose.emit({
-        id,
-        expose,
-        moduleInfo: this.remoteInfo,
-        remoteEntryExports,
-        moduleFactory,
-        origin: this.host,
-      });
+      await this.host.loaderHook.lifecycle.afterGetExpose.emit(
+        context({ remoteEntryExports, moduleFactory }),
+      );
     } catch (getExposeError) {
-      await this.host.loaderHook.lifecycle.afterGetExpose.emit({
-        id,
-        expose,
-        moduleInfo: this.remoteInfo,
-        remoteEntryExports,
-        error: getExposeError,
-        origin: this.host,
-      });
+      await this.host.loaderHook.lifecycle.afterGetExpose.emit(
+        context({ remoteEntryExports, error: getExposeError }),
+      );
       throw getExposeError;
     }
 
@@ -370,36 +337,22 @@ class Module {
       return wrapModuleFactory;
     }
 
-    await this.host.loaderHook.lifecycle.beforeExecuteFactory.emit({
-      id,
-      expose,
-      moduleInfo: this.remoteInfo,
-      loadFactory,
-      origin: this.host,
-    });
+    await this.host.loaderHook.lifecycle.beforeExecuteFactory.emit(
+      context({ loadFactory }),
+    );
 
     try {
       const exposeContent = await wrapModuleFactory();
 
-      await this.host.loaderHook.lifecycle.afterExecuteFactory.emit({
-        id,
-        expose,
-        moduleInfo: this.remoteInfo,
-        loadFactory,
-        exposeModule: exposeContent,
-        origin: this.host,
-      });
+      await this.host.loaderHook.lifecycle.afterExecuteFactory.emit(
+        context({ loadFactory, exposeModule: exposeContent }),
+      );
 
       return exposeContent;
     } catch (executeFactoryError) {
-      await this.host.loaderHook.lifecycle.afterExecuteFactory.emit({
-        id,
-        expose,
-        moduleInfo: this.remoteInfo,
-        loadFactory,
-        error: executeFactoryError,
-        origin: this.host,
-      });
+      await this.host.loaderHook.lifecycle.afterExecuteFactory.emit(
+        context({ loadFactory, error: executeFactoryError }),
+      );
       throw executeFactoryError;
     }
   }

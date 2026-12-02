@@ -1,10 +1,11 @@
-import { isBrowserEnvValue } from '@module-federation/sdk';
-import type {
-  CreateLinkHookReturnDom,
-  CreateScriptHookReturn,
-  GlobalModuleInfo,
-  ModuleInfo,
-} from '@module-federation/sdk';
+import { createHooks } from './utils/hooks/createHooks';
+import {
+  isBrowserEnvValue,
+  type CreateLinkHookReturnDom,
+  type CreateScriptHookReturn,
+  type GlobalModuleInfo,
+  type ModuleInfo,
+} from '@module-federation/sdk/core';
 import {
   Options,
   PreloadRemoteArgs,
@@ -21,6 +22,8 @@ import {
   ResourceLoadContext,
   LoadShareExtraOptions,
   SharedLoadContext,
+  ResolvedCapabilities,
+  Platform,
 } from './type';
 import { getBuilderId, registerPlugins, getRemoteEntry, error } from './utils';
 import {
@@ -36,303 +39,321 @@ import {
   SyncHook,
   SyncWaterfallHook,
 } from './utils/hooks';
-import { generatePreloadAssetsPlugin } from './plugins/generate-preload-assets';
-import { snapshotPlugin } from './plugins/snapshot';
+import type { ModuleFederation } from './index';
+import type { RemoteHandler } from './remote';
+import type { SharedHandler } from './shared';
+import type { SnapshotHandler } from './plugins/snapshot/SnapshotHandler';
 import { DEFAULT_SCOPE } from './constant';
-import { SnapshotHandler } from './plugins/snapshot/SnapshotHandler';
-import { DisabledSnapshotHandler } from './plugins/snapshot/disabled';
-import { SharedHandler } from './shared';
-import { DisabledSharedHandler } from './shared/disabled';
-import { RemoteHandler } from './remote';
-import { DisabledRemoteHandler } from './remote/disabled';
-import { formatShareConfigs } from './utils/share';
-
-// Declare the global constant that will be defined by DefinePlugin
-// Default to true if not defined (e.g., when runtime-core is used outside of webpack)
-// so that snapshot functionality is included by default.
-declare const FEDERATION_OPTIMIZE_NO_SNAPSHOT_PLUGIN: boolean;
-declare const FEDERATION_OPTIMIZE_NO_REMOTE: boolean;
-declare const FEDERATION_OPTIMIZE_NO_SHARED: boolean;
 
 type BridgeHookContext = object;
 type BridgeHookResult = {
   context: BridgeHookContext;
   result?: unknown;
 };
-const USE_SNAPSHOT =
-  typeof FEDERATION_OPTIMIZE_NO_SNAPSHOT_PLUGIN === 'boolean'
-    ? !FEDERATION_OPTIMIZE_NO_SNAPSHOT_PLUGIN
-    : true; // Default to true (use snapshot) when not explicitly defined
-const USE_REMOTE =
-  typeof FEDERATION_OPTIMIZE_NO_REMOTE === 'boolean'
-    ? !FEDERATION_OPTIMIZE_NO_REMOTE
-    : true;
-const USE_SHARED =
-  typeof FEDERATION_OPTIMIZE_NO_SHARED === 'boolean'
-    ? !FEDERATION_OPTIMIZE_NO_SHARED
-    : true;
-
-export class ModuleFederation {
+export class FederationCore {
   options: Options;
-  hooks = new PluginSystem({
-    beforeInit: new SyncWaterfallHook<{
-      userOptions: UserOptions;
-      options: Options;
-      origin: ModuleFederation;
-      /**
-       * @deprecated shareInfo will be removed soon, please use userOptions directly!
-       */
-      shareInfo: ShareInfos;
-    }>('beforeInit'),
-    init: new SyncHook<
-      [
-        {
-          options: Options;
-          origin: ModuleFederation;
-        },
+  hooks = new PluginSystem(
+    createHooks({
+      beforeInit: SyncWaterfallHook<{
+        userOptions: UserOptions;
+        options: Options;
+        origin: ModuleFederation;
+        /**
+         * @deprecated shareInfo will be removed soon, please use userOptions directly!
+         */
+        shareInfo: ShareInfos;
+      }>,
+      init: [
+        SyncHook<
+          [
+            {
+              options: Options;
+              origin: ModuleFederation;
+            },
+          ],
+          void
+        >,
       ],
-      void
-    >(),
-    // maybe will change, temporarily for internal use only
-    beforeInitContainer: new AsyncWaterfallHook<{
-      shareScope: ShareScopeMap[string];
-      initScope: InitScope;
-      remoteEntryInitOptions: RemoteEntryInitOptions;
-      remoteInfo: RemoteInfo;
-      origin: ModuleFederation;
-    }>('beforeInitContainer'),
-    // maybe will change, temporarily for internal use only
-    initContainer: new AsyncWaterfallHook<{
-      shareScope: ShareScopeMap[string];
-      initScope: InitScope;
-      remoteEntryInitOptions: RemoteEntryInitOptions;
-      remoteInfo: RemoteInfo;
-      remoteEntryExports: RemoteEntryExports;
-      origin: ModuleFederation;
-      id?: string;
-      remoteSnapshot?: ModuleInfo;
-    }>('initContainer'),
-  });
+      // maybe will change, temporarily for internal use only
+      beforeInitContainer: AsyncWaterfallHook<{
+        shareScope: ShareScopeMap[string];
+        initScope: InitScope;
+        remoteEntryInitOptions: RemoteEntryInitOptions;
+        remoteInfo: RemoteInfo;
+        origin: ModuleFederation;
+      }>,
+      // maybe will change, temporarily for internal use only
+      initContainer: AsyncWaterfallHook<{
+        shareScope: ShareScopeMap[string];
+        initScope: InitScope;
+        remoteEntryInitOptions: RemoteEntryInitOptions;
+        remoteInfo: RemoteInfo;
+        remoteEntryExports: RemoteEntryExports;
+        origin: ModuleFederation;
+        id?: string;
+        remoteSnapshot?: ModuleInfo;
+      }>,
+    }),
+  );
   version: string = __VERSION__;
   name: string;
   moduleCache: Map<string, Module> = new Map();
   snapshotHandler: SnapshotHandler;
   sharedHandler: SharedHandler;
   remoteHandler: RemoteHandler;
+  platform: Platform;
+  readonly capabilities: Readonly<Partial<ResolvedCapabilities>>;
   shareScopeMap: ShareScopeMap;
-  loaderHook = new PluginSystem({
-    // FIXME: may not be suitable , not open to the public yet
-    getModuleInfo: new SyncHook<
-      [
-        {
-          target: Record<string, any>;
-          key: any;
-        },
+  loaderHook = new PluginSystem(
+    createHooks({
+      // FIXME: may not be suitable , not open to the public yet
+      getModuleInfo: [
+        SyncHook<
+          [
+            {
+              target: Record<string, any>;
+              key: any;
+            },
+          ],
+          { value: any | undefined; key: string } | void
+        >,
       ],
-      { value: any | undefined; key: string } | void
-    >(),
-    createScript: new SyncHook<
-      [
-        {
-          url: string;
-          attrs?: Record<string, any>;
-          /**
-           * The producer(remote) info bound to this resource.
-           * Only present when the loader is invoked in a remote-related context
-           * (e.g. preloadRemote / loading remoteEntry).
-           */
-          remoteInfo?: RemoteInfo;
-          resourceContext?: ResourceLoadContext;
-        },
+      createScript: [
+        SyncHook<
+          [
+            {
+              url: string;
+              attrs?: Record<string, any>;
+              /**
+               * The producer(remote) info bound to this resource.
+               * Only present when the loader is invoked in a remote-related context
+               * (e.g. preloadRemote / loading remoteEntry).
+               */
+              remoteInfo?: RemoteInfo;
+              resourceContext?: ResourceLoadContext;
+            },
+          ],
+          CreateScriptHookReturn
+        >,
       ],
-      CreateScriptHookReturn
-    >(),
-    createLink: new SyncHook<
-      [
-        {
-          url: string;
-          attrs?: Record<string, any>;
-          /**
-           * The producer(remote) info bound to this resource.
-           * Only present when the loader is invoked in a remote-related context
-           * (e.g. preloadRemote / loading remoteEntry).
-           */
-          remoteInfo?: RemoteInfo;
-          resourceContext?: ResourceLoadContext;
-        },
+      createLink: [
+        SyncHook<
+          [
+            {
+              url: string;
+              attrs?: Record<string, any>;
+              /**
+               * The producer(remote) info bound to this resource.
+               * Only present when the loader is invoked in a remote-related context
+               * (e.g. preloadRemote / loading remoteEntry).
+               */
+              remoteInfo?: RemoteInfo;
+              resourceContext?: ResourceLoadContext;
+            },
+          ],
+          CreateLinkHookReturnDom
+        >,
       ],
-      CreateLinkHookReturnDom
-    >(),
-    fetch: new AsyncHook<
-      [string, RequestInit, RemoteInfo?, ResourceLoadContext?],
-      Promise<Response> | void | false
-    >(),
-    loadEntryError: new AsyncHook<
-      [
-        {
-          getRemoteEntry: typeof getRemoteEntry;
-          origin: ModuleFederation;
-          remoteInfo: RemoteInfo;
-          remoteEntryExports?: RemoteEntryExports | undefined;
-          globalLoading: Record<
-            string,
-            Promise<void | RemoteEntryExports> | undefined
-          >;
-          uniqueKey: string;
-        },
+      fetch: [
+        AsyncHook<
+          [string, RequestInit, RemoteInfo?, ResourceLoadContext?],
+          Promise<Response> | void | false
+        >,
       ],
-      Promise<Promise<RemoteEntryExports | undefined> | undefined>
-    >(),
-    afterLoadEntry: new AsyncHook<
-      [
-        {
-          origin: ModuleFederation;
-          remoteInfo: RemoteInfo;
-          remoteEntryExports?: RemoteEntryExports | false | void;
-          resourceContext?: ResourceLoadContext;
-          cached?: boolean;
-          error?: unknown;
-          recovered?: boolean;
-        },
+      loadEntryError: [
+        AsyncHook<
+          [
+            {
+              getRemoteEntry: typeof getRemoteEntry;
+              origin: ModuleFederation;
+              remoteInfo: RemoteInfo;
+              remoteEntryExports?: RemoteEntryExports | undefined;
+              globalLoading: Record<
+                string,
+                Promise<void | RemoteEntryExports> | undefined
+              >;
+              uniqueKey: string;
+            },
+          ],
+          Promise<Promise<RemoteEntryExports | undefined> | undefined>
+        >,
       ],
-      void
-    >('afterLoadEntry'),
-    beforeInitRemote: new AsyncHook<
-      [
-        {
-          id?: string;
-          remoteInfo: RemoteInfo;
-          remoteSnapshot?: ModuleInfo;
-          origin: ModuleFederation;
-        },
+      afterLoadEntry: AsyncHook<
+        [
+          {
+            origin: ModuleFederation;
+            remoteInfo: RemoteInfo;
+            remoteEntryExports?: RemoteEntryExports | false | void;
+            resourceContext?: ResourceLoadContext;
+            cached?: boolean;
+            error?: unknown;
+            recovered?: boolean;
+          },
+        ],
+        void
+      >,
+      beforeInitRemote: AsyncHook<
+        [
+          {
+            id?: string;
+            remoteInfo: RemoteInfo;
+            remoteSnapshot?: ModuleInfo;
+            origin: ModuleFederation;
+          },
+        ],
+        void
+      >,
+      afterInitRemote: AsyncHook<
+        [
+          {
+            id?: string;
+            remoteInfo: RemoteInfo;
+            remoteSnapshot?: ModuleInfo;
+            remoteEntryExports?: RemoteEntryExports;
+            error?: unknown;
+            cached?: boolean;
+            origin: ModuleFederation;
+          },
+        ],
+        void
+      >,
+      beforeGetExpose: AsyncHook<
+        [
+          {
+            id: string;
+            expose: string;
+            moduleInfo: RemoteInfo;
+            remoteEntryExports: RemoteEntryExports;
+            origin: ModuleFederation;
+          },
+        ],
+        void
+      >,
+      afterGetExpose: AsyncHook<
+        [
+          {
+            id: string;
+            expose: string;
+            moduleInfo: RemoteInfo;
+            remoteEntryExports: RemoteEntryExports;
+            moduleFactory?: RemoteModuleFactory;
+            error?: unknown;
+            origin: ModuleFederation;
+          },
+        ],
+        void
+      >,
+      beforeExecuteFactory: AsyncHook<
+        [
+          {
+            id: string;
+            expose: string;
+            moduleInfo: RemoteInfo;
+            loadFactory: boolean;
+            origin: ModuleFederation;
+          },
+        ],
+        void
+      >,
+      afterExecuteFactory: AsyncHook<
+        [
+          {
+            id: string;
+            expose: string;
+            moduleInfo: RemoteInfo;
+            loadFactory: boolean;
+            exposeModule?: unknown;
+            error?: unknown;
+            origin: ModuleFederation;
+          },
+        ],
+        void
+      >,
+      getModuleFactory: [
+        AsyncHook<
+          [
+            {
+              remoteEntryExports: RemoteEntryExports;
+              expose: string;
+              moduleInfo: RemoteInfo;
+            },
+          ],
+          | RemoteModuleFactory
+          | Promise<RemoteModuleFactory | undefined>
+          | undefined
+        >,
       ],
-      void
-    >('beforeInitRemote'),
-    afterInitRemote: new AsyncHook<
-      [
-        {
-          id?: string;
-          remoteInfo: RemoteInfo;
-          remoteSnapshot?: ModuleInfo;
-          remoteEntryExports?: RemoteEntryExports;
-          error?: unknown;
-          cached?: boolean;
-          origin: ModuleFederation;
-        },
+    }),
+  );
+  bridgeHook = new PluginSystem(
+    createHooks({
+      beforeBridgeRender: [
+        SyncHook<
+          [Record<string, any>, BridgeHookContext?],
+          void | Record<string, any>
+        >,
       ],
-      void
-    >('afterInitRemote'),
-    beforeGetExpose: new AsyncHook<
-      [
-        {
-          id: string;
-          expose: string;
-          moduleInfo: RemoteInfo;
-          remoteEntryExports: RemoteEntryExports;
-          origin: ModuleFederation;
-        },
+      afterBridgeRender: [
+        SyncHook<
+          [Record<string, any>, BridgeHookResult?],
+          void | Record<string, any>
+        >,
       ],
-      void
-    >('beforeGetExpose'),
-    afterGetExpose: new AsyncHook<
-      [
-        {
-          id: string;
-          expose: string;
-          moduleInfo: RemoteInfo;
-          remoteEntryExports: RemoteEntryExports;
-          moduleFactory?: RemoteModuleFactory;
-          error?: unknown;
-          origin: ModuleFederation;
-        },
+      beforeBridgeDestroy: [
+        SyncHook<
+          [Record<string, any>, BridgeHookContext?],
+          void | Record<string, any>
+        >,
       ],
-      void
-    >('afterGetExpose'),
-    beforeExecuteFactory: new AsyncHook<
-      [
-        {
-          id: string;
-          expose: string;
-          moduleInfo: RemoteInfo;
-          loadFactory: boolean;
-          origin: ModuleFederation;
-        },
+      afterBridgeDestroy: [
+        SyncHook<
+          [Record<string, any>, BridgeHookResult?],
+          void | Record<string, any>
+        >,
       ],
-      void
-    >('beforeExecuteFactory'),
-    afterExecuteFactory: new AsyncHook<
-      [
-        {
-          id: string;
-          expose: string;
-          moduleInfo: RemoteInfo;
-          loadFactory: boolean;
-          exposeModule?: unknown;
-          error?: unknown;
-          origin: ModuleFederation;
-        },
-      ],
-      void
-    >('afterExecuteFactory'),
-    getModuleFactory: new AsyncHook<
-      [
-        {
-          remoteEntryExports: RemoteEntryExports;
-          expose: string;
-          moduleInfo: RemoteInfo;
-        },
-      ],
-      RemoteModuleFactory | Promise<RemoteModuleFactory | undefined> | undefined
-    >(),
-  });
-  bridgeHook = new PluginSystem({
-    beforeBridgeRender: new SyncHook<
-      [Record<string, any>, BridgeHookContext?],
-      void | Record<string, any>
-    >(),
-    afterBridgeRender: new SyncHook<
-      [Record<string, any>, BridgeHookResult?],
-      void | Record<string, any>
-    >(),
-    beforeBridgeDestroy: new SyncHook<
-      [Record<string, any>, BridgeHookContext?],
-      void | Record<string, any>
-    >(),
-    afterBridgeDestroy: new SyncHook<
-      [Record<string, any>, BridgeHookResult?],
-      void | Record<string, any>
-    >(),
-    afterBridgeRouteSync: new SyncHook<[BridgeHookResult], void>(),
-  });
+      afterBridgeRouteSync: [SyncHook<[BridgeHookResult], void>],
+    }),
+  );
   moduleInfo?: GlobalModuleInfo[string];
 
-  constructor(userOptions: UserOptions) {
-    const plugins =
-      USE_REMOTE && USE_SNAPSHOT
-        ? [snapshotPlugin(), generatePreloadAssetsPlugin()]
-        : [];
+  constructor(
+    userOptions: UserOptions,
+    { shared, remote, snapshot, platform }: ResolvedCapabilities,
+    available: Partial<ResolvedCapabilities>,
+    validate?: {
+      remote: (
+        handlers: ReturnType<ResolvedCapabilities['remote']['create']>,
+      ) => void;
+      shared: (
+        handler: ReturnType<ResolvedCapabilities['shared']['create']>,
+      ) => void;
+    },
+  ) {
+    this.capabilities = Object.freeze(available);
+    const plugins = snapshot ? snapshot.plugins() : [];
     // TODO: Validate the details of the options
     // Initialize options with default values
     const defaultOptions: Options = {
-      id: getBuilderId(),
+      id: userOptions.id || getBuilderId(),
       name: userOptions.name,
       plugins,
       remotes: [],
       shared: {},
-      inBrowser: isBrowserEnvValue,
+      inBrowser: platform.isBrowser(),
     };
 
     this.name = userOptions.name;
     this.options = defaultOptions;
-    this.snapshotHandler = (
-      USE_REMOTE ? new SnapshotHandler(this) : new DisabledSnapshotHandler()
-    ) as SnapshotHandler;
-    this.sharedHandler = (
-      USE_SHARED ? new SharedHandler(this) : new DisabledSharedHandler()
-    ) as SharedHandler;
-    this.remoteHandler = (
-      USE_REMOTE ? new RemoteHandler(this) : new DisabledRemoteHandler()
-    ) as RemoteHandler;
+    this.platform = platform;
+    const handlers = remote.create(this);
+    validate?.remote(handlers);
+    this.snapshotHandler = handlers.snapshot as SnapshotHandler;
+    const sharedHandler = shared.create(this);
+    validate?.shared(sharedHandler);
+    // A disabled capability hands back its contract-only stand-in; the
+    // public type keeps the full handler, as it did before capabilities.
+    this.sharedHandler = sharedHandler as SharedHandler;
+    this.remoteHandler = handlers.remote as RemoteHandler;
     this.shareScopeMap = this.sharedHandler.shareScopeMap;
     this.registerPlugins([
       ...defaultOptions.plugins,
@@ -414,9 +435,10 @@ export class ModuleFederation {
   }
 
   formatOptions(globalOptions: Options, userOptions: UserOptions): Options {
-    const shared = USE_SHARED
-      ? formatShareConfigs(globalOptions, userOptions).allShareInfos
-      : {};
+    const shared = this.sharedHandler.formatShareInfos(
+      globalOptions,
+      userOptions,
+    );
     const { userOptions: userOptionsRes, options: globalOptionsRes } =
       this.hooks.lifecycle.beforeInit.emit({
         origin: this,
@@ -475,3 +497,15 @@ export class ModuleFederation {
     });
   }
 }
+
+export const PLATFORM_UNAVAILABLE_MESSAGE =
+  'No platform capability: pass capabilities.platform to load entries.';
+
+const unavailable = () =>
+  Promise.reject(new Error(PLATFORM_UNAVAILABLE_MESSAGE));
+
+export const unavailablePlatform: Platform = {
+  isBrowser: () => isBrowserEnvValue,
+  loadScript: unavailable,
+  loadEntry: unavailable,
+};

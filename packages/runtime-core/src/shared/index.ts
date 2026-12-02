@@ -1,3 +1,4 @@
+import { createHooks } from '../utils/hooks/createHooks';
 import {
   RUNTIME_005,
   RUNTIME_006,
@@ -19,8 +20,9 @@ import {
   LoadShareExtraOptions,
   SharedLoadContext,
   SharedLoadTrigger,
+  SharedCapability,
 } from '../type';
-import { ModuleFederation } from '../core';
+import type { ModuleFederation } from '../index';
 import {
   PluginSystem,
   AsyncHook,
@@ -36,10 +38,12 @@ import {
   directShare,
   shouldUseTreeShaking,
   addUseIn,
+} from '../utils/share';
+import {
   getSharedVersions,
   getOwnEntry,
   defineEntry,
-} from '../utils/share';
+} from '../utils/shareRegistry';
 import {
   assert,
   error,
@@ -54,87 +58,91 @@ import { createRemoteEntryInitOptions } from '../module';
 export class SharedHandler {
   host: ModuleFederation;
   shareScopeMap: ShareScopeMap;
-  hooks = new PluginSystem({
-    beforeRegisterShare: new SyncWaterfallHook<{
-      pkgName: string;
-      shared: Shared;
-      origin: ModuleFederation;
-    }>('beforeRegisterShare'),
-    afterRegisterShare: new SyncHook<
-      [
-        {
-          pkgName: string;
-          scope: string;
-          shared: Shared;
-          previousShared?: Shared;
-          registeredShared?: Shared;
-          shareScopeMap: ShareScopeMap;
-          trigger: SharedLoadTrigger;
-          origin: ModuleFederation;
-        },
-      ],
-      void
-    >('afterRegisterShare'),
-    afterResolve: new AsyncWaterfallHook<LoadRemoteMatch>('afterResolve'),
-    beforeLoadShare: new AsyncWaterfallHook<{
-      pkgName: string;
-      shareInfo?: Shared;
-      shared: Options['shared'];
-      origin: ModuleFederation;
-      loadContext?: SharedLoadContext;
-    }>('beforeLoadShare'),
-    // not used yet
-    loadShare: new AsyncHook<[ModuleFederation, string, ShareInfos]>(),
-    afterLoadShare: new SyncHook<
-      [
-        {
-          pkgName: string;
-          shareInfo?: Partial<Shared>;
-          selectedShared?: Partial<Shared>;
-          shared: Options['shared'];
-          shareScopeMap: ShareScopeMap;
-          lifecycle: 'loadShare' | 'loadShareSync';
-          loadContext?: SharedLoadContext;
-          origin: ModuleFederation;
-        },
-      ],
-      void
-    >('afterLoadShare'),
-    errorLoadShare: new SyncHook<
-      [
-        {
-          pkgName: string;
-          shareInfo?: Partial<Shared>;
-          shared: Options['shared'];
-          shareScopeMap: ShareScopeMap;
-          lifecycle: 'loadShare' | 'loadShareSync';
-          origin: ModuleFederation;
-          error?: unknown;
-          recovered?: boolean;
-          loadContext?: SharedLoadContext;
-        },
-      ],
-      void
-    >('errorLoadShare'),
-    resolveShare: new SyncWaterfallHook<{
-      shareScopeMap: ShareScopeMap;
-      scope: string;
-      pkgName: string;
-      version: string;
-      shareInfo: Shared;
-      GlobalFederation: Federation;
-      resolver: () => { shared: Shared; useTreesShaking: boolean } | undefined;
-      loadContext?: SharedLoadContext;
-    }>('resolveShare'),
-    // maybe will change, temporarily for internal use only
-    initContainerShareScopeMap: new SyncWaterfallHook<{
-      shareScope: ShareScopeMap[string];
-      options: Options;
-      origin: ModuleFederation;
-      scopeName: string;
-      hostShareScopeMap?: ShareScopeMap;
-    }>('initContainerShareScopeMap'),
-  });
+  hooks = new PluginSystem(
+    createHooks({
+      beforeRegisterShare: SyncWaterfallHook<{
+        pkgName: string;
+        shared: Shared;
+        origin: ModuleFederation;
+      }>,
+      afterRegisterShare: SyncHook<
+        [
+          {
+            pkgName: string;
+            scope: string;
+            shared: Shared;
+            previousShared?: Shared;
+            registeredShared?: Shared;
+            shareScopeMap: ShareScopeMap;
+            trigger: SharedLoadTrigger;
+            origin: ModuleFederation;
+          },
+        ],
+        void
+      >,
+      afterResolve: AsyncWaterfallHook<LoadRemoteMatch>,
+      beforeLoadShare: AsyncWaterfallHook<{
+        pkgName: string;
+        shareInfo?: Shared;
+        shared: Options['shared'];
+        origin: ModuleFederation;
+        loadContext?: SharedLoadContext;
+      }>,
+      // not used yet
+      loadShare: [AsyncHook<[ModuleFederation, string, ShareInfos]>],
+      afterLoadShare: SyncHook<
+        [
+          {
+            pkgName: string;
+            shareInfo?: Partial<Shared>;
+            selectedShared?: Partial<Shared>;
+            shared: Options['shared'];
+            shareScopeMap: ShareScopeMap;
+            lifecycle: 'loadShare' | 'loadShareSync';
+            loadContext?: SharedLoadContext;
+            origin: ModuleFederation;
+          },
+        ],
+        void
+      >,
+      errorLoadShare: SyncHook<
+        [
+          {
+            pkgName: string;
+            shareInfo?: Partial<Shared>;
+            shared: Options['shared'];
+            shareScopeMap: ShareScopeMap;
+            lifecycle: 'loadShare' | 'loadShareSync';
+            origin: ModuleFederation;
+            error?: unknown;
+            recovered?: boolean;
+            loadContext?: SharedLoadContext;
+          },
+        ],
+        void
+      >,
+      resolveShare: SyncWaterfallHook<{
+        shareScopeMap: ShareScopeMap;
+        scope: string;
+        pkgName: string;
+        version: string;
+        shareInfo: Shared;
+        GlobalFederation: Federation;
+        resolver: () =>
+          | { shared: Shared; useTreesShaking: boolean }
+          | undefined;
+        loadContext?: SharedLoadContext;
+      }>,
+      // maybe will change, temporarily for internal use only
+      initContainerShareScopeMap: SyncWaterfallHook<{
+        shareScope: ShareScopeMap[string];
+        options: Options;
+        origin: ModuleFederation;
+        scopeName: string;
+        hostShareScopeMap?: ShareScopeMap;
+      }>,
+    }),
+  );
   initTokens: InitTokens;
   constructor(host: ModuleFederation) {
     this.host = host;
@@ -223,6 +231,10 @@ export class SharedHandler {
   }
 
   // register shared in shareScopeMap
+  formatShareInfos(globalOptions: Options, userOptions: UserOptions) {
+    return formatShareConfigs(globalOptions, userOptions).allShareInfos;
+  }
+
   registerShared(globalOptions: Options, userOptions: UserOptions) {
     const { newShareInfos, allShareInfos } = formatShareConfigs(
       globalOptions,
@@ -293,6 +305,14 @@ export class SharedHandler {
       shareInfos: host.options.shared,
     });
     let shareOptionsRes: Shared | undefined = shareOptions;
+    const notify = (selectedShared: Shared) =>
+      this.emitAfterLoadShare({
+        lifecycle: 'loadShare',
+        pkgName,
+        shareInfo: shareOptionsRes,
+        selectedShared,
+        loadContext,
+      });
 
     try {
       if (shareOptions?.scope) {
@@ -335,17 +355,27 @@ export class SharedHandler {
           loadContext,
         ) || {};
 
+      if (!registeredShared && extraOptions?.customShareInfo) {
+        this.emitErrorLoadShare({
+          lifecycle: 'loadShare',
+          pkgName,
+          shareInfo: resolvedShareOptions,
+          recovered: true,
+          loadContext,
+        });
+        return false;
+      }
+
+      const selectedShared = registeredShared || resolvedShareOptions;
+      const useTreeShaking = registeredShared
+        ? useTreesShaking
+        : shouldUseTreeShaking(resolvedShareOptions.treeShaking);
+      const targetShared = directShare(selectedShared, useTreeShaking);
+
       if (registeredShared) {
-        const targetShared = directShare(registeredShared, useTreesShaking);
         if (targetShared.lib) {
           addUseIn(targetShared, host.options.name);
-          this.emitAfterLoadShare({
-            lifecycle: 'loadShare',
-            pkgName,
-            shareInfo: resolvedShareOptions,
-            selectedShared: registeredShared,
-            loadContext,
-          });
+          notify(registeredShared);
           return targetShared.lib as () => T;
         } else if (targetShared.loading && !targetShared.loaded) {
           const factory = await targetShared.loading;
@@ -354,62 +384,18 @@ export class SharedHandler {
             targetShared.lib = factory;
           }
           addUseIn(targetShared, host.options.name);
-          this.emitAfterLoadShare({
-            lifecycle: 'loadShare',
-            pkgName,
-            shareInfo: resolvedShareOptions,
-            selectedShared: registeredShared,
-            loadContext,
-          });
-          return factory;
-        } else {
-          const asyncLoadProcess = async () => {
-            const factory = await targetShared.get!();
-            addUseIn(targetShared, host.options.name);
-            targetShared.loaded = true;
-            targetShared.lib = factory;
-            return factory as () => T;
-          };
-          const loading = asyncLoadProcess();
-          this.setShared({
-            pkgName,
-            loaded: false,
-            shared: registeredShared,
-            from: host.options.name,
-            lib: null,
-            loading,
-            treeShaking: useTreesShaking
-              ? (targetShared as TreeShakingArgs)
-              : undefined,
-          });
-          const factory = await loading;
-          this.emitAfterLoadShare({
-            lifecycle: 'loadShare',
-            pkgName,
-            shareInfo: resolvedShareOptions,
-            selectedShared: registeredShared,
-            loadContext,
-          });
+          notify(registeredShared);
           return factory;
         }
-      } else {
-        if (extraOptions?.customShareInfo) {
-          this.emitErrorLoadShare({
-            lifecycle: 'loadShare',
-            pkgName,
-            shareInfo: resolvedShareOptions,
-            recovered: true,
-            loadContext,
-          });
-          return false;
-        }
-        const _useTreeShaking = shouldUseTreeShaking(
-          resolvedShareOptions.treeShaking,
-        );
-        const targetShared = directShare(resolvedShareOptions, _useTreeShaking);
+      }
 
-        const asyncLoadProcess = async () => {
-          const factory = await targetShared.get!();
+      const asyncLoadProcess = async () => {
+        const factory = await targetShared.get!();
+        if (registeredShared) {
+          addUseIn(targetShared, host.options.name);
+          targetShared.loaded = true;
+          targetShared.lib = factory;
+        } else {
           targetShared.lib = factory;
           targetShared.loaded = true;
           addUseIn(targetShared, host.options.name);
@@ -427,30 +413,24 @@ export class SharedHandler {
             targetGShared.loaded = true;
             gShared.from = resolvedShareOptions.from;
           }
-          return factory as () => T;
-        };
-        const loading = asyncLoadProcess();
-        this.setShared({
-          pkgName,
-          loaded: false,
-          shared: resolvedShareOptions,
-          from: host.options.name,
-          lib: null,
-          loading,
-          treeShaking: _useTreeShaking
-            ? (targetShared as TreeShakingArgs)
-            : undefined,
-        });
-        const factory = await loading;
-        this.emitAfterLoadShare({
-          lifecycle: 'loadShare',
-          pkgName,
-          shareInfo: resolvedShareOptions,
-          selectedShared: resolvedShareOptions,
-          loadContext,
-        });
-        return factory;
-      }
+        }
+        return factory as () => T;
+      };
+      const loading = asyncLoadProcess();
+      this.setShared({
+        pkgName,
+        loaded: false,
+        shared: selectedShared,
+        from: host.options.name,
+        lib: null,
+        loading,
+        treeShaking: useTreeShaking
+          ? (targetShared as TreeShakingArgs)
+          : undefined,
+      });
+      const factory = await loading;
+      notify(selectedShared);
+      return factory;
     } catch (shareError) {
       this.emitErrorLoadShare({
         lifecycle: 'loadShare',
@@ -621,6 +601,14 @@ export class SharedHandler {
       extraOptions,
       shareInfos: host.options.shared,
     });
+    const notify = (selectedShared: Shared) =>
+      this.emitAfterLoadShare({
+        lifecycle: 'loadShareSync',
+        pkgName,
+        shareInfo: shareOptions,
+        selectedShared,
+        loadContext,
+      });
 
     try {
       if (shareOptions?.scope) {
@@ -650,13 +638,7 @@ export class SharedHandler {
               shareOptions.loaded = true;
             }
           }
-          this.emitAfterLoadShare({
-            lifecycle: 'loadShareSync',
-            pkgName,
-            shareInfo: shareOptions,
-            selectedShared: registeredShared,
-            loadContext,
-          });
+          notify(registeredShared);
           return registeredShared.lib as () => T;
         }
         if (typeof registeredShared.get === 'function') {
@@ -670,13 +652,7 @@ export class SharedHandler {
               lib: module,
               shared: registeredShared,
             });
-            this.emitAfterLoadShare({
-              lifecycle: 'loadShareSync',
-              pkgName,
-              shareInfo: shareOptions,
-              selectedShared: registeredShared,
-              loadContext,
-            });
+            notify(registeredShared);
             return module;
           }
         }
@@ -686,13 +662,7 @@ export class SharedHandler {
         if (!shareOptions.loaded) {
           shareOptions.loaded = true;
         }
-        this.emitAfterLoadShare({
-          lifecycle: 'loadShareSync',
-          pkgName,
-          shareInfo: shareOptions,
-          selectedShared: shareOptions,
-          loadContext,
-        });
+        notify(shareOptions);
         return shareOptions.lib as () => T;
       }
 
@@ -723,13 +693,7 @@ export class SharedHandler {
           lib: shareOptions.lib,
           shared: shareOptions,
         });
-        this.emitAfterLoadShare({
-          lifecycle: 'loadShareSync',
-          pkgName,
-          shareInfo: shareOptions,
-          selectedShared: shareOptions,
-          loadContext,
-        });
+        notify(shareOptions);
         return shareOptions.lib as () => T;
       }
 
@@ -845,3 +809,8 @@ export class SharedHandler {
     }
   }
 }
+
+export const shared: SharedCapability = {
+  id: '@module-federation/shared/1',
+  create: (host) => new SharedHandler(host),
+};

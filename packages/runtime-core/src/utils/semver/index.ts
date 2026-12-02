@@ -7,7 +7,7 @@
 // THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY KIND, EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT, MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
 // See the Mulan PSL v2 for more details.
 
-import { combineVersion, extractComparator, pipe } from './utils';
+import { combineVersion, extractComparator } from './utils';
 import {
   parseHyphen,
   parseComparatorTrim,
@@ -23,45 +23,29 @@ import { compare } from './compare';
 import type { CompareAtom } from './compare';
 
 function parseComparatorString(range: string): string {
-  return pipe(
-    // handle caret
-    // ^ --> * (any, kinda silly)
-    // ^2, ^2.x, ^2.x.x --> >=2.0.0 <3.0.0-0
-    // ^2.0, ^2.0.x --> >=2.0.0 <3.0.0-0
-    // ^1.2, ^1.2.x --> >=1.2.0 <2.0.0-0
-    // ^1.2.3 --> >=1.2.3 <2.0.0-0
-    // ^1.2.0 --> >=1.2.0 <2.0.0-0
-    parseCarets,
-    // handle tilde
-    // ~, ~> --> * (any, kinda silly)
-    // ~2, ~2.x, ~2.x.x, ~>2, ~>2.x ~>2.x.x --> >=2.0.0 <3.0.0-0
-    // ~2.0, ~2.0.x, ~>2.0, ~>2.0.x --> >=2.0.0 <2.1.0-0
-    // ~1.2, ~1.2.x, ~>1.2, ~>1.2.x --> >=1.2.0 <1.3.0-0
-    // ~1.2.3, ~>1.2.3 --> >=1.2.3 <1.3.0-0
-    // ~1.2.0, ~>1.2.0 --> >=1.2.0 <1.3.0-0
-    parseTildes,
-    parseXRanges,
-    parseStar,
-  )(range);
+  return parseStar(parseXRanges(parseTildes(parseCarets(range))));
 }
 
-function parseRange(range: string) {
-  return pipe(
-    // handle hyphenRange
-    // `1.2.3 - 1.2.4` => `>=1.2.3 <=1.2.4`
-    parseHyphen,
-    // handle trim comparator
-    // `> 1.2.3 < 1.2.5` => `>1.2.3 <1.2.5`
-    parseComparatorTrim,
-    // handle trim tilde
-    // `~ 1.2.3` => `~1.2.3`
-    parseTildeTrim,
-    // handle trim caret
-    // `^ 1.2.3` => `^1.2.3`
-    parseCaretTrim,
-  )(range.trim())
+function parseRange(range: string): string {
+  return parseCaretTrim(
+    parseTildeTrim(parseComparatorTrim(parseHyphen(range.trim()))),
+  )
     .split(/\s+/)
     .join(' ');
+}
+
+function parseAtom(input: string): CompareAtom | undefined {
+  const extracted = extractComparator(input);
+  if (!extracted) return undefined;
+  const [, operator, , major, minor, patch, preRelease] = extracted;
+  return {
+    operator,
+    version: combineVersion(major, minor, patch, preRelease),
+    major,
+    minor,
+    patch,
+    preRelease: preRelease?.split('.'),
+  };
 }
 
 export function satisfy(version: string, range: string): boolean {
@@ -69,34 +53,10 @@ export function satisfy(version: string, range: string): boolean {
     return false;
   }
 
-  // Extract version details once
-  const extractedVersion = extractComparator(version);
-  if (!extractedVersion) {
-    // If the version string is invalid, it can't satisfy any range
+  const versionAtom = parseAtom(version);
+  if (!versionAtom) {
     return false;
   }
-  const [
-    ,
-    versionOperator,
-    ,
-    versionMajor,
-    versionMinor,
-    versionPatch,
-    versionPreRelease,
-  ] = extractedVersion;
-  const versionAtom: CompareAtom = {
-    operator: versionOperator,
-    version: combineVersion(
-      versionMajor,
-      versionMinor,
-      versionPatch,
-      versionPreRelease,
-    ), // exclude build atom
-    major: versionMajor,
-    minor: versionMinor,
-    patch: versionPatch,
-    preRelease: versionPreRelease?.split('.'),
-  };
 
   // Split the range by || to handle OR conditions
   const orRanges = range.split('||');
@@ -151,39 +111,9 @@ export function satisfy(version: string, range: string): boolean {
 
       let subRangeSatisfied = true;
       for (const comparator of comparators) {
-        const extractedComparator = extractComparator(comparator);
-
-        // If any part of the AND sub-range is invalid, the sub-range is not satisfied
-        if (!extractedComparator) {
-          subRangeSatisfied = false;
-          break;
-        }
-
-        const [
-          ,
-          rangeOperator,
-          ,
-          rangeMajor,
-          rangeMinor,
-          rangePatch,
-          rangePreRelease,
-        ] = extractedComparator;
-        const rangeAtom: CompareAtom = {
-          operator: rangeOperator,
-          version: combineVersion(
-            rangeMajor,
-            rangeMinor,
-            rangePatch,
-            rangePreRelease,
-          ),
-          major: rangeMajor,
-          minor: rangeMinor,
-          patch: rangePatch,
-          preRelease: rangePreRelease?.split('.'),
-        };
-
-        // Check if the version satisfies this specific comparator in the AND chain
-        if (!compare(rangeAtom, versionAtom)) {
+        const rangeAtom = parseAtom(comparator);
+        // An invalid comparator makes this AND sub-range unsatisfied.
+        if (!rangeAtom || !compare(rangeAtom, versionAtom)) {
           subRangeSatisfied = false; // This part of the AND condition failed
           break; // No need to check further comparators in this sub-range
         }
