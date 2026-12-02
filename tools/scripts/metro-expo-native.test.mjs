@@ -196,7 +196,7 @@ test('iOS installs CocoaPods after prebuild and never attempts a build when pods
   ]);
 });
 
-test('iOS invokes the selected simulator Debug build without starting another bundler or JS install', async () => {
+test('iOS uses the default Debug configuration so the pinned CLI honors --no-bundler', async () => {
   const failure = new Error('Xcode build failed');
   await assert.rejects(
     buildNativeApp({
@@ -212,8 +212,6 @@ test('iOS invokes the selected simulator Debug build without starting another bu
           'run:ios',
           '--no-install',
           '--no-bundler',
-          '--configuration',
-          'Debug',
           '--device',
           'simulator-udid',
         ]);

@@ -167,10 +167,19 @@ export function expoGoLogPredicate(executable = 'Expo Go') {
   ].join(' OR ');
 }
 
-export async function openExpoGoProject({ device, phase, run, beforeOpen }) {
-  // A cold simctl openurl timed out with NSPOSIXErrorDomain 60 in real CI.
-  // Launch the freshly terminated Go process explicitly before delivering the
-  // project URL. No project import or failed application assertion is retried.
+export async function openExpoGoProject({
+  device,
+  phase,
+  launchShell,
+  run,
+  beforeOpen,
+}) {
+  // A process ID can precede the active UIKit scene: real CI delivered openurl
+  // before Go finished launching and hit NSPOSIXErrorDomain 60. The public
+  // Maestro flow must see Go's native home UI before the one URL delivery.
+  await launchShell();
+  // Without --terminate-running-process, launch returns the already foreground
+  // process. Capture its PID after the Maestro flow, which can restart Go.
   const output = await run(
     'xcrun',
     ['simctl', 'launch', device, EXPO_GO_APP_ID],

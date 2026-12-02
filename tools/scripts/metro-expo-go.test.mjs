@@ -165,30 +165,49 @@ test('provisioning records the selected Go app only after CLI completion and sto
   assert.equal(info.acceptanceExecuted, false);
 });
 
-test('cold Go launch starts the shell, verifies empty transport, then opens the project once', async () => {
-  const order = [];
-  const launched = await openExpoGoProject({
-    device: 'selected',
-    phase: 'startup',
-    run: async (command, args, options) => {
-      assert.equal(command, 'xcrun');
-      assert.equal(args[2], 'selected');
-      order.push(args[1]);
-      if (args[1] === 'launch') {
-        assert.equal(args[3], EXPO_GO_APP_ID);
-        assert.equal(options.log, 'expo-go-startup-launch.log');
-        return 'host.exp.Exponent: 12345\n';
-      }
-      assert.equal(args[1], 'openurl');
-      assert.equal(args[3], expoGoLaunchUrl());
-      assert.equal(options.log, 'expo-go-startup-openurl.log');
-      return '';
-    },
-    beforeOpen: async () => order.push('empty-transports'),
+for (const phase of ['startup', 'restart']) {
+  test(`Go ${phase} waits for the visible shell before recording its PID and opening the project once`, async () => {
+    const order = [];
+    let shellReady = false;
+    const launched = await openExpoGoProject({
+      device: 'selected',
+      phase,
+      launchShell: async () => {
+        await Promise.resolve();
+        shellReady = true;
+        order.push('shell-ready');
+      },
+      run: async (command, args, options) => {
+        assert.equal(shellReady, true);
+        assert.equal(command, 'xcrun');
+        assert.equal(args[2], 'selected');
+        order.push(args[1]);
+        if (args[1] === 'launch') {
+          assert.deepEqual(args, [
+            'simctl',
+            'launch',
+            'selected',
+            EXPO_GO_APP_ID,
+          ]);
+          assert.equal(options.log, `expo-go-${phase}-launch.log`);
+          return 'host.exp.Exponent: 12345\n';
+        }
+        assert.equal(args[1], 'openurl');
+        assert.equal(args[3], expoGoLaunchUrl());
+        assert.equal(options.log, `expo-go-${phase}-openurl.log`);
+        return '';
+      },
+      beforeOpen: async () => order.push('empty-transports'),
+    });
+    assert.deepEqual(order, [
+      'shell-ready',
+      'launch',
+      'empty-transports',
+      'openurl',
+    ]);
+    assert.equal(launched.pid, 12345);
   });
-  assert.deepEqual(order, ['launch', 'empty-transports', 'openurl']);
-  assert.equal(launched.pid, 12345);
-});
+}
 
 test('a Go shell that already warms acceptance cannot be hidden by reopening the project', async () => {
   const failure = new Error('Host acceptance server was already warmed');
@@ -197,6 +216,7 @@ test('a Go shell that already warms acceptance cannot be hidden by reopening the
     openExpoGoProject({
       device: 'selected',
       phase: 'startup',
+      launchShell: async () => {},
       run: async (_command, args) => {
         calls.push(args[1]);
         return 'host.exp.Exponent: 12345\n';
@@ -210,7 +230,7 @@ test('a Go shell that already warms acceptance cannot be hidden by reopening the
   assert.deepEqual(calls, ['launch']);
 });
 
-for (const failedCommand of ['launch', 'openurl']) {
+for (const failedCommand of ['shell', 'launch', 'openurl']) {
   test(`a Go ${failedCommand} timeout is preserved without an automatic retry`, async () => {
     const failure = new Error(`${failedCommand} exited with code 60`);
     const calls = [];
@@ -218,6 +238,9 @@ for (const failedCommand of ['launch', 'openurl']) {
       openExpoGoProject({
         device: 'selected',
         phase: 'startup',
+        launchShell: async () => {
+          if (failedCommand === 'shell') throw failure;
+        },
         run: async (_command, args) => {
           calls.push(args[1]);
           if (args[1] === failedCommand) throw failure;
@@ -228,7 +251,11 @@ for (const failedCommand of ['launch', 'openurl']) {
     );
     assert.deepEqual(
       calls,
-      failedCommand === 'launch' ? ['launch'] : ['launch', 'openurl'],
+      failedCommand === 'shell'
+        ? []
+        : failedCommand === 'launch'
+          ? ['launch']
+          : ['launch', 'openurl'],
     );
   });
 }

@@ -128,9 +128,9 @@ export async function buildNativeApp({ platform, device, cwd, run, pnpm }) {
       `run:${platform}`,
       '--no-install',
       '--no-bundler',
-      ...(platform === 'ios'
-        ? ['--configuration', 'Debug']
-        : ['--variant', 'debug']),
+      // CLI 58.1.22 defaults iOS to Debug. Supplying it explicitly overrides
+      // --no-bundler and keeps run:ios in an unintended Metro/log session.
+      ...(platform === 'android' ? ['--variant', 'debug'] : []),
       '--device',
       device,
     ],

@@ -394,6 +394,8 @@ async function main() {
       expoGoLaunch = await openExpoGoProject({
         device,
         phase: 'startup',
+        launchShell: () =>
+          flow('expo-go-shell', target, 'expo-go-startup-shell'),
         run,
         beforeOpen: async () =>
           assertUnwarmedExpoGoServers(await readRequestCounts()),
@@ -477,7 +479,13 @@ async function main() {
     await flow('syntax-recovery', target);
     if (expoGo) {
       await run('xcrun', ['simctl', 'terminate', device, EXPO_GO_APP_ID]);
-      await openExpoGoProject({ device, phase: 'restart', run });
+      await openExpoGoProject({
+        device,
+        phase: 'restart',
+        launchShell: () =>
+          flow('expo-go-shell', target, 'expo-go-restart-shell'),
+        run,
+      });
     } else {
       await flow('restart-app', target);
     }
