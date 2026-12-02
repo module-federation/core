@@ -66,10 +66,14 @@ const jobs = [
       step('Check code format', (ctx) =>
         runCommand('node', ['tools/scripts/check-format-changed.mjs'], ctx),
       ),
-      step('Test CI affected policy', (ctx) =>
+      step('Test CI affected policy and process lifecycle', (ctx) =>
         runCommand(
           'node',
-          ['--test', 'tools/scripts/ci-is-affected.test.mjs'],
+          [
+            '--test',
+            'tools/scripts/ci-is-affected.test.mjs',
+            'tools/scripts/e2e-process-utils.test.mjs',
+          ],
           ctx,
         ),
       ),
