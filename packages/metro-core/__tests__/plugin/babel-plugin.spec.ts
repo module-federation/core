@@ -6,6 +6,11 @@ const require = createRequire(import.meta.url);
 const { transformSync } = require('@babel/core');
 const federationPlugin = require('../../babel-plugin/index');
 const patchRequire = require('../../babel-plugin/patch-require');
+const transformTypescript = require(
+  require.resolve('@babel/plugin-transform-typescript', {
+    paths: [require.resolve('@babel/preset-typescript')],
+  }),
+).default;
 
 // Runs `code` as a module of the bundle `globalPrefix`, after the entry of
 // the bundle `remote` has set the global
@@ -15,6 +20,7 @@ function run(
   {
     filename = '/project/module.js',
     plugins = [] as unknown[],
+    pluginsBefore = [] as unknown[],
     ...globals
   } = {},
 ) {
@@ -23,6 +29,7 @@ function run(
     configFile: false,
     filename,
     plugins: [
+      ...pluginsBefore,
       [
         federationPlugin,
         { blacklistedPaths: [], remotes: {}, shared: {}, globalPrefix },
@@ -61,6 +68,58 @@ describe('module federation babel plugin', () => {
   it('reads the global when it is given no prefix', () => {
     expect(run("__METRO_GLOBAL_PREFIX__ + '__x'")).toBe('remote__x');
   });
+
+  it.each([
+    'function read(__METRO_GLOBAL_PREFIX__) { return __METRO_GLOBAL_PREFIX__; } read("local")',
+    'const __METRO_GLOBAL_PREFIX__ = "local"; __METRO_GLOBAL_PREFIX__',
+    'let __METRO_GLOBAL_PREFIX__; __METRO_GLOBAL_PREFIX__ = "local"; __METRO_GLOBAL_PREFIX__',
+    'const read = ({ __METRO_GLOBAL_PREFIX__ }) => __METRO_GLOBAL_PREFIX__; read({ __METRO_GLOBAL_PREFIX__: "local" })',
+  ])('preserves a real local binding: %s', (source) => {
+    expect(run(source, 'host')).toBe('local');
+  });
+
+  it('inlines the global outside a block that shadows its name', () => {
+    expect(
+      run(
+        `
+          let local;
+          {
+            const __METRO_GLOBAL_PREFIX__ = 'local';
+            local = __METRO_GLOBAL_PREFIX__;
+          }
+          [local, __METRO_GLOBAL_PREFIX__];
+        `,
+        'host',
+      ),
+    ).toEqual(['local', 'host']);
+  });
+
+  it.each(['before', 'after'])(
+    'inlines Expo ambient globals with the TypeScript plugin %s federation',
+    (order) => {
+      const options = {
+        filename: '/project/asyncRequireModule.ts',
+        [order === 'before' ? 'pluginsBefore' : 'plugins']: [
+          transformTypescript,
+        ],
+      };
+
+      for (const source of [
+        'declare let __METRO_GLOBAL_PREFIX__: string; __METRO_GLOBAL_PREFIX__',
+        'const read = () => __METRO_GLOBAL_PREFIX__; declare let __METRO_GLOBAL_PREFIX__: string; read()',
+      ]) {
+        expect(run(source, 'host', options)).toBe('host');
+      }
+
+      expect(
+        run(
+          'let __METRO_GLOBAL_PREFIX__: string = "local"; __METRO_GLOBAL_PREFIX__',
+          'host',
+          options,
+        ),
+      ).toBe('local');
+    },
+  );
 
   it("keeps patch-require's read of the global in Metro's require runtime", () => {
     const refresh = run(
