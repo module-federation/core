@@ -1,0 +1,64 @@
+appId: ${APP_ID}
+---
+- extendedWaitUntil:
+    visible: 'Host Refresh: ready'
+    timeout: 120000
+- assertVisible: 'Host-only share loaded'
+- assertVisible: 'Host count: 0'
+- scrollUntilVisible:
+    element:
+      text: 'Increment host'
+    direction: DOWN
+    timeout: 60000
+    centerElement: true
+- tapOn: 'Increment host'
+- scrollUntilVisible:
+    element:
+      text: 'Host count: 1'
+    direction: UP
+    timeout: 60000
+    centerElement: true
+- scrollUntilVisible:
+    element:
+      text: 'Remote revision A'
+    direction: DOWN
+    # Fresh iOS Metro compilation can exceed four minutes on hosted runners.
+    timeout: 360000
+    centerElement: true
+- scrollUntilVisible:
+    element:
+      text: 'Remote Refresh: host'
+    direction: DOWN
+    timeout: 60000
+    centerElement: true
+- scrollUntilVisible:
+    element:
+      text: 'Remote count: 0'
+    direction: DOWN
+    timeout: 60000
+    centerElement: true
+- scrollUntilVisible:
+    element:
+      text: 'Increment remote'
+    direction: DOWN
+    timeout: 60000
+    centerElement: true
+- tapOn: 'Increment remote'
+- scrollUntilVisible:
+    element:
+      text: 'Remote count: 1'
+    direction: UP
+    timeout: 60000
+    centerElement: true
+- scrollUntilVisible:
+    element:
+      text: 'Remote split loaded'
+    direction: DOWN
+    timeout: 60000
+    centerElement: true
+- scrollUntilVisible:
+    element:
+      text: 'Host split loaded'
+    direction: DOWN
+    timeout: 60000
+    centerElement: true

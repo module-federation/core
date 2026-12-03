@@ -1,0 +1,74 @@
+diff --git a/src/async-require/hmr.ts b/src/async-require/hmr.ts
+--- a/src/async-require/hmr.ts
++++ b/src/async-require/hmr.ts
+@@ -12,6 +12,8 @@
+ import prettyFormat, { plugins } from 'pretty-format';
+ 
+ import type { MarshalledProps } from '../dom/dom-entry';
++import { getBundleOrigin } from '../utils/getBundleOrigin';
++import getDevServer from '../utils/getDevServer';
+ import {
+   getConnectionError,
+   getFullBundlerUrl,
+@@ -101,6 +103,9 @@
+ 
+   registerBundle(requestUrl: string) {
+     assert(hmrClient, 'Expected HMRClient.setup() call at startup.');
++    if (!isDevServerBundle(requestUrl)) {
++      return;
++    }
+     pendingEntryPoints.push(requestUrl);
+     registerBundleEntryPoints(hmrClient);
+   },
+@@ -322,6 +327,14 @@
+   }
+ }
+ 
++// Metro resolves each entry point in its own project and fails on a bundle from another server.
++// Compare with the bundle origin and not with the `setup()` host: Android adds the default port there.
++function isDevServerBundle(requestUrl: string): boolean {
++  const requestOrigin = getBundleOrigin(requestUrl);
++  const serverOrigin = getBundleOrigin(getDevServer().url);
++  return requestOrigin === null || serverOrigin === null || requestOrigin === serverOrigin;
++}
++
+ function registerBundleEntryPoints(client: MetroHMRClient | null) {
+   if (hmrUnavailableReason != null) {
+     // "Bundle Splitting – Metro disconnected"
+diff --git a/build/async-require/hmr.js b/build/async-require/hmr.js
+--- a/build/async-require/hmr.js
++++ b/build/async-require/hmr.js
+@@ -9,6 +9,8 @@
+  * https://github.com/facebook/react-native/blob/086714b02b0fb838dee5a66c5bcefe73b53cf3df/Libraries/Utilities/HMRClient.js
+  */ import MetroHMRClient from '@expo/metro/metro-runtime/modules/HMRClient';
+ import prettyFormat, { plugins } from 'pretty-format';
++import { getBundleOrigin } from '../utils/getBundleOrigin';
++import getDevServer from '../utils/getDevServer';
+ import { getConnectionError, getFullBundlerUrl, handleCompileError, hideLoading, reload, resetErrorOverlay, showLoading } from './hmrUtils';
+ const pendingEntryPoints = [];
+ // @ts-expect-error: Account for multiple versions of pretty-format inside of a monorepo.
+@@ -62,6 +64,9 @@
+     },
+     registerBundle (requestUrl) {
+         assert(hmrClient, 'Expected HMRClient.setup() call at startup.');
++        if (!isDevServerBundle(requestUrl)) {
++            return;
++        }
+         pendingEntryPoints.push(requestUrl);
+         registerBundleEntryPoints(hmrClient);
+     },
+@@ -218,6 +223,14 @@
+         }, 500);
+     }
+ }
++// Metro resolves each entry point in its own project and fails on a bundle from another server.
++// Compare with the bundle origin and not with the `setup()` host: Android adds the default port there.
++function isDevServerBundle(requestUrl) {
++    const requestOrigin = getBundleOrigin(requestUrl);
++    const serverOrigin = getBundleOrigin(getDevServer().url);
++    return requestOrigin === null || serverOrigin === null || requestOrigin === serverOrigin;
++}
++
+ function registerBundleEntryPoints(client) {
+     if (hmrUnavailableReason != null) {
+         // "Bundle Splitting – Metro disconnected"

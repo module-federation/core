@@ -1,0 +1,38 @@
+appId: ${APP_ID}
+---
+# This is an explicit native cold restart, separate from the Refresh gate.
+- extendedWaitUntil:
+    visible: 'Host Refresh: ready'
+    timeout: 120000
+- assertVisible: 'Host-only share loaded'
+- assertVisible: 'Host count: 0'
+- scrollUntilVisible:
+    element:
+      text: 'Remote revision C'
+    direction: DOWN
+    timeout: 120000
+    centerElement: true
+- scrollUntilVisible:
+    element:
+      text: 'Remote Refresh: host'
+    direction: DOWN
+    timeout: 60000
+    centerElement: true
+- scrollUntilVisible:
+    element:
+      text: 'Remote count: 0'
+    direction: DOWN
+    timeout: 60000
+    centerElement: true
+- scrollUntilVisible:
+    element:
+      text: 'Remote split loaded'
+    direction: DOWN
+    timeout: 60000
+    centerElement: true
+- scrollUntilVisible:
+    element:
+      text: 'Host split loaded'
+    direction: DOWN
+    timeout: 60000
+    centerElement: true
