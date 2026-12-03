@@ -53,6 +53,7 @@ let id = 0;
 function createRemote(
   shared: Record<string, SharedEntry>,
   plugins: ModuleFederationRuntimePlugin[] = [],
+  early: string[] = [],
 ) {
   const name = `remote${++id}`;
   const runtime = loadRuntime();
@@ -86,7 +87,7 @@ function createRemote(
     ),
     __EXPOSES_MAP__: { './App': async () => ({ default: 'remote app' }) },
     __SHARE_STRATEGY__: 'loaded-first',
-    __EARLY_SHARED__: [],
+    __EARLY_SHARED__: early,
     __PLUGINS__: undefined,
     plugins,
     __DEV__: false,
@@ -163,8 +164,14 @@ describe('remote entry', () => {
     expect(remote.registry.getModuleFromRegistry('lodash')).toEqual(lodash);
   });
 
-  for (const hostProvidesFiltered of [false, true]) {
-    it(`does not preload a declaration removed by beforeInit (host provides it: ${hostProvidesFiltered})`, async () => {
+  it.each([
+    [false, false],
+    [false, true],
+    [true, false],
+    [true, true],
+  ])(
+    'skips a removed declaration (host provides it: %s, early: %s)',
+    async (hostProvidesFiltered, early) => {
       const remote = createRemote(
         { filtered: { version: '1.0.0', get: provide({ name: 'unused' }) } },
         [
@@ -178,6 +185,7 @@ describe('remote entry', () => {
             },
           },
         ],
+        early ? ['filtered'] : [],
       );
       const host = createHost(
         remote,
@@ -192,6 +200,6 @@ describe('remote entry', () => {
       expect(() => remote.registry.getModuleFromRegistry('filtered')).toThrow(
         'Module filtered not found in registry',
       );
-    });
-  }
+    },
+  );
 });
