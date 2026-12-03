@@ -6,7 +6,7 @@ declare global {
 }
 
 // Declare the ENV_TARGET constant that will be defined by DefinePlugin
-declare const ENV_TARGET: 'web' | 'node';
+declare const ENV_TARGET: 'web' | 'node' | 'webworker';
 
 const isBrowserEnvValue =
   typeof ENV_TARGET !== 'undefined'

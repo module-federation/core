@@ -8,17 +8,24 @@ Export `createBridgeComponent({ rootComponent, isService: true, render, hydrate,
 
 The runtime derives the producer HTTP URL from the final resolved Snapshot. For example, `serviceBaseUrl: 'https://weather.example/app/'` and `servicePath: 'services/App'` resolve to `https://weather.example/app/services/App`. This is independent of the manifest's static-asset `publicPath`, remote entry and CDN. A platform can supply its selected Snapshot through the existing snapshot hooks. A present but invalid `servicePath`, missing base URL or invalid URL fails Service loading before the Node entry is attempted.
 
-Register `bridgeServicePlugin` from `@module-federation/bridge-react/service-node` in the Node runtime. Discovery works with `bridgeServicePlugin()` and needs no per-Host URL bindings. Optional policies are keyed by canonical or alias module ID:
+Register `bridgeServicePlugin` from `@module-federation/bridge-react/service-node` in the server/Edge runtime. Discovery works with `bridgeServicePlugin()` and needs no per-Host URL bindings. Optional policies are keyed by canonical or alias module ID, remote container name, or `'*'` default policy:
 
 ```ts
 bridgeServicePlugin({
+  '*': {
+    resolveFetch: ({ remoteName }) =>
+      env.DISPATCHER.get(remoteName).fetch.bind(env.DISPATCHER.get(remoteName)),
+  },
   'weather/App': {
     timeoutMs: 15000,
     forwardHeaders: ['accept-language'],
-    serviceHeaders: { authorization: serviceCredential }
-  }
+    serviceHeaders: { authorization: serviceCredential },
+    fetch: (input, init) => env.WEATHER_SERVICE.fetch(input, init),
+  },
 })
 ```
+
+You can also pass `{ services, fetch, resolveFetch }` to `bridgeServicePlugin` to configure runtime-wide custom `fetch` or dynamic per-service / per-request `resolveFetch` (such as Cloudflare Workers Service Bindings or Workers for Platforms). For pure WinterTC / Edge runtimes without Node built-ins, use the dedicated Edge entries (`@module-federation/bridge-react/ssr-edge`, `/service-edge`, `/server-edge`, or conditional `workerd`/`worker`/`edge-light` exports) and compose Web streams with `controller.processReadableStream(readableStream)`. Node entries (`/ssr-node`, `/service-node`, `/server`) continue using native `node:stream`, `node:crypto`, and `Buffer` directly.
 
 `forwardHeaders` allows selected incoming business request headers into the serialized renderer request, for application loaders. Its default is an empty list. `serviceHeaders` authenticates the Host's HTTP request to the producer and is not passed to loaders as business headers. Install private policies from server-owned bootstrap configuration, not bundler runtime-plugin arguments. Node SSR bundles may also be downloadable. Neither credentials nor header forwarding policies belong in public discovery metadata.
 
@@ -98,7 +105,7 @@ The same-origin ingress must select upstreams from trusted configuration and val
 
 ## Result cache and limits
 
-Caching is disabled by default. `cache.maxAgeMs` is required when enabled and starts at successful completion. Defaults are 128 entries, 32 MiB retained transcripts and min(1 MiB, maxBytes) per entry. Entries expire without extending on access and capacity uses LRU eviction. Exceeding one entry's limit stops recording while live rendering continues.
+Caching is disabled by default. `cache.maxAgeMs` is required when enabled and starts at successful completion. Defaults are 128 entries, 32 MiB retained transcripts and min(1 MiB, maxBytes) per entry in Node.js, and 64 entries, 4 MiB retained transcripts and min(512 KiB, maxBytes) per entry in Edge isolates (configurable via `maxEntries`, `maxBytes`, `maxEntryBytes`, or `runtime: 'node' | 'edge'`). Entries expire without extending on access and capacity uses LRU eviction. Exceeding one entry's limit stops recording while live rendering continues.
 
 The exact serialized request is the cache key, including build identity, module, URL, basename, `memoryRoute`, props, user headers, instance identity, React prefix and nonce. Hits skip the renderer, loader and producer stream processing. The handler retains complete successful message sequences, including progressive ready and updates. This does not require a final snapshot. Failed, cancelled, truncated or illegal sequences are not saved. Replays have independent bytes and cancellation.
 

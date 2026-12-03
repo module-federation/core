@@ -196,3 +196,41 @@ for (const format of ['es', 'cjs']) {
   );
   console.log(`${format}: public Parser dependency boundary passed`);
 }
+
+// WinterTC / Edge entries must have zero node:* imports and zero Buffer globals.
+for (const entry of [
+  'server.edge',
+  'ssr-edge',
+  'service-edge',
+  'service-runtime-plugin.node',
+  'base.edge',
+  'index.edge',
+]) {
+  const file = resolve(directory, `dist/${entry}.mjs`);
+  const result = await build({
+    stdin: {
+      resolveDir: directory,
+      contents: `export * from ${JSON.stringify(file)};`,
+    },
+    bundle: true,
+    write: false,
+    metafile: true,
+    treeShaking: true,
+    platform: 'neutral',
+    format: 'esm',
+    packages: 'external',
+  });
+  const text = result.outputFiles[0].text;
+  const imports = Object.values(result.metafile.outputs).flatMap((output) =>
+    output.imports.map((item) => item.path),
+  );
+  assert(
+    !imports.some((id) => id.startsWith('node:')),
+    `${entry} imported Node built-ins: ${imports.filter((id) => id.startsWith('node:')).join(', ')}`,
+  );
+  assert(
+    !/\bBuffer\b/.test(text),
+    `${entry} referenced the Node Buffer global`,
+  );
+  console.log(`${entry}: WinterTC Edge runtime boundary passed`);
+}

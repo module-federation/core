@@ -23,6 +23,24 @@
   "types": "./dist/index.d.ts",
   "exports": {
     ".": {
+      "workerd": {
+        "import": {
+          "types": "./dist/index.d.mts",
+          "default": "./dist/index.edge.mjs"
+        }
+      },
+      "worker": {
+        "import": {
+          "types": "./dist/index.d.mts",
+          "default": "./dist/index.edge.mjs"
+        }
+      },
+      "edge-light": {
+        "import": {
+          "types": "./dist/index.d.mts",
+          "default": "./dist/index.edge.mjs"
+        }
+      },
       "node": {
         "import": {
           "types": "./dist/index.d.mts",
@@ -43,6 +61,24 @@
       }
     },
     "./base": {
+      "workerd": {
+        "import": {
+          "types": "./dist/base.d.mts",
+          "default": "./dist/base.edge.mjs"
+        }
+      },
+      "worker": {
+        "import": {
+          "types": "./dist/base.d.mts",
+          "default": "./dist/base.edge.mjs"
+        }
+      },
+      "edge-light": {
+        "import": {
+          "types": "./dist/base.d.mts",
+          "default": "./dist/base.edge.mjs"
+        }
+      },
       "node": {
         "import": {
           "types": "./dist/base.d.mts",
@@ -221,7 +257,35 @@
         "default": "./dist/ssr-node.cjs"
       }
     },
+    "./ssr-edge": {
+      "import": {
+        "types": "./dist/ssr-edge.d.mts",
+        "default": "./dist/ssr-edge.mjs"
+      },
+      "require": {
+        "types": "./dist/ssr-edge.d.ts",
+        "default": "./dist/ssr-edge.cjs"
+      }
+    },
     "./server": {
+      "workerd": {
+        "import": {
+          "types": "./dist/server.edge.d.mts",
+          "default": "./dist/server.edge.mjs"
+        }
+      },
+      "worker": {
+        "import": {
+          "types": "./dist/server.edge.d.mts",
+          "default": "./dist/server.edge.mjs"
+        }
+      },
+      "edge-light": {
+        "import": {
+          "types": "./dist/server.edge.d.mts",
+          "default": "./dist/server.edge.mjs"
+        }
+      },
       "import": {
         "types": "./dist/server.d.mts",
         "default": "./dist/server.mjs"
@@ -229,6 +293,16 @@
       "require": {
         "types": "./dist/server.d.ts",
         "default": "./dist/server.cjs"
+      }
+    },
+    "./server-edge": {
+      "import": {
+        "types": "./dist/server.edge.d.mts",
+        "default": "./dist/server.edge.mjs"
+      },
+      "require": {
+        "types": "./dist/server.edge.d.ts",
+        "default": "./dist/server.edge.cjs"
       }
     },
     "./service": {
@@ -249,6 +323,16 @@
       "require": {
         "types": "./dist/service-node.d.ts",
         "default": "./dist/service-node.cjs"
+      }
+    },
+    "./service-edge": {
+      "import": {
+        "types": "./dist/service-edge.d.mts",
+        "default": "./dist/service-edge.mjs"
+      },
+      "require": {
+        "types": "./dist/service-edge.d.ts",
+        "default": "./dist/service-edge.cjs"
       }
     },
     "./service-runtime-plugin": {
@@ -325,14 +409,23 @@
       "ssr-node": [
         "./dist/ssr-node.d.ts"
       ],
+      "ssr-edge": [
+        "./dist/ssr-edge.d.ts"
+      ],
       "server": [
         "./dist/server.d.ts"
+      ],
+      "server-edge": [
+        "./dist/server.edge.d.ts"
       ],
       "service": [
         "./dist/service.d.ts"
       ],
       "service-node": [
         "./dist/service-node.d.ts"
+      ],
+      "service-edge": [
+        "./dist/service-edge.d.ts"
       ],
       "service-runtime-plugin": [
         "./dist/service-runtime-plugin.d.ts"

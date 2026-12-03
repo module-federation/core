@@ -4,7 +4,7 @@ import { PassThrough } from 'node:stream';
 import { renderToPipeableStream } from 'react-dom/server.node';
 import { createReactRemote } from '../src/reactRemote.node';
 import { BridgeSSRContext } from '../src/ssr';
-import { createBridgeSSRController } from '../src/ssr-stream/compositor.server';
+import { createBridgeSSRController } from '../src/ssr-node';
 import { snapshotRuntime } from './reactRemote-runtime-utils';
 import type { BridgeSSRRequest } from '../src/types';
 

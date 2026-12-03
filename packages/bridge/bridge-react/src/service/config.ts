@@ -1,4 +1,22 @@
 import type { ModuleFederation } from '@module-federation/enhanced/runtime';
+import type { BridgeSSRRequest } from '../types';
+
+export interface BridgeServiceFetchContext {
+  /** Requested module ID (for example 'weather/App' or alias 'forecast/App'). */
+  id: string;
+  /** Canonical MF remote container name from config/manifest (for example 'weather'). */
+  remoteName: string;
+  /** Exposed module subpath (for example './App' or '.'). */
+  expose: string;
+  /** Resolved Service HTTP endpoint URL from Snapshot (serviceBaseUrl + servicePath). */
+  url: string;
+  /** Current Bridge SSR render request (server-local metadata; never serialized verbatim). */
+  request: BridgeSSRRequest;
+}
+
+export type BridgeServiceFetchResolver = (
+  context: BridgeServiceFetchContext,
+) => typeof fetch | undefined | Promise<typeof fetch | undefined>;
 
 /** Request policy is private Host configuration, separate from public discovery. */
 export interface BridgeServicePolicy {
@@ -7,9 +25,20 @@ export interface BridgeServicePolicy {
   forwardHeaders?: string[];
   /** Service-to-service authentication, separate from business request headers. */
   serviceHeaders?: Record<string, string>;
+  /** Custom Fetch implementation (for example Cloudflare Workers Service Binding fetch). */
+  fetch?: typeof fetch;
+  /** Dynamically resolve a Fetch implementation per target service and request. */
+  resolveFetch?: BridgeServiceFetchResolver;
 }
 export type BridgeServiceBinding = BridgeServicePolicy;
 export type BridgeServices = Record<string, BridgeServicePolicy>;
+export interface BridgeServicePluginOptions {
+  services?: BridgeServices | (() => BridgeServices);
+  /** Default custom Fetch implementation when a Service policy does not set one. */
+  fetch?: typeof fetch;
+  /** Default dynamic Fetch resolver across all Services in this runtime. */
+  resolveFetch?: BridgeServiceFetchResolver;
+}
 export type BrowserBridgeServices = Record<
   string,
   Pick<BridgeServicePolicy, 'timeoutMs'>
@@ -22,17 +51,28 @@ export interface BrowserBridgeServiceOptions {
 // ESM and CJS runtime plugins can coexist in one bundler compilation. Bind
 // request configuration to the actual runtime instance across both formats.
 const bindings = Symbol.for('module-federation/bridge-services');
+const defaults = Symbol.for('module-federation/bridge-service-defaults');
 const ingress = Symbol.for('module-federation/bridge-service-ingress');
+type ServiceDefaults = Pick<
+  BridgeServicePluginOptions,
+  'fetch' | 'resolveFetch'
+>;
 type ServiceRuntime = ModuleFederation & {
   [bindings]?: BridgeServices | (() => BridgeServices);
+  [defaults]?: ServiceDefaults;
   [ingress]?: string;
 };
 export function registerBridgeServices(
   instance: ModuleFederation,
   services: BridgeServices | (() => BridgeServices),
+  defaultOptions?: ServiceDefaults,
 ) {
   Object.defineProperty(instance, bindings, {
     value: services,
+    configurable: true,
+  });
+  Object.defineProperty(instance, defaults, {
+    value: defaultOptions,
     configurable: true,
   });
 }
@@ -57,8 +97,10 @@ export function getBridgeServiceIngress(
 export function getBridgeService(instance: ModuleFederation, id: string) {
   // Callers resolve policy only after identifying the current Service expose.
   // Registering a nested container must not require its private server context.
-  const source = (instance as ServiceRuntime)[bindings];
+  const runtime = instance as ServiceRuntime;
+  const source = runtime[bindings];
   const services = typeof source === 'function' ? source() : source;
+  const fallbackDefaults = runtime[defaults];
   const remote = instance.options.remotes.find(
     (remote) =>
       id === remote.name ||
@@ -66,7 +108,14 @@ export function getBridgeService(instance: ModuleFederation, id: string) {
       (remote.alias &&
         (id === remote.alias || id.startsWith(`${remote.alias}/`))),
   );
-  if (!remote) return { ...services?.[id], moduleName: id };
+  if (!remote) {
+    return {
+      ...fallbackDefaults,
+      ...services?.['*'],
+      ...services?.[id],
+      moduleName: id,
+    };
+  }
   const expose = id.slice(
     (id === remote.name || id.startsWith(`${remote.name}/`)
       ? remote.name
@@ -75,8 +124,17 @@ export function getBridgeService(instance: ModuleFederation, id: string) {
   );
   const canonical = remote.name + expose;
   const alias = (remote.alias || remote.name) + expose;
+  const merged = {
+    ...fallbackDefaults,
+    ...services?.['*'],
+    ...services?.[remote.name],
+    ...(remote.alias ? services?.[remote.alias] : undefined),
+    ...services?.[canonical],
+    ...services?.[alias],
+    ...services?.[id],
+  };
   return {
-    ...(services?.[id] || services?.[alias] || services?.[canonical]),
+    ...merged,
     moduleName: alias,
   };
 }

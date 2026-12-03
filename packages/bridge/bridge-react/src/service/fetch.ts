@@ -85,7 +85,9 @@ export async function fetchBridgeService(
           [BUFFER_HEADER]: String(bound.buffer),
         },
         signal: aborter.signal,
-        redirect: 'error',
+        // Cloudflare Workers rejects redirect: 'error'; 'manual' prevents following
+        // redirects while non-200 and opaqueredirect responses are rejected below.
+        redirect: 'manual',
         body: JSON.stringify(
           {
             protocol: BRIDGE_PRODUCER_PROTOCOL,
@@ -116,6 +118,13 @@ export async function fetchBridgeService(
       if (settled) {
         void response.body?.cancel(aborter.signal.reason).catch(() => {});
         return;
+      }
+      if (
+        response.type === 'opaqueredirect' ||
+        (response.status >= 300 && response.status < 400)
+      ) {
+        void response.body?.cancel().catch(() => {});
+        throw new Error('Bridge service redirects are not allowed.');
       }
       if (response.status !== 200) {
         void response.body?.cancel().catch(() => {});

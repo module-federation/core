@@ -4,7 +4,8 @@ import { once } from 'node:events';
 import {
   createBridgeSSRController,
   type BridgeSSRControllerOptions,
-} from './compositor.server';
+} from '../ssr-node';
+import { createBridgeSSRController as createWebBridgeSSRController } from './compositor.server';
 import type {
   BridgeProviderInstance,
   BridgeSSRMessage,
@@ -358,5 +359,85 @@ describe('request-scoped Bridge composition', () => {
     expect(aborts).toBe(1);
     expect(live.html).toContain('"type":"error"');
     expect(live.html).not.toContain('"type":"done"');
+  });
+
+  it('composes Web ReadableStreams directly without node:stream via processReadableStream', async () => {
+    const controller = createWebBridgeSSRController({
+      request: new Request('https://host.example/edge/detail/7', {
+        headers: { 'accept-language': 'zh-CN' },
+      }),
+      nonce: 'edge-nonce',
+      shellEndMarker: marker,
+      identifierPrefix: 'edge-host-',
+      timeoutMs: 1000,
+    });
+    const remote = producer();
+    controller.context.reserve('edge-slot').activate(() => remote.provider, {
+      basename: '/edge',
+      props: { city: 'Shanghai' },
+    });
+
+    const encoder = new TextEncoder();
+    const decoder = new TextDecoder();
+    const input = new ReadableStream<Uint8Array>({
+      start(streamController) {
+        streamController.enqueue(
+          encoder.encode('<main><div id="edge-slot"></div></main>' + marker),
+        );
+        streamController.close();
+      },
+    });
+    const output = controller.processReadableStream(input);
+    remote.html('<p>Edge Worker HTML</p>');
+    remote.end();
+
+    const reader = output.getReader();
+    let html = '';
+    while (true) {
+      const next = await reader.read();
+      if (next.done) break;
+      html += decoder.decode(next.value, { stream: true });
+    }
+    html += decoder.decode();
+    expect(html).toContain('<main><div id="edge-slot"></div></main>');
+    expect(html).toContain('Edge Worker HTML');
+    expect(html).toContain('"type":"done"');
+    expect(remote.request).toMatchObject({
+      basename: '/edge',
+      url: 'https://host.example/edge/detail/7',
+      nonce: 'edge-nonce',
+      props: { city: 'Shanghai' },
+    });
+  });
+
+  it('aborts upstream input and producers when processReadableStream reader cancels', async () => {
+    const controller = createWebBridgeSSRController({
+      request: new Request('https://host.example/edge/cancel'),
+      shellEndMarker: marker,
+      identifierPrefix: 'edge-host-',
+      timeoutMs: 1000,
+    });
+    const remote = producer();
+    controller.context
+      .reserve('edge-slot')
+      .activate(() => remote.provider, { props: {} });
+
+    const encoder = new TextEncoder();
+    let inputCancelled = false;
+    const input = new ReadableStream<Uint8Array>({
+      start(streamController) {
+        streamController.enqueue(encoder.encode('<main>Host</main>' + marker));
+      },
+      cancel() {
+        inputCancelled = true;
+      },
+    });
+    const output = controller.processReadableStream(input);
+    const reader = output.getReader();
+    await reader.read();
+    await reader.cancel(new Error('edge client disconnected'));
+    await tick();
+    expect(remote.aborts).toBeGreaterThan(0);
+    expect(inputCancelled).toBe(true);
   });
 });

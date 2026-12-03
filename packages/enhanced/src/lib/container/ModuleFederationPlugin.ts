@@ -147,9 +147,14 @@ class ModuleFederationPlugin implements WebpackPluginInstance {
       const manualTarget = experiments.optimization.target as
         | 'web'
         | 'node'
+        | 'webworker'
         | undefined;
       // Ensure the target is one of the expected values before setting
-      if (manualTarget === 'web' || manualTarget === 'node') {
+      if (
+        manualTarget === 'web' ||
+        manualTarget === 'node' ||
+        manualTarget === 'webworker'
+      ) {
         definePluginOptions['ENV_TARGET'] = JSON.stringify(manualTarget);
       }
     }

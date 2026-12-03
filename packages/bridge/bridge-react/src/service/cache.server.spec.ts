@@ -1,8 +1,14 @@
+import { createHash } from 'node:crypto';
 import { afterEach, describe, expect, it, rstest } from '@rstest/core';
 import {
-  createBridgeServiceCache,
+  createBridgeServiceCache as createEdgeBridgeServiceCache,
+  createBridgeServiceCacheForPlatform,
   type BridgeServiceCacheOptions,
 } from './cache.server';
+import { nodePlatform } from '../ssr-stream/platform.node';
+
+const createBridgeServiceCache =
+  createBridgeServiceCacheForPlatform(nodePlatform);
 
 const transcript = (text: string) => [new TextEncoder().encode(text)];
 const read = (chunks: Uint8Array[] | undefined) =>
@@ -219,5 +225,43 @@ describe('Bridge service transcript cache', () => {
         maxEntryBytes: 11,
       }),
     ).toThrow('maxEntryBytes');
+  });
+
+  it('produces standard SHA-256 hex digests matching node:crypto without node:crypto dependency', () => {
+    const cache = createEdgeBridgeServiceCache({ maxAgeMs: 1000 });
+    const samples = [
+      '',
+      'abc',
+      '{"protocol":"module-federation/bridge-ssr/producer/v1","props":{"city":"杭州 🌿"}}',
+      'a'.repeat(55),
+      'a'.repeat(56),
+      'a'.repeat(64),
+      '中🌿'.repeat(200),
+    ];
+    for (const sample of samples) {
+      const expected = createHash('sha256').update(sample).digest('hex');
+      expect(cache.key(sample)).toBe(expected);
+    }
+  });
+
+  it('uses smaller default memory limits for Edge platform and preserves Node defaults', () => {
+    const nodeCache = createBridgeServiceCache({ maxAgeMs: 1000 });
+    expect(nodeCache.maxEntries).toBe(128);
+    expect(nodeCache.maxBytes).toBe(32 * 1024 * 1024);
+    expect(nodeCache.maxEntryBytes).toBe(1024 * 1024);
+
+    const edgeCache = createEdgeBridgeServiceCache({ maxAgeMs: 1000 });
+    expect(edgeCache.maxEntries).toBe(64);
+    expect(edgeCache.maxBytes).toBe(4 * 1024 * 1024);
+    expect(edgeCache.maxEntryBytes).toBe(512 * 1024);
+
+    const customEdge = createEdgeBridgeServiceCache({
+      maxAgeMs: 1000,
+      maxBytes: 2 * 1024 * 1024,
+      maxEntries: 16,
+    });
+    expect(customEdge.maxEntries).toBe(16);
+    expect(customEdge.maxBytes).toBe(2 * 1024 * 1024);
+    expect(customEdge.maxEntryBytes).toBe(512 * 1024);
   });
 });

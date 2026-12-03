@@ -1,5 +1,4 @@
 import { describe, expect, it } from '@rstest/core';
-import { PassThrough, Readable } from 'node:stream';
 import {
   byteStream,
   htmlFrames,
@@ -11,31 +10,55 @@ import {
   createReactStreamScriptIsolator,
   isolateReactStreamScripts,
 } from './script-isolation.server';
+import { encodeUtf8, utf8ByteLength } from './utf8';
 
 const MODERN_SHELL_MARKER = '&lt;!--&lt;?- SHELL_STREAM_END ?&gt;--&gt;';
 
+function streamFromChunks(
+  chunks: readonly (Uint8Array | string)[],
+): ReadableStream<Uint8Array | string> {
+  return new ReadableStream<Uint8Array | string>({
+    start(controller) {
+      for (const chunk of chunks) controller.enqueue(chunk);
+      controller.close();
+    },
+  });
+}
+
+async function collectStream<T>(stream: ReadableStream<T>): Promise<T[]> {
+  const reader = stream.getReader();
+  const parts: T[] = [];
+  try {
+    while (true) {
+      const next = await reader.read();
+      if (next.done) return parts;
+      parts.push(next.value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+}
+
 async function collectHTML(html: string, limit?: number) {
-  const input = Readable.from(
-    Array.from(Buffer.from(html), (value) => Buffer.from([value])),
+  const bytes = encodeUtf8(html);
+  const input = streamFromChunks(
+    Array.from(bytes, (value) => Uint8Array.of(value)),
   );
-  const parts: string[] = [];
-  for await (const part of input.pipe(htmlFrames({ maxFrameBytes: limit })))
-    parts.push(String(part));
-  return parts;
+  return collectStream(input.pipeThrough(htmlFrames({ maxFrameBytes: limit })));
 }
 
 describe('Bridge HTML framing', () => {
   it('queues independent React 19 boundaries while preserving scripts and split input', async () => {
     const source =
       '<section><!--$?--><template id="B:0"></template><!--/$--><script>const literal="<!--$?-->"</script></section><!--$?-->';
-    const input = Readable.from(
-      Array.from(Buffer.from(source), (value) => Buffer.from([value])),
+    const input = streamFromChunks(
+      Array.from(encodeUtf8(source), (value) => Uint8Array.of(value)),
     );
-    const parts: HTMLFrame[] = [];
-    for await (const part of input.pipe(
-      htmlFrames({ includeMetadata: true, independentSuspense: true }),
-    ))
-      parts.push(part);
+    const parts: HTMLFrame[] = await collectStream(
+      input.pipeThrough(
+        htmlFrames({ includeMetadata: true, independentSuspense: true }),
+      ),
+    );
     expect(parts.map((part) => part.html).join('')).toBe(
       '<section><!--$~--><template id="B:0"></template><!--/$--><script>const literal="<!--$?-->"</script></section><!--$~-->',
     );
@@ -69,32 +92,40 @@ describe('Bridge HTML framing', () => {
   });
 
   it('bounds complete as well as incomplete frames using bytes', async () => {
-    const input = Readable.from(['<div>' + '中'.repeat(20) + '</div>']);
-    await expect(async () => {
-      for await (const _part of input.pipe(htmlFrames({ maxFrameBytes: 60 }))) {
-        /* consume */
-      }
-    }).rejects.toThrow('exceeds limit');
+    const input = streamFromChunks(['<div>' + '中'.repeat(20) + '</div>']);
+    await expect(
+      collectStream(input.pipeThrough(htmlFrames({ maxFrameBytes: 60 }))),
+    ).rejects.toThrow('exceeds limit');
     await expect(collectHTML('<main>' + 'x'.repeat(100), 32)).rejects.toThrow(
       'exceeds limit',
     );
   });
 
   it('keeps the Host shell early and subsequent React segments atomic', async () => {
-    const source = new PassThrough();
-    const stream = source.pipe(hostPieces(MODERN_SHELL_MARKER));
-    const iterator = stream[Symbol.asyncIterator]();
+    let sourceController!: ReadableStreamDefaultController<Uint8Array | string>;
+    let sourceEnded = false;
+    const source = new ReadableStream<Uint8Array | string>({
+      start(controller) {
+        sourceController = controller;
+      },
+    });
+    const stream = source.pipeThrough(hostPieces(MODERN_SHELL_MARKER));
+    const reader = stream.getReader();
     const shell = '<main><div id="remote"></div></main>' + MODERN_SHELL_MARKER;
-    const first = iterator.next();
-    for (const value of Buffer.from(shell)) source.write(Buffer.from([value]));
+    const first = reader.read();
+    for (const value of encodeUtf8(shell))
+      sourceController.enqueue(Uint8Array.of(value));
     expect((await first).value).toBe(shell);
-    expect(source.writableEnded).toBe(false);
+    expect(sourceEnded).toBe(false);
     const segment = '<div hidden id="S:0">结果 🌿</div>';
     const script = '<script>if(1<2){$RC("B:0","S:0")}</script>';
-    source.end(segment + script);
-    expect((await iterator.next()).value).toBe(segment);
-    expect((await iterator.next()).value).toBe(script);
-    expect((await iterator.next()).done).toBe(true);
+    sourceController.enqueue(segment + script);
+    sourceEnded = true;
+    sourceController.close();
+    expect((await reader.read()).value).toBe(segment);
+    expect((await reader.read()).value).toBe(script);
+    expect((await reader.read()).done).toBe(true);
+    reader.releaseLock();
   });
 
   it('reuses script offsets and decoded marker identity across fragmented Unicode HTML', async () => {
@@ -105,16 +136,16 @@ describe('Bridge HTML framing', () => {
       '<script type="application/json">{"helper":"$RC"}</script>' +
       '<template id="b&#45;shell"></template></section>' +
       '<script>$RC("remote-B:2","remote-S:2")</script>tail';
-    const bytes = Buffer.from(html);
+    const bytes = encodeUtf8(html);
     for (const size of [1, 7, bytes.length]) {
-      const chunks: Buffer[] = [];
+      const chunks: Uint8Array[] = [];
       for (let i = 0; i < bytes.length; i += size)
         chunks.push(bytes.subarray(i, i + size));
-      const frames: HTMLFrame[] = [];
-      for await (const frame of Readable.from(chunks).pipe(
-        htmlFrames({ includeMetadata: true, shellMarker: 'b-shell' }),
-      ))
-        frames.push(frame);
+      const frames: HTMLFrame[] = await collectStream(
+        streamFromChunks(chunks).pipeThrough(
+          htmlFrames({ includeMetadata: true, shellMarker: 'b-shell' }),
+        ),
+      );
       expect(frames.map((frame) => frame.html).join('')).toBe(html);
       expect(
         frames
@@ -135,28 +166,28 @@ describe('Bridge HTML framing', () => {
 
   it('counts only the pending frame and finds a shell marker crossing chunk boundaries', async () => {
     const fragment = '<p>中🌿</p>';
-    const bytes = Buffer.byteLength(fragment);
+    const bytes = utf8ByteLength(fragment);
     expect(await collectHTML(fragment.repeat(50), bytes)).toHaveLength(50);
     await expect(collectHTML(fragment, bytes - 1)).rejects.toThrow(
       'exceeds limit',
     );
     const shell = '中🌿'.repeat(20) + 'abababab-end';
-    const chunks = Array.from(Buffer.from(shell + fragment), (byte) =>
-      Buffer.from([byte]),
+    const chunks = Array.from(encodeUtf8(shell + fragment), (byte) =>
+      Uint8Array.of(byte),
     );
-    const parts = [];
-    for await (const part of Readable.from(chunks).pipe(
-      hostPieces('abababab-end', Buffer.byteLength(shell)),
-    ))
-      parts.push(part);
+    const parts = await collectStream(
+      streamFromChunks(chunks).pipeThrough(
+        hostPieces('abababab-end', utf8ByteLength(shell)),
+      ),
+    );
     expect(parts).toEqual([shell, fragment]);
-    await expect(async () => {
-      for await (const _part of Readable.from(chunks).pipe(
-        hostPieces('abababab-end', Buffer.byteLength(shell) - 1),
-      )) {
-        /* consume */
-      }
-    }).rejects.toThrow('Host shell exceeds limit');
+    await expect(
+      collectStream(
+        streamFromChunks(chunks).pipeThrough(
+          hostPieces('abababab-end', utf8ByteLength(shell) - 1),
+        ),
+      ),
+    ).rejects.toThrow('Host shell exceeds limit');
   });
 });
 
@@ -164,29 +195,29 @@ describe('Bridge transport framing', () => {
   it('bounds each Unicode line across single-byte chunks and rejects invalid UTF-8', async () => {
     const value = { html: '中🌿'.repeat(50) };
     const line = JSON.stringify(value);
-    const bytes = Buffer.from(line + '\n\n' + line + '\n');
+    const bytes = encodeUtf8(line + '\n\n' + line + '\n');
     const stream = () =>
       new ReadableStream<Uint8Array>({
         start(controller) {
-          for (const byte of bytes) controller.enqueue(Buffer.from([byte]));
+          for (const byte of bytes) controller.enqueue(Uint8Array.of(byte));
           controller.close();
         },
       });
     const received = [];
-    for await (const frame of readFrames(stream(), Buffer.byteLength(line)))
+    for await (const frame of readFrames(stream(), utf8ByteLength(line)))
       received.push(frame);
     expect(received).toEqual([value, value]);
     await expect(async () => {
       for await (const _frame of readFrames(
         stream(),
-        Buffer.byteLength(line) - 1,
+        utf8ByteLength(line) - 1,
       )) {
         /* consume */
       }
     }).rejects.toThrow('exceeds limit');
     const invalid = new ReadableStream<Uint8Array>({
       start(controller) {
-        controller.enqueue(Buffer.from([0xe4, 0x0a]));
+        controller.enqueue(Uint8Array.of(0xe4, 0x0a));
         controller.close();
       },
     });
