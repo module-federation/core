@@ -1004,7 +1004,7 @@ export default {
             },
             target: {
               description: 'Target environment for the build',
-              enum: ['web', 'node'],
+              enum: ['web', 'node', 'webworker'],
             },
           },
           additionalProperties: false,

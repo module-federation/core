@@ -9,7 +9,7 @@ import { createReactRemote as createServerReactRemote } from '../src/reactRemote
 import { createBridgeComponent as createServerBridgeComponent } from '../src/server';
 import { createBridgeComponent } from '../src/v18';
 import { BridgeSSRContext } from '../src/ssr';
-import { createBridgeSSRController } from '../src/ssr-stream/compositor.server';
+import { createBridgeSSRController } from '../src/ssr-node';
 import { remoteRuntime } from './reactRemote-utils';
 import { loadServiceClient } from '../src/service/client';
 import { registerBridgeServiceIngress } from '../src/service/config';

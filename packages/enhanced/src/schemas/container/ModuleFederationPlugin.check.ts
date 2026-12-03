@@ -472,7 +472,7 @@ const t = {
               disableSnapshot: { type: 'boolean' },
               disableRemote: { type: 'boolean' },
               disableShared: { type: 'boolean' },
-              target: { enum: ['web', 'node'] },
+              target: { enum: ['web', 'node', 'webworker'] },
             },
             additionalProperties: !1,
           },
@@ -4828,7 +4828,10 @@ function D(
                                                                   if (
                                                                     'web' !==
                                                                       e &&
-                                                                    'node' !== e
+                                                                    'node' !==
+                                                                      e &&
+                                                                    'webworker' !==
+                                                                      e
                                                                   )
                                                                     return (
                                                                       (D.errors =
@@ -4988,8 +4991,8 @@ function D(
                                                     : u.push(e),
                                                     c++);
                                                 }
-                                                var V = s === c;
-                                                if (((n = n || V), !n)) {
+                                                var w = s === c;
+                                                if (((n = n || w), !n)) {
                                                   const t = c;
                                                   if (c === t)
                                                     if (
@@ -5039,9 +5042,9 @@ function D(
                                                               : u.push(e),
                                                               c++);
                                                           }
-                                                          var w = t === c;
-                                                        } else w = !0;
-                                                        if (w) {
+                                                          var V = t === c;
+                                                        } else V = !0;
+                                                        if (V) {
                                                           if (
                                                             void 0 !==
                                                             e.disableHotTypesReload
@@ -5061,9 +5064,9 @@ function D(
                                                                 : u.push(e),
                                                                 c++);
                                                             }
-                                                            w = t === c;
-                                                          } else w = !0;
-                                                          if (w)
+                                                            V = t === c;
+                                                          } else V = !0;
+                                                          if (V)
                                                             if (
                                                               void 0 !==
                                                               e.disableDynamicRemoteTypeHints
@@ -5083,8 +5086,8 @@ function D(
                                                                   : u.push(e),
                                                                   c++);
                                                               }
-                                                              w = t === c;
-                                                            } else w = !0;
+                                                              V = t === c;
+                                                            } else V = !0;
                                                         }
                                                       }
                                                     } else {
@@ -5098,7 +5101,7 @@ function D(
                                                         : u.push(e),
                                                         c++);
                                                     }
-                                                  ((V = t === c), (n = n || V));
+                                                  ((w = t === c), (n = n || w));
                                                 }
                                                 if (!n) {
                                                   const e = { params: {} };

@@ -1,7 +1,7 @@
 import { CreateScriptHookNode, FetchHook } from './types';
 
 // Declare the ENV_TARGET constant that will be defined by DefinePlugin
-declare const ENV_TARGET: 'web' | 'node';
+declare const ENV_TARGET: 'web' | 'node' | 'webworker';
 
 const sdkImportCache = new Map<string, Promise<any>>();
 
@@ -48,7 +48,7 @@ const lazyLoaderHookFetch = async (
 };
 
 export const createScriptNode =
-  typeof ENV_TARGET === 'undefined' || ENV_TARGET !== 'web'
+  typeof ENV_TARGET === 'undefined' || ENV_TARGET === 'node'
     ? (
         url: string,
         cb: (error?: Error, scriptContext?: any) => void,
@@ -247,7 +247,7 @@ export function getNodeEntryExports<T = Record<string, any>>(
 }
 
 export const loadScriptNode =
-  typeof ENV_TARGET === 'undefined' || ENV_TARGET !== 'web'
+  typeof ENV_TARGET === 'undefined' || ENV_TARGET === 'node'
     ? (
         url: string,
         info: {

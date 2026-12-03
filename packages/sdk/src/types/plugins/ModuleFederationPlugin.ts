@@ -510,7 +510,7 @@ export interface ModuleFederationPluginOptions {
       /**
        * Target environment for the build
        */
-      target?: 'web' | 'node';
+      target?: 'web' | 'node' | 'webworker';
     };
   };
   bridge?: {
