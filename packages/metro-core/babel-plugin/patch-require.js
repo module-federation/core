@@ -98,6 +98,19 @@ function prefixModuleIDs(path) {
   const lastArgIndex = args.length - 1;
   const lastArg = args[lastArgIndex];
 
+  // Metro 0.82.1–0.82.4 pass moduleId or moduleId + ' ' + id. Newer
+  // runtimes construct the family ID themselves before calling either helper.
+  const isModuleId = (node) => t.isIdentifier(node, { name: 'moduleId' });
+  if (
+    !isModuleId(lastArg) &&
+    !(
+      t.isBinaryExpression(lastArg, { operator: '+' }) &&
+      t.isBinaryExpression(lastArg.left, { operator: '+' }) &&
+      isModuleId(lastArg.left.left)
+    )
+  )
+    return;
+
   args[lastArgIndex] = t.binaryExpression(
     '+',
     t.identifier(METRO_PREFIX),

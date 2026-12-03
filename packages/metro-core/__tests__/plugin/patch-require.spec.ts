@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { runInNewContext } from 'node:vm';
 import { describe, expect, it, rs } from '@rstest/core';
@@ -88,6 +89,33 @@ const otherPatches = {
 };
 
 describe('patch-require babel plugin', () => {
+  it('registers component and export families under one bundle prefix', () => {
+    const filename = require.resolve('metro-runtime/src/polyfills/require.js', {
+      paths: [require.resolve('metro')],
+    });
+    const { code } = transformSync(readFileSync(filename, 'utf8'), {
+      babelrc: false,
+      configFile: false,
+      filename,
+      plugins: [patchRequire],
+    });
+    const register = rs.fn();
+    runInNewContext(
+      `const global = globalThis; ${code}
+      host__d(function (global) { global.$RefreshReg$(() => null, 'Card'); }, 7, []);
+      host__r(7);`,
+      {
+        __DEV__: true,
+        __METRO_GLOBAL_PREFIX__: 'host',
+        host__ReactRefresh: { register },
+      },
+    );
+    expect(register.mock.calls.map(([, id]) => id)).toEqual([
+      'host 7 Card',
+      'host 7 %exports%',
+    ]);
+  });
+
   it('patches Metro require globals with POSIX paths', () => {
     const code = transform(
       '/repo/node_modules/metro-runtime/src/polyfills/require.js',
