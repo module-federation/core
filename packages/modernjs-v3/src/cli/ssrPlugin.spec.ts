@@ -1,6 +1,6 @@
 import path from 'path';
 import { createRequire } from 'node:module';
-import { mkdtemp, mkdir, rm, writeFile } from 'fs/promises';
+import { mkdtemp, mkdir, readFile, rm, writeFile } from 'fs/promises';
 import { tmpdir } from 'os';
 import { describe, expect, it, rs } from '@rstest/core';
 
@@ -20,7 +20,7 @@ const createPluginHarness = async () => {
     distOutputDir: '/project/dist',
     fetchServerQuery: undefined,
     secondarySharedTreeShaking: false,
-    ssrConfig: {},
+    ssrConfig: { name: 'remote' },
     userConfig: {
       ssr: {
         distOutputDir: '/project/dist/bundles',
@@ -184,6 +184,75 @@ describe('moduleFederationSSRPlugin', () => {
         /^https:\/\/cdn\.example\.com\/app\/static\/svg\/asset\.[^.]+\.svg$/,
       );
       expect(exposedModule.default).not.toContain('/bundles/static/');
+    } finally {
+      await rm(outputDir, { force: true, recursive: true });
+    }
+  });
+
+  it('emits the remote SSR public path and loads an entry with an automatic public path', async () => {
+    const outputDir = await mkdtemp(
+      path.join(tmpdir(), 'modern-js-v3-ssr-chunk-public-path-'),
+    );
+    const browserPublicPath = 'https://cdn.example.com/app/';
+
+    try {
+      await writeFile(
+        path.join(outputDir, 'widget.js'),
+        'export default "widget";',
+      );
+
+      await writeFile(
+        path.join(outputDir, 'server.js'),
+        "module.exports = () => import('./widget.js').then(({ default: widget }) => widget);",
+      );
+
+      const { rsbuildApi } = await createPluginHarness();
+      const config: import('@rspack/core').Configuration = {
+        mode: 'production',
+        context: outputDir,
+        target: 'async-node',
+        entry: {
+          server: { import: './server.js', publicPath: 'auto' },
+        },
+        output: {
+          path: path.join(outputDir, 'dist', 'bundles'),
+          filename: '[name].js',
+          chunkFilename: '[name].js',
+          chunkFormat: 'commonjs',
+          chunkLoading: 'async-node',
+          library: { type: 'commonjs-module' },
+          publicPath: browserPublicPath,
+          uniqueName: 'remote',
+        },
+        optimization: { minimize: false },
+        plugins: [
+          new ModuleFederationPlugin({
+            name: 'remote',
+            filename: 'static/remote.js',
+            exposes: { './Widget': './widget.js' },
+            library: { type: 'commonjs-module' },
+            manifest: false,
+          }),
+        ],
+      };
+
+      const modifyRspackConfig = rsbuildApi.modifyRspackConfig.mock.calls[0][0];
+      modifyRspackConfig(config, { environment: { name: 'node' } });
+      await runCompiler(config);
+
+      const entry = await readFile(
+        path.join(outputDir, 'dist', 'bundles', 'static', 'remote.js'),
+        'utf8',
+      );
+      const chunkPublicPath = entry.match(
+        /__webpack_require__\.p\s*=\s*"([^"]+)"/,
+      )?.[1];
+      expect(chunkPublicPath).toBe(`${browserPublicPath}bundles/`);
+
+      const loadWidget = nodeRequire(
+        path.join(outputDir, 'dist', 'bundles', 'server.js'),
+      ) as () => Promise<string>;
+      await expect(loadWidget()).resolves.toBe('widget');
     } finally {
       await rm(outputDir, { force: true, recursive: true });
     }
