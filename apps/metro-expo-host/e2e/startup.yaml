@@ -22,7 +22,8 @@ appId: ${APP_ID}
     element:
       text: 'Remote revision A'
     direction: DOWN
-    timeout: 120000
+    # Fresh iOS Metro compilation can exceed four minutes on hosted runners.
+    timeout: 360000
     centerElement: true
 - scrollUntilVisible:
     element:
