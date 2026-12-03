@@ -29,6 +29,12 @@
           "default": "./dist/index.edge.mjs"
         }
       },
+      "worker": {
+        "import": {
+          "types": "./dist/index.d.mts",
+          "default": "./dist/index.edge.mjs"
+        }
+      },
       "edge-light": {
         "import": {
           "types": "./dist/index.d.mts",
@@ -56,6 +62,12 @@
     },
     "./base": {
       "workerd": {
+        "import": {
+          "types": "./dist/base.d.mts",
+          "default": "./dist/base.edge.mjs"
+        }
+      },
+      "worker": {
         "import": {
           "types": "./dist/base.d.mts",
           "default": "./dist/base.edge.mjs"
