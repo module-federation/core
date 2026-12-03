@@ -66,7 +66,10 @@ type RootEntry = {
   setPayload?: React.Dispatch<React.SetStateAction<RscPayload>>;
   pendingPayload?: RscPayload;
   abortHydrate?: () => void;
-  abortCurrent?: () => void;
+  /** Cancels an in-flight `render()` request BEFORE its payload is handed to React. */
+  abortPending?: () => void;
+  /** Streams whose payloads have already been handed to React, keyed in insertion order. */
+  liveStreams: Map<RscPayload, () => void>;
 };
 
 let refreshSequence = 0;
@@ -182,10 +185,11 @@ async function defaultFetchFlight(
     baseHref,
   ).href;
   const instanceId = `${info.moduleName || 'rsc'}-flight-${++refreshSequence}`;
-  const nonce =
+  const rawNonce =
     typeof document !== 'undefined'
       ? document.querySelector<HTMLScriptElement>('script[nonce]')?.nonce
       : undefined;
+  const nonce = rawNonce && rawNonce !== 'undefined' ? rawNonce : undefined;
 
   const result = await fetchBridgeService(
     {
@@ -260,12 +264,14 @@ function RscClientRoot({
   initialPayload,
   shellMarker,
   onRegister,
+  onCommitPayload,
 }: {
   initialPayload: RscPayload;
   shellMarker?: string;
   onRegister: (
     setter: React.Dispatch<React.SetStateAction<RscPayload>>,
   ) => void;
+  onCommitPayload: (payload: RscPayload) => void;
 }) {
   const [payload, setPayload] = React.useState<RscPayload>(
     () => initialPayload,
@@ -273,12 +279,28 @@ function RscClientRoot({
   React.useEffect(() => {
     onRegister(setPayload);
   }, [onRegister]);
+  React.useEffect(() => {
+    onCommitPayload(payload);
+  }, [payload, onCommitPayload]);
   return React.createElement(RscShell, { payload, marker: shellMarker });
+}
+
+function abortLiveStream(entry: RootEntry, payload: RscPayload): void {
+  const abort = entry.liveStreams.get(payload);
+  if (!abort) return;
+  entry.liveStreams.delete(payload);
+  abort();
 }
 
 function applyPayloadUpdate(entry: RootEntry, nextPayload: RscPayload): void {
   const setter = entry.setPayload;
   if (!setter) {
+    if (
+      entry.pendingPayload !== undefined &&
+      entry.pendingPayload !== nextPayload
+    ) {
+      abortLiveStream(entry, entry.pendingPayload);
+    }
     entry.pendingPayload = nextPayload;
     return;
   }
@@ -319,6 +341,32 @@ export function createBridgeRscClientComponent<T = Record<string, unknown>>(
       };
     };
 
+    const createCommitHandler = (entry: RootEntry) => {
+      return (committed: RscPayload) => {
+        if (!entry.liveStreams.has(committed)) return;
+        for (const [payload, abort] of entry.liveStreams) {
+          if (payload === committed) break;
+          if (payload === entry.pendingPayload) continue;
+          entry.liveStreams.delete(payload);
+          abort();
+        }
+      };
+    };
+
+    const disposeEntry = (entry: RootEntry) => {
+      entry.disposed = true;
+      entry.pendingPayload = undefined;
+      entry.abortHydrate?.();
+      entry.abortPending?.();
+      // Unmount React BEFORE aborting live Flight streams so aborting a still-
+      // streaming Suspense boundary never throws an uncaught error into the tree.
+      entry.root?.unmount();
+      for (const abort of entry.liveStreams.values()) {
+        abort();
+      }
+      entry.liveStreams.clear();
+    };
+
     return {
       async hydrate(info: HydrateParams) {
         if (info.signal?.aborted) return;
@@ -342,11 +390,7 @@ export function createBridgeRscClientComponent<T = Record<string, unknown>>(
 
         const prevEntry = rootMap.get(dom);
         if (prevEntry) {
-          prevEntry.disposed = true;
-          prevEntry.pendingPayload = undefined;
-          prevEntry.abortHydrate?.();
-          prevEntry.abortCurrent?.();
-          prevEntry.root?.unmount();
+          disposeEntry(prevEntry);
           rootMap.delete(dom);
         }
 
@@ -368,6 +412,7 @@ export function createBridgeRscClientComponent<T = Record<string, unknown>>(
           disposed: false,
           shellMarker,
           identifierPrefix: mergedRootOptions.identifierPrefix,
+          liveStreams: new Map(),
           abortHydrate: () => {
             signal?.removeEventListener('abort', onOuterAbort);
             hydrateController.abort(new Error('Bridge RSC hydration aborted'));
@@ -414,12 +459,14 @@ export function createBridgeRscClientComponent<T = Record<string, unknown>>(
         }
 
         const onRegister = createRegisterHandler(entry);
+        const onCommitPayload = createCommitHandler(entry);
         entry.root = params.hydrateRoot(
           dom,
           React.createElement(RscClientRoot, {
             initialPayload,
             shellMarker,
             onRegister,
+            onCommitPayload,
           }),
           mergedRootOptions,
         );
@@ -434,10 +481,10 @@ export function createBridgeRscClientComponent<T = Record<string, unknown>>(
         if (info.signal?.aborted) return;
         const { dom, rootOptions, signal } = info;
         const existing = rootMap.get(dom);
-        // Supersede any in-flight `render()` request, but do NOT cancel an
-        // active `hydrate()` so the SSR DOM is hydrated cleanly first and this
-        // update is queued via `pendingPayload`.
-        existing?.abortCurrent?.();
+        // Supersede any in-flight `render()` request that has not yet been
+        // handed to React, but do NOT cancel an active `hydrate()` or a live
+        // Flight stream already rendering inside React Suspense.
+        existing?.abortPending?.();
 
         const controller = new AbortController();
         const onOuterAbort = () => controller.abort(signal?.reason);
@@ -446,10 +493,15 @@ export function createBridgeRscClientComponent<T = Record<string, unknown>>(
           if (signal.aborted) onOuterAbort();
         }
         let activeAbort: ((reason?: unknown) => void) | undefined;
-        const cancelCurrent = () => {
+        let activeFlight: ReadableStream<Uint8Array> | undefined;
+        const abortStream = () => {
           signal?.removeEventListener('abort', onOuterAbort);
-          controller.abort(new Error('Bridge RSC flight request superseded'));
-          activeAbort?.();
+          const reason = new Error('Bridge RSC flight request superseded');
+          if (!controller.signal.aborted) controller.abort(reason);
+          activeAbort?.(reason);
+          if (activeFlight && !activeFlight.locked) {
+            void activeFlight.cancel(reason).catch(() => {});
+          }
         };
 
         const mergedRootOptions: CreateRootOptions = {
@@ -471,9 +523,10 @@ export function createBridgeRscClientComponent<T = Record<string, unknown>>(
             hydrating: false,
             disposed: false,
             identifierPrefix,
-            abortCurrent: cancelCurrent,
+            abortPending: abortStream,
+            liveStreams: new Map(),
           } satisfies RootEntry);
-        activeEntry.abortCurrent = cancelCurrent;
+        activeEntry.abortPending = abortStream;
         if (!existing) {
           rootMap.set(dom, activeEntry);
         }
@@ -487,11 +540,14 @@ export function createBridgeRscClientComponent<T = Record<string, unknown>>(
         };
 
         const cleanupPendingCsrEntry = () => {
+          if (activeEntry.abortPending === abortStream) {
+            activeEntry.abortPending = undefined;
+          }
           if (
             !activeEntry.hydrating &&
             !activeEntry.root &&
             rootMap.get(dom) === activeEntry &&
-            activeEntry.abortCurrent === cancelCurrent
+            !activeEntry.abortPending
           ) {
             rootMap.delete(dom);
           }
@@ -514,6 +570,7 @@ export function createBridgeRscClientComponent<T = Record<string, unknown>>(
         }
 
         activeAbort = response.abort;
+        activeFlight = response.flight;
         if (
           controller.signal.aborted ||
           activeEntry.disposed ||
@@ -532,6 +589,9 @@ export function createBridgeRscClientComponent<T = Record<string, unknown>>(
         try {
           nextPayload = await resolveShellPayload(decoded, controller.signal);
         } catch (error) {
+          if (isThenable(decoded)) {
+            void Promise.resolve(decoded).catch(() => {});
+          }
           signal?.removeEventListener('abort', onOuterAbort);
           cleanupPendingCsrEntry();
           if (controller.signal.aborted || activeEntry.disposed) return;
@@ -547,10 +607,18 @@ export function createBridgeRscClientComponent<T = Record<string, unknown>>(
           return;
         }
 
+        // Hand-off to React: this request is no longer pending — track its stream
+        // in `liveStreams` so it stays alive until a newer payload commits or destroy().
+        if (activeEntry.abortPending === abortStream) {
+          activeEntry.abortPending = undefined;
+        }
+        activeEntry.liveStreams.set(nextPayload, abortStream);
+
         if (activeEntry.root || activeEntry.hydrating) {
           applyPayloadUpdate(activeEntry, nextPayload);
         } else {
           const onRegister = createRegisterHandler(activeEntry);
+          const onCommitPayload = createCommitHandler(activeEntry);
           activeEntry.root = params.createRoot(dom, {
             ...mergedRootOptions,
             identifierPrefix,
@@ -559,6 +627,7 @@ export function createBridgeRscClientComponent<T = Record<string, unknown>>(
             React.createElement(RscClientRoot, {
               initialPayload: nextPayload,
               onRegister,
+              onCommitPayload,
             }),
           );
         }
@@ -582,11 +651,7 @@ export function createBridgeRscClientComponent<T = Record<string, unknown>>(
           operationContext,
         );
         if (entry) {
-          entry.disposed = true;
-          entry.pendingPayload = undefined;
-          entry.abortHydrate?.();
-          entry.abortCurrent?.();
-          entry.root?.unmount();
+          disposeEntry(entry);
           rootMap.delete(dom);
         }
         instance?.bridgeHook?.lifecycle?.afterBridgeDestroy?.emit(info, {

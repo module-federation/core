@@ -48,6 +48,47 @@ export interface RemoteAppWrapperProps {
 const asError = (error: unknown) =>
   error instanceof Error ? error : new Error(String(error));
 
+const shallowEqualRecord = (
+  a: Record<string, unknown> | undefined,
+  b: Record<string, unknown> | undefined,
+): boolean => {
+  if (Object.is(a, b)) return true;
+  if (!a || !b) return false;
+  const keysA = Object.keys(a);
+  const keysB = Object.keys(b);
+  if (keysA.length !== keysB.length) return false;
+  for (let i = 0; i < keysA.length; i++) {
+    const key = keysA[i];
+    if (
+      !Object.prototype.hasOwnProperty.call(b, key) ||
+      !Object.is(a[key], b[key])
+    ) {
+      return false;
+    }
+  }
+  return true;
+};
+
+const sameRouting = (
+  a: BridgeRouting | undefined,
+  b: BridgeRouting | undefined,
+): boolean => {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  const sameMemoryRoute =
+    a.memoryRoute === b.memoryRoute ||
+    Boolean(
+      a.memoryRoute &&
+      b.memoryRoute &&
+      a.memoryRoute.entryPath === b.memoryRoute.entryPath,
+    );
+  return (
+    a.basename === b.basename &&
+    sameMemoryRoute &&
+    a.navigation === b.navigation
+  );
+};
+
 export const RemoteAppWrapper = forwardRef<
   HTMLDivElement,
   RemoteAppWrapperProps
@@ -124,9 +165,13 @@ export const RemoteAppWrapper = forwardRef<
             if (!owner.active || !owner.canRender || !owner.provider) return;
             const current = latest.current;
             if (
-              renderedProps?.remoteProps === current.remoteProps &&
-              renderedProps?.routing === current.routing &&
-              renderedProps?.fallback === current.fallback
+              renderedProps &&
+              shallowEqualRecord(
+                renderedProps.remoteProps,
+                current.remoteProps,
+              ) &&
+              sameRouting(renderedProps.routing, current.routing) &&
+              renderedProps.fallback === current.fallback
             )
               return;
             const info = getRenderInfo();
