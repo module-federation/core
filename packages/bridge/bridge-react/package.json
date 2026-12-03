@@ -305,6 +305,26 @@
         "default": "./dist/server.edge.cjs"
       }
     },
+    "./rsc-server": {
+      "import": {
+        "types": "./dist/rsc-server.d.mts",
+        "default": "./dist/rsc-server.mjs"
+      },
+      "require": {
+        "types": "./dist/rsc-server.d.ts",
+        "default": "./dist/rsc-server.cjs"
+      }
+    },
+    "./rsc-client": {
+      "import": {
+        "types": "./dist/rsc-client.d.mts",
+        "default": "./dist/rsc-client.mjs"
+      },
+      "require": {
+        "types": "./dist/rsc-client.d.ts",
+        "default": "./dist/rsc-client.cjs"
+      }
+    },
     "./service": {
       "import": {
         "types": "./dist/service.d.mts",
@@ -417,6 +437,12 @@
       ],
       "server-edge": [
         "./dist/server.edge.d.ts"
+      ],
+      "rsc-server": [
+        "./dist/rsc-server.d.ts"
+      ],
+      "rsc-client": [
+        "./dist/rsc-client.d.ts"
       ],
       "service": [
         "./dist/service.d.ts"

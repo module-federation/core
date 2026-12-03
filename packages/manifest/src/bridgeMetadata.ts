@@ -10,6 +10,8 @@ type Expression = t.Node | Reference;
 const bridgeFactories = new Set([
   'createBridgeComponent',
   'createModernBridgeComponent',
+  'createBridgeRscServerComponent',
+  'createBridgeRscClientComponent',
 ]);
 type ModuleInfo = {
   imports: Map<string, Reference>;

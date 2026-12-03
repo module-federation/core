@@ -6,6 +6,7 @@ import type {
   BridgeSSRResult,
 } from '../ssr';
 import { createHTMLFramer, type HTMLFrame } from './frames.server';
+import { encodeFlightChunk, sliceFlightBytes } from './flight-encoding';
 import { createReactStreamScriptIsolator } from './script-isolation.server';
 import { channel } from './message-channel.server';
 import type { BridgeServerPlatform } from './platform';
@@ -56,6 +57,7 @@ export function createNormalizeBridgeSSR(platform: BridgeServerPlatform) {
     void interrupted.catch(() => {});
     let htmlReader: ReadableStreamDefaultReader<Uint8Array> | undefined;
     let updatesReader: ReadableStreamDefaultReader<unknown> | undefined;
+    let flightReader: ReadableStreamDefaultReader<Uint8Array> | undefined;
     let started = false;
     let stopped = false;
     let aborted = false;
@@ -77,6 +79,8 @@ export function createNormalizeBridgeSSR(platform: BridgeServerPlatform) {
         else void raw.stream.cancel(failure).catch(() => {});
         if (updatesReader) void updatesReader.cancel(failure).catch(() => {});
         else void raw.hydration?.updates.cancel(failure).catch(() => {});
+        if (flightReader) void flightReader.cancel(failure).catch(() => {});
+        else void raw.flight?.cancel(failure).catch(() => {});
       }
     };
     const onAbort = () => abort(info.signal.reason);
@@ -117,7 +121,7 @@ export function createNormalizeBridgeSSR(platform: BridgeServerPlatform) {
       // HTML is already an owned immutable string. Data must still be captured
       // now, including toJSON, undefined-field validation and mutation isolation.
       const serialized =
-        message.type === 'html'
+        message.type === 'html' || message.type === 'flight'
           ? message
           : (JSON.parse(text) as BridgeSSRMessage);
       const required =
@@ -130,9 +134,33 @@ export function createNormalizeBridgeSSR(platform: BridgeServerPlatform) {
         throw Error(`Bridge producer ${message.type} lost its ${required}`);
       output.push(serialized, platform.utf8ByteLength(text));
     };
+    const mode = raw.mode || (raw.flight ? 'rsc' : undefined);
     async function produce() {
       let updatesTask: Promise<void> | undefined;
       let readyTask: Promise<void> | undefined;
+      let flightTask: Promise<void> | undefined;
+      const startFlight = () => {
+        if (!raw.flight) return;
+        flightReader = raw.flight.getReader();
+        const reader = flightReader;
+        const maxSliceBytes = Math.max(1, Math.floor(maxFrameBytes / 2));
+        flightTask = (async () => {
+          while (true) {
+            const next = await wait(reader.read());
+            if (next.done) break;
+            if (!next.value || next.value.byteLength === 0) continue;
+            for (const slice of sliceFlightBytes(next.value, maxSliceBytes)) {
+              const encoded = encodeFlightChunk(slice);
+              send({
+                type: 'flight',
+                data: encoded.data,
+                ...(encoded.encoding ? { encoding: encoded.encoding } : {}),
+              });
+            }
+          }
+        })();
+        void flightTask.catch(abort);
+      };
       const startUpdates = (forward: boolean) => {
         if (!raw.hydration) return;
         updatesReader = raw.hydration.updates.getReader();
@@ -187,6 +215,7 @@ export function createNormalizeBridgeSSR(platform: BridgeServerPlatform) {
           platform.utf8ByteLength,
         );
         htmlReader = raw.stream.getReader();
+        startFlight();
         if (!hydration) startUpdates(false);
         while (true) {
           const next = await wait(htmlReader.read());
@@ -198,6 +227,7 @@ export function createNormalizeBridgeSSR(platform: BridgeServerPlatform) {
           throw Error('Missing Bridge application shell marker');
         await readyTask;
         await updatesTask;
+        await flightTask;
         if (snapshot) {
           send({ type: 'data', snapshot: await wait(snapshot) });
         }
@@ -210,12 +240,15 @@ export function createNormalizeBridgeSSR(platform: BridgeServerPlatform) {
       } finally {
         await readyTask?.catch(() => {});
         await updatesTask?.catch(() => {});
+        await flightTask?.catch(() => {});
         htmlReader?.releaseLock();
         updatesReader?.releaseLock();
+        flightReader?.releaseLock();
       }
     }
     return {
       protocol: BRIDGE_PRODUCER_PROTOCOL,
+      ...(mode ? { mode } : {}),
       stylesheets: raw.stylesheets,
       client: raw.client,
       hydration: hydration ? 'progressive' : 'complete',

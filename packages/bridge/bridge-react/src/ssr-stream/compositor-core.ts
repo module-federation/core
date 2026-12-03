@@ -264,13 +264,15 @@ export function createBridgeSSRSession(
           reader = result.messages.getReader();
           await transport.emit(id, {
             type: 'meta',
+            ...(result.mode ? { mode: result.mode } : {}),
             identifierPrefix: job.prefix,
             stylesheets: [
               ...new Set([...job.stylesheets, ...(result.stylesheets || [])]),
             ],
             client: result.client,
-            ...(result.hydration === 'progressive'
-              ? { hydration: 'progressive' as const }
+            ...(result.hydration === 'progressive' ||
+            result.hydration === 'flight'
+              ? { hydration: result.hydration }
               : {}),
           });
           while (true) {

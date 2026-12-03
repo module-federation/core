@@ -45,11 +45,12 @@ export function receiveBridgeService(
     try {
       runtime.accept(sessionId, {
         type: 'meta',
+        ...(result.mode ? { mode: result.mode } : {}),
         identifierPrefix,
         client: result.client,
         stylesheets: result.stylesheets,
-        ...(result.hydration === 'progressive'
-          ? { hydration: 'progressive' as const }
+        ...(result.hydration === 'progressive' || result.hydration === 'flight'
+          ? { hydration: result.hydration }
           : {}),
       });
       while (true) {
