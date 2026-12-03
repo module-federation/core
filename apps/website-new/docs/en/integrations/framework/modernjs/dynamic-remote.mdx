@@ -1,205 +1,73 @@
 ---
-title: "Dynamic load provider"
+title: "Dynamic Remotes"
 ---
 
-# Dynamic load provider
+# Dynamic Remotes in Modern.js
 
-:::tip Recommended: Native Dynamic Discovery in Modern.js
-Modern.js now provides built-in `moduleFederation.discovery` with automatic multi-layer routing, streaming SSR hydration, and layered on-demand delivery out of the box. See [Modern.js Dynamic Application Discovery](https://modernjs.dev/guides/topic-detail/module-federation/discovery.html) and [Build a Dynamic App Deployment Platform with Deployment SDK](/guide/deployment/deployment-sdk.html).
-:::
+Modern.js supports two patterns for loading remotes dynamically at runtime:
 
-Modern.js provides [Data Loader](https://modernjs.dev/en/guides/basic-features/data/data-fetch.html#data-loader-recommended) to help For data management, `Data Loader` is only executed on the server side and will not be executed repeatedly on the client side.
+## Built-in Dynamic Application Discovery
 
-This chapter will introduce how to use `Data Loader` to obtain producer information and load it dynamically.
+For platform-driven remote routing, zero-edit multi-layer nested applications, streaming SSR hydration, and deployment snapshot consistency, use Modern.js's built-in `moduleFederation.discovery` directly instead of hand-rolling Data Loaders (recommended):
 
-## Create provider
+- [Modern.js Docs: Dynamic Application Discovery & Multi-Layer Routing](https://modernjs.dev/guides/advanced-features/module-federation/discovery.html)
+- [Building a Dynamic Deployment Platform with the Deployment SDK](/guide/deployment/deployment-sdk.html)
 
-Create a new provider for dynamic load.
+## Manual Registration with a Data Loader
 
-### 1. Create configuration file
+When you only need to register a small list of remote modules returned by an API, fetch the list in `page.data.ts`, register it via `registerRemotes` from `@module-federation/enhanced/runtime`, and render with `<ReactRemote>` from `@modern-js/runtime/mf`:
 
-Create a `module-federation.config.ts` file in the project root directory and write the following content:
-
-```ts title='module-federation.config.ts'
-import { createModuleFederationConfig } from '@module-federation/modern-js-v3';
-
-export default createModuleFederationConfig({
-  name: 'dynamic_provider',
-  filename: 'remoteEntry.js',
-  exposes: {
-    './Image': './src/components/Image.tsx',
-  },
-  shared: {
-    react: { singleton: true },
-    'react-dom': { singleton: true },
-  },
-});
-```
-
-### 2. Apply plugin
-
-Apply `@module-federation/modern-js-v3` in `modern.config.ts`:
-
-```ts title='modern.config.ts'
-import { appTools, defineConfig } from '@modern-js/app-tools';
-import { moduleFederationPlugin } from '@module-federation/modern-js-v3';
-
-// https://modernjs.dev/en/configure/app/usage
-export default defineConfig({
-
-  server: {
-    ssr: {
-      mode: 'stream',
-    },
-    port: 3008,
-  },
-  plugins: [appTools(), moduleFederationPlugin()],
-});
-```
-
-### 3. Create need to be exposed component
-
-Create the file `src/components/Image.tsx` with the following content:
-
-```tsx title='Image.tsx'
-import React from 'react';
-import styles from './Image.module.css';
-
-export default (): JSX.Element => (
-  <div
-    id="remote-components"
-    style={{
-      backgroundColor: '#c0e91e',
-      color: 'lightgrey',
-      padding: '1rem',
-    }}
-  >
-    <h2>
-      <strong>dynamic remote</strong>&nbsp;image
-    </h2>
-    <button
-      id="dynamic-remote-components-button"
-      style={{ marginBottom: '1rem' }}
-      onClick={() => alert('[remote-components] Client side Javascript works!')}
-    >
-      Click me to test i'm interactive!
-    </button>
-    <img
-      id="dynamic-remote-components-image"
-      src="https://module-federation.io/module-federation-logo.svg"
-      style={{ width: '100px' }}
-      alt="serge"
-    />
-    <button className={styles['button']}>Button from dynamic remote</button>
-  </div>
-);
-```
-
-And create the corresponding style file, the content is as follows:
-
-```css title='Image.module.css'
-.button {
-  background: red;
-}
-```
-
-## Create loader
-
-Create a `.data` file with the same name in the corresponding routing file. Taking the root directory `src/routes/page.tsx` as an example, create `src/routes/page.data.ts`:
-
-```ts title='page.data.ts'
-import { LoaderFunctionArgs } from '@modern-js/runtime/router';
-
-export type DataLoaderRes = {
-  providerList: Array<{
-    name: string;
-    entry: string;
-    id: string;
-  }>;
+```ts title="src/routes/page.data.ts"
+export type DynamicRemoteItem = {
+  name: string;
+  entry: string;
+  id: string;
 };
 
-const fetchProviderList = async () => {
-  const res = await new Promise(resolve => {
-    setTimeout(() => {
-      resolve([
-        {
-          name: 'dynamic_provider',
-          entry: 'http://localhost:3008/mf-manifest.json',
-          id: 'dynamic_provider/Image',
-        },
-      ]);
-    }, 1000);
-  });
-
-  return res as DataLoaderRes['providerList'];
-};
-
-export const loader = async ({
-  request,
-}: LoaderFunctionArgs): Promise<DataLoaderRes> => {
-  console.log('request params', request);
-  const providerList = await fetchProviderList();
+export const loader = async (): Promise<{ remotes: DynamicRemoteItem[] }> => {
   return {
-    providerList,
+    remotes: [
+      {
+        name: 'dynamic_provider',
+        entry: 'http://localhost:3008/static/mf-manifest.json',
+        id: 'dynamic_provider/Card',
+      },
+    ],
   };
 };
 ```
 
-## Load dynamic provider
-
-Consume loader data and dynamically load the corresponding producer:
-
-```tsx
-import { loadRemote, registerRemotes, getInstance } from '@module-federation/modern-js-v3/runtime';
-import { lazyLoadComponentPlugin } from '@module-federation/modern-js-v3/data-fetch';
-// Use import type to get data loader types
-import type { DataLoaderRes } from './page.data';
+```tsx title="src/routes/page.tsx"
+import { useMemo } from 'react';
 import { useLoaderData } from '@modern-js/runtime/router';
+import { ReactRemote } from '@modern-js/runtime/mf';
+import { loadRemote, registerRemotes } from '@module-federation/enhanced/runtime';
+import type { DynamicRemoteItem } from './page.data';
 
-import './index.css';
+export default function Page() {
+  const { remotes } = useLoaderData() as { remotes: DynamicRemoteItem[] };
 
-const instance = getInstance();
-instance.registerPlugins([lazyLoadComponentPlugin()]);
+  const loaders = useMemo(() => {
+    registerRemotes(remotes.map(({ name, entry }) => ({ name, entry })));
+    return remotes.map((item) => ({
+      id: item.id,
+      load: () => loadRemote(item.id),
+    }));
+  }, [remotes]);
 
-const RemoteSSRComponent = instance.createLazyComponent({
-  loader: () => import('remote/Image'),
-  loading: 'loading...',
-  export: 'default',
-  fallback: ({ error }) => {
-    if (error instanceof Error && error.message.includes('not exist')) {
-      return <div>fallback - not existed id</div>;
-    }
-    return <div>fallback</div>;
-  },
-});
-
-const Index = () => {
-  // get data loader response
-  const dataLoader = useLoaderData() as DataLoaderRes;
-  // register dynamic remotes before loading them
-  registerRemotes(dataLoader.providerList);
-
-  const DynamicRemoteSSRComponents = dataLoader.providerList.map(item => {
-    const { id } = item;
-    const Com = instance.createLazyComponent({
-      loader: () => loadRemote(id),
-      loading: 'loading...',
-      fallback: ({ error }) => {
-        if (error instanceof Error && error.message.includes('not exist')) {
-          return <div>fallback - not existed id</div>;
-        }
-        return <div>fallback</div>;
-      },
-    });
-    return <Com />
-  })
   return (
-    <div className="container-box">
-      <RemoteSSRComponent />
-      {DynamicRemoteSSRComponents}
+    <div>
+      {loaders.map(({ id, load }) => (
+        <ReactRemote
+          key={id}
+          remote={load}
+          loading={<div>Loading...</div>}
+          fallback={({ error, retry }) => (
+            <button onClick={retry}>Failed: {error.message}</button>
+          )}
+        />
+      ))}
     </div>
   );
 }
-
-export default Index;
 ```

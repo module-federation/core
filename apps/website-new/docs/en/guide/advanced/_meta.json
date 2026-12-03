@@ -15,5 +15,10 @@
     "type": "file",
     "name": "stats-fields",
     "label": "Stats Field Reference"
+  },
+  {
+    "type": "file",
+    "name": "i18n-react",
+    "label": "React i18n"
   }
 ]

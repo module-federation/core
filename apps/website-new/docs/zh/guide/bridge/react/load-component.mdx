@@ -1,109 +1,95 @@
+import { PackageManagerTabs } from '@theme';
+
 # 懒加载与预取组件
 
-本章介绍如何使用 `createLazyComponent` 在宿主应用中按需加载远程 React 组件。
+本章介绍如何按需加载远程 React 组件，并在组件加载前预取其数据与资源。
 
-`createLazyComponent` 是面向 React 组件场景的高阶加载方式。相比直接使用模块后再自己接 `React.lazy` / `Suspense` / 错误边界，它把这些工作内置在 API 中，并额外提供：
+:::tip 推荐优先使用统一消费 API
 
-- **声明式 loading 与 fallback**：无需手动包 `React.Suspense` 与错误边界
-- **数据预取**：配合 `prefetch` 在组件加载前发起依赖请求，避免组件就绪后才串行请求数据带来的瀑布
-- **SSR 控制**：可精细控制远程组件是否在服务端渲染，避免出现 CSS 闪烁问题
+对于绝大多数远程组件消费场景，推荐直接使用 [`createReactRemote` / `<ReactRemote>`](/guide/bridge/react/load-app.html)——无需先手动注册 `lazyLoadComponentPlugin`，即可自动保留普通组件的 SSR、CSS 样式注入、`dataFetchParams` 与 `noSSR` 能力。
+
+当你需要**显式提前触发数据与资源预取（`instance.prefetch`）**，或维护既有使用 `createLazyComponent` 的代码时，可参考下文。
+
+:::
 
 ## 安装
 
-import { PackageManagerTabs } from '@theme';
-
 <PackageManagerTabs
   command={{
-    npm: 'npm install @module-federation/bridge-react@latest',
-    yarn: 'yarn add @module-federation/bridge-react@latest',
-    pnpm: 'pnpm add @module-federation/bridge-react@latest',
+    npm: 'npm install @module-federation/bridge-react @module-federation/enhanced',
+    yarn: 'yarn add @module-federation/bridge-react @module-federation/enhanced',
+    pnpm: 'pnpm add @module-federation/bridge-react @module-federation/enhanced',
   }}
 />
 
-## 基本使用
-
-### 步骤 1: 注册 lazyLoadComponentPlugin
-
-在运行时注册 lazyLoadComponentPlugin 插件，用于注册 createLazyComponent、prefetch API。
+## 注册插件
 
 ```tsx
-import { getInstance } from '@module-federation/runtime';
+import { getInstance } from '@module-federation/enhanced/runtime';
 import { lazyLoadComponentPlugin } from '@module-federation/bridge-react/data-fetch';
 
 const instance = getInstance();
-// 注册 lazyLoadComponentPlugin 插件
 instance.registerPlugins([lazyLoadComponentPlugin()]);
 ```
 
-### 步骤 2: 调用 createLazyComponent
+## 预取与渲染组件
 
-注册完 `lazyLoadComponentPlugin` 插件后，可通过 `instance.createLazyComponent` 方法创建懒加载组件。
+注册插件后，可在路由切换或鼠标悬停时调用 `instance.prefetch` 预加载组件资源及配套的数据函数，再配合 `createReactRemote` 或 `instance.createLazyComponent` 渲染：
 
 ```tsx
-import { getInstance } from '@module-federation/runtime';
-import { lazyLoadComponentPlugin } from '@module-federation/bridge-react/data-fetch';
+import { getInstance, loadRemote } from '@module-federation/enhanced/runtime';
+import {
+  ERROR_TYPE,
+  lazyLoadComponentPlugin,
+} from '@module-federation/bridge-react/data-fetch';
 
 const instance = getInstance();
-// 注册 lazyLoadComponentPlugin 插件后, 注册后即可使用 `createLazyComponent` 或 `prefetch` API
 instance.registerPlugins([lazyLoadComponentPlugin()]);
 
-// 使用 instance.prefetch 进行远程模块数据预取
+// 提前预取远程组件资源与数据
 instance.prefetch({
-  id: 'dynamic_remote',
+  id: 'remote/Image',
+  preloadComponentResource: true,
 });
 
-// 使用 instance.createLazyComponent 进行加载远程模块懒加载
-const LazyComponent = instance.createLazyComponent({
-  loader: () => loadRemote('dynamic_remote'),
-  loading: 'loading...',
-  fallback: ({ error }) => {
-    if (error instanceof Error && error.message.includes('not exist')) {
-      return <div>fallback - not existed id</div>;
+// 使用 createLazyComponent 渲染（或改用 createReactRemote）
+const LazyImage = instance.createLazyComponent({
+  loader: () => loadRemote('remote/Image'),
+  loading: <div>loading...</div>,
+  fallback: ({ error, errorType, dataFetchMapKey }) => {
+    console.error(error);
+    if (errorType === ERROR_TYPE.LOAD_REMOTE) {
+      return <div>load remote failed</div>;
     }
-    return <div>fallback</div>;
+    if (errorType === ERROR_TYPE.DATA_FETCH) {
+      return <div>data fetch failed: {dataFetchMapKey}</div>;
+    }
+    return <div>unknown error</div>;
   },
 });
 ```
 
-## createLazyComponent API 参考
-
-### 函数签名
-
-```tsx
-function createLazyComponent<T, E extends keyof T>(
-  options: CreateLazyComponentOptions<T, E>,
-): React.ComponentType<ComponentProps>;
-```
+## API
 
 ### createLazyComponent
 
-> 该 API 需要先[注册 lazyLoadComponentPlugin 插件](#步骤-1--注册-lazyloadcomponentplugin)，才可以调用。
+> 需先注册 `lazyLoadComponentPlugin` 插件。
 
 import Collapse from '@components/Collapse';
 
 <Collapse>
 ```ts
-declare function createLazyComponent(
-  props: CreateLazyComponentOptions
-): (props: ComponentType) => React.JSX.Element;
-
 type CreateLazyComponentOptions<T, E extends keyof T> = {
   loader: () => Promise<T>;
   loading: React.ReactNode;
   delayLoading?: number;
-  fallback: ReactNode | ((errorInfo: ErrorInfo) => ReactNode);
+  fallback: React.ReactNode | ((errorInfo: ErrorInfo) => React.ReactNode);
   export?: E;
   dataFetchParams?: DataFetchParams;
   noSSR?: boolean;
   injectScript?: boolean;
   injectLink?: boolean;
 };
-
-type ComponentType = T[E] extends (...args: any) => any
-  ? Parameters<T[E]>[0] extends undefined
-    ? Record<string, never>
-    : Parameters<T[E]>[0]
-  : Record<string, never>;
 
 type DataFetchParams = {
   isDowngrade: boolean;
@@ -114,182 +100,35 @@ type ErrorInfo = {
   errorType: number;
   dataFetchMapKey?: string;
 };
-
-````
+```
 </Collapse>
 
-该函数除了支持加载组件之外，还支持下列能力：
-
-1. SSR 模式中会注入对应生产者的样式标签/脚本资源 ，此行为可以帮助避免流式渲染带来的 CSS 闪烁问题以及加速 PID （首屏可交互时间）。
-2. 如果生产者存在数据获取函数，那么会自动调用此函数并注入数据。
-
-```tsx
-import React, { FC, memo, useEffect } from 'react';
-import { getInstance } from '@module-federation/enhanced/runtime';
-import { ERROR_TYPE } from '@module-federation/bridge-react/data-fetch';
-
-const instance = getInstance();
-const LazyComponent = instance.createLazyComponent({
-  loader: () => import('remote/Image'),
-  loading: <div>loading...</div>,
-  fallback: ({error,errorType,dataFetchMapKey}) => {
-    console.error(error)
-    if(errorType === ERROR_TYPE.LOAD_REMOTE){
-      return <div>load remote failed</div>
-    }
-    if(errorType === ERROR_TYPE.DATA_FETCH){
-      return <div>data fetch failed, the dataFetchMapKey key is: {dataFetchMapKey}</div>
-    }
-    return <div>error type is unknown</div>;
-  },
-});
-
-const App: FC = () => {
-  return <>
-    <LazyComponent />
-  </>;
-};
-export default App;
-````
-
-#### loader
-
-- 类型：`() => Promise<T>`
-- 是否必填：是
-- 默认值：`undefined`
-
-加载远程组件的函数，通常为 `()=>loadRemote(id)` 或者 `()=>import(id)`。
-
-#### loading
-
-- 类型：`React.ReactNode`
-- 是否必填：是
-- 默认值：`undefined`
-
-设置模块载入状态。
-
-#### delayLoading
-
-- 类型：`number`
-- 是否必填：否
-- 默认值：`undefined`
-
-设置显示延迟加载时间，单位为毫秒，如果加载时间小于该时间，那么不会显示 loading 状态。
-
-#### fallback
-
-- 类型：`(({ error }: { error: ErrorInfo}) => React.ReactElement)`
-- 是否必填：是
-- 默认值：`undefined`
-
-当组件**加载**或**渲染**失败时，所渲染的容错组件。
-
-#### export
-
-- 类型：`string`
-- 是否必填：否
-- 默认值：`'default'`
-
-如果远程组件是具名导出，那么可以通过此参数指定需要导出的组件名称，默认加载 default 导出。
-
-#### dataFetchParams
-
-- 类型：`DataFetchParams`
-- 是否必填：否
-- 默认值：`undefined`
-
-如果远程组件存在数据获取函数，设置后会传递给数据获取函数。
-
-#### noSSR
-
-- 类型：`boolean`
-- 是否必填：否
-- 默认值：`false`
-
-设置 `true` 后该组件不会在 SSR 场景渲染。
-
-#### injectScript
-
-- 类型：`boolean`
-- 是否必填：否
-- 默认值：`false`
-
-SSR 环境中，如果设置 `true` 后创建的组件会注入对应脚本资源 script。
-
-例如 `remote/button` 有 `__federation_button.js` ，那么在 SSR 返回的 html 中会在组件前面注入相应的 script ，来加速交互速度。
-
-```html
-<script async src="__federation_button.js" crossorigin="anonymous" />
-<button>remote button</button>
-```
-
-#### injectLink
-
-- 类型：`boolean`
-- 是否必填：否
-- 默认值：`true`
-
-SSR 环境中，如果设置 `true` 后创建的组件会注入对应样式资源 link。
-
-例如 `remote/button` 有 `__federation_button.css` ，那么在 SSR 返回的 html 中会在组件前面注入相应的 link ，来避免页面闪烁的问题。
-
-```html
-<link href="__federation_button.css" rel="stylesheet" type="text/css" />
-<button>remote button</button>
-```
+| 参数 | 类型 | 必填 | 默认值 | 说明 |
+| :--- | :--- | :--- | :--- | :--- |
+| `loader` | `() => Promise<T>` | 是 | — | 远程组件加载函数，通常为 `() => loadRemote(id)` 或 `() => import(id)` |
+| `loading` | `React.ReactNode` | 是 | — | 加载期间显示的占位内容 |
+| `fallback` | `ReactNode \| ((errorInfo: ErrorInfo) => ReactNode)` | 是 | — | 加载或数据获取失败时的容错回退 |
+| `delayLoading` | `number` | 否 | `undefined` | 延迟显示 `loading` 的毫秒数 |
+| `export` | `string` | 否 | `'default'` | 具名导出的组件名称 |
+| `dataFetchParams` | `DataFetchParams` | 否 | `undefined` | 透传给远程组件数据获取函数的参数 |
+| `noSSR` | `boolean` | 否 | `false` | 设为 `true` 时跳过服务端渲染 |
+| `injectScript` | `boolean` | 否 | `false` | SSR 时是否在组件前注入对应脚本标签 |
+| `injectLink` | `boolean` | 否 | `true` | SSR 时是否在组件前注入对应样式标签，避免样式闪烁 |
 
 ### prefetch
 
-> 该 API 需要先[注册 lazyLoadComponentPlugin 插件](#步骤-1--注册-lazyloadcomponentplugin)，才可以调用。
+> 需先注册 `lazyLoadComponentPlugin` 插件。
 
-<Collapse>
 ```ts
 type PrefetchOptions = {
   id: string;
   dataFetchParams?: DataFetchParams;
   preloadComponentResource?: boolean;
 };
-type DataFetchParams = {
-  isDowngrade: boolean;
-  _id?: string;
-} & Record<string, unknown>;
-```
-</Collapse>
-
-预加载组件资源文件以及组件的 data loader 。
-
-```ts
-import React, { FC, memo, useEffect } from 'react';
-import { getInstance } from '@module-federation/enhanced/runtime';
-
-const instance = getInstance();
-
-instance.prefetch({
-  id: 'remote/Image',
-  preloadComponentResource: true,
-});
 ```
 
-#### id
-
-- 类型：`string`
-- 是否必填：是
-- 默认值：`undefined`
-
-预加载组件的 id 。
-
-#### preloadComponentResource
-
-- 类型：`boolean`
-- 是否必填：否
-- 默认值：`false`
-
-是否预加载组件的资源文件。
-
-#### dataFetchParams
-
-- 类型：`DataFetchParams`
-- 是否必填：否
-- 默认值：`undefined`
-
-如果远程组件存在数据获取函数，设置后会传递给数据获取函数。
+| 参数 | 类型 | 必填 | 默认值 | 说明 |
+| :--- | :--- | :--- | :--- | :--- |
+| `id` | `string` | 是 | — | 需要预加载的远程模块 ID（如 `'remote/Image'`） |
+| `preloadComponentResource` | `boolean` | 否 | `false` | 是否同时预加载远程组件的 JS / CSS 资源 |
+| `dataFetchParams` | `DataFetchParams` | 否 | `undefined` | 透传给数据获取函数的参数 |

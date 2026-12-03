@@ -2,36 +2,29 @@
 title: Build a Dynamic App Deployment Platform with Deployment SDK
 ---
 
+import ThemeDiagram from '@components/ThemeDiagram';
+
 # Build a Dynamic App Deployment Platform with Deployment SDK
 
 In traditional Module Federation setups, remote URLs (`remotes`) and route bindings are hardcoded in the host build configuration. Adding a new sub-application, upgrading a version, or nesting a child app inside another remote requires editing and rebuilding the host or parent codebase.
 
 `@module-federation/sdk` ships a framework-agnostic **Deployment SDK** that lets you build a lightweight dynamic micro-frontend control plane on top of your BFF, Serverless functions, Edge Workers, or configuration center — supporting **dynamic route composition, multi-layer nesting, Full/Layered delivery, and snapshot consistency** without modifying `@module-federation/runtime-core`.
 
-## Core Architecture & Data Flow
+## Architecture
 
-The Deployment SDK separates control-plane compilation/storage from the consumer discovery state machine into four composable primitives:
+The Deployment SDK separates control-plane compilation and storage from the consumer discovery state machine into four composable primitives:
 
-```text
-App Topology Config (DeploymentConfig)
-  │  computeDeploymentSnapshot()  ── Fetch mf-manifest.json, validate exposes, resolve static deps
-  ▼
-Normalized Snapshot (DeploymentSnapshot)  ── routes, moduleInfo, sources, bundledChildren, sid
-  │  DeploymentStore (MySQL / Redis / S3 / Memory)
-  ▼
-Discovery Endpoint (createDiscoveryHandler)  ── Standard Web Request -> Response (Full or Layered)
-  │  createDeploymentClient()  ── Recursive resolution, transaction staging, sid 409 checks & SSR hydration
-  ▼
-Application Runtime (Built-in in Modern.js, or any custom / community framework)
-```
-
-## Quick Start: Build a Discovery Service in 30 Lines
+<ThemeDiagram
+  light="/guide/deployment/deployment-sdk-flow-en-light.svg"
+  dark="/guide/deployment/deployment-sdk-flow-en-dark.svg"
+  alt="Deployment SDK control plane and consumer data flow"
+/>
 
 Below is a minimal end-to-end setup running in Node.js, BFF, or any Web-standard Edge runtime.
 
-### 1. Define Your App Topology (`DeploymentConfig`)
+## Define App Topology
 
-Each independently published layer is identified by a `source` name. For example, the shell team owns `source = "portal"`, while the commerce team independently manages `source = "shop-children"`:
+Each independently published layer corresponds to a `DeploymentConfig` and a unique `source` name. For example, the shell team owns `source = "portal"`, while the commerce team independently manages `source = "shop-children"`:
 
 ```ts title="platform/config.ts"
 import type { DeploymentConfig } from '@module-federation/sdk';
@@ -82,12 +75,14 @@ export const shopChildrenConfig: DeploymentConfig = {
 ```
 
 :::tip Legacy Bridge Producers
+
 If an older remote's `mf-manifest.json` omits `exposes[i].render` metadata, you can pass `render: 'bridge'` on the `applications[i]` entry so consumers still mount it through the Bridge runtime.
+
 :::
 
-### 2. Compile & Persist Snapshots (`computeDeploymentSnapshot` & `DeploymentStore`)
+## Compile and Store Snapshots
 
-At publish time, call `computeDeploymentSnapshot`. The SDK fetches each producer's `mf-manifest.json`, verifies that every configured `expose` exists, checks for conflicting module versions within the same consumer, recursively resolves ordinary static `remotes`, and produces a normalized `DeploymentSnapshot`:
+At publish time, call `computeDeploymentSnapshot`. The SDK fetches each producer's `mf-manifest.json`, verifies that every configured `expose` exists, checks for conflicting module versions within the same consumer, recursively resolves ordinary static `remotes`, and produces a normalized `DeploymentSnapshot` persisted through `DeploymentStore`:
 
 ```ts title="platform/publish.ts"
 import {
@@ -110,7 +105,7 @@ export async function publishAll() {
 }
 ```
 
-### 3. Expose an HTTP Discovery Endpoint (`createDiscoveryHandler`)
+## Expose the Discovery Endpoint
 
 `createDiscoveryHandler` uses the standard Web `Request -> Response` API, so it works out of the box in Node.js, Modern.js BFF, Hono, Next.js Route Handlers, and Cloudflare Workers:
 
@@ -131,9 +126,9 @@ export const handleDiscovery = createDiscoveryHandler({
 });
 ```
 
-## Delivery Modes & Consistency Guarantees
+## Delivery Modes and Consistency
 
-### Full Delivery vs. Layered Delivery
+### Full vs. Layered Delivery
 
 The exact same compiled `DeploymentSnapshot` supports both delivery modes — the only difference is whether the parent response embeds `bundledChildren`:
 
@@ -150,19 +145,21 @@ const fullPortalSnap = {
 };
 ```
 
-### Pinning Child Snapshots (`fixedChildren`)
+### Pinning Child Snapshots
 
 When a parent needs to freeze a child deployment to a specific historical release, specify `children: { source: 'shop-children', deploymentId: shopDepId }` and pass `options.readDeployment` to `computeDeploymentSnapshot`. The pinned child snapshot is embedded into `fixedChildren` at publish time and will not drift when the child team ships newer releases.
 
-### Session Snapshot Consistency & `409` Handling (`sid`)
+### Session Consistency and 409 Expiration
 
 When the same `source` is read again later in a browser session and returns a different `sid` (because a new deployment was activated mid-session), `createDeploymentClient` throws `DeploymentSnapshotExpiredError` (`code === 'MF_DEPLOYMENT_SNAPSHOT_EXPIRED'`), and `createDiscoveryHandler` responds with HTTP `409`. Consumers can react by reloading (with reload-loop protection) or deferring until the next full navigation.
 
 :::note
+
 If you do not need mid-session expiration checks (for example, static JSON hosting), omit `sid` from your config and the client will skip `sid` validation automatically.
+
 :::
 
-## Advanced: Integrating Private Module Registries
+## Integrating Private Module Registries
 
 If your platform stores manifests in a private registry (addressed by semantic versions, tags, or multi-region CDN templates rather than public URLs), plug your registry logic into three optional hooks on `ComputeDeploymentSnapshotOptions`:
 
@@ -199,11 +196,11 @@ const snapshot = await computeDeploymentSnapshot(config, {
 });
 ```
 
-## Client Consumption & Framework Integration Reference
+## Client Integration
 
-### Out-of-the-Box Integration: Modern.js
+### Using with Modern.js
 
-If you build with **Modern.js**, you do not need to hand-wire route patching, nested Bridge `mountId` propagation, or SSR dehydration — Modern.js natively integrates dynamic discovery via **`moduleFederation.discovery`**.
+If you build with **Modern.js**, you do not need to hand-wire route patching, nested Bridge `mountId` propagation, or SSR dehydration — Modern.js natively integrates dynamic discovery via `moduleFederation.discovery`.
 
 Connect your host to the deployment service in two small files:
 
@@ -241,18 +238,18 @@ export default function load(ctx: DiscoveryContext) {
 export const lifecycle = client.lifecycle;
 ```
 
-👉 See the full walkthrough — including zero-edit nested sub-apps, `useDiscovery()`, streaming SSR hydration, Service Apps, and large-scale payload optimization — in **[Modern.js Docs: Dynamic Application Discovery & Multi-Layer Routing](https://modernjs.dev/guides/topic-detail/module-federation/discovery.html)**.
+See the full walkthrough — including zero-edit nested sub-apps, `useDiscovery()`, streaming SSR hydration, Service Apps, and large-scale payload optimization — in [Modern.js Dynamic Application Discovery & Multi-Layer Routing](https://modernjs.dev/guides/advanced-features/module-federation/discovery.html).
 
-### Integrating with Other Frameworks (Modern.js as Reference Implementation)
+### Integrating with Other Frameworks
 
-If you are integrating the Deployment SDK into React Router, Next.js, Nuxt, or a custom micro-frontend shell, use **[Modern.js's built-in integration](https://modernjs.dev/guides/topic-detail/module-federation/discovery.html)** as a reference implementation. Any framework runtime only needs four pieces around `createDeploymentClient`:
+If you are integrating the Deployment SDK into React Router, Next.js, Nuxt, or a custom micro-frontend shell, use [Modern.js's built-in integration](https://modernjs.dev/guides/advanced-features/module-federation/discovery.html) as a reference implementation. Any framework runtime only needs four pieces around `createDeploymentClient`:
 
 1. **Transactional recursive discovery on navigation**: On initial render and route transitions, allocate a unique `transactionId` and call `client.getApplications(ctx)` starting at the root (`consumer: null`, `mountId: 'root'`). Whenever a matched route declares `discoverChildren: true`, advance `basename` and `mountId` and continue recursively.
 2. **Register snapshots & inject routes**: Merge all discovered `moduleInfo` entries via `helpers.global.addGlobalSnapshot(...)`, register remotes on the active MF instance via `registerRemotes(...)`, and merge `routes` into the router tree (preserving exact static routes ahead of dynamic routes, and local `*` fallbacks last).
 3. **Atomic commit / discard (Staging)**: Call `client.lifecycle.onCommit(transactionId)` only after the entire discovery chain succeeds and routes are updated. On cancellation, timeout, or `409` expiration, call `client.lifecycle.onDiscard(transactionId)` so partially fetched state never leaks into the active page.
 4. **SSR dehydration & browser hydration**: For SSR hosts, serialize `client.lifecycle.dehydrate()` into the HTML response and restore it on the client via `client.lifecycle.hydrate(state)` before first render so client navigations inherit the exact server-accepted `sid` and mount topology.
 
-## API Reference
+## API
 
 | Export | Environment | Purpose |
 | :--- | :--- | :--- |

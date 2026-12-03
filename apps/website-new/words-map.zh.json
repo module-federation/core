@@ -1,0 +1,174 @@
+{
+  "React Bridge": {
+    "summary": "Module Federation 提供的独立实例挂载层，在宿主空容器中启动独立的 React Root，支持跨 React 版本、跨框架以及带路由子应用的隔离渲染。",
+    "aliases": ["Bridge"],
+    "details": "与直接把远程组件渲染进宿主 React 树不同，React Bridge 统一接管挂载、Props 更新、路由同步、流式 SSR 与卸载销毁。",
+    "references": [
+      {
+        "kind": "doc",
+        "title": "Bridge 概览",
+        "url": "/guide/bridge/overview"
+      },
+      {
+        "kind": "doc",
+        "title": "React Bridge API",
+        "url": "/guide/bridge/react/api"
+      }
+    ]
+  },
+  "Service App": {
+    "summary": "由生产者自身 HTTP 服务执行 SSR 与首屏数据获取、并以流式协议向宿主返回 HTML 及客户端资源描述的远程应用部署形态。",
+    "details": "生产者可独立发版并隔离服务端密钥与原生依赖；无论是 Node SSR 宿主还是纯 CSR 宿主，均可通过同源网关直接消费。",
+    "references": [
+      {
+        "kind": "doc",
+        "title": "接入 Service App",
+        "url": "/guide/bridge/react/framework-adapter/service-app"
+      },
+      {
+        "kind": "resource",
+        "title": "Modern.js Service App 指南",
+        "url": "https://modernjs.dev/zh/guides/advanced-features/module-federation/service-app.html"
+      }
+    ]
+  },
+  "Remote Entry": {
+    "summary": "生产者构建产出的远程容器入口文件（如 remoteEntry.js），负责向宿主注册模块加载器与共享依赖协商逻辑。",
+    "aliases": ["远程入口"],
+    "matchAliases": ["远程入口"],
+    "references": [
+      {
+        "kind": "doc",
+        "title": "Manifest 与 Snapshot",
+        "url": "/guide/basic/manifest-snapshot"
+      }
+    ]
+  },
+  "Manifest": {
+    "summary": "生产者构建生成的 mf-manifest.json 元数据清单，描述远程入口地址、导出模块、静态资源、共享依赖及渲染协议（如 render: 'bridge'）。",
+    "aliases": ["mf-manifest.json"],
+    "references": [
+      {
+        "kind": "doc",
+        "title": "Manifest 与 Snapshot",
+        "url": "/guide/basic/manifest-snapshot"
+      }
+    ]
+  },
+  "Streaming SSR": {
+    "summary": "基于流式通道分块输出 HTML 与数据的服务端渲染模式，让宿主与多个远程应用在同一次请求中并行合流输出。",
+    "aliases": ["流式服务端渲染", "流式 SSR"],
+    "matchAliases": ["流式服务端渲染", "流式 SSR"],
+    "references": [
+      {
+        "kind": "doc",
+        "title": "元框架适配：接入流式 SSR",
+        "url": "/guide/bridge/react/framework-adapter/ssr"
+      }
+    ]
+  },
+  "渐进式水合": {
+    "summary": "首屏外壳与初始数据就绪后立即完成交互水合，其余延迟（deferred）数据随后流式补齐，互不阻塞页面可交互时间。",
+    "aliases": ["Progressive Hydration"],
+    "references": [
+      {
+        "kind": "doc",
+        "title": "元框架适配：接入流式 SSR",
+        "url": "/guide/bridge/react/framework-adapter/ssr"
+      }
+    ]
+  },
+  "Memory Router": {
+    "summary": "在内存中维护独立历史栈的路由模式，挂载远程应用时不修改宿主浏览器地址栏，适合卡片、抽屉、弹窗与多实例同屏场景。",
+    "aliases": ["memoryRoute", "独立内存路由"],
+    "matchAliases": ["独立内存路由"],
+    "references": [
+      {
+        "kind": "doc",
+        "title": "加载模块与路由",
+        "url": "/guide/bridge/react/load-app"
+      }
+    ]
+  },
+  "Browser Router": {
+    "summary": "与浏览器地址栏同步的路由模式，宿主与远程子应用通过共享 basename 双向联动导航、前进与后退。",
+    "aliases": ["浏览器路由"],
+    "references": [
+      {
+        "kind": "doc",
+        "title": "加载模块与路由",
+        "url": "/guide/bridge/react/load-app"
+      }
+    ]
+  },
+  "同源网关": {
+    "summary": "部署在宿主同源域名下的代理入口，用于为纯 CSR 宿主转发 Service App 请求并校验来源，避免向浏览器暴露上游鉴权头。",
+    "aliases": ["Same-Origin Ingress"],
+    "references": [
+      {
+        "kind": "doc",
+        "title": "接入 Service App",
+        "url": "/guide/bridge/react/framework-adapter/service-app"
+      }
+    ]
+  },
+  "部署快照": {
+    "summary": "由 Deployment SDK 编译产出的标准化不可变快照（DeploymentSnapshot），包含某层动态路由表、展开后的 moduleInfo 与会话版本号 sid。",
+    "aliases": ["DeploymentSnapshot"],
+    "references": [
+      {
+        "kind": "doc",
+        "title": "Deployment SDK",
+        "url": "/guide/deployment/deployment-sdk"
+      }
+    ]
+  },
+  "分层按需下发": {
+    "summary": "首屏仅下发顶层路由表与子层级指针，待用户实际导航进入子应用路径时再按需拉取下一层部署快照，保持首屏体积最小。",
+    "aliases": ["Layered Delivery"],
+    "exclude": ["/guide/deployment/deployment-sdk"],
+    "references": [
+      {
+        "kind": "doc",
+        "title": "Deployment SDK",
+        "url": "/guide/deployment/deployment-sdk"
+      }
+    ]
+  },
+  "全量打包下发": {
+    "summary": "服务端将已激活的子层级快照内联进顶层响应的 bundledChildren，客户端递归发现子应用时直接命中内存、零额外网络往返。",
+    "aliases": ["Full Delivery"],
+    "exclude": ["/guide/deployment/deployment-sdk"],
+    "references": [
+      {
+        "kind": "doc",
+        "title": "Deployment SDK",
+        "url": "/guide/deployment/deployment-sdk"
+      }
+    ]
+  },
+  "事务暂存": {
+    "summary": "一次导航发现链完成并校验通过前，先把拉取到的路由与快照保存在暂存区；成功后原子提交，若被打断或返回 409 则整体丢弃。",
+    "aliases": ["Staging"],
+    "exclude": ["/guide/deployment/deployment-sdk"],
+    "references": [
+      {
+        "kind": "doc",
+        "title": "Deployment SDK",
+        "url": "/guide/deployment/deployment-sdk"
+      }
+    ]
+  },
+  "共享依赖": {
+    "summary": "通过 shared 声明由宿主与远程模块在运行时协商复用的公共库（如 react、react-dom/），避免重复打包并维持单一实例。",
+    "aliases": ["Shared Dependencies", "单例共享"],
+    "matchAliases": ["单例共享"],
+    "references": [
+      {
+        "kind": "doc",
+        "title": "Shared 配置",
+        "url": "/configure/shared"
+      }
+    ]
+  }
+}

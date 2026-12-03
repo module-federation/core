@@ -1,0 +1,126 @@
+import ThemeDiagram from '@components/ThemeDiagram';
+
+# Streaming SSR Integration
+
+This guide explains how a meta-framework wires React Bridge Streaming SSR so a host and one or more remote Bridge modules stream through a single HTTP response and hydrate independently in the browser.
+
+<ThemeDiagram
+  light="/guide/bridge/bridge-ssr-flow-en-light.svg"
+  dark="/guide/bridge/bridge-ssr-flow-en-dark.svg"
+  alt="Bridge Streaming SSR and Progressive Hydration Pipeline"
+/>
+
+:::tip Built-in Reference Implementation
+
+If you use Modern.js, you do not need to wire the low-level controller below—Modern.js implements dual-target producer compilation, progressive hydration, and `csr=1` fallback out of the box. See [Modern.js Server-Side Rendering](https://modernjs.dev/guides/advanced-features/module-federation/ssr/basic.html).
+
+:::
+
+## Dual-Target Build Orchestration
+
+To support Streaming SSR, your framework's bundler plugin compiles the same producer expose separately for the **browser** and **Node**:
+
+- **Browser build**: Resolves to `@module-federation/bridge-react/v19` (or `/v18`), bundling only `render` and `hydrate`.
+- **Node build**: Redirects framework producer helpers (and explicit `/v19` or `/v18` imports) to `@module-federation/bridge-react/server`, bundling only `renderStream` without importing `react-dom/client`.
+- **Consumer branching**: `@module-federation/bridge-react/base` uses the package `exports` `node` condition to select lightweight SSR task reservation on Node and DOM hydration in the browser automatically.
+
+:::warning Preserve a Single BridgeSSRContext Instance
+
+In the host's Node build, ensure your host SSR controller and remote consumers resolve the **exact same** `@module-federation/bridge-react/ssr` module instance so React Context lookup succeeds, and keep `/server` and `/ssr-node` out of browser bundles.
+
+:::
+
+## Producer Streaming & Hydration Modes
+
+Implement `renderStream(element, info)` in your Node producer adapter and return a `BridgeSSRResult`:
+
+```tsx title="framework/mf/callbacks.node.tsx"
+import { PassThrough, Readable } from 'node:stream';
+import { renderToPipeableStream } from 'react-dom/server';
+import type { BridgeSSRRequest, BridgeSSRResult } from '@module-federation/bridge-react/server';
+
+export async function renderStream(
+  element: React.ReactElement,
+  info: BridgeSSRRequest,
+): Promise<BridgeSSRResult> {
+  const output = new PassThrough();
+  const root = renderToPipeableStream(element, {
+    identifierPrefix: info.identifierPrefix,
+    nonce: info.nonce,
+    onShellReady() {
+      root.pipe(output);
+    },
+    onShellError(error) {
+      output.destroy(error instanceof Error ? error : new Error(String(error)));
+    },
+  });
+
+  return {
+    stream: Readable.toWeb(output) as ReadableStream<Uint8Array>,
+    stylesheets: collectAppStylesheets(),
+    // Mode A: Complete hydration with a final snapshot Promise
+    snapshot: buildInitialSnapshot(),
+    abort: root.abort,
+  };
+}
+```
+
+### Complete vs. Progressive Hydration
+
+Choose the hydration contract that matches your framework's data layer:
+
+| Mode | `BridgeSSRResult` Shape | When Client Hydration Starts |
+| :--- | :--- | :--- |
+| **Complete hydration** | `{ stream, snapshot, stylesheets?, abort }` | Waits until both the remote HTML stream and final `snapshot` finish |
+| **Progressive hydration (recommended)** | `{ stream, hydration: { snapshot, updates, shellMarker }, stylesheets?, abort }` | Starts as soon as the `<template id="...">` matching `shellMarker` and initial `snapshot` arrive, while deferred values stream in via `updates` |
+
+On the client, `hydrate(App, container, info)` restores router and loader state from `info.snapshot` (and `info.updates`), then calls `hydrateRoot` with `info.rootOptions` (which carries the server-assigned `identifierPrefix`).
+
+## Host SSR Pipeline
+
+Create one `createBridgeSSRController` per incoming SSR request and wrap the host React tree with `BridgeSSRContext.Provider`:
+
+```tsx title="framework/server/ssr-handler.tsx"
+import { BridgeSSRContext } from '@module-federation/bridge-react/ssr';
+import { createBridgeSSRController } from '@module-federation/bridge-react/ssr-node';
+
+const identifierPrefix = 'host-';
+const shellEndMarker = '<template id="bridge-host-shell"></template>';
+
+const bridge = createBridgeSSRController({
+  request,
+  nonce,
+  identifierPrefix,
+  shellEndMarker,
+  timeoutMs: 30_000,
+  onError(error, instanceId) {
+    logger.error({ error, instanceId });
+  },
+});
+
+const tree = (
+  <BridgeSSRContext.Provider value={bridge.context}>
+    <HostApp />
+    <template id="bridge-host-shell" />
+  </BridgeSSRContext.Provider>
+);
+
+// 1. Render `tree` into `rawHostStream` with the same `identifierPrefix` used during host hydration
+// 2. Inject `bridge.getBootstrap()` into the HTML document before any Bridge output
+// 3. Pipe `rawHostStream` through `bridge.processStream(rawHostStream)` before applying your HTML template
+// 4. Call `bridge.abort(reason)` if the request aborts or the response closes
+```
+
+### Core Methods & Fallback
+
+- **`getBootstrap()`**: Emits the inline browser receiver script and any stylesheets already known at that point; stylesheets discovered later travel alongside their remote metadata.
+- **`processStream(rawHostStream)`**: Accepts the raw host React stream (containing the exact `shellEndMarker`) prior to document templating, flushes the host shell first, interleaves active remote streams, and keeps the HTTP response open until all registered tasks settle or time out.
+- **`csr=1` fallback recovery**: On stream failure, timeout, or hydration failure, the browser receiver reloads the page with `csr=1`. **Your host server must detect `csr=1` and serve its pure CSR shell** so broken SSR responses are never retried in an infinite loop.
+
+## Environment & Limits
+
+- **React / React DOM**: Requires **React 18 or 19**, a Suspense-capable host streaming renderer, and matching `identifierPrefix` values across server and client.
+- **Node.js**: Requires **Node.js 20+** (native Web Streams, `Request`, `AbortSignal`, and Node/Web stream interop).
+- **React 18.3.1 upstream bug**: Unpatched React 18.3.1 `renderToPipeableStream` can emit NUL bytes and corrupt HTML attributes when multibyte UTF-8 characters cross buffer boundaries (see [React #26228](https://github.com/facebook/react/pull/26228) and [React #31134](https://github.com/facebook/react/issues/31134)). Prefer **React 19** as your primary validation baseline.
+
+Continue to [Service App Integration](/guide/bridge/react/framework-adapter/service-app.html).

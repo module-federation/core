@@ -15,5 +15,10 @@
     "type": "file",
     "name": "stats-fields",
     "label": "Stats 字段参考"
+  },
+  {
+    "type": "file",
+    "name": "i18n-react",
+    "label": "React 国际化"
   }
 ]
