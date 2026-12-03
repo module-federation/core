@@ -3010,8 +3010,8 @@ importers:
         specifier: ^19.1.5
         version: 19.2.3(@types/react@19.2.14)
       rspress-plugin-annotation-words:
-        specifier: ^0.2.0
-        version: 0.2.0(@rspress/core@2.0.14(@module-federation/runtime-tools@2.9.5)(@rspack/core@2.3.3(@module-federation/runtime-tools@2.9.5)(@swc/helpers@0.5.23))(@types/mdast@4.0.4)(@types/react@19.2.14)(core-js@3.49.0)(micromark-util-types@2.0.2)(micromark@4.0.2))(@types/react@19.2.14)(react-dom@19.1.1(react@19.1.1))(react@19.1.1)
+        specifier: ^0.2.1
+        version: 0.2.1(@rspress/core@2.0.14(@module-federation/runtime-tools@2.9.5)(@rspack/core@2.3.3(@module-federation/runtime-tools@2.9.5)(@swc/helpers@0.5.23))(@types/mdast@4.0.4)(@types/react@19.2.14)(core-js@3.49.0)(micromark-util-types@2.0.2)(micromark@4.0.2))(@types/react@19.2.14)(react-dom@19.1.1(react@19.1.1))(react@19.1.1)
       zephyr-rspress-plugin:
         specifier: ^1.7.0
         version: 1.7.0(@rsbuild/core@2.1.10(@module-federation/runtime-tools@2.9.5)(core-js@3.49.0))(@rspack/core@2.3.3(@module-federation/runtime-tools@2.9.5)(@swc/helpers@0.5.23))(@rspress/core@2.0.14(@module-federation/runtime-tools@2.9.5)(@rspack/core@2.3.3(@module-federation/runtime-tools@2.9.5)(@swc/helpers@0.5.23))(@types/mdast@4.0.4)(@types/react@19.2.14)(core-js@3.49.0)(micromark-util-types@2.0.2)(micromark@4.0.2))
@@ -26398,8 +26398,8 @@ packages:
       vue:
         optional: true
 
-  rspress-plugin-annotation-words@0.2.0:
-    resolution: {integrity: sha512-BaTtol2MuS8l7/0lbUju4HupJs6G1zx9ggNS5+jgp4S3ls0Wdrt6dL0TZZNLcsV9MzIaaQFdSca4D46yR0H/7Q==}
+  rspress-plugin-annotation-words@0.2.1:
+    resolution: {integrity: sha512-uyNjCAkJTF7f4+AgRkYlNFu87uZasOoEcdf0/Fl1vpVTlmK7b8OnXIFL4A658qtDclsyx4w/RM2GJxUL3yPZUw==}
     engines: {node: ^20.19.0 || >=22.12.0}
     peerDependencies:
       '@rspress/core': ^2.0.0
@@ -61203,7 +61203,7 @@ snapshots:
       '@rspack/core': 2.3.3(@module-federation/runtime-tools@2.9.5)(@swc/helpers@0.5.23)
       vue: 3.5.30(typescript@7.0.2)
 
-  rspress-plugin-annotation-words@0.2.0(@rspress/core@2.0.14(@module-federation/runtime-tools@2.9.5)(@rspack/core@2.3.3(@module-federation/runtime-tools@2.9.5)(@swc/helpers@0.5.23))(@types/mdast@4.0.4)(@types/react@19.2.14)(core-js@3.49.0)(micromark-util-types@2.0.2)(micromark@4.0.2))(@types/react@19.2.14)(react-dom@19.1.1(react@19.1.1))(react@19.1.1):
+  rspress-plugin-annotation-words@0.2.1(@rspress/core@2.0.14(@module-federation/runtime-tools@2.9.5)(@rspack/core@2.3.3(@module-federation/runtime-tools@2.9.5)(@swc/helpers@0.5.23))(@types/mdast@4.0.4)(@types/react@19.2.14)(core-js@3.49.0)(micromark-util-types@2.0.2)(micromark@4.0.2))(@types/react@19.2.14)(react-dom@19.1.1(react@19.1.1))(react@19.1.1):
     dependencies:
       '@floating-ui/react': 0.27.19(react-dom@19.1.1(react@19.1.1))(react@19.1.1)
       '@rspress/core': 2.0.14(@module-federation/runtime-tools@2.9.5)(@rspack/core@2.3.3(@module-federation/runtime-tools@2.9.5)(@swc/helpers@0.5.23))(@types/mdast@4.0.4)(@types/react@19.2.14)(core-js@3.49.0)(micromark-util-types@2.0.2)(micromark@4.0.2)
