@@ -80,21 +80,38 @@ function getRejectedPromise(errorMessage) {
   );
 }
 
+// A type assertion can wrap an assignment target, e.g. (prefix as any)++.
+function isWriteTarget(path) {
+  while (
+    path.key === 'expression' &&
+    (path.parentPath.isTypeScript() ||
+      path.parentPath.isTypeCastExpression() ||
+      path.parentPath.isParenthesizedExpression())
+  ) {
+    path = path.parentPath;
+  }
+  const parent = path.parentPath;
+  return (
+    parent.isUpdateExpression() ||
+    ((parent.isAssignmentExpression() || parent.isForXStatement()) &&
+      path.key === 'left') ||
+    parent.isUnaryExpression({ operator: 'delete' })
+  );
+}
+
 function moduleFederationMetroBabelPlugin() {
   return {
     name: 'module-federation-metro-babel-plugin',
     visitor: {
-      // `__METRO_GLOBAL_PREFIX__` is a global that every entry bundle sets when it
-      // runs, so once a remote's entry has run, the host reads the remote's name.
-      // Code that reads it when it is called (Metro's and Expo's async require,
-      // the federation loader, the dev server lookup) would then load the host's
-      // split bundles through the remote's loader. A module only ever means its
-      // own bundle, so its name is inlined.
+      // Resolve reads to the bundle that owns the module, not the last entry to run.
       Identifier(path, state) {
         if (
           path.node.name !== '__METRO_GLOBAL_PREFIX__' ||
           !state.opts.globalPrefix ||
-          !path.isReferencedIdentifier()
+          !path.isReferencedIdentifier() ||
+          isWriteTarget(path) ||
+          (path.parentPath.isTypeScript() && path.key !== 'expression') ||
+          path.findParent((parent) => parent.isTSType() || parent.isFlowType())
         ) {
           return;
         }
