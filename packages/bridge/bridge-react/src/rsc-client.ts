@@ -58,11 +58,14 @@ export interface BridgeRscClientProviderParams {
 }
 
 type RootEntry = {
-  root: Root;
+  root?: Root;
+  hydrating: boolean;
+  disposed: boolean;
   shellMarker?: string;
   identifierPrefix?: string;
   setPayload?: React.Dispatch<React.SetStateAction<RscPayload>>;
   pendingPayload?: RscPayload;
+  abortHydrate?: () => void;
   abortCurrent?: () => void;
 };
 
@@ -319,7 +322,7 @@ export function createBridgeRscClientComponent<T = Record<string, unknown>>(
     return {
       async hydrate(info: HydrateParams) {
         if (info.signal?.aborted) return;
-        const { dom, flight, snapshot, rootOptions } = info;
+        const { dom, flight, snapshot, rootOptions, signal } = info;
         if (!flight) {
           throw new Error(
             `Bridge RSC hydration for '${info.moduleName || 'unknown'}' requires a Flight stream.`,
@@ -336,21 +339,80 @@ export function createBridgeRscClientComponent<T = Record<string, unknown>>(
           ...rootOptions,
         };
         const shellMarker = readShellMarker(snapshot);
+
+        const prevEntry = rootMap.get(dom);
+        if (prevEntry) {
+          prevEntry.disposed = true;
+          prevEntry.pendingPayload = undefined;
+          prevEntry.abortHydrate?.();
+          prevEntry.abortCurrent?.();
+          prevEntry.root?.unmount();
+          rootMap.delete(dom);
+        }
+
+        const hydrateController = new AbortController();
+        const onOuterAbort = () => hydrateController.abort(signal?.reason);
+        if (signal) {
+          signal.addEventListener('abort', onOuterAbort, { once: true });
+          if (signal.aborted) onOuterAbort();
+        }
+
+        // Register a placeholder RootEntry BEFORE awaiting the initial Flight
+        // shell so concurrent `render()` calls queue onto this entry (never
+        // creating a conflicting second `createRoot`) and `destroy()` calls
+        // without an aborted signal cleanly cancel hydration instead of leaving
+        // an orphan mount.
+        const entry: RootEntry = {
+          root: undefined,
+          hydrating: true,
+          disposed: false,
+          shellMarker,
+          identifierPrefix: mergedRootOptions.identifierPrefix,
+          abortHydrate: () => {
+            signal?.removeEventListener('abort', onOuterAbort);
+            hydrateController.abort(new Error('Bridge RSC hydration aborted'));
+            void flight.cancel(hydrateController.signal.reason).catch(() => {});
+          },
+        };
+        rootMap.set(dom, entry);
+
         const decoded = params.decodeRscStream(flight, info);
         let initialPayload: React.ReactNode;
         try {
-          initialPayload = await resolveShellPayload(decoded, info.signal);
+          initialPayload = await resolveShellPayload(
+            decoded,
+            hydrateController.signal,
+          );
         } catch (error) {
-          if (info.signal?.aborted) return;
+          signal?.removeEventListener('abort', onOuterAbort);
+          entry.hydrating = false;
+          entry.abortHydrate = undefined;
+          if (entry.disposed || hydrateController.signal.aborted) {
+            if (rootMap.get(dom) === entry && !entry.root) {
+              rootMap.delete(dom);
+            }
+            return;
+          }
+          if (rootMap.get(dom) === entry && !entry.root) {
+            rootMap.delete(dom);
+          }
           throw error;
         }
-        if (info.signal?.aborted) return;
+        signal?.removeEventListener('abort', onOuterAbort);
+        entry.abortHydrate = undefined;
 
-        const entry: RootEntry = {
-          root: undefined as unknown as Root,
-          shellMarker,
-          identifierPrefix: mergedRootOptions.identifierPrefix,
-        };
+        if (
+          entry.disposed ||
+          hydrateController.signal.aborted ||
+          rootMap.get(dom) !== entry
+        ) {
+          entry.hydrating = false;
+          if (rootMap.get(dom) === entry && !entry.root) {
+            rootMap.delete(dom);
+          }
+          return;
+        }
+
         const onRegister = createRegisterHandler(entry);
         entry.root = params.hydrateRoot(
           dom,
@@ -361,7 +423,7 @@ export function createBridgeRscClientComponent<T = Record<string, unknown>>(
           }),
           mergedRootOptions,
         );
-        rootMap.set(dom, entry);
+        entry.hydrating = false;
 
         instance?.bridgeHook?.lifecycle?.afterBridgeRender?.emit(info, {
           context: operationContext,
@@ -372,6 +434,9 @@ export function createBridgeRscClientComponent<T = Record<string, unknown>>(
         if (info.signal?.aborted) return;
         const { dom, rootOptions, signal } = info;
         const existing = rootMap.get(dom);
+        // Supersede any in-flight `render()` request, but do NOT cancel an
+        // active `hydrate()` so the SSR DOM is hydrated cleanly first and this
+        // update is queued via `pendingPayload`.
         existing?.abortCurrent?.();
 
         const controller = new AbortController();
@@ -386,9 +451,6 @@ export function createBridgeRscClientComponent<T = Record<string, unknown>>(
           controller.abort(new Error('Bridge RSC flight request superseded'));
           activeAbort?.();
         };
-        if (existing) {
-          existing.abortCurrent = cancelCurrent;
-        }
 
         const mergedRootOptions: CreateRootOptions = {
           ...params.defaultRootOptions,
@@ -402,11 +464,37 @@ export function createBridgeRscClientComponent<T = Record<string, unknown>>(
             'mf-client',
           );
 
+        const activeEntry: RootEntry =
+          existing ||
+          ({
+            root: undefined,
+            hydrating: false,
+            disposed: false,
+            identifierPrefix,
+            abortCurrent: cancelCurrent,
+          } satisfies RootEntry);
+        activeEntry.abortCurrent = cancelCurrent;
+        if (!existing) {
+          rootMap.set(dom, activeEntry);
+        }
+
         const operationContext: BridgeOperationContext = {
           side: 'producer',
           framework: 'react',
-          operation: existing ? 'update' : 'render',
+          operation:
+            existing?.root || existing?.hydrating ? 'update' : 'render',
           reason: 'direct',
+        };
+
+        const cleanupPendingCsrEntry = () => {
+          if (
+            !activeEntry.hydrating &&
+            !activeEntry.root &&
+            rootMap.get(dom) === activeEntry &&
+            activeEntry.abortCurrent === cancelCurrent
+          ) {
+            rootMap.delete(dom);
+          }
         };
 
         let response: BridgeRscFlightResponse;
@@ -420,15 +508,21 @@ export function createBridgeRscClientComponent<T = Record<string, unknown>>(
               );
         } catch (error) {
           signal?.removeEventListener('abort', onOuterAbort);
-          if (controller.signal.aborted) return;
+          cleanupPendingCsrEntry();
+          if (controller.signal.aborted || activeEntry.disposed) return;
           throw error;
         }
 
         activeAbort = response.abort;
-        if (controller.signal.aborted) {
+        if (
+          controller.signal.aborted ||
+          activeEntry.disposed ||
+          rootMap.get(dom) !== activeEntry
+        ) {
           response.abort?.(controller.signal.reason);
           void response.flight.cancel(controller.signal.reason).catch(() => {});
           signal?.removeEventListener('abort', onOuterAbort);
+          cleanupPendingCsrEntry();
           return;
         }
 
@@ -439,35 +533,34 @@ export function createBridgeRscClientComponent<T = Record<string, unknown>>(
           nextPayload = await resolveShellPayload(decoded, controller.signal);
         } catch (error) {
           signal?.removeEventListener('abort', onOuterAbort);
-          if (controller.signal.aborted) return;
+          cleanupPendingCsrEntry();
+          if (controller.signal.aborted || activeEntry.disposed) return;
           throw error;
         }
-        if (controller.signal.aborted) {
-          signal?.removeEventListener('abort', onOuterAbort);
+        signal?.removeEventListener('abort', onOuterAbort);
+        if (
+          controller.signal.aborted ||
+          activeEntry.disposed ||
+          rootMap.get(dom) !== activeEntry
+        ) {
+          cleanupPendingCsrEntry();
           return;
         }
 
-        const currentEntry = rootMap.get(dom);
-        if (currentEntry) {
-          applyPayloadUpdate(currentEntry, nextPayload);
+        if (activeEntry.root || activeEntry.hydrating) {
+          applyPayloadUpdate(activeEntry, nextPayload);
         } else {
-          const entry: RootEntry = {
-            root: undefined as unknown as Root,
-            identifierPrefix,
-            abortCurrent: cancelCurrent,
-          };
-          const onRegister = createRegisterHandler(entry);
-          entry.root = params.createRoot(dom, {
+          const onRegister = createRegisterHandler(activeEntry);
+          activeEntry.root = params.createRoot(dom, {
             ...mergedRootOptions,
             identifierPrefix,
           });
-          entry.root.render(
+          activeEntry.root.render(
             React.createElement(RscClientRoot, {
               initialPayload: nextPayload,
               onRegister,
             }),
           );
-          rootMap.set(dom, entry);
         }
 
         instance?.bridgeHook?.lifecycle?.afterBridgeRender?.emit(info, {
@@ -489,8 +582,11 @@ export function createBridgeRscClientComponent<T = Record<string, unknown>>(
           operationContext,
         );
         if (entry) {
+          entry.disposed = true;
+          entry.pendingPayload = undefined;
+          entry.abortHydrate?.();
           entry.abortCurrent?.();
-          entry.root.unmount();
+          entry.root?.unmount();
           rootMap.delete(dom);
         }
         instance?.bridgeHook?.lifecycle?.afterBridgeDestroy?.emit(info, {

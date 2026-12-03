@@ -374,4 +374,176 @@ describe('Bridge RSC Server + Client hydration & Flight-only refresh', () => {
       globalThis.fetch = originalFetch;
     }
   });
+
+  it('queues concurrent render() during delayed hydrate() without creating a conflicting root, and cancels hydrate() cleanly on concurrent destroy()', async () => {
+    const hydrateRootSpy = jest.fn(hydrateRoot);
+    const createRootSpy = jest.fn(createRoot);
+
+    // Helper: create a manually controlled Flight stream so row 0 can be delayed
+    const createDeferredFlight = () => {
+      let controller!: ReadableStreamDefaultController<Uint8Array>;
+      const stream = new ReadableStream<Uint8Array>({
+        start(c) {
+          controller = c;
+        },
+      });
+      return {
+        stream,
+        emitRow0(category: string) {
+          controller.enqueue(
+            encoder.encode(
+              `${JSON.stringify({ row: 0, title: `Server ${category}` })}\n`,
+            ),
+          );
+        },
+        emitRow1AndClose(category: string) {
+          controller.enqueue(
+            encoder.encode(
+              `${JSON.stringify({ row: 1, detail: `Streamed ${category} detail` })}\n`,
+            ),
+          );
+          controller.close();
+        },
+      };
+    };
+
+    // Render SSR HTML for initial "books" payload so hydrateRoot matches DOM cleanly
+    const ssrServer = createBridgeRscServerComponent({
+      renderRscStream: () => encodeMockRscFlight('books'),
+      decodeRscStream: (stream) => decodeMockRscFlight(stream),
+      async renderHtmlStream(element, info) {
+        const stream = await renderToReadableStream(element, {
+          identifierPrefix: info.identifierPrefix,
+          signal: info.signal,
+        });
+        await stream.allReady;
+        return { stream };
+      },
+    });
+    const ssrResult = await ssrServer().renderStream!({
+      instanceId: 'rsc-race-1',
+      identifierPrefix: 'mf-race-',
+      url: window.location.href,
+      moduleName: 'catalog/List',
+      props: { category: 'books' },
+      acceptMode: 'html+flight',
+      signal: new AbortController().signal,
+    });
+    if (!('messages' in ssrResult)) {
+      throw new Error('Expected message stream');
+    }
+    let ssrHtml = '';
+    let shellMarker: string | undefined;
+    const ssrReader = ssrResult.messages.getReader();
+    while (true) {
+      const next = await ssrReader.read();
+      if (next.done) break;
+      if (next.value.type === 'html') ssrHtml += next.value.html;
+      if (next.value.type === 'ready') {
+        shellMarker = (next.value.snapshot as { shellMarker?: string })
+          ?.shellMarker;
+      }
+    }
+
+    const clientProvider = createBridgeRscClientComponent({
+      decodeRscStream: (stream) => decodeMockRscFlight(stream),
+      hydrateRoot: hydrateRootSpy,
+      createRoot: createRootSpy,
+      async fetchFlight(info) {
+        return {
+          flight: encodeMockRscFlight(String(info.category || 'updated')),
+        };
+      },
+    })();
+
+    // Case A: concurrent render() resolves WHILE hydrate() is still awaiting row 0
+    const containerA = document.createElement('div');
+    containerA.innerHTML = ssrHtml;
+    document.body.appendChild(containerA);
+    const deferredA = createDeferredFlight();
+    const recoverableErrors: unknown[] = [];
+
+    const hydratePromiseA = clientProvider.hydrate!({
+      dom: containerA,
+      moduleName: 'catalog/List',
+      snapshot: { shellMarker },
+      flight: deferredA.stream,
+      rootOptions: {
+        identifierPrefix: 'mf-race-',
+        onRecoverableError(err) {
+          recoverableErrors.push(err);
+        },
+      },
+    });
+
+    // Fire render() while hydrate() is still awaiting row 0!
+    await act(async () => {
+      await clientProvider.render({
+        dom: containerA,
+        moduleName: 'catalog/List',
+        category: 'vinyl',
+      });
+    });
+
+    // Must NOT have created a conflicting CSR root while hydration is pending
+    expect(createRootSpy).toHaveBeenCalledTimes(0);
+    expect(hydrateRootSpy).toHaveBeenCalledTimes(0);
+
+    // Now unblock the delayed initial hydration shell
+    await act(async () => {
+      deferredA.emitRow0('books');
+      deferredA.emitRow1AndClose('books');
+      await hydratePromiseA;
+      await new Promise((r) => setTimeout(r, 40));
+    });
+
+    expect(createRootSpy).toHaveBeenCalledTimes(0);
+    expect(hydrateRootSpy).toHaveBeenCalledTimes(1);
+    expect(recoverableErrors).toEqual([]);
+    // Queued render() update ("vinyl") must have been applied smoothly after hydration
+    expect(containerA.querySelector('[data-testid="title"]')?.textContent).toBe(
+      'Server vinyl',
+    );
+    expect(
+      containerA.querySelector('[data-testid="detail"]')?.textContent,
+    ).toBe('Streamed vinyl detail');
+
+    await act(async () => {
+      clientProvider.destroy({ moduleName: 'catalog/List', dom: containerA });
+    });
+
+    // Case B: concurrent destroy({ dom }) WITHOUT signal abort while hydrate() is awaiting row 0
+    hydrateRootSpy.mockClear();
+    createRootSpy.mockClear();
+    const containerB = document.createElement('div');
+    containerB.innerHTML = ssrHtml;
+    document.body.appendChild(containerB);
+    const deferredB = createDeferredFlight();
+
+    const hydratePromiseB = clientProvider.hydrate!({
+      dom: containerB,
+      moduleName: 'catalog/List',
+      snapshot: { shellMarker },
+      flight: deferredB.stream,
+      rootOptions: { identifierPrefix: 'mf-race-' },
+    });
+
+    // Destroy before row 0 arrives (without aborting any signal)
+    clientProvider.destroy({ moduleName: 'catalog/List', dom: containerB });
+
+    // Even if the delayed stream later resolves, hydrate() must exit cleanly without mounting an orphan root
+    await act(async () => {
+      try {
+        deferredB.emitRow0('books');
+        deferredB.emitRow1AndClose('books');
+      } catch {
+        // Stream may already be cancelled by destroy()
+      }
+      await hydratePromiseB;
+      await new Promise((r) => setTimeout(r, 20));
+    });
+
+    expect(hydrateRootSpy).toHaveBeenCalledTimes(0);
+    expect(createRootSpy).toHaveBeenCalledTimes(0);
+  });
 });

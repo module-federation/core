@@ -319,6 +319,14 @@ describe('Bridge RSC dual-mode stream & HTTP service', () => {
       shellMarker: 'mf-rsc-shell',
     });
 
+    // First-screen HTML pixels and `ready` MUST strictly precede the first `flight` frame
+    const firstHtmlIdx = msgs.findIndex((m) => m.type === 'html');
+    const readyIdx = msgs.findIndex((m) => m.type === 'ready');
+    const firstFlightIdx = msgs.findIndex((m) => m.type === 'flight');
+    expect(firstHtmlIdx).toBeGreaterThanOrEqual(0);
+    expect(readyIdx).toBeGreaterThan(firstHtmlIdx);
+    expect(firstFlightIdx).toBeGreaterThan(readyIdx);
+
     const flightFrames = msgs.filter(
       (m): m is Extract<BridgeSSRMessage, { type: 'flight' }> =>
         m.type === 'flight',

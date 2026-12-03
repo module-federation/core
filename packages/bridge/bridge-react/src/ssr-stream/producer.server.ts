@@ -139,6 +139,23 @@ export function createNormalizeBridgeSSR(platform: BridgeServerPlatform) {
       let updatesTask: Promise<void> | undefined;
       let readyTask: Promise<void> | undefined;
       let flightTask: Promise<void> | undefined;
+      // In progressive hydration mode, keep pulling `raw.flight` immediately
+      // (preventing `tee()` backpressure from stalling HTML SSR), but buffer
+      // pre-shell Flight frames under `maxBufferedBytes` until `{ type: 'ready' }`
+      // has been emitted so first-screen HTML pixels always stream before Flight.
+      let flightReleased = !hydration;
+      const pendingFlight: Extract<BridgeSSRMessage, { type: 'flight' }>[] = [];
+      let pendingFlightBytes = 0;
+      const flushPendingFlight = () => {
+        if (flightReleased) return;
+        flightReleased = true;
+        if (!pendingFlight.length) return;
+        const queued = pendingFlight.splice(0, pendingFlight.length);
+        pendingFlightBytes = 0;
+        for (const frame of queued) {
+          send(frame);
+        }
+      };
       const startFlight = () => {
         if (!raw.flight) return;
         flightReader = raw.flight.getReader();
@@ -151,11 +168,25 @@ export function createNormalizeBridgeSSR(platform: BridgeServerPlatform) {
             if (!next.value || next.value.byteLength === 0) continue;
             for (const slice of sliceFlightBytes(next.value, maxSliceBytes)) {
               const encoded = encodeFlightChunk(slice);
-              send({
+              const frame: Extract<BridgeSSRMessage, { type: 'flight' }> = {
                 type: 'flight',
                 data: encoded.data,
                 ...(encoded.encoding ? { encoding: encoded.encoding } : {}),
-              });
+              };
+              if (flightReleased) {
+                send(frame);
+              } else {
+                const frameBytes = platform.utf8ByteLength(
+                  JSON.stringify(frame),
+                );
+                if (pendingFlightBytes + frameBytes > maxBufferedBytes) {
+                  throw Error(
+                    'Bridge producer flight buffer exceeded maxBufferedBytes before shell ready',
+                  );
+                }
+                pendingFlightBytes += frameBytes;
+                pendingFlight.push(frame);
+              }
             }
           }
         })();
@@ -195,6 +226,7 @@ export function createNormalizeBridgeSSR(platform: BridgeServerPlatform) {
               if (initial === undefined)
                 throw Error('Incomplete producer hydration metadata');
               send({ type: 'ready', snapshot: initial });
+              flushPendingFlight();
               startUpdates(true);
             })();
             void readyTask.catch(abort);
@@ -238,6 +270,8 @@ export function createNormalizeBridgeSSR(platform: BridgeServerPlatform) {
       } catch (reason) {
         abort(reason);
       } finally {
+        pendingFlight.length = 0;
+        pendingFlightBytes = 0;
         await readyTask?.catch(() => {});
         await updatesTask?.catch(() => {});
         await flightTask?.catch(() => {});
