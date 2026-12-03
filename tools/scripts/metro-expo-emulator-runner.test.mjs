@@ -95,9 +95,24 @@ async function fixture(t, scenario = 'success') {
     `
     record('harness');
     if (scenario === 'harness-fails') process.exit(6);
+    if (scenario === 'actual-readiness') {
+      const { spawnSync } = await import('node:child_process');
+      for (const [command, args, expected] of [
+        ['adb', ['-s', 'emulator-5554', 'shell', 'getprop', 'sys.boot_completed'], '1'],
+        ['retained-path-command', [], 'existing PATH kept'],
+      ]) {
+        const result = spawnSync(command, args, { encoding: 'utf8' });
+        if (result.error) throw result.error;
+        if (result.status !== 0 || result.stdout.trim() !== expected) throw new Error('Unexpected harness command result: ' + command);
+      }
+    }
   `,
   );
   if (scenario === 'actual-readiness') {
+    await program(
+      'existing-bin/retained-path-command',
+      `record('retained-path'); console.log('existing PATH kept');`,
+    );
     await copyFile(
       new URL('./metro-expo-emulator.mjs', import.meta.url),
       join(root, 'tools/scripts/metro-expo-emulator.mjs'),
@@ -116,6 +131,9 @@ async function fixture(t, scenario = 'success') {
       ANDROID_EMULATOR_HOME: unowned,
       TEST_SCENARIO: scenario,
       TEST_EVENTS: eventsPath,
+      ...(scenario === 'actual-readiness'
+        ? { PATH: join(root, 'existing-bin') }
+        : {}),
     },
     adbTimeoutMs: 2_000,
     setupTimeoutMs: 2_000,
@@ -263,7 +281,7 @@ test(
 );
 
 test(
-  'executes the real readiness CLI and records its ready evidence before acceptance',
+  'executes the real readiness CLI and retains SDK and inherited PATH for the harness',
   { timeout: 15_000 },
   async (t) => {
     const f = await fixture(t, 'actual-readiness');
@@ -283,8 +301,12 @@ test(
       readiness.window,
       'abc com.android.launcher3/.uioverrides.QuickstepLauncher',
     );
-    assert.equal(events.filter(({ event }) => event === 'probe').length, 5);
+    assert.equal(events.filter(({ event }) => event === 'probe').length, 6);
     assert.equal(events.filter(({ event }) => event === 'harness').length, 1);
+    assert.equal(
+      events.filter(({ event }) => event === 'retained-path').length,
+      1,
+    );
     assert.equal((await f.lifecycle()).status, 'succeeded');
   },
 );

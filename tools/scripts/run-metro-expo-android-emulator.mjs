@@ -7,7 +7,7 @@ import {
   writeFile,
 } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { delimiter, dirname, join, resolve } from 'node:path';
 import { finished } from 'node:stream/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
@@ -54,6 +54,9 @@ export async function runAndroidEmulator({
     ANDROID_AVD_HOME: avdHome,
     ANDROID_USER_HOME: userHome,
     ANDROID_EMULATOR_HOME: userHome,
+    PATH: [sdk && join(sdk, 'platform-tools'), env.PATH]
+      .filter(Boolean)
+      .join(delimiter),
   };
   let emulator;
   let stopping = false;
