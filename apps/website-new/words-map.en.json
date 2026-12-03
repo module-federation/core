@@ -1,0 +1,139 @@
+{
+  "React Bridge": {
+    "summary": "An isolated mounting layer in Module Federation that boots an independent React root inside a host container, supporting cross-version React, cross-framework, and routed sub-apps.",
+    "details": "Unlike rendering a remote component directly inside the host React tree, React Bridge manages mounting, prop updates, route sync, streaming SSR, and unmounting.",
+    "references": [
+      {
+        "kind": "doc",
+        "title": "Bridge Overview",
+        "url": "/guide/bridge/overview"
+      },
+      {
+        "kind": "doc",
+        "title": "React Bridge API",
+        "url": "/guide/bridge/react/api"
+      }
+    ]
+  },
+  "Service App": {
+    "summary": "A remote application whose SSR and initial data fetching run on the producer's own HTTP server, streaming HTML and matching client descriptors back to the host.",
+    "details": "Allows independent producer releases and isolates server secrets or native dependencies; consumable by both Node SSR hosts and pure CSR hosts via a same-origin ingress.",
+    "references": [
+      {
+        "kind": "doc",
+        "title": "Service App Integration",
+        "url": "/guide/bridge/react/framework-adapter/service-app"
+      },
+      {
+        "kind": "resource",
+        "title": "Modern.js Service App Guide",
+        "url": "https://modernjs.dev/guides/advanced-features/module-federation/service-app.html"
+      }
+    ]
+  },
+  "Remote Entry": {
+    "summary": "The container entrypoint file emitted by a producer (such as remoteEntry.js) that registers module loaders and shared-dependency negotiation with the host.",
+    "references": [
+      {
+        "kind": "doc",
+        "title": "Manifest & Snapshot",
+        "url": "/guide/basic/manifest-snapshot"
+      }
+    ]
+  },
+  "Manifest": {
+    "summary": "The mf-manifest.json metadata document emitted at build time describing remote entry URLs, exposed modules, assets, shared dependencies, and render protocol hints.",
+    "aliases": ["mf-manifest.json"],
+    "references": [
+      {
+        "kind": "doc",
+        "title": "Manifest & Snapshot",
+        "url": "/guide/basic/manifest-snapshot"
+      }
+    ]
+  },
+  "Streaming SSR": {
+    "summary": "Server-side rendering that streams HTML and data chunks incrementally, allowing a host and multiple remote applications to compose into a single response stream.",
+    "references": [
+      {
+        "kind": "doc",
+        "title": "Framework Adapter: Streaming SSR",
+        "url": "/guide/bridge/react/framework-adapter/ssr"
+      }
+    ]
+  },
+  "Progressive Hydration": {
+    "summary": "Hydrates the initial shell and ready loader data immediately so the UI becomes interactive while deferred data continues streaming in.",
+    "references": [
+      {
+        "kind": "doc",
+        "title": "Framework Adapter: Streaming SSR",
+        "url": "/guide/bridge/react/framework-adapter/ssr"
+      }
+    ]
+  },
+  "Memory Router": {
+    "summary": "An in-memory router that keeps remote navigation isolated from the browser address bar, ideal for embedded cards, drawers, modals, and multi-instance mounts.",
+    "aliases": ["memoryRoute"],
+    "references": [
+      {
+        "kind": "doc",
+        "title": "Loading Modules & Routing",
+        "url": "/guide/bridge/react/load-app"
+      }
+    ]
+  },
+  "Browser Router": {
+    "summary": "A URL-synced routing mode where host and remote applications synchronize navigation, deep links, and browser history through a shared basename.",
+    "references": [
+      {
+        "kind": "doc",
+        "title": "Loading Modules & Routing",
+        "url": "/guide/bridge/react/load-app"
+      }
+    ]
+  },
+  "Same-Origin Ingress": {
+    "summary": "A same-origin proxy endpoint on the host domain that validates origins and forwards CSR host requests to upstream Service Apps without exposing secret headers to browsers.",
+    "references": [
+      {
+        "kind": "doc",
+        "title": "Service App Integration",
+        "url": "/guide/bridge/react/framework-adapter/service-app"
+      }
+    ]
+  },
+  "DeploymentSnapshot": {
+    "summary": "A normalized, immutable snapshot compiled by the Deployment SDK containing a layer's route table, resolved moduleInfo, and session identifier sid.",
+    "exclude": ["/guide/deployment/deployment-sdk"],
+    "references": [
+      {
+        "kind": "doc",
+        "title": "Deployment SDK",
+        "url": "/guide/deployment/deployment-sdk"
+      }
+    ]
+  },
+  "Layered Delivery": {
+    "summary": "Returns only top-level routes and child source pointers on initial load, fetching nested child snapshots lazily only when users navigate into them.",
+    "exclude": ["/guide/deployment/deployment-sdk"],
+    "references": [
+      {
+        "kind": "doc",
+        "title": "Deployment SDK",
+        "url": "/guide/deployment/deployment-sdk"
+      }
+    ]
+  },
+  "Full Delivery": {
+    "summary": "Embeds active child snapshots inside bundledChildren on the top-level response so nested discovery resolves from memory with zero extra network round-trips.",
+    "exclude": ["/guide/deployment/deployment-sdk"],
+    "references": [
+      {
+        "kind": "doc",
+        "title": "Deployment SDK",
+        "url": "/guide/deployment/deployment-sdk"
+      }
+    ]
+  }
+}

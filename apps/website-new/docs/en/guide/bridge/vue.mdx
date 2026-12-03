@@ -1,0 +1,159 @@
+import Collapse from '@components/Collapse';
+
+# Vue 3 Bridge
+
+> Package: `@module-federation/bridge-vue3`
+
+`@module-federation/bridge-vue3` provides isolated `Vue.App` rendering and remote mounting for Vue 3:
+
+- `createBridgeComponent`: Wraps a standalone Vue 3 component or a routed Vue 3 application as a remote Bridge module.
+- `createRemoteAppComponent`: Mounts a remote Bridge module (Vue 3 or cross-framework React Bridge) inside a Vue 3 host.
+
+## Installation
+
+import { PackageManagerTabs } from '@theme';
+
+<PackageManagerTabs
+  command={{
+    npm: 'npm install @module-federation/bridge-vue3 @module-federation/enhanced',
+    yarn: 'yarn add @module-federation/bridge-vue3 @module-federation/enhanced',
+    pnpm: 'pnpm add @module-federation/bridge-vue3 @module-federation/enhanced',
+  }}
+/>
+
+## Export a Component or Application
+
+Wrap your root component with `createBridgeComponent`. When exporting a routed app or registering Vue plugins, configure `app` and return `{ router }` from `appOptions`:
+
+```ts title="src/export-app.ts"
+import { createBridgeComponent } from '@module-federation/bridge-vue3';
+import App from './App.vue';
+import router from './router';
+import customPlugin from './plugins/custom-vue-plugin';
+
+export default createBridgeComponent({
+  rootComponent: App,
+  appOptions: ({ app }) => {
+    app.use(customPlugin);
+    return { router };
+  },
+});
+```
+
+Expose the entry in your bundler's Module Federation plugin:
+
+```ts title="rsbuild.config.ts"
+import { defineConfig } from '@rsbuild/core';
+import { pluginModuleFederation } from '@module-federation/rsbuild-plugin';
+
+export default defineConfig({
+  plugins: [
+    pluginModuleFederation({
+      name: 'remote1',
+      exposes: {
+        './export-app': './src/export-app.ts',
+      },
+      shared: ['vue', 'vue-router'],
+    }),
+  ],
+});
+```
+
+## Load a Remote Module
+
+After configuring `remotes` in the host, mount the remote with `createRemoteAppComponent` and `loadRemote`:
+
+```ts title="src/router.ts"
+import { createRouter, createWebHistory } from 'vue-router';
+import { createRemoteAppComponent } from '@module-federation/bridge-vue3';
+import { loadRemote } from '@module-federation/enhanced/runtime';
+import Home from './views/Home.vue';
+
+const Remote1 = createRemoteAppComponent({
+  loader: () => loadRemote('remote1/export-app'),
+  rootAttrs: { class: 'remote-container' },
+});
+
+export default createRouter({
+  history: createWebHistory(),
+  routes: [
+    { path: '/', component: Home },
+    { path: '/remote1/:pathMatch(.*)*', component: Remote1 },
+  ],
+});
+```
+
+## API
+
+### createBridgeComponent
+
+```ts
+createBridgeComponent(options: BridgeInfo): BridgeProvider
+```
+
+**Parameters**
+
+| Option | Type | Required | Description |
+| :--- | :--- | :--- | :--- |
+| `rootComponent` | `VueComponent` | Yes | Vue root component to mount |
+| `appOptions` | `(params: { app, basename?, memoryRoute? }) => { router?: Router } \| void` | No | Registers plugins/directives on the isolated `Vue.App` instance and optionally returns `{ router }` |
+
+**Returns**
+
+A Bridge provider factory exposing `render(info)` and `destroy({ dom })`.
+
+### createRemoteAppComponent
+
+```ts
+createRemoteAppComponent<T, E extends keyof T>(options): DefineComponent
+```
+
+**Parameters**
+
+| Option | Type | Default | Description |
+| :--- | :--- | :--- | :--- |
+| `loader` | `() => Promise<T>` | Required | Remote loader function such as `() => loadRemote('remote1/export-app')` |
+| `export` | `string` | `'default'` | Named export to consume |
+| `asyncComponentOptions` | `Omit<AsyncComponentOptions, 'loader'>` | `undefined` | Options forwarded to Vue `defineAsyncComponent` |
+| `rootAttrs` | `Record<string, unknown>` | `undefined` | Attributes bound to the mounted root container DOM element |
+
+**Returns**
+
+A Vue component accepting `basename`, `memoryRoute`, and business props.
+
+<Collapse title="Full Type Definitions">
+
+```ts
+function createBridgeComponent(bridgeInfo: {
+  rootComponent: VueComponent;
+  appOptions?: (params: {
+    app: Vue.App<VueComponent>;
+    basename?: string;
+    memoryRoute?: { entryPath: string };
+    [key: string]: any;
+  }) => { router?: Router } | void;
+}): () => {
+  render(info: {
+    name?: string;
+    basename?: string;
+    memoryRoute?: { entryPath: string };
+    dom?: HTMLElement;
+  }): void;
+  destroy(info: { dom: HTMLElement }): void;
+};
+
+function createRemoteAppComponent<T, E extends keyof T>(options: {
+  loader: () => Promise<T>;
+  export?: E;
+  asyncComponentOptions?: Omit<AsyncComponentOptions, 'loader'>;
+  rootAttrs?: Record<string, unknown>;
+}): (props: {
+  basename?: string;
+  memoryRoute?: { entryPath: string };
+  [key: string]: unknown;
+}) => DefineComponent;
+```
+
+</Collapse>
+
+See the [router-demo example repository](https://github.com/module-federation/core/tree/main/apps/router-demo) for a full cross-framework and routed setup.

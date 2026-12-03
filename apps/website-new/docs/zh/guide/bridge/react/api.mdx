@@ -1,0 +1,221 @@
+import Collapse from '@components/Collapse';
+
+# API
+
+本页收录 `@module-federation/bridge-react` 的核心导出。日常接入步骤请查阅 [导出组件与应用](/guide/bridge/react/export-app.html) 与 [加载模块与路由](/guide/bridge/react/load-app.html)。
+
+## 生产者
+
+### createBridgeComponent
+
+将一个 React 组件或完整应用包装为 Bridge 模块，供消费者在独立 DOM 容器中挂载和销毁。
+
+```ts
+createBridgeComponent<T = any>(options: ProviderFnParams<T>): BridgeProvider<T>
+```
+
+按生产者使用的 React 版本选择导入入口：React 19 用 `@module-federation/bridge-react/v19`，React 18 用 `/v18`，React 16 / 17 用根入口 `@module-federation/bridge-react`，Node SSR 端用 `/server`。
+
+**参数**
+
+| 参数 | 类型 | 必填 | 说明 |
+| :--- | :--- | :--- | :--- |
+| `rootComponent` | `React.ComponentType<T>` | 是 | 要挂载的根组件或应用入口，业务 Props 类型 `T` 会自动推导至消费端 |
+| `defaultRootOptions` | `CreateRootOptions` | 否 | 透传给 React 18 / 19 `createRoot` 与 `hydrateRoot` 的默认选项（如 `identifierPrefix`、`onRecoverableError`） |
+| `createRoot` | `(container, options?) => Root` | 否 | 自定义 React 18 / 19 根创建函数 |
+| `render` | `(App, container, info) => RootType \| Promise<RootType>` | 否 | 自定义客户端挂载逻辑，返回 Root 供后续更新与卸载复用 |
+| `hydrate` | `(App, container, info) => RootType \| Promise<RootType>` | 否 | 元框架扩展：服务端水合回调，详见 [生命周期与路由连接](/guide/bridge/react/framework-adapter/lifecycle-and-routing.html) |
+| `renderStream` | `(App, info) => Promise<BridgeSSRResult>` | 否 | 元框架扩展：Node 流式 SSR 渲染回调，详见 [接入流式 SSR](/guide/bridge/react/framework-adapter/ssr.html) |
+| `isService` | `boolean` | 否 | 元框架扩展：声明为 Service App，详见 [接入 Service App](/guide/bridge/react/framework-adapter/service-app.html) |
+
+**返回值**
+
+返回一个 `BridgeProvider<T>` 工厂函数，须作为导出模块的 `export default` 暴露。
+
+<Collapse title="完整类型定义">
+
+```ts
+interface CreateRootOptions {
+  identifierPrefix?: string;
+  onRecoverableError?: (error: unknown) => void;
+  transitionCallbacks?: unknown;
+}
+
+interface RenderParams {
+  moduleName?: string;
+  basename?: string;
+  memoryRoute?: BridgeMemoryRouteOptions;
+  dom: HTMLElement;
+  signal?: AbortSignal;
+  rootOptions?: CreateRootOptions;
+  [key: string]: unknown;
+}
+
+interface DestroyParams {
+  moduleName: string;
+  dom: HTMLElement;
+}
+
+interface ProviderFnParams<T> {
+  rootComponent: React.ComponentType<T>;
+  isService?: boolean;
+  render?: (
+    App: React.ReactElement,
+    id?: HTMLElement | string,
+    info?: RenderParams & BridgeRendererContext,
+  ) => RootType | Promise<RootType>;
+  hydrate?: (
+    App: React.ReactElement,
+    container: HTMLElement,
+    info: HydrateParams & BridgeRendererContext,
+  ) => RootType | Promise<RootType>;
+  renderStream?: (
+    App: React.ReactElement,
+    info: BridgeSSRRequest & BridgeRendererContext,
+  ) => Promise<BridgeSSRResult | BridgeSSRMessageResult>;
+  createRoot?: (
+    container: Element | DocumentFragment,
+    options?: CreateRootOptions,
+  ) => Root;
+  hydrateRoot?: (
+    container: Element | DocumentFragment,
+    children: React.ReactNode,
+    options?: CreateRootOptions,
+  ) => Root;
+  defaultRootOptions?: CreateRootOptions;
+}
+```
+
+</Collapse>
+
+## 消费者
+
+### createReactRemote
+
+创建一个统一的远程 React 组件。运行时根据远程 Manifest 自动选择同树组件渲染或 Bridge 独立容器渲染。
+
+```ts
+createReactRemote<Props = Record<string, unknown>>(
+  options: CreateReactRemoteOptions,
+): React.ComponentType<Props>
+```
+
+默认从 `@module-federation/bridge-react` 导入（内置 React Router 自动 `basename` 推导）；不需要内置 Router 依赖时可从 `@module-federation/bridge-react/base` 导入。
+
+**参数**
+
+| 参数 | 类型 | 默认值 | 说明 |
+| :--- | :--- | :--- | :--- |
+| `remote` | `() => unknown` | 必填 | 返回 MF 导出值、模块命名空间或其 Promise 的函数，如 `() => loadRemote('shop/App')` 或 `() => Preloaded` |
+| `loading` | `React.ReactNode` | `null` | 加载期间显示的占位内容 |
+| `fallback` | `(info: { error: Error; retry: () => void }) => React.ReactNode` | `undefined` | 加载或渲染失败时的回退渲染函数；省略时错误上抛给父级 ErrorBoundary |
+| `exportName` | `string` | `'default'` | 普通远程组件的具名导出名（Bridge 模块仅支持默认导出） |
+| `basename` | `string` | 自动推导 | 宿主联动路由时的挂载路径前缀 |
+| `memoryRoute` | `BridgeMemoryRouteOptions` | `undefined` | 启用独立内存路由的配置对象，详见下方 [memoryRoute 选项](#memoryroute-选项) |
+| `noSSR` | `boolean` | `false` | 设为 `true` 时跳过服务端执行，仅在客户端加载渲染 |
+| `render` | `'component' \| 'bridge'` | 自动识别 | 显式指定渲染协议，仅用于未带协议元信息的旧版 Bridge 模块 |
+| `instance` | `ModuleFederation \| null` | 默认实例 | 指定使用的 MF Runtime 实例 |
+| `dataFetchParams` | `DataFetchParams` | `undefined` | 透传给普通组件数据获取函数的参数 |
+| `injectLink` | `boolean` | `true` | 普通组件 SSR 时是否自动注入远程样式标签 |
+| `injectScript` | `boolean` | `false` | 普通组件 SSR 时是否自动注入远程脚本标签 |
+| `delayLoading` | `number` | `undefined` | 延迟显示 `loading` 的毫秒数 |
+| `navigation` | `BridgeNavigation` | `undefined` | 自定义宿主导航适配器（供元框架双向路由连接使用） |
+
+**返回值**
+
+返回一个标准 React 组件，业务 Props 直接平铺写在 JSX 上（如 `<ProductApp id="42" />`）。传入带类型的 `loadRemote<typeof import('...')>` 或静态导入时会自动推导 Props 类型。
+
+### ReactRemote
+
+声明式远程组件，接受与 `createReactRemote` 完全相同的控制选项，并通过单独的 `props` 属性传递业务参数，避免与控制项重名冲突：
+
+```tsx
+<ReactRemote
+  remote={loadProductApp}
+  loading={<div>Loading...</div>}
+  basename="/shop"
+  props={{ id: '42' }}
+/>
+```
+
+使用时请保持 `remote` 函数引用稳定（定义在模块顶层或使用 `useCallback`），避免父组件重渲染时重置加载状态。
+
+### memoryRoute 选项
+
+传入 `memoryRoute` 对象字面量可让远程应用在独立内存历史栈上运行，不修改浏览器 URL：
+
+| 字段 | 类型 | 默认值 | 说明 |
+| :--- | :--- | :--- | :--- |
+| `entryPath` | `string` | `'/'` | 单个初始路径（如 `'/detail/42?tab=specs'`）；未传 `initialEntries` 时生效 |
+| `initialEntries` | `BridgeMemoryRouteEntry[]` | `undefined` | 完整初始历史栈，每项可为路径字符串或 `{ pathname, search, hash, state, key }` |
+| `initialIndex` | `number` | 末尾索引 | `initialEntries` 中当前激活的条目索引 |
+| `initialState` | `unknown` | `undefined` | 配合 `entryPath` 使用的初始 `location.state` |
+| `basename` | `string` | `'/'` | 内存路由内部使用的路径前缀 |
+
+<Collapse title="完整类型定义">
+
+```ts
+type BridgeMemoryRouteEntry =
+  | string
+  | {
+      pathname?: string;
+      search?: string;
+      hash?: string;
+      state?: unknown;
+      key?: string;
+    };
+
+interface BridgeMemoryRouteOptions {
+  entryPath?: string;
+  initialEntries?: BridgeMemoryRouteEntry[];
+  initialIndex?: number;
+  initialState?: unknown;
+  basename?: string;
+}
+
+interface ReactRemoteErrorInfo {
+  error: Error;
+  retry: () => void;
+}
+
+interface CreateReactRemoteOptions<Source extends () => unknown = () => unknown> {
+  remote: Source;
+  instance?: ModuleFederation | null;
+  exportName?: string;
+  render?: 'component' | 'bridge';
+  loading?: React.ReactNode;
+  fallback?: (info: ReactRemoteErrorInfo) => React.ReactNode;
+  noSSR?: boolean;
+  dataFetchParams?: DataFetchParams;
+  injectScript?: boolean;
+  injectLink?: boolean;
+  delayLoading?: number;
+  basename?: string;
+  memoryRoute?: BridgeMemoryRouteOptions;
+  navigation?: BridgeNavigation;
+}
+```
+
+</Collapse>
+
+## 路由与元框架辅助
+
+以下 API 从 `@module-federation/bridge-react/base`（服务端亦从 `/server`）导出，供自定义路由或元框架适配器使用，详细接入示例见 [生命周期与路由连接](/guide/bridge/react/framework-adapter/lifecycle-and-routing.html)：
+
+| API | 签名 | 作用 |
+| :--- | :--- | :--- |
+| `useBridgeRouter` | `() => ProviderParams \| null` | 在远程组件树内读取宿主传入的 `basename`、`memoryRoute` 与 `navigation` 适配器 |
+| `createBridgeRouterConnector` | `(options: { navigation?: BridgeNavigation; onError?: (err: unknown) => void }) => BridgeRouterConnector` | 创建框架无关的双向路由连接器（`attach` / `setNavigation` / `dispose`） |
+| `normalizeBridgeMemoryRoute` | `(memoryRoute?: BridgeMemoryRouteOptions) => NormalizedBridgeMemoryRoute \| undefined` | 将 `memoryRoute` 规范化为 `{ initialEntries, initialIndex, activePath, basename }`，统一 CSR / SSR / Service App 语义 |
+
+## 兼容旧版
+
+`createRemoteAppComponent` 仍保留用于兼容存量 CSR Bridge 项目，新项目请使用 `createReactRemote` / `<ReactRemote>`：
+
+| 对比项 | `createReactRemote` / `<ReactRemote>` | `createRemoteAppComponent`（旧版） |
+| :--- | :--- | :--- |
+| 消费目标 | 统一支持普通组件、Bridge 模块与 Service App | 仅限 Bridge 模块 |
+| 加载入参 | `remote: () => loadRemote(...)` 或 `() => Preloaded` | `loader: () => loadRemote(...)` |
+| 导出名选项 | `exportName` | `export` |
+| `loading` / `fallback` | 可选；`fallback` 为 `({ error, retry }) => ReactNode` | 必填；`fallback` 为 React 组件 |
+| 流式 SSR / Service App | 支持 | 不支持（仅 CSR） |

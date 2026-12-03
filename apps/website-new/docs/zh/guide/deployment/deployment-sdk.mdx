@@ -2,36 +2,29 @@
 title: 使用 Deployment SDK 搭建动态应用部署平台
 ---
 
+import ThemeDiagram from '@components/ThemeDiagram';
+
 # 使用 Deployment SDK 搭建动态应用部署平台
 
 在传统的 Module Federation 架构中，远程模块地址（`remotes`）和路由挂载关系通常写死在宿主项目的构建配置中。每次新增子应用、切换版本或调整嵌套路由结构时，都需要修改宿主代码并重新构建发布。
 
 `@module-federation/sdk` 内置了一套框架无关的 **Deployment SDK**，帮助你在 BFF、Serverless、Edge Worker 或自有配置中心之上，快速搭建一个支持**动态路由编排、多层应用嵌套、全量/分层下发与版本一致性校验**的轻量部署平台，而无需修改 `@module-federation/runtime-core` 或侵入现有构建流程。
 
-## 核心架构与数据流
+## 工作流程
 
-Deployment SDK 将「控制面编译与存储」和「消费端发现状态机」解耦为四个可自由组合的原语：
+Deployment SDK 将控制面的编译存储与运行面的动态发现解耦为四个可自由组合的原语：
 
-```text
-应用拓扑配置 (DeploymentConfig)
-  │  computeDeploymentSnapshot()  ── 拉取 mf-manifest.json、校验 expose、展开静态依赖
-  ▼
-标准化快照 (DeploymentSnapshot)  ── 包含 routes、moduleInfo、sources、bundledChildren、sid
-  │  DeploymentStore (MySQL / Redis / S3 / Memory)
-  ▼
-发现服务接口 (createDiscoveryHandler)  ── 标准 Web Request -> Response，输出 Full 或 Layered 快照
-  │  createDeploymentClient()  ── 消费端递归解析、事务暂存 (staging)、sid 409 校验与 SSR 注水
-  ▼
-应用运行时（如 Modern.js 原生内置集成，或任意自研/社区框架）
-```
+<ThemeDiagram
+  light="/guide/deployment/deployment-sdk-flow-zh-light.svg"
+  dark="/guide/deployment/deployment-sdk-flow-zh-dark.svg"
+  alt="Deployment SDK 控制面与消费端数据流"
+/>
 
-## 快速上手：搭建一个动态部署发现服务
+下面以 Node.js、BFF 或 Edge 运行时为例，演示如何搭建一套支持多层嵌套的部署发现服务。
 
-下面以 Node.js / BFF / Edge 运行时为例，演示如何用几十行代码搭起一套支持多层嵌套的部署发现服务。
+## 定义应用拓扑配置
 
-### 1. 定义应用拓扑配置（`DeploymentConfig`）
-
-每个可独立发布的层级对应一个 `source`（配置表名）。例如宿主团队维护 `source = "portal"`，商城团队独立维护 `source = "shop-children"`：
+每个可独立发布的层级对应一份 `DeploymentConfig` 及独立的 `source`（配置表名）。例如宿主团队维护 `source = "portal"`，商城团队独立维护 `source = "shop-children"`：
 
 ```ts title="platform/config.ts"
 import type { DeploymentConfig } from '@module-federation/sdk';
@@ -82,12 +75,14 @@ export const shopChildrenConfig: DeploymentConfig = {
 ```
 
 :::tip 兼容老版本 Bridge 生产者
+
 如果某个存量远程应用的 `mf-manifest.json` 未包含 `exposes[i].render` 元信息，可在 `applications[i]` 中显式传入 `render: 'bridge'`，消费端会将其透传给 Bridge 渲染层。
+
 :::
 
-### 2. 编译与存储部署快照（`computeDeploymentSnapshot` & `DeploymentStore`）
+## 编译并存储部署快照
 
-发布配置时调用 `computeDeploymentSnapshot`，SDK 会自动拉取各生产者的 `mf-manifest.json`、校验 `expose` 是否真实存在、检测同消费者内的模块版本冲突、递归展开普通静态依赖，并产出标准化的 `DeploymentSnapshot`：
+发布配置时调用 `computeDeploymentSnapshot`，SDK 会自动拉取各生产者的 `mf-manifest.json`、校验 `expose` 是否真实存在、检测同消费者内的模块版本冲突、递归展开普通静态依赖，并产出标准化的 `DeploymentSnapshot`；随后写入实现 `DeploymentStore` 接口的存储层：
 
 ```ts title="platform/publish.ts"
 import {
@@ -110,7 +105,7 @@ export async function publishAll() {
 }
 ```
 
-### 3. 暴露 HTTP 发现接口（`createDiscoveryHandler`）
+## 暴露 HTTP 发现接口
 
 `createDiscoveryHandler` 基于标准 Web `Request -> Response` 编写，可直接挂载到 Node HTTP Server、Modern.js BFF、Hono、Next.js Route Handler 或 Cloudflare Workers：
 
@@ -133,12 +128,12 @@ export const handleDiscovery = createDiscoveryHandler({
 
 ## 下发策略与版本一致性
 
-### 全量下发（Full）与分层按需下发（Layered）
+### 全量下发与分层按需下发
 
 同一份 `DeploymentSnapshot` 编译产物可同时服务两种下发策略，区别仅在于返回给客户端的顶层快照是否内联了 `bundledChildren`：
 
-- **分层按需下发（Layered，默认）**：请求 `portal` 时只返回 L1 自身的 `routes`、`moduleInfo` 与轻量的 `sources` 指针；当用户真正导航进入 `/shop/reviews` 时，客户端才按需发请求拉取 `shop-children`。首屏体积最小，适合深层嵌套或子应用数量庞大的平台。
-- **全量打包下发（Full）**：服务端在返回 `portal` 时，将已激活的子快照放入 `bundledChildren[childKey]` 一并下发。客户端递归发现 L2 时直接命中内存，**零额外网络请求**，同时依然保留独立 `source` 的 `sid` 一致性校验：
+- **分层按需下发（默认）**：请求 `portal` 时只返回 L1 自身的 `routes`、`moduleInfo` 与轻量的 `sources` 指针；当用户真正导航进入 `/shop/reviews` 时，客户端才按需发请求拉取 `shop-children`。首屏体积最小，适合深层嵌套或子应用数量庞大的平台。
+- **全量打包下发**：服务端在返回 `portal` 时，将已激活的子快照放入 `bundledChildren[childKey]` 一并下发。客户端递归发现 L2 时直接命中内存，**零额外网络请求**，同时依然保留独立 `source` 的 `sid` 一致性校验：
 
 ```ts
 const childKey = Object.keys(portalSnap.sources)[0];
@@ -150,19 +145,21 @@ const fullPortalSnap = {
 };
 ```
 
-### 锁死子应用版本（`fixedChildren`）
+### 固定子应用版本
 
 如果宿主在大促封板等场景下不希望子应用独立发版影响当前基座，可在父配置中传入 `children: { source: 'shop-children', deploymentId: shopDepId }` 并在 `computeDeploymentSnapshot` 中提供 `options.readDeployment`。编译期会将指定历史快照冻结内联进 `fixedChildren`，后续子应用继续发布新版本也不会导致父应用漂移。
 
-### 会话级快照一致性与 409 过期校验（`sid`）
+### 会话级一致性与过期校验
 
 当同一页面会话中前后两次读取同一个 `source` 时，若后台恰好发布了新版导致返回的 `sid` 发生变化，`createDeploymentClient` 会抛出 `DeploymentSnapshotExpiredError`（`code === 'MF_DEPLOYMENT_SNAPSHOT_EXPIRED'`），`createDiscoveryHandler` 会自动返回 HTTP `409`。消费端可以据此执行受防循环保护的页面刷新或延迟切换，避免同一会话中混跑不兼容的新旧版本。
 
 :::note
+
 如果不需要跨导航的一致性校验（例如纯静态 JSON 托管），配置中省略 `sid` 即可，客户端会自动跳过 `sid` 比对。
+
 :::
 
-## 进阶：对接企业私有模块中心
+## 对接私有模块注册中心
 
 如果你的企业内部不是通过公网 `manifestUrl` 托管产物，而是基于内部模块注册表（版本号、Tag 标签、Semver、多机房 CDN 域名替换）管理模块，可通过 `ComputeDeploymentSnapshotOptions` 提供的 3 个扩展钩子无缝对接：
 
@@ -200,13 +197,13 @@ const snapshot = await computeDeploymentSnapshot(config, {
 });
 ```
 
-## 客户端接入与框架集成参考
+## 客户端接入
 
-### 开箱即用：在 Modern.js 中直接消费
+### 在 Modern.js 中使用
 
-如果你使用 **Modern.js**，无需自行编写路由拦截、Bridge 嵌套透传、多实例 `mountId` 隔离或 SSR 注水逻辑——Modern.js 已通过 **`moduleFederation.discovery`** 原生内置完整集成。
+如果你使用 **Modern.js**，无需自行编写路由拦截、Bridge 嵌套透传、多实例 `mountId` 隔离或 SSR 注水逻辑——Modern.js 已通过 `moduleFederation.discovery` 原生内置完整集成。
 
-只需两步即可将消费端对接到上面搭建的部署服务：
+只需两个文件即可将消费端对接到上面搭建的部署服务：
 
 ```ts title="modern.config.ts"
 import { appTools, defineConfig } from '@modern-js/app-tools';
@@ -242,18 +239,18 @@ export default function load(ctx: DiscoveryContext) {
 export const lifecycle = client.lifecycle;
 ```
 
-👉 完整的多层嵌套路由、`useDiscovery()`、SSR 水合、Service App 联动与百级应用性能优化实践，请直接阅读 **[Modern.js 官方文档：动态应用发现与多层路由](https://modernjs.dev/zh/guides/topic-detail/module-federation/discovery.html)**。
+完整的多层嵌套路由、`useDiscovery()`、SSR 水合、Service App 联动与百级应用性能优化实践，请参阅 [Modern.js 动态应用发现与多层路由](https://modernjs.dev/zh/guides/advanced-features/module-federation/discovery.html)。
 
-### 在其他框架中自行集成（以 Modern.js 为参考实现）
+### 在其他框架中集成
 
-如果你正在基于 React Router、Next.js、Nuxt 或自研微前端基座集成 Deployment SDK，可以直接参考 **[Modern.js 的内置集成方案](https://modernjs.dev/zh/guides/topic-detail/module-federation/discovery.html)**，核心只需围绕 `createDeploymentClient` 完成以下 4 步闭环：
+如果你正在基于 React Router、Next.js、Nuxt 或自研微前端基座集成 Deployment SDK，可直接以 [Modern.js 内置集成方案](https://modernjs.dev/zh/guides/advanced-features/module-federation/discovery.html) 为参考实现，核心围绕 `createDeploymentClient` 完成以下 4 步闭环：
 
 1. **按导航发起事务发现**：在首屏渲染与路由跳转拦截中生成唯一 `transactionId`，按当前 `pathname` 从根层（`consumer: null`, `mountId: 'root'`）开始调用 `client.getApplications(ctx)`；若命中的路由声明了 `discoverChildren: true`，则推进 `basename` 与 `mountId` 递归继续调用下一层。
 2. **注册快照并注入动态路由**：将收集到的所有层 `moduleInfo` 写入 `helpers.global.addGlobalSnapshot(...)` 并向 MF 实例执行 `registerRemotes(...)`，再将 `routes` 动态注入当前层的路由树（优先保留精确静态路由，动态路由置于通配 `*` 之前）。
-3. **原子提交与失败丢弃（Staging）**：整条发现链校验成功并更新路由后，调用 `client.lifecycle.onCommit(transactionId)`；若导航被新跳转打断、超时或抛出 409，调用 `client.lifecycle.onDiscard(transactionId)` 清理未提交的暂存记录，避免污染当前页面。
+3. **事务暂存与原子提交**：整条发现链校验成功并更新路由后，调用 `client.lifecycle.onCommit(transactionId)`；若导航被新跳转打断、超时或抛出 409，调用 `client.lifecycle.onDiscard(transactionId)` 清理未提交的暂存记录，避免污染当前页面。
 4. **SSR 脱水与浏览器注水**：若宿主支持 SSR，服务端渲染结束时调用 `client.lifecycle.dehydrate()` 将已接受的 `sid` 与挂载映射随 HTML 序列化下发；浏览器首屏启动时调用 `client.lifecycle.hydrate(state)` 恢复同代上下文，避免重复请求并保持 409 检测连续性。
 
-## API 速查表
+## API
 
 | 导出符号 | 运行环境 | 职责说明 |
 | :--- | :--- | :--- |

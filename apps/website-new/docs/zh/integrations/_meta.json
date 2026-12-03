@@ -25,12 +25,5 @@
     "label": "Framework",
     "collapsible": true,
     "collapsed": true
-  },
-  {
-    "type": "dir-section-header",
-    "name": "practice",
-    "label": "实践",
-    "collapsible": true,
-    "collapsed": true
   }
 ]

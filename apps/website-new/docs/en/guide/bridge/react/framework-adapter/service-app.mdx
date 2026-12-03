@@ -1,0 +1,158 @@
+import ThemeDiagram from '@components/ThemeDiagram';
+
+# Service App Integration
+
+:::tip Built-in Reference Implementation
+
+Modern.js implements all build-plugin, server, and runtime pieces described on this page out of the box (end users only configure `isService: true` and `moduleFederation.serviceProvider` / `services`). See the [Modern.js Service App Guide](https://modernjs.dev/guides/advanced-features/module-federation/service-app.html).
+
+:::
+
+## What Is a Service App?
+
+In standard [Bridge Streaming SSR](/guide/bridge/react/framework-adapter/ssr.html), the host executes the producer's Node bundle **inside the host process**. **A Service App instead keeps remote SSR and initial data fetching inside the producer's own HTTP server**—solving three common challenges:
+
+- **Runtime & secret isolation**: Producer RPCs, databases, and credentials never ship to external hosts.
+- **Independent scaling & releases**: Roll out new service deployments behind a stable endpoint without rebuilding hosts.
+- **SSR for pure CSR hosts**: Even a CSR-only host can stream pre-rendered remote HTML through a same-origin ingress.
+
+<ThemeDiagram
+  light="/guide/bridge/service-app-architecture-en-light.svg"
+  dark="/guide/bridge/service-app-architecture-en-dark.svg"
+  alt="Service App Build-Time Manifest Metadata and Runtime SSR/CSR Architecture"
+/>
+
+## Build Plugin & Manifest Metadata
+
+Application developers declare a Service App simply by setting `isService: true`:
+
+```tsx title="src/exports/WeatherApp.tsx"
+export default createFrameworkBridgeComponent({
+  rootComponent: WeatherRoot,
+  isService: true,
+});
+```
+
+At build time, Module Federation Core and your framework's build plugin collaborate to produce `mf-manifest.json`:
+
+1. **Automatic static detection in Core**: `@module-federation/manifest` inspects `exposes` ASTs during compilation. When it finds `createBridgeComponent({ isService: true })`, it sets `render: 'bridge'` and `isService: true` on `stats.exposes[i]`.
+2. **Deployment URL metadata supplied by your framework plugin**: Because Core does not know which HTTP origin or route prefix your framework server uses, `ManifestManager` requires your build plugin (via `manifest.additionalData` or a stats hook) to populate two public fields whenever Service exposes exist:
+   - `stats.metaData.serviceBaseUrl`: The public base URL of the producer HTTP service (for example combining your configured public `origin` and `server.baseUrl` into `'https://weather.example.com/weather/'`, independent of static asset CDN `publicPath`).
+   - `stats.exposes[i].servicePath`: The relative HTTP path for that expose under `serviceBaseUrl` (for example `'_mf/service/WeatherApp'`).
+
+```ts title="framework/cli/service-manifest.ts"
+import { getServiceUrl, type Stats } from '@module-federation/sdk';
+
+export function injectServiceManifestMetadata(
+  stats: Stats,
+  serviceOrigin: string,
+  basePath = '/',
+): Stats {
+  const services = stats.exposes.filter((expose) => expose.isService);
+  if (!services.length) return stats;
+
+  const normalizedBase = basePath.endsWith('/') ? basePath : `${basePath}/`;
+  stats.metaData.serviceBaseUrl = `${serviceOrigin}${normalizedBase}`;
+
+  for (const expose of services) {
+    const rawName = (expose.path ?? `./${expose.name}`).replace(/^\.\//, '');
+    expose.servicePath = `_mf/service/${encodeURIComponent(rawName)}`;
+    // Validate the combined URL early at build time
+    getServiceUrl(stats.metaData.serviceBaseUrl, expose.servicePath);
+  }
+  return stats;
+}
+```
+
+The emitted public `mf-manifest.json` (and platform Snapshot) omits the internal `isService` flag and publishes:
+
+- `metaData.serviceBaseUrl`: `"https://weather.example.com/weather/"`
+- `exposes[i]`: `{ ..., "render": "bridge", "servicePath": "_mf/service/WeatherApp" }`
+
+Your build plugin should also:
+
+- Verify that the producer's Node SSR build is enabled (emitting a clear build diagnostic if the server artifact is missing);
+- Assign one consistent `MF_BUILD_VERSION` across the paired browser and Node builds and emit content-hashed client entries so older in-flight HTML responses can still load their matching client chunks during rollouts.
+
+## Producer HTTP Endpoint
+
+When starting the producer server, read exposes carrying `servicePath` from the local manifest, load each real Node expose, and mount `createBridgeServiceHandler` from `@module-federation/bridge-react/service-node`:
+
+```ts title="framework/server/service-route.ts"
+import { createBridgeServiceHandler } from '@module-federation/bridge-react/service-node';
+
+const handler = createBridgeServiceHandler({
+  buildVersion: manifestBuildVersion,
+  // Runs before every cache lookup and render (or handle auth in pre-route middleware)
+  authorize: authenticateRequest,
+  validate: validateDeploymentConstraints,
+  cache: userCacheConfig, // Optional, e.g. { maxAgeMs: 60_000 }
+  render: async (info) => {
+    const result = await nodeProducer.renderStream!(info);
+    return {
+      ...result,
+      // Attach the public client Snapshot selected for this render so browsers hydrate with matching client code across independent service deployments
+      client: {
+        name: manifest.name,
+        expose: exposePath,
+        snapshot: currentPublicBrowserSnapshot,
+        dependencies: loadedNestedDependencies,
+      },
+    };
+  },
+});
+```
+
+If your framework coordinates SSR cache draining and live updates, pass `{ work }` when invoking `handler(request, { work })` and track background framework tasks via `info.work` (`work` stays server-local and is never serialized into requests, cache keys, or response frames).
+
+## Host Runtime Plugins & Same-Origin Ingress
+
+### Node Host (SSR)
+
+Register `bridgeServicePlugin` from `@module-federation/bridge-react/service-node` in the host's Node runtime. Upstream URLs are derived automatically from the resolved Snapshot (`serviceBaseUrl` + `servicePath`), while private policies can be supplied directly or through a lazy getter:
+
+```ts title="framework/runtime/service.node.ts"
+import { bridgeServicePlugin } from '@module-federation/bridge-react/service-node';
+
+// Evaluated lazily only after the resolved expose is identified as a Service App
+bridgeServicePlugin(() => ({
+  'weather/WeatherApp': {
+    timeoutMs: 15_000,
+    forwardHeaders: ['accept-language'], // Business headers forwarded to producer loaders
+    serviceHeaders: { authorization: `Bearer ${process.env.SERVICE_TOKEN}` }, // Server-only upstream auth
+  },
+}));
+```
+
+:::warning Share Strategy & Credential Boundaries
+
+- **Default to `loaded-first`**: `version-first` eagerly loads Node containers prior to expose selection and fails with a diagnostic when a remote contains Service exposes.
+- **Keep credentials server-only**: Read `serviceHeaders` and `forwardHeaders` from private server configuration—never embed them in browser bundles or public manifests.
+
+:::
+
+### Browser Host (CSR) & Same-Origin Ingress
+
+1. **Browser runtime plugin**: Register `bridgeServicePlugin` from `@module-federation/bridge-react/service` with a single same-origin path prefix (such as `'/_mf/service/'`):
+
+```ts title="framework/runtime/service.browser.ts"
+import { bridgeServicePlugin } from '@module-federation/bridge-react/service';
+
+bridgeServicePlugin({
+  ingressPath: '/_mf/service/',
+  services: {
+    'weather/WeatherApp': { timeoutMs: 15_000 },
+  },
+});
+```
+
+2. **Host server same-origin ingress**: Mount a server route matching `/_mf/service/:encodedModuleId` that:
+   - Validates request `Origin` / `Referer`, page URL, and bounded parameters (never trusting arbitrary upstream URLs from the browser POST body);
+   - Resolves the target module's final Snapshot on the server from trusted `remotes` (and server `runtimePlugins`) to determine the upstream Service URL;
+   - Attaches server-owned `serviceHeaders` and allowed `forwardHeaders` (optionally setting `forwardHttpErrors: true` on transparent proxies) and streams the response back to the browser receiver.
+
+## Limits & Defaults
+
+- **JSON-serializable props**: Business props crossing HTTP must be JSON-serializable.
+- **`memoryRoute` validation**: `createBridgeServiceHandler` validates and forwards `/`-prefixed `entryPath`, `initialEntries` (up to 256 items with `/`-prefixed `pathname`), in-bounds integer `initialIndex`, JSON-serializable `initialState`, and `/`-prefixed `basename`.
+- **Caching & payload limits**: Caching is off by default; when enabled, `maxAgeMs` is required (defaults: 128 entries / 32 MiB / `min(1 MiB, maxBytes)` per entry), while HTTP responses always emit `Cache-Control: no-store`. Default limits are 3 MiB per request/message, 2 MiB per HTML frame, 4 MiB per pending queue, and a 30-second timeout through stream EOF.

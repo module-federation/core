@@ -9,6 +9,11 @@
     "name": "react",
     "label": "React",
     "collapsible": true,
-    "collapsed": true
+    "collapsed": false
+  },
+  {
+    "type": "file",
+    "name": "vue",
+    "label": "Vue 3"
   }
 ]

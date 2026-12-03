@@ -1,0 +1,62 @@
+# Overview
+
+> This guide series is for **React meta-framework authors and custom micro-frontend platform maintainers**.
+
+When maintaining a React meta-framework that owns its router, data-loading pipeline, and SSR server (such as Modern.js or an internal framework), application developers should not hand-write `renderStream` callbacks, wire HTTP Service endpoints, or configure router aliases. By integrating `@module-federation/bridge-react`'s low-level subpath exports inside your framework, you can give end users zero-boilerplate application exports, bidirectional route synchronization, Streaming SSR, and Service Apps.
+
+:::tip Are You Building an Application?
+
+If you are consuming Module Federation in an application rather than building a framework adapter, jump directly to your framework's guide:
+
+- **Modern.js (Official Built-in Reference Implementation)**: Ships with everything in this series built in (`createModernBridgeComponent`, `createModernReactRemote`, progressive Streaming SSR, and Service Apps). See the [Modern.js Module Federation Guide](https://modernjs.dev/guides/advanced-features/module-federation/introduce.html).
+- **Standard Rsbuild / Rspack / Webpack / Vite apps**: Read [Exporting Components & Applications](/guide/bridge/react/export-app.html) and [Loading Modules & Routing](/guide/bridge/react/load-app.html).
+
+:::
+
+## Integration Architecture
+
+Integrating React Bridge into a meta-framework spans four composable layers:
+
+1. **Build plugin & subpath entries (this page)**: Disable default React Router build aliases, separate browser and Node entrypoints, and leverage build-time manifest protocol detection.
+2. **[Lifecycle & Routing](/guide/bridge/react/framework-adapter/lifecycle-and-routing.html)**: Bind framework `render` / `hydrate` / `renderStream` callbacks via the router-free entry (`@module-federation/bridge-react/base`) and the Node-only entry (`@module-federation/bridge-react/server`), connect host and remote routers bidirectionally with `createBridgeRouterConnector`, and normalize `memoryRoute` via `normalizeBridgeMemoryRoute` (see [Subpath Exports](#subpath-exports) below).
+3. **[Streaming SSR Integration](/guide/bridge/react/framework-adapter/ssr.html)**: Wire `createBridgeSSRController` and `BridgeSSRContext` into the host SSR pipeline for composed streaming, progressive hydration, and `csr=1` fallback recovery.
+4. **[Service App Integration](/guide/bridge/react/framework-adapter/service-app.html)**: Populate Service manifest metadata in your build plugin, mount `createBridgeServiceHandler` and a same-origin ingress on your server, and register `bridgeServicePlugin` across Node and browser runtimes.
+
+## Subpath Exports
+
+Unlike application code that imports the root entry, a meta-framework adapter selects explicit subpaths per compilation target so Node stream/HTML-parser code never enters browser bundles and `react-dom/client` is never imported on Node:
+
+| Subpath Export | Target Build | Key Exports & Role |
+| :--- | :--- | :--- |
+| `@module-federation/bridge-react/base` | Browser / Node (branches via `node` export condition) | **Router-free** unified consumers (`createReactRemote`, `ReactRemote`) and routing primitives (`useBridgeRouter`, `createBridgeRouterConnector`, `normalizeBridgeMemoryRoute`) |
+| `@module-federation/bridge-react/v19`, `/v18` | Browser | Browser producer `createBridgeComponent` bound to `react-dom/client` |
+| `@module-federation/bridge-react/server` | Node only | Node SSR producer `createBridgeComponent` and `normalizeBridgeMemoryRoute` (free of DOM and `react-dom/client`) |
+| `@module-federation/bridge-react/ssr` | Universal | `BridgeSSRContext` and shared SSR reservation/hydration types |
+| `@module-federation/bridge-react/ssr-node` | Node only | Host stream compositor `createBridgeSSRController` and stream normalizer |
+| `@module-federation/bridge-react/service` | Browser | Browser Service App runtime plugin `bridgeServicePlugin` (same-origin `ingressPath`) |
+| `@module-federation/bridge-react/service-node` | Node only | Node Service App plugin `bridgeServicePlugin`, `createBridgeServiceHandler`, and `fetchBridgeService` |
+
+## Baseline Build Plugin Conventions
+
+Configure two baseline behaviors in your framework's bundler plugin:
+
+### Disable Automatic React Router Build Aliases
+
+By default, MF bundler plugins set `bridge.enableBridgeRouter: true` and alias `react-router-dom`. Because a meta-framework manages routing through its own runtime adapter, default this option to `false`:
+
+```ts
+bridge: {
+  enableBridgeRouter: false,
+}
+```
+
+(Preserve explicit user overrides if configured.)
+
+### Automatic Build-Time Bridge Protocol Detection
+
+`@module-federation/manifest` includes a static AST analyzer:
+
+- When an expose module default-exports `createBridgeComponent(...)` (or a framework helper following the convention such as `createModernBridgeComponent(...)`), the compiler automatically annotates that expose with `render: 'bridge'` in `mf-manifest.json` without executing application code.
+- If your framework uses a custom producer factory name, you can also annotate `render: 'bridge'` via the `manifest.additionalData` hook so `createReactRemote` selects the Bridge renderer automatically.
+
+Continue to [Lifecycle & Routing](/guide/bridge/react/framework-adapter/lifecycle-and-routing.html).
