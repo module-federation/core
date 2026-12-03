@@ -11,7 +11,11 @@ const { ModuleFederationPlugin } = nodeRequire(
   '@module-federation/enhanced/rspack',
 ) as typeof import('@module-federation/enhanced/rspack');
 
-const createPluginHarness = async () => {
+type FederationOptions = ConstructorParameters<
+  typeof ModuleFederationPlugin
+>[0];
+
+const createPluginHarness = async (ssrConfig: FederationOptions) => {
   const { moduleFederationSSRPlugin } = await import('./ssrPlugin');
   const pluginOptions = {
     assetFileNames: {},
@@ -20,7 +24,7 @@ const createPluginHarness = async () => {
     distOutputDir: '/project/dist',
     fetchServerQuery: undefined,
     secondarySharedTreeShaking: false,
-    ssrConfig: { name: 'remote' },
+    ssrConfig,
     userConfig: {
       ssr: {
         distOutputDir: '/project/dist/bundles',
@@ -119,7 +123,14 @@ describe('moduleFederationSSRPlugin', () => {
         "import assetUrl from './asset.svg';\nexport default assetUrl;\n",
       );
 
-      const { rsbuildApi } = await createPluginHarness();
+      const ssrConfig: FederationOptions = {
+        name: 'remote',
+        filename: 'remote.js',
+        exposes: { './Asset': './src/asset.ts' },
+        library: { type: 'commonjs-module' },
+        manifest: false,
+      };
+      const { rsbuildApi } = await createPluginHarness(ssrConfig);
       const config: import('@rspack/core').Configuration = {
         mode: 'production',
         context: outputDir,
@@ -146,17 +157,7 @@ describe('moduleFederationSSRPlugin', () => {
             },
           ],
         },
-        plugins: [
-          new ModuleFederationPlugin({
-            name: 'remote',
-            filename: 'remote.js',
-            exposes: {
-              './Asset': './src/asset.ts',
-            },
-            library: { type: 'commonjs-module' },
-            manifest: false,
-          }),
-        ],
+        plugins: [new ModuleFederationPlugin(ssrConfig)],
       };
 
       const modifyRspackConfig = rsbuildApi.modifyRspackConfig.mock.calls[0][0];
@@ -189,7 +190,26 @@ describe('moduleFederationSSRPlugin', () => {
     }
   });
 
-  it('emits the remote SSR public path and loads an entry with an automatic public path', async () => {
+  it.each([
+    {
+      name: 'emits the remote SSR public path and loads an entry with an automatic public path',
+      ssrConfig: {
+        name: 'remote',
+        filename: 'static/remote.js',
+        exposes: { './Widget': './widget.js' },
+        library: { type: 'commonjs-module' },
+        manifest: false,
+      } satisfies FederationOptions,
+    },
+    {
+      name: 'loads a consumer entry with the same name as its federation config',
+      ssrConfig: {
+        name: 'server',
+        remotes: { remote: 'remote@https://cdn.example.com/remoteEntry.js' },
+        manifest: false,
+      } satisfies FederationOptions,
+    },
+  ])('$name', async ({ ssrConfig }) => {
     const outputDir = await mkdtemp(
       path.join(tmpdir(), 'modern-js-v3-ssr-chunk-public-path-'),
     );
@@ -206,7 +226,7 @@ describe('moduleFederationSSRPlugin', () => {
         "module.exports = () => import('./widget.js').then(({ default: widget }) => widget);",
       );
 
-      const { rsbuildApi } = await createPluginHarness();
+      const { rsbuildApi } = await createPluginHarness(ssrConfig);
       const config: import('@rspack/core').Configuration = {
         mode: 'production',
         context: outputDir,
@@ -222,32 +242,26 @@ describe('moduleFederationSSRPlugin', () => {
           chunkLoading: 'async-node',
           library: { type: 'commonjs-module' },
           publicPath: browserPublicPath,
-          uniqueName: 'remote',
+          uniqueName: ssrConfig.name,
         },
         optimization: { minimize: false },
-        plugins: [
-          new ModuleFederationPlugin({
-            name: 'remote',
-            filename: 'static/remote.js',
-            exposes: { './Widget': './widget.js' },
-            library: { type: 'commonjs-module' },
-            manifest: false,
-          }),
-        ],
+        plugins: [new ModuleFederationPlugin(ssrConfig)],
       };
 
       const modifyRspackConfig = rsbuildApi.modifyRspackConfig.mock.calls[0][0];
       modifyRspackConfig(config, { environment: { name: 'node' } });
       await runCompiler(config);
 
-      const entry = await readFile(
-        path.join(outputDir, 'dist', 'bundles', 'static', 'remote.js'),
-        'utf8',
-      );
-      const chunkPublicPath = entry.match(
-        /__webpack_require__\.p\s*=\s*"([^"]+)"/,
-      )?.[1];
-      expect(chunkPublicPath).toBe(`${browserPublicPath}bundles/`);
+      if (ssrConfig.filename) {
+        const entry = await readFile(
+          path.join(outputDir, 'dist', 'bundles', ssrConfig.filename),
+          'utf8',
+        );
+        const chunkPublicPath = entry.match(
+          /__webpack_require__\.p\s*=\s*"([^"]+)"/,
+        )?.[1];
+        expect(chunkPublicPath).toBe(`${browserPublicPath}bundles/`);
+      }
 
       const loadWidget = nodeRequire(
         path.join(outputDir, 'dist', 'bundles', 'server.js'),

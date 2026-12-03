@@ -183,15 +183,21 @@ const mfSSRRsbuildPlugin = (
           config.output!.publicPath = `${publicPath}${path.relative(csrOutputPath, ssrOutputPath)}/`;
         }
 
+        const { name: containerName, exposes } = pluginOptions.ssrConfig;
+        const hasExposes = Array.isArray(exposes)
+          ? exposes.length > 0
+          : Object.keys(exposes ?? {}).length > 0;
+        if (!containerName || !hasExposes) {
+          return config;
+        }
+
         config.plugins.push({
           apply(compiler: Rspack.Compiler) {
             const pluginName = 'ModuleFederationSSRPublicPath';
             const { RuntimeGlobals } = compiler.webpack;
             compiler.hooks.thisCompilation.tap(pluginName, (compilation) => {
-              const { name: containerName } = pluginOptions.ssrConfig;
               const { publicPath } = compilation.outputOptions;
               if (
-                !containerName ||
                 typeof publicPath !== 'string' ||
                 !/^https?:\/\//i.test(publicPath)
               ) {
