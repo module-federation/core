@@ -111,6 +111,50 @@ describe('module federation babel plugin', () => {
     ).toBe('key');
   });
 
+  it.each([
+    ['global.__METRO_GLOBAL_PREFIX__ = 1; __METRO_GLOBAL_PREFIX__++', 2],
+    ['for (__METRO_GLOBAL_PREFIX__ of ["value"]) {}', 'value'],
+    ['for (__METRO_GLOBAL_PREFIX__ in { key: 1 }) {}', 'key'],
+  ])('preserves the write in %s', (source, value) => {
+    expect(
+      run(
+        `${source}; [global.__METRO_GLOBAL_PREFIX__, __METRO_GLOBAL_PREFIX__]`,
+        'host',
+      ),
+    ).toEqual([value, 'host']);
+  });
+
+  it('preserves a write through a TypeScript assertion', () => {
+    expect(
+      run(
+        '(__METRO_GLOBAL_PREFIX__ as any) = "updated"; global.__METRO_GLOBAL_PREFIX__',
+        'host',
+        {
+          filename: '/project/module.ts',
+          plugins: [transformTypescript],
+        },
+      ),
+    ).toBe('updated');
+  });
+
+  it('leaves a TypeScript type query for the type stripper', () => {
+    const { code } = transformSync(
+      'type Prefix = typeof __METRO_GLOBAL_PREFIX__; __METRO_GLOBAL_PREFIX__',
+      {
+        babelrc: false,
+        configFile: false,
+        parserOpts: { plugins: ['typescript'] },
+        plugins: [[federationPlugin, { globalPrefix: 'host' }]],
+      },
+    );
+    const stripped = transformSync(code, {
+      babelrc: false,
+      configFile: false,
+      plugins: [transformTypescript],
+    });
+    expect(runInNewContext(stripped.code)).toBe('host');
+  });
+
   it('reads the global when it is given no prefix', () => {
     expect(run("__METRO_GLOBAL_PREFIX__ + '__x'")).toBe('remote__x');
   });

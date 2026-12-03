@@ -2,12 +2,12 @@ import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { runInNewContext } from 'node:vm';
-import { vol } from 'memfs';
-import { afterEach, beforeEach, describe, expect, it, rs } from '@rstest/core';
+import os from 'node:os';
+import { afterEach, beforeEach, describe, expect, it } from '@rstest/core';
 import { createBabelTransformer } from '../../src/plugin/babel-transformer';
 import type { ModuleFederationConfigNormalized } from '../../src/types';
 
-const { transformSync } = createRequire(import.meta.url)('@babel/core');
+const require = createRequire(import.meta.url);
 
 function createConfig(): ModuleFederationConfigNormalized {
   return {
@@ -22,33 +22,12 @@ function createConfig(): ModuleFederationConfigNormalized {
 }
 
 describe('createBabelTransformer', () => {
-  const tmpDirPath = path.join('/virtual', '.mf');
-
+  let tmpDirPath: string;
   beforeEach(() => {
-    const realReadFileSync = fs.readFileSync.bind(fs);
-    rs.spyOn(fs, 'readFileSync').mockImplementation(((filePath, options) => {
-      const targetPath = filePath.toString();
-      if (vol.existsSync(targetPath)) {
-        return vol.readFileSync(targetPath, options as never);
-      }
-      return realReadFileSync(filePath, options as never);
-    }) as typeof fs.readFileSync);
-    rs.spyOn(fs, 'writeFileSync').mockImplementation(((
-      filePath,
-      data,
-      options,
-    ) => {
-      const targetPath = filePath.toString();
-      vol.mkdirSync(path.dirname(targetPath), { recursive: true });
-      vol.writeFileSync(targetPath, data, options as never);
-    }) as typeof fs.writeFileSync);
-
-    vol.mkdirSync(tmpDirPath, { recursive: true });
+    tmpDirPath = fs.mkdtempSync(path.join(os.tmpdir(), 'mf-transform-'));
   });
-
   afterEach(() => {
-    vol.reset();
-    rs.restoreAllMocks();
+    fs.rmSync(tmpDirPath, { recursive: true, force: true });
   });
 
   it('escapes Windows paths for require()', () => {
@@ -68,44 +47,54 @@ describe('createBabelTransformer', () => {
     expect(output).toContain(`require(${JSON.stringify(windowsPath)})`);
   });
 
-  it("gives the bundle's modules the config's name as the global prefix", () => {
-    const originalBabelTransformerPath = '/project/babel-transformer.js';
-    const outputPath = createBabelTransformer({
+  it('uses the worker prefix for each transform with the same generated transformer', async () => {
+    const resolveFromMetro = (name: string) =>
+      require.resolve(name, { paths: [require.resolve('metro')] });
+    const worker = require(resolveFromMetro('metro-transform-worker'));
+    const projectRoot = process.cwd();
+    const { transformer } =
+      await require('metro-config').getDefaultConfig(projectRoot);
+    const babelTransformerPath = createBabelTransformer({
       blacklistedPaths: [],
       federationConfig: createConfig(),
-      originalBabelTransformerPath,
       tmpDirPath,
+      originalBabelTransformerPath: resolveFromMetro('metro-babel-transformer'),
       enableInitializeCorePatching: false,
       enableRuntimeRequirePatching: false,
     });
-    // the project's transformer, running Babel with the plugins it is given
-    const originalTransformer = {
-      transform: ({ src, filename, plugins }: Record<string, any>) =>
-        transformSync(src, {
-          babelrc: false,
-          configFile: false,
-          cwd: process.cwd(),
-          filename,
-          plugins,
-        }),
-    };
-    const transformer = { exports: {} as typeof originalTransformer };
-    runInNewContext(fs.readFileSync(outputPath, 'utf-8'), {
-      module: transformer,
-      require: (id: string) => {
-        expect(id).toBe(originalBabelTransformerPath);
-        return originalTransformer;
-      },
+    const source = Buffer.from('module.exports = __METRO_GLOBAL_PREFIX__;');
+    const getConfig = (globalPrefix: string) => ({
+      ...transformer,
+      globalPrefix,
+      babelTransformerPath,
     });
-
-    const { code } = transformer.exports.transform({
-      src: '__METRO_GLOBAL_PREFIX__',
-      filename: '/project/index.js',
-      plugins: [],
-    });
-
-    expect(
-      runInNewContext(code, { __METRO_GLOBAL_PREFIX__: 'another bundle' }),
-    ).toBe('test-app');
+    expect(worker.getCacheKey(getConfig('host$$app'))).not.toBe(
+      worker.getCacheKey(getConfig('remote')),
+    );
+    for (const prefix of ['host$$app', 'remote', 'host$$app']) {
+      const { output } = await worker.transform(
+        getConfig(prefix),
+        projectRoot,
+        'example.js',
+        source,
+        {
+          dev: false,
+          type: 'module',
+          platform: 'ios',
+          minify: false,
+          inlineRequires: false,
+          experimentalImportSupport: false,
+          unstable_transformProfile: 'default',
+          customTransformOptions: {},
+        },
+      );
+      const module = { exports: undefined };
+      runInNewContext(output[0].data.code, {
+        __METRO_GLOBAL_PREFIX__: 'lastBundle',
+        [prefix + '__d']: (factory: (...args: unknown[]) => void) =>
+          factory(null, null, null, null, module),
+      });
+      expect(module.exports).toBe(prefix);
+    }
   });
 });
