@@ -2,4 +2,4 @@
 '@module-federation/metro': patch
 ---
 
-Route entries produced by a configured Metro URL rewrite through the Federation entry mapping. This ensures Expo's native virtual entry includes Federation host initialization while preserving direct Federation URL precedence and calling the configured rewrite only once.
+Route Expo's native entry to the generated Federation entry after Metro rewrites its URL. Resolve generated bundle paths from Metro's server root, including when an Expo app runs from a workspace.

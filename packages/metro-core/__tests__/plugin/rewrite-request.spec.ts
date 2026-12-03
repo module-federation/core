@@ -65,6 +65,38 @@ describe('createRewriteRequest', () => {
     );
   });
 
+  it('routes the workspace-relative Expo entry without matching a sibling app', () => {
+    const rewrite = createRewriteRequest({
+      config: {
+        projectRoot: '/repo/apps/host',
+        server: {
+          unstable_serverRoot: '/repo',
+          rewriteRequestUrl: (url: string) =>
+            url.replace('/.expo/.virtual-metro-entry', '/apps/host/index'),
+        },
+      } as unknown as ConfigT,
+      originalEntryFilename: 'index.js',
+      remoteEntryFilename: 'mini.bundle',
+      tmpDirPath: '/repo/apps/host/node_modules/.mf-metro',
+      manifestPath: '/repo/apps/host/node_modules/.mf-metro/mf-manifest.json',
+    });
+    expect(
+      rewrite(
+        'http://localhost:8081/.expo/.virtual-metro-entry.bundle?platform=ios#frame',
+      ),
+    ).toBe(
+      'http://localhost:8081/apps/host/node_modules/.mf-metro/index.bundle?platform=ios#frame',
+    );
+    expect(rewrite('/apps/other/index.bundle')).toBe(
+      '/apps/other/index.bundle',
+    );
+  });
+
+  it('leaves files whose names only start with the manifest name to the configured hook', () => {
+    const rewrite = createWithOriginalRewrite(() => '/other.json');
+    expect(rewrite('/mf-manifest.json.map')).toBe('/other.json');
+  });
+
   // Input/output pairs recorded from @expo/metro-config 58.0.24
   // getRewriteRequestUrl() for a project whose package.json "main" is index.js.
   const expoQuery =

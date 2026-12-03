@@ -25,28 +25,26 @@ export function createRewriteRequest({
 }: CreateRewriteRequestOptions) {
   const hostEntryName = removeExtension(originalEntryFilename);
   const remoteEntryName = removeExtension(remoteEntryFilename);
-  const relativeTmpDirPath = path
-    .relative(config.projectRoot, tmpDirPath)
-    .split(path.sep)
-    .join(path.posix.sep);
-  const hostEntryPathRegex = getEntryPathRegex(hostEntryName);
-  const remoteEntryPathRegex = getEntryPathRegex(remoteEntryName);
+  const serverRoot = config.server.unstable_serverRoot ?? config.projectRoot;
+  const relativeTmpDirPath = toPosixPath(path.relative(serverRoot, tmpDirPath));
+  const projectDir = toPosixPath(path.relative(serverRoot, config.projectRoot));
+  const entryRoutes = new Map<string, string>();
+  for (const name of [hostEntryName, remoteEntryName]) {
+    for (const suffix of ['.bundle', '.js.bundle']) {
+      const entry = name + suffix;
+      const target = `/${relativeTmpDirPath}/${entry}`;
+      entryRoutes.set(`/${entry}`, target);
+      if (projectDir) entryRoutes.set(`/${projectDir}/${entry}`, target);
+    }
+  }
 
   function rewriteFederationRequest(url: string): string | undefined {
     const root = config.projectRoot;
     const { pathname } = new URL(url, 'protocol://host');
-    // rewrite /index.bundle -> /<tmp-dir>/index.bundle
-    if (pathname.match(hostEntryPathRegex)) {
-      const target = `${relativeTmpDirPath}/${hostEntryName}`;
-      return replaceInPath(url, hostEntryName, target);
-    }
-    // rewrite /mini.bundle -> /<tmp-dir>/mini.bundle
-    if (pathname.match(remoteEntryPathRegex)) {
-      const target = `${relativeTmpDirPath}/${remoteEntryName}`;
-      return replaceInPath(url, remoteEntryName, target);
-    }
-    // rewrite /mf-manifest.json -> /[metro-project]/node_modules/.mf-metro/mf-manifest.json
-    if (pathname.startsWith(`/${MANIFEST_FILENAME}`)) {
+    const entry = entryRoutes.get(pathname);
+    if (entry !== undefined)
+      return replaceInPath(url, pathname.slice(1), entry.slice(1));
+    if (pathname === `/${MANIFEST_FILENAME}`) {
       const target = toPosixPath(manifestPath.replace(root, '[metro-project]'));
       return replaceInPath(url, MANIFEST_FILENAME, target);
     }
@@ -77,10 +75,6 @@ export function createRewriteRequest({
   };
 }
 
-function getEntryPathRegex(entryFilename: string) {
-  return new RegExp(`^\\/${entryFilename}(\\.js)?(\\.bundle)$`);
-}
-
 // Metro passes request URLs as paths (/index.bundle?platform=ios), but HMR
 // entry points and stack frames to symbolicate as full URLs
 // (http://localhost:8081/index.bundle?platform=ios). The origin has to be left
@@ -89,5 +83,7 @@ const URL_ORIGIN_REGEX = /^(?:[a-z][a-z\d+.-]*:)?\/\/[^/?#]*/i;
 
 function replaceInPath(url: string, searchValue: string, replaceValue: string) {
   const origin = url.match(URL_ORIGIN_REGEX)?.[0] ?? '';
-  return origin + url.slice(origin.length).replace(searchValue, replaceValue);
+  return (
+    origin + url.slice(origin.length).replace(searchValue, () => replaceValue)
+  );
 }
