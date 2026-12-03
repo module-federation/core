@@ -30,7 +30,7 @@ describe('createBabelTransformer', () => {
     fs.rmSync(tmpDirPath, { recursive: true, force: true });
   });
 
-  it('escapes Windows paths for require()', () => {
+  it('loads the configured transformer from a Windows path', () => {
     const windowsPath =
       'C:\\Users\\someone\\project\\node_modules\\metro-babel-transformer\\src\\index.js';
 
@@ -44,7 +44,20 @@ describe('createBabelTransformer', () => {
     });
 
     const output = fs.readFileSync(outputPath, 'utf-8');
-    expect(output).toContain(`require(${JSON.stringify(windowsPath)})`);
+    const module = {
+      exports: {} as { transform: (config: unknown) => unknown },
+    };
+    runInNewContext(output, {
+      module,
+      require(id: string) {
+        if (id === windowsPath)
+          return { transform: ({ src }: { src: string }) => src.toUpperCase() };
+        throw new Error(`Unknown transformer: ${id}`);
+      },
+    });
+    expect(
+      module.exports.transform({ src: 'input', options: {}, plugins: [] }),
+    ).toBe('INPUT');
   });
 
   it('uses the worker prefix for each transform with the same generated transformer', async () => {

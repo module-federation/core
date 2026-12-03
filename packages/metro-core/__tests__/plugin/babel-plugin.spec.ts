@@ -211,26 +211,24 @@ describe('module federation babel plugin', () => {
     },
   );
 
-  it("loads a host's split bundle with the host's loader after a remote's entry ran", async () => {
+  it('loads each split from its own server after both entries run', async () => {
     const realm: Record<string, any> = { process: { env: { EXPO_OS: 'ios' } } };
     realm.globalThis = realm;
     createContext(realm);
 
     const requested: string[] = [];
-    // Expo's loader for each bundle; the host's one defines the split module
-    realm.host__loadBundleAsync = async (bundlePath: string) => {
-      requested.push(`host loader: ${bundlePath}`);
-      realm.host__d(
-        (_g: unknown, _r: unknown, _d: unknown, _a: unknown, module: any) => {
-          module.exports = { from: 'host' };
-        },
-        'split',
-        [],
-      );
-    };
-    realm.remote__loadBundleAsync = async (bundlePath: string) => {
-      requested.push(`remote loader: ${bundlePath}`);
-    };
+    for (const name of ['host', 'remote']) {
+      realm[`${name}__loadBundleAsync`] = async (bundlePath: string) => {
+        requested.push(`${name} loader: ${bundlePath}`);
+        realm[`${name}__d`](
+          (_g: unknown, _r: unknown, _d: unknown, _a: unknown, module: any) => {
+            module.exports = { from: name };
+          },
+          'split',
+          [],
+        );
+      };
+    }
     realm.__FEDERATION__ = {
       __NATIVE__: {
         host: { origin: 'https://host.example/index.bundle' },
@@ -245,15 +243,17 @@ describe('module federation babel plugin', () => {
     runInContext(bundle('host'), realm);
     runInContext(bundle('remote'), realm);
 
-    // what `import('./split')` compiles to in a module of the host
-    const asyncRequire = realm.host__r('metro-runtime/asyncRequire');
-    const split = asyncRequire('split', { split: '/split.bundle' });
-    await split.catch(() => {});
-
+    // Both servers use the same path and module ID, but return different modules.
+    for (const name of ['host', 'remote']) {
+      const asyncRequire = realm[`${name}__r`]('metro-runtime/asyncRequire');
+      await expect(
+        asyncRequire('split', { split: '/split.bundle' }),
+      ).resolves.toMatchObject({ from: name });
+    }
     expect(requested).toEqual([
       'host loader: https://host.example/split.bundle',
+      'remote loader: https://remote.example/split.bundle',
     ]);
-    expect((await split).from).toBe('host');
   });
 
   it("keeps patch-require's read of the global in Metro's require runtime", () => {
