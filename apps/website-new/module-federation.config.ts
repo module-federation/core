@@ -54,11 +54,15 @@ const exposes = {
 
   // bridge
   [`./bridge-overview-${LANGUAGE}`]: `./docs/${LANGUAGE}/guide/bridge/overview.mdx`,
-  [`./bridge-getting-started-${LANGUAGE}`]: `./docs/${LANGUAGE}/guide/bridge/react/getting-started.mdx`,
   [`./bridge-export-app-${LANGUAGE}`]: `./docs/${LANGUAGE}/guide/bridge/react/export-app.mdx`,
   [`./bridge-load-app-${LANGUAGE}`]: `./docs/${LANGUAGE}/guide/bridge/react/load-app.mdx`,
   [`./bridge-load-component-${LANGUAGE}`]: `./docs/${LANGUAGE}/guide/bridge/react/load-component.mdx`,
-  [`./bridge-vue-${LANGUAGE}`]: `./docs/${LANGUAGE}/integrations/practice/vue.mdx`,
+  [`./bridge-react-api-${LANGUAGE}`]: `./docs/${LANGUAGE}/guide/bridge/react/api.mdx`,
+  [`./bridge-framework-adapter-overview-${LANGUAGE}`]: `./docs/${LANGUAGE}/guide/bridge/react/framework-adapter/overview.mdx`,
+  [`./bridge-framework-adapter-lifecycle-${LANGUAGE}`]: `./docs/${LANGUAGE}/guide/bridge/react/framework-adapter/lifecycle-and-routing.mdx`,
+  [`./bridge-framework-adapter-ssr-${LANGUAGE}`]: `./docs/${LANGUAGE}/guide/bridge/react/framework-adapter/ssr.mdx`,
+  [`./bridge-framework-adapter-service-app-${LANGUAGE}`]: `./docs/${LANGUAGE}/guide/bridge/react/framework-adapter/service-app.mdx`,
+  [`./bridge-vue-${LANGUAGE}`]: `./docs/${LANGUAGE}/guide/bridge/vue.mdx`,
 
   // plugin
   [`./plugin-introduce-${LANGUAGE}`]: `./docs/${LANGUAGE}/plugin/dev/index.mdx`,

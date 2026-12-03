@@ -25,12 +25,5 @@
     "label": "Framework",
     "collapsible": true,
     "collapsed": true
-  },
-  {
-    "type": "dir-section-header",
-    "name": "practice",
-    "label": "Practice",
-    "collapsible": true,
-    "collapsed": true
   }
 ]

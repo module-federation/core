@@ -2,7 +2,7 @@ import * as path from 'path';
 import { withZephyr } from 'zephyr-rspress-plugin';
 import { defineConfig } from '@rspress/core';
 import { moduleFederationPluginOverview } from './src/moduleFederationPluginOverview';
-// import { pluginAnnotationWords } from 'rspress-plugin-annotation-words';
+import { pluginAnnotationWords } from 'rspress-plugin-annotation-words';
 import { pluginSass } from '@rsbuild/plugin-sass';
 import { pluginModuleFederation } from '@module-federation/rspress-plugin';
 import mfConfig from './module-federation.config';
@@ -87,9 +87,14 @@ export default defineConfig({
     ],
   },
   plugins: [
-    // pluginAnnotationWords({
-    //   wordsMapPath: 'words-map.json',
-    // }),
+    pluginAnnotationWords({
+      wordsMapPath: {
+        en: path.resolve(__dirname, 'words-map.en.json'),
+        zh: path.resolve(__dirname, 'words-map.zh.json'),
+      },
+      exclude: ['/blog/*', '/changelog*'],
+      excludeReferencedDocs: true,
+    }),
     pluginModuleFederation(mfConfig),
     ...(enableZephyr ? [withZephyr()] : []),
   ],

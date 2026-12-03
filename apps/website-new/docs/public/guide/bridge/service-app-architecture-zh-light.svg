@@ -1,0 +1,83 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1084" height="404" viewBox="0 0 1084 404">
+  <style>
+    text { font-family: -apple-system, BlinkMacSystemFont, "Inter", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif; }
+    .mono { font-family: "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace; }
+  </style>
+  <defs>
+    <pattern id="d4-zh-light-grid" width="16" height="16" patternUnits="userSpaceOnUse">
+      <circle cx="1" cy="1" r="0.8" fill="#e4e4e7" />
+    </pattern>
+    <marker id="d4-zh-light-arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 8 5 L 0 8.5 z" fill="#71717a" />
+    </marker>
+    <marker id="d4-zh-light-arrow-blue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 8 5 L 0 8.5 z" fill="#2563eb" />
+    </marker>
+  </defs>
+  <rect x="0" y="0" width="1084" height="404" rx="10" fill="#fafafa" stroke="#e4e4e7" stroke-width="1" />
+  <rect x="1" y="1" width="1082" height="402" rx="9" fill="url(#d4-zh-light-grid)" />
+  
+  <!-- Top Build Strip -->
+  <rect x="32" y="22" width="1020" height="72" rx="8" fill="#ffffff" stroke="#d4d4d8" stroke-width="1.2" />
+  <text x="48" y="42" font-size="11.5" font-weight="600" fill="#71717a">构建期 · Build Time</text>
+
+  <rect x="48" y="50" width="296" height="32" rx="5" fill="#f4f4f5" stroke="#d4d4d8" stroke-width="1" />
+  <text x="196" y="70" text-anchor="middle" class="mono" font-size="11" fill="#18181b">createBridgeComponent({ isService: true })</text>
+  <line x1="344" y1="66" x2="380" y2="66" stroke="#71717a" stroke-width="1.3" marker-end="url(#d4-zh-light-arrow)" />
+
+  <rect x="386" y="50" width="292" height="32" rx="5" fill="#f4f4f5" stroke="#18181b" stroke-width="1.1" />
+  <text x="532" y="70" text-anchor="middle" font-size="11.5" font-weight="500" fill="#18181b">@module-federation/manifest + 框架构建插件</text>
+  <line x1="678" y1="66" x2="714" y2="66" stroke="#2563eb" stroke-width="1.3" marker-end="url(#d4-zh-light-arrow-blue)" />
+
+  <rect x="720" y="50" width="316" height="32" rx="5" fill="#eff6ff" stroke="#2563eb" stroke-width="1.2" />
+  <text x="878" y="70" text-anchor="middle" class="mono" font-size="10.8" font-weight="600" fill="#1d4ed8">mf-manifest.json（serviceBaseUrl + servicePath）</text>
+
+  <!-- Runtime Section -->
+  <text x="32" y="122" font-size="11.5" font-weight="600" fill="#71717a">运行时 · Runtime</text>
+
+  <!-- SSR Host Box (Top Left) -->
+  <rect x="32" y="136" width="330" height="86" rx="8" fill="#ffffff" stroke="#18181b" stroke-width="1.25" />
+  <text x="48" y="160" font-size="13" font-weight="600" fill="#18181b">SSR Host（Node 服务端）</text>
+  <text x="48" y="180" class="mono" font-size="11" fill="#1d4ed8">bridgeServicePlugin (/service-node)</text>
+  <text x="48" y="204" font-size="11" fill="#71717a">短路本地容器加载 · 附私有 serviceHeaders</text>
+
+  <!-- CSR Host Box (Bottom Left) -->
+  <rect x="32" y="242" width="290" height="86" rx="8" fill="#ffffff" stroke="#18181b" stroke-width="1.25" />
+  <text x="48" y="266" font-size="13" font-weight="600" fill="#18181b">CSR Host（纯浏览器宿主）</text>
+  <text x="48" y="286" class="mono" font-size="11" fill="#1d4ed8">bridgeServicePlugin (/service)</text>
+  <text x="48" y="310" font-size="11" fill="#71717a">浏览器不直连上游，统一请求同源入口</text>
+
+  <!-- Arrow CSR -> Ingress -->
+  <line x1="322" y1="285" x2="378" y2="285" stroke="#71717a" stroke-width="1.3" marker-end="url(#d4-zh-light-arrow)" />
+
+  <!-- Same-Origin Ingress Box (Bottom Middle) -->
+  <rect x="384" y="242" width="236" height="86" rx="8" fill="#f4f4f5" stroke="#a1a1aa" stroke-width="1.25" stroke-dasharray="5 4" />
+  <text x="400" y="266" font-size="12.5" font-weight="600" fill="#18181b">同源转发网关</text>
+  <text x="400" y="286" class="mono" font-size="11" fill="#1d4ed8">/_mf/service/:id</text>
+  <text x="400" y="310" font-size="10.5" fill="#71717a">校验来源 · 按可信 remotes 选上游</text>
+
+  <!-- Arrows into Producer HTTP Server -->
+  <line x1="362" y1="179" x2="684" y2="179" stroke="#2563eb" stroke-width="1.5" marker-end="url(#d4-zh-light-arrow-blue)" />
+  <text x="524" y="170" text-anchor="middle" class="mono" font-size="10.5" fill="#71717a">POST serviceUrl (NDJSON stream)</text>
+
+  <line x1="620" y1="285" x2="684" y2="285" stroke="#2563eb" stroke-width="1.5" marker-end="url(#d4-zh-light-arrow-blue)" />
+
+  <!-- Producer HTTP Server Box (Right) -->
+  <rect x="690" y="136" width="362" height="192" rx="8" fill="#ffffff" stroke="#2563eb" stroke-width="1.4" />
+  <text x="708" y="162" font-size="13.5" font-weight="600" fill="#1d4ed8">Producer HTTP Server</text>
+  <text x="708" y="180" class="mono" font-size="11" fill="#71717a">createBridgeServiceHandler</text>
+
+  <rect x="708" y="194" width="326" height="32" rx="5" fill="#f4f4f5" stroke="#d4d4d8" stroke-width="1" />
+  <text x="720" y="214" class="mono" font-size="11" fill="#18181b">1. authorize / validate（先于缓存）</text>
+
+  <rect x="708" y="234" width="326" height="32" rx="5" fill="#f4f4f5" stroke="#d4d4d8" stroke-width="1" />
+  <text x="720" y="254" font-size="11.5" fill="#18181b">2. 可选内存缓存（cache）</text>
+
+  <rect x="708" y="274" width="326" height="36" rx="5" fill="#eff6ff" stroke="#bfdbfe" stroke-width="1" />
+  <text x="720" y="296" class="mono" font-size="11" font-weight="600" fill="#1d4ed8">3. renderStream() + 附带 client Snapshot</text>
+
+  <!-- Footer -->
+  <rect x="32" y="348" width="1020" height="34" rx="6" fill="#ffffff" stroke="#d4d4d8" stroke-width="1" stroke-dasharray="4 3" />
+  <text x="542" y="369" text-anchor="middle" font-size="11.5" fill="#52525b">响应携带本次渲染对应的客户端 Snapshot，浏览器据此加载匹配 Provider 完成水合——生产者独立切流无需通知宿主</text>
+
+</svg>

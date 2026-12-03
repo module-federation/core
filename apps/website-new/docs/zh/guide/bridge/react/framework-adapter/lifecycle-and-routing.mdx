@@ -1,0 +1,139 @@
+# 生命周期与路由连接
+
+本章介绍元框架如何封装生产者与消费者运行时，把框架自身的应用渲染、双向路由同步和内存路由（`memoryRoute`）接入 React Bridge。
+
+## 绑定生命周期回调
+
+建议在框架运行时包中提供一个轻量封装函数（例如 Modern.js 的 `createModernBridgeComponent`），在浏览器构建与 Node 构建下分别向 `createBridgeComponent` 注入对应回调，使业务开发者只需传入 `rootComponent`：
+
+```tsx title="framework/mf/provider.browser.ts"
+import { createBridgeComponent } from '@module-federation/bridge-react/v19';
+import type { ProviderFnParams } from '@module-federation/bridge-react/base';
+import { render, hydrate } from './callbacks.browser';
+
+export function createFrameworkBridgeComponent<Props = Record<string, unknown>>(
+  options: Omit<
+    ProviderFnParams<Props>,
+    'createRoot' | 'hydrateRoot' | 'render' | 'hydrate' | 'renderStream'
+  >,
+) {
+  return createBridgeComponent<Props>({
+    ...options,
+    render,
+    hydrate,
+  });
+}
+```
+
+```tsx title="framework/mf/provider.node.ts"
+import { createBridgeComponent } from '@module-federation/bridge-react/server';
+import type { ProviderFnParams } from '@module-federation/bridge-react/server';
+import { renderStream } from './callbacks.node';
+
+export function createFrameworkBridgeComponent<Props = Record<string, unknown>>(
+  options: Omit<
+    ProviderFnParams<Props>,
+    'createRoot' | 'hydrateRoot' | 'render' | 'hydrate' | 'renderStream'
+  >,
+) {
+  return createBridgeComponent<Props>({
+    ...options,
+    renderStream,
+  });
+}
+```
+
+三个回调的职责契约：
+
+| 回调 | 运行端 | 输入与职责 |
+| :--- | :--- | :--- |
+| `render(App, container, info)` | 浏览器 | 通过 `info.rootComponent` 查找框架应用定义，创建或复用框架 Router 与 React Root 渲染 `App`，返回该 Root 供后续 Props 更新与卸载调用 |
+| `hydrate(App, container, info)` | 浏览器 | 读取 `info.snapshot` 与可选增量流 `info.updates` 恢复路由和 Loader 数据，使用 `info.rootOptions`（含 `identifierPrefix`）水合已有 DOM 并返回同一个 Root |
+| `renderStream(App, info)` | Node | 基于 `info.url`、`info.basename`、`info.memoryRoute`、`info.headers`、`info.identifierPrefix`、`info.nonce`、`info.signal` 与 `info.props` 执行流式渲染，返回 `BridgeSSRResult` |
+
+:::warning 不要丢弃回调传入的 App 元素
+
+三个回调收到的第一个参数 `App` 已经包裹了 Bridge 的挂载级 Context（供内部调用 `useBridgeRouter()`）。请在回调中直接渲染该 `App`，仅通过 `info.rootComponent` 查找原始应用元数据，切勿忽略 `App` 重新实例化一颗脱离 Context 的树。
+
+:::
+
+## 双向路由连接
+
+当远程应用挂载在宿主的某条通配路由下（宿主联动模式）时，需要让**宿主跳转驱动子应用**且**子应用内部跳转同步回宿主**：
+
+1. **宿主消费侧封装**：基于 `@module-federation/bridge-react/base` 的 `<ReactRemote>` 封装框架消费组件，从宿主 Router 读取当前匹配路径计算出 `basename`，并构造实现 `BridgeNavigation`（`getLocation`、`subscribe`、`navigate` 及可选 `createHref`）的 `navigation` 适配器传入 `<ReactRemote>`。当实际挂载 `basename` 改变时，通过变更 React `key` 销毁旧实例并重新挂载。
+2. **远程应用根部接入**：在远程应用挂载后的生命周期中调用 `useBridgeRouter()` 读取 `bridge.navigation`，并通过 `createBridgeRouterConnector` 连接远程自身的 Router：
+
+```ts title="framework/router/bridge-sync.ts"
+import {
+  createBridgeRouterConnector,
+  useBridgeRouter,
+  type BridgeRouterAdapter,
+} from '@module-federation/bridge-react/base';
+
+// 在应用已提交的生命周期（如 useEffect）中创建连接器
+const connection = createBridgeRouterConnector({
+  navigation: bridge?.navigation,
+  onError: reportRouterError,
+});
+
+connection.attach(routerAdapter);
+
+// 若同一次挂载内 navigation 引用更新，原地重绑
+connection.setNavigation(nextBridge?.navigation);
+
+// 应用卸载时释放连接器订阅并销毁远程 Router
+connection.dispose();
+```
+
+`routerAdapter` 只需向连接器提供 5 个与具体路由库无关的方法：
+
+- `getSnapshot()`：返回当前已提交 URL / entry key、在途导航 URL / entry key、history action 及是否初始化完成；
+- `subscribe(listener)`：订阅远程 Router 状态变更；
+- `getHistoryLocation()`：返回当前浏览器历史条目 `{ url, key }`（完整逻辑 URL，含消费端 `basename`、query 与 hash）；
+- `syncFromHistory()`：让远程 Router 同步读取当前 history 条目，而不再次写入浏览器历史栈；
+- `notifyPeers()`：在远程 Router 主动完成 push/replace 写入后通知宿主与其他同屏实例（必须排除发起写入的 Router 自身）。
+
+连接器会自动处理首次 Loader 重定向对齐、重复在途导航去重以及卸载后的异步任务失效；以独立 `memoryRoute` 挂载的实例无需挂载此浏览器连接器。
+
+## 规范化内存路由
+
+为了让框架在 CSR、流式 SSR 与 Service App 三种形态下对消费端传入的 `memoryRoute`（`entryPath`、`initialEntries`、`initialIndex`、`initialState`、`basename`）保持完全一致的解析行为，请在双端回调中统一调用 `normalizeBridgeMemoryRoute`：
+
+```ts title="framework/mf/callbacks.node.ts"
+import { normalizeBridgeMemoryRoute } from '@module-federation/bridge-react/server';
+
+export async function renderStream(element, info) {
+  const memory = normalizeBridgeMemoryRoute(info.memoryRoute);
+  // memory?.activePath -> 本次 SSR 的初始目标路径（已自动拼接 memory.basename）
+  // memory?.initialEntries / memory?.initialIndex / memory?.basename -> 写入快照供客户端恢复历史栈
+  const targetUrl = memory
+    ? new URL(memory.activePath, info.url).toString()
+    : info.url;
+  const effectiveBasename = memory ? memory.basename : info.basename;
+
+  // 使用 targetUrl 与 effectiveBasename 执行框架服务端路由匹配与流式渲染...
+}
+```
+
+浏览器端从 `@module-federation/bridge-react/base` 调用同一函数初始化内存路由器：
+
+```ts title="framework/mf/callbacks.browser.ts"
+import { normalizeBridgeMemoryRoute } from '@module-federation/bridge-react/base';
+
+const memory = normalizeBridgeMemoryRoute(info.memoryRoute);
+if (memory) {
+  // 使用规范化结果创建框架内存路由器：
+  // initialEntries: memory.initialEntries
+  // initialIndex: memory.initialIndex
+  // basename: memory.basename
+}
+```
+
+:::tip SSR 期间的内存路由内部重定向
+
+若你的元框架支持服务端 Data Loader 返回 3xx 重定向，建议在 `memoryRoute` 模式下于服务端内部跟随同源重定向并更新激活条目，**不要**把子应用的内存路由跳转向外冒泡为宿主页面的 HTTP 302 重定向；同时保留前置 `initialEntries` 以便客户端水合后仍能正常执行 `navigate(-1)`。
+
+:::
+
+下一步，请继续阅读 [接入流式 SSR](/guide/bridge/react/framework-adapter/ssr.html)。

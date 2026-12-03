@@ -1,307 +1,291 @@
-# Loading Applications
+import { PackageManagerTabs, Tab, Tabs } from '@theme';
+import ThemeDiagram from '@components/ThemeDiagram';
 
-This chapter introduces how to use `createRemoteAppComponent` to load and integrate remote React applications in a host application.
+# Loading Modules & Routing
 
-## What is createRemoteAppComponent?
+React Bridge provides a unified consumer API—`createReactRemote` (factory) and `<ReactRemote>` (declarative component). Both inspect the remote's manifest metadata automatically and select the matching rendering path:
 
-`createRemoteAppComponent` is the core React Bridge API for loading remote React applications. It provides:
+- **Ordinary remote components (shared host instance)**: Render directly inside the host React tree while preserving stylesheet injection, data fetching, and component SSR.
+- **Bridge modules** (`render: 'bridge'`, whether a single isolated component or a complete routed sub-application): Mount into an isolated DOM container and independent React Root, coordinating routing and lifecycle when routes are present.
 
-- **Automatic Lazy Loading**: Loads remotes only when needed
-- **Lifecycle Management**: Handles mount/unmount automatically
-- **Router Integration**: Integrates with React Router and supports basename injection
-- **Error Handling**: Built-in loading/runtime error fallback support
-- **Styling**: Supports `className` / `style` on the wrapper component
+For full option tables, see [API](/guide/bridge/react/api.html#createreactremote).
+
+:::tip Using Modern.js?
+
+In Modern.js applications, import `createModernReactRemote` (automatic mount `basename` inference and bidirectional navigation sync), `createReactRemote`, or `<ReactRemote>` directly from `@modern-js/runtime/mf`. See [Modern.js Application Modules](https://modernjs.dev/guides/advanced-features/module-federation/application.html).
+
+:::
 
 ## Installation
 
-import { PackageManagerTabs } from '@theme';
-
 <PackageManagerTabs
   command={{
-    npm: 'npm install @module-federation/bridge-react@latest',
-    yarn: 'yarn add @module-federation/bridge-react@latest',
-    pnpm: 'pnpm add @module-federation/bridge-react@latest',
+    npm: 'npm install @module-federation/bridge-react @module-federation/enhanced',
+    yarn: 'yarn add @module-federation/bridge-react @module-federation/enhanced',
+    pnpm: 'pnpm add @module-federation/bridge-react @module-federation/enhanced',
   }}
 />
 
-## Basic Usage
+## Configure Remotes
 
-### Step 1: Configure Remote Modules
+<Tabs>
+  <Tab label="Rsbuild">
 
-Add remote configuration to the host application's Module Federation config.
-
-:::tip Build Tool Support
-
-The following example uses Rsbuild configuration. Please adjust according to your build tool:
-
-- **Rsbuild**: `@module-federation/rsbuild-plugin`
-- **Rspack**: `@module-federation/enhanced/rspack`
-- **Webpack**: `@module-federation/enhanced/webpack`
-- **Vite**: `@module-federation/vite`
-:::
-
-```ts
-// rsbuild.config.ts
-import { pluginModuleFederation } from '@module-federation/rsbuild-plugin';
+```ts title="rsbuild.config.ts"
 import { defineConfig } from '@rsbuild/core';
+import { pluginModuleFederation } from '@module-federation/rsbuild-plugin';
 
 export default defineConfig({
   plugins: [
     pluginModuleFederation({
-      name: 'host-app',
+      name: 'host',
       remotes: {
-        remote1: 'remote1@http://localhost:3001/remoteEntry.js',
+        shop: 'shop@http://localhost:3001/mf-manifest.json',
+      },
+      shared: {
+        react: { singleton: true },
+        'react-dom/': { singleton: true },
       },
     }),
   ],
 });
 ```
 
-:::tip
-If the remote uses React 18/19 bridge, make sure to also configure the `shared` section with the trailing-slash prefix form (`'react-dom/'`) so that `react-dom/client` is correctly shared.
-:::
+  </Tab>
+  <Tab label="Rspack">
 
-### Step 2: Create Remote Components
-
-#### Define Loading and Error Components
-
-```tsx
-// ./src/components/RemoteComponents.tsx
-import React from 'react';
-
-export const LoadingComponent = () => (
-  <div style={{ padding: '20px', textAlign: 'center' }}>
-    <div>Loading remote application...</div>
-  </div>
-);
-
-export const ErrorFallback = ({ error }: { error: Error }) => (
-  <div style={{ padding: '20px', border: '1px solid #ff6b6b', borderRadius: '8px' }}>
-    <h3>Remote Application Load Failed</h3>
-    <p>Error details: {error.message}</p>
-    <button onClick={() => window.location.reload()}>Reload Page</button>
-  </div>
-);
-```
-
-#### Create Remote Application Component
-
-```tsx
-// ./src/remotes/Remote1App.tsx
-import { createRemoteAppComponent } from '@module-federation/bridge-react';
-import { loadRemote } from '@module-federation/runtime';
-import { LoadingComponent, ErrorFallback } from '../components/RemoteComponents';
-
-export const Remote1App = createRemoteAppComponent({
-  loader: () => loadRemote('remote1/export-app'),
-  loading: <LoadingComponent />,
-  fallback: ErrorFallback,
-});
-```
-
-#### Main Application Router Configuration
-
-```tsx
-// ./src/App.tsx
-import React, { useRef } from 'react';
-import { BrowserRouter, Routes, Route } from 'react-router-dom';
-import { Remote1App } from './remotes/Remote1App';
-
-const HomePage = () => (
-  <div style={{ padding: '20px' }}>
-    <h1>Host Application Home</h1>
-    <p>This is the home content of the host application</p>
-  </div>
-);
-
-const App = () => {
-  const ref = useRef<HTMLDivElement | null>(null);
-
-  return (
-    <BrowserRouter>
-      <Routes>
-        <Route path="/" element={<HomePage />} />
-        <Route
-          path="/remote1/*"
-          Component={() => (
-            <Remote1App
-              className="remote1"
-              style={{ color: 'red' }}
-              name="Ming"
-              age={12}
-              ref={ref}
-            />
-          )}
-        />
-      </Routes>
-    </BrowserRouter>
-  );
-};
-
-export default App;
-```
-
-## Remote Component Props
-
-### Router Props
-
-- `basename`: Set the base path for the remote application
-- `memoryRoute`: Memory router configuration
-
-### Style Props
-
-- `style`: `React.CSSProperties`
-- `className`: `string`
-
-### Ref Support
-
-- `ref`: `React.Ref<HTMLDivElement>` (forwarded to the internal container)
-
-### Data Passing
-
-- Pass props directly (e.g. `userId="123"`) or via the `props` object.
-
-## createRemoteAppComponent API Reference
-
-### Function Signature
-
-```tsx
-function createRemoteAppComponent<T = Record<string, unknown>, E extends keyof T = keyof T>(
-  config: RemoteComponentParams<T, E>
-): React.ForwardRefExoticComponent<
-  Omit<RemoteComponentProps<T>, "ref"> & React.RefAttributes<HTMLDivElement>
->
-```
-
-### RemoteComponentParams\<T, E\>
-
-```tsx
-interface RemoteComponentParams<T = Record<string, unknown>, E extends keyof T = keyof T> {
-  loader: () => Promise<T>;
-  loading: React.ReactNode;
-  fallback: React.ComponentType<{ error: Error }>;
-  export?: E;
-  props?: T;
-}
-```
-
-### RemoteComponentProps\<T\>
-
-```tsx
-interface RemoteComponentProps<T = Record<string, unknown>> {
-  props?: T;
-  fallback?: React.ComponentType<{ error: Error }>;
-  loading?: React.ReactNode;
-  basename?: string;
-  memoryRoute?: {
-    entryPath: string;
-    initialState?: Record<string, unknown>;
-  };
-  style?: React.CSSProperties;
-  className?: string;
-  [key: string]: unknown;
-}
-```
-
-### Parameter Details
-
-### loader
-
-- Type: `() => Promise<T>`
-- Required: Yes
-- Description: Loads the remote module object
-- Examples:
-  ```tsx
-  loader: () => loadRemote('remote1/export-app')
-  loader: () => import('remote1/export-app')
-  ```
-
-### loading
-
-- Type: `React.ReactNode`
-- Required: Yes
-- Description: UI shown while the remote is loading
-- Examples:
-  ```tsx
-  loading: <div>Loading...</div>
-  loading: 'Loading remote app...'
-  loading: <Spinner />
-  ```
-
-### fallback
-
-- Type: `React.ComponentType<{ error: Error }>`
-- Required: Yes
-- Description: UI shown when loading/rendering fails; receives `error`
-- Examples:
-  ```tsx
-  fallback: ({ error }) => <div>Error: {error.message}</div>
-  fallback: ErrorBoundaryComponent
-  ```
-
-### export
-
-- Type: `E extends keyof T`
-- Required: No
-- Default: `'default'`
-- Description: Selects which export to render from the loaded remote module
-
-Example: if your remote module exports:
-
-```tsx
-export default App;
-export const dashboard = Dashboard;
-```
-
-Host usage:
-
-```tsx
-createRemoteAppComponent({
-  loader: () => loadRemote('remote1/export-app'),
-})
-
-createRemoteAppComponent({
-  loader: () => loadRemote('remote1/export-app'),
-  export: 'dashboard',
-})
-```
-
-## Bundle Size Optimization
-
-### React Router Dependency Explanation
-
-By default, `@module-federation/bridge-react` includes `react-router-dom` in your bundle to provide:
-
-- Automatic basename injection
-- Router context passing
-- Nested routing support
-
-If you don't need React Router integration (or you use a different router), disable `enableBridgeRouter` to reduce bundle size (about ~3KB gzipped) and avoid unnecessary router integration.
-
-### How to Disable Router Dependency
-
-```ts title="rsbuild.config.ts"
-import { pluginModuleFederation } from '@module-federation/rsbuild-plugin';
+```ts title="rspack.config.ts"
+import { ModuleFederationPlugin } from '@module-federation/enhanced/rspack';
 
 export default {
   plugins: [
-    pluginModuleFederation({
-      name: 'host-app',
+    new ModuleFederationPlugin({
+      name: 'host',
       remotes: {
-        remote1: 'remote1@http://localhost:3001/mf-manifest.json',
+        shop: 'shop@http://localhost:3001/mf-manifest.json',
       },
-      bridge: {
-        enableBridgeRouter: false,
+      shared: {
+        react: { singleton: true },
+        'react-dom/': { singleton: true },
       },
     }),
   ],
 };
 ```
 
-By default, Bridge enables router support to provide the best development experience and compatibility. When you set `enableBridgeRouter: false`, the plugin automatically switches to a build that does not include `react-router-dom`, reducing your bundle size.
+  </Tab>
+  <Tab label="Webpack">
 
-:::info How It Works
+```js title="webpack.config.js"
+const { ModuleFederationPlugin } = require('@module-federation/enhanced/webpack');
 
-The plugin automatically resolves imports of `@module-federation/bridge-react` to `@module-federation/bridge-react/base`. That entry does not bundle `react-router-dom`, so no code changes are required.
+module.exports = {
+  plugins: [
+    new ModuleFederationPlugin({
+      name: 'host',
+      remotes: {
+        shop: 'shop@http://localhost:3001/mf-manifest.json',
+      },
+      shared: {
+        react: { singleton: true },
+        'react-dom/': { singleton: true },
+      },
+    }),
+  ],
+};
+```
+
+  </Tab>
+  <Tab label="Vite">
+
+```ts title="vite.config.ts"
+import { defineConfig } from 'vite';
+import react from '@vitejs/plugin-react';
+import { federation } from '@module-federation/vite';
+
+export default defineConfig({
+  plugins: [
+    react(),
+    federation({
+      name: 'host',
+      remotes: {
+        shop: 'shop@http://localhost:3001/mf-manifest.json',
+      },
+      shared: {
+        react: { singleton: true },
+        'react-dom/': { singleton: true },
+      },
+    }),
+  ],
+});
+```
+
+  </Tab>
+</Tabs>
+
+## Load and Render Modules
+
+```tsx title="src/App.tsx"
+import {
+  createReactRemote,
+  ReactRemote,
+} from '@module-federation/bridge-react';
+import { loadRemote } from '@module-federation/enhanced/runtime';
+
+const loadProductModule = () =>
+  loadRemote<typeof import('shop/ProductApp')>('shop/ProductApp');
+
+// Factory form: business props are inferred and passed directly
+const ProductModule = createReactRemote({
+  remote: loadProductModule,
+  loading: <div>Loading...</div>,
+  fallback: ({ error, retry }) => (
+    <div>
+      <p>Failed to load: {error.message}</p>
+      <button onClick={retry}>Retry</button>
+    </div>
+  ),
+});
+
+export function Page() {
+  return (
+    <>
+      <ProductModule category="books" />
+
+      {/* Declarative form: business props stay separated under `props` */}
+      <ReactRemote
+        remote={loadProductModule}
+        loading={<div>Loading...</div>}
+        props={{ category: 'music' }}
+      />
+    </>
+  );
+}
+```
+
+### On-Demand vs. Preloaded Imports
+
+`remote` always takes a function (thunk)—direct strings such as `remote: 'shop/Card'` are rejected. Choose between the two patterns below depending on when you want network loading to start:
+
+```tsx
+import PreloadedCard from 'shop/Card';
+import { createReactRemote } from '@module-federation/bridge-react';
+import { loadRemote } from '@module-federation/enhanced/runtime';
+
+// Option 1: On-demand lazy loading (fetches only when the component mounts)
+const LazyCard = createReactRemote({
+  remote: () => loadRemote<typeof import('shop/Card')>('shop/Card'),
+});
+
+// Option 2: Preloaded static import (fetched eagerly alongside the current host chunk)
+const EagerCard = createReactRemote({
+  remote: () => PreloadedCard,
+});
+```
+
+| Pattern | When Assets Load | Best For |
+| :--- | :--- | :--- |
+| `() => loadRemote('shop/Card')` | Fetched on demand when the component renders | Below-the-fold widgets, conditional views (modals/drawers), or dynamic module IDs to keep initial load minimal |
+| `import Card from 'shop/Card'` + `() => Card` | Fetched in parallel when the enclosing host chunk loads | Above-the-fold hero content or route-split pages where parallel preloading avoids sequential waterfalls |
+
+:::info Usage Notes
+
+- **Keep function references stable for `<ReactRemote>`**: Define `remote` at module scope or wrap it in `useCallback`. Passing a new function reference on rerender selects a new source and resets loading state.
+- **Named component exports**: Use `exportName` for named ordinary component exports; Bridge modules require a `default` export.
+- **Unmarked legacy Bridge modules**: Pass `render: 'bridge'` explicitly when consuming an older manifest that lacks `render: 'bridge'` metadata.
+- **Explicit prop generics**: When remote type declarations are unavailable, pass an explicit generic such as `createReactRemote<{ label: string }>({ ... })`.
 
 :::
+
+## Routing Modes
+
+When consuming a Bridge sub-application with internal routes, choose between host-linked routing and isolated memory routing:
+
+<ThemeDiagram
+  light="/guide/bridge/routing-modes-en-light.svg"
+  dark="/guide/bridge/routing-modes-en-dark.svg"
+  alt="Host-Linked Routing (basename) vs. Independent Memory Routing (memoryRoute)"
+/>
+
+### Host-Linked Routing
+
+Inside `<Route path="/shop/*">` in a React Router host, the default entry `@module-federation/bridge-react` infers `basename` automatically and notifies browser-backed remotes when the host pathname, query, or hash changes:
+
+```tsx title="src/App.tsx"
+import { BrowserRouter, Link, Route, Routes } from 'react-router-dom';
+import { createReactRemote } from '@module-federation/bridge-react';
+import { loadRemote } from '@module-federation/enhanced/runtime';
+
+const ShopApp = createReactRemote({
+  remote: () => loadRemote('shop/App'),
+  loading: <div>Loading...</div>,
+});
+
+export function App() {
+  return (
+    <BrowserRouter>
+      <nav>
+        <Link to="/">Home</Link>
+        <Link to="/shop">Shop</Link>
+      </nav>
+      <Routes>
+        <Route path="/" element={<div>Home</div>} />
+        <Route path="/shop/*" element={<ShopApp />} />
+      </Routes>
+    </BrowserRouter>
+  );
+}
+```
+
+If your host does not use React Router, import from `@module-federation/bridge-react/base` and pass `basename="/shop"` explicitly. Updating business props or navigating inside the remote reuses its mounted Root and preserves page state; if the actual mount `basename` changes, remount the instance (e.g. via a React `key`).
+
+### Independent Memory Routing
+
+Pass a `memoryRoute` object literal directly to `createReactRemote` or `<ReactRemote>` to run the remote application on an isolated in-memory history stack without modifying the browser URL:
+
+```tsx
+import { createReactRemote } from '@module-federation/bridge-react';
+import { loadRemote } from '@module-federation/enhanced/runtime';
+
+const ProductCard = createReactRemote({
+  remote: () => loadRemote('shop/App'),
+  memoryRoute: {
+    initialEntries: [
+      '/',
+      {
+        pathname: '/detail/42',
+        search: '?tab=specs',
+        state: { from: 'card' },
+      },
+    ],
+    initialIndex: 1,
+    basename: '/shop',
+  },
+});
+```
+
+For a single initial route, pass `entryPath` (with optional `initialState`):
+
+```tsx
+<ReactRemote
+  remote={loadProductModule}
+  memoryRoute={{
+    entryPath: '/detail/42?tab=specs',
+    initialState: { from: 'drawer' },
+  }}
+/>
+```
+
+Passing `memoryRoute` bypasses host URL synchronization, and React Router v5 / v6 / v7 apps with Bridge Router enabled memoize their memory router instance across host rerenders so internal navigation history is never reset. See [memoryRoute Options](/guide/bridge/react/api.html#memoryroute-options) for all fields.
+
+## Reducing Bundle Size
+
+The default entry `@module-federation/bridge-react` includes `react-router-dom` automatic `basename` inference (~3 KB gzipped). When loading routerless widgets, using another router, or passing `basename` explicitly:
+
+- **Option 1**: Import `createReactRemote` / `<ReactRemote>` from `@module-federation/bridge-react/base`.
+- **Option 2**: Set `bridge: { enableBridgeRouter: false }` in your bundler plugin so `@module-federation/bridge-react` resolves to `/base` automatically.
+
+## Next Steps
+
+- [API](/guide/bridge/react/api.html#createreactremote): Complete option tables for `createReactRemote`, `<ReactRemote>`, `memoryRoute`, and migration from legacy `createRemoteAppComponent`.
+- [Meta-Framework Adapter Guide](/guide/bridge/react/framework-adapter/overview.html): Wire bidirectional router sync, Streaming SSR, and Service Apps into custom frameworks.

@@ -1,0 +1,221 @@
+import Collapse from '@components/Collapse';
+
+# API
+
+Core exports of `@module-federation/bridge-react`. For step-by-step usage guides, see [Exporting Components & Applications](/guide/bridge/react/export-app.html) and [Loading Modules & Routing](/guide/bridge/react/load-app.html).
+
+## Producer
+
+### createBridgeComponent
+
+Wraps a React component or complete application as a remote Bridge module rendered in an isolated DOM container.
+
+```ts
+createBridgeComponent<T = any>(options: ProviderFnParams<T>): BridgeProvider<T>
+```
+
+Import from the entry matching the producer's React version: `@module-federation/bridge-react/v19` for React 19, `/v18` for React 18, `@module-federation/bridge-react` for React 16 / 17, or `/server` for Node SSR builds.
+
+**Parameters**
+
+| Option | Type | Required | Description |
+| :--- | :--- | :--- | :--- |
+| `rootComponent` | `React.ComponentType<T>` | Yes | Root component or application entry; business props `T` are inferred by consumers |
+| `defaultRootOptions` | `CreateRootOptions` | No | Default options forwarded to React 18 / 19 `createRoot` and `hydrateRoot` (e.g. `identifierPrefix`, `onRecoverableError`) |
+| `createRoot` | `(container, options?) => Root` | No | Custom React 18 / 19 root factory |
+| `render` | `(App, container, info) => RootType \| Promise<RootType>` | No | Custom browser render callback returning the Root reused for updates and unmounting |
+| `hydrate` | `(App, container, info) => RootType \| Promise<RootType>` | No | Meta-framework hook for client hydration; see [Lifecycle & Routing](/guide/bridge/react/framework-adapter/lifecycle-and-routing.html) |
+| `renderStream` | `(App, info) => Promise<BridgeSSRResult>` | No | Meta-framework hook for Node Streaming SSR; see [Streaming SSR Integration](/guide/bridge/react/framework-adapter/ssr.html) |
+| `isService` | `boolean` | No | Meta-framework flag marking a Service App; see [Service App Integration](/guide/bridge/react/framework-adapter/service-app.html) |
+
+**Returns**
+
+A `BridgeProvider<T>` factory function that must be exported as `export default`.
+
+<Collapse title="Full Type Definitions">
+
+```ts
+interface CreateRootOptions {
+  identifierPrefix?: string;
+  onRecoverableError?: (error: unknown) => void;
+  transitionCallbacks?: unknown;
+}
+
+interface RenderParams {
+  moduleName?: string;
+  basename?: string;
+  memoryRoute?: BridgeMemoryRouteOptions;
+  dom: HTMLElement;
+  signal?: AbortSignal;
+  rootOptions?: CreateRootOptions;
+  [key: string]: unknown;
+}
+
+interface DestroyParams {
+  moduleName: string;
+  dom: HTMLElement;
+}
+
+interface ProviderFnParams<T> {
+  rootComponent: React.ComponentType<T>;
+  isService?: boolean;
+  render?: (
+    App: React.ReactElement,
+    id?: HTMLElement | string,
+    info?: RenderParams & BridgeRendererContext,
+  ) => RootType | Promise<RootType>;
+  hydrate?: (
+    App: React.ReactElement,
+    container: HTMLElement,
+    info: HydrateParams & BridgeRendererContext,
+  ) => RootType | Promise<RootType>;
+  renderStream?: (
+    App: React.ReactElement,
+    info: BridgeSSRRequest & BridgeRendererContext,
+  ) => Promise<BridgeSSRResult | BridgeSSRMessageResult>;
+  createRoot?: (
+    container: Element | DocumentFragment,
+    options?: CreateRootOptions,
+  ) => Root;
+  hydrateRoot?: (
+    container: Element | DocumentFragment,
+    children: React.ReactNode,
+    options?: CreateRootOptions,
+  ) => Root;
+  defaultRootOptions?: CreateRootOptions;
+}
+```
+
+</Collapse>
+
+## Consumer
+
+### createReactRemote
+
+Creates a unified remote React component that automatically selects in-tree component rendering or isolated Bridge container mounting from manifest metadata.
+
+```ts
+createReactRemote<Props = Record<string, unknown>>(
+  options: CreateReactRemoteOptions,
+): React.ComponentType<Props>
+```
+
+Import from `@module-federation/bridge-react` for automatic React Router `basename` inference, or `@module-federation/bridge-react/base` for the router-free entry.
+
+**Parameters**
+
+| Option | Type | Default | Description |
+| :--- | :--- | :--- | :--- |
+| `remote` | `() => unknown` | Required | Function returning an MF export, module namespace, or Promise (e.g. `() => loadRemote('shop/App')` or `() => Preloaded`) |
+| `loading` | `React.ReactNode` | `null` | Placeholder rendered while loading |
+| `fallback` | `(info: { error: Error; retry: () => void }) => React.ReactNode` | `undefined` | Error fallback render function; if omitted, errors propagate to the parent ErrorBoundary |
+| `exportName` | `string` | `'default'` | Named export for ordinary remote components (Bridge modules require `default`) |
+| `basename` | `string` | Inferred | Mount path prefix for host-linked routing |
+| `memoryRoute` | `BridgeMemoryRouteOptions` | `undefined` | Enables independent memory routing; see [memoryRoute Options](#memoryroute-options) |
+| `noSSR` | `boolean` | `false` | Skips server execution and renders only in the browser |
+| `render` | `'component' \| 'bridge'` | Auto | Explicit renderer hint for unmarked legacy Bridge modules |
+| `instance` | `ModuleFederation \| null` | Default instance | Target MF Runtime instance |
+| `dataFetchParams` | `DataFetchParams` | `undefined` | Parameters forwarded to ordinary component data fetchers |
+| `injectLink` | `boolean` | `true` | Injects remote stylesheet links during ordinary component SSR |
+| `injectScript` | `boolean` | `false` | Injects remote script tags during ordinary component SSR |
+| `delayLoading` | `number` | `undefined` | Milliseconds to delay displaying `loading` |
+| `navigation` | `BridgeNavigation` | `undefined` | Custom host navigation adapter for meta-framework bidirectional sync |
+
+**Returns**
+
+A standard React component whose JSX props are the remote's business props (e.g. `<ProductApp id="42" />`), inferred automatically from typed `loadRemote<typeof import('...')>` calls or static imports.
+
+### ReactRemote
+
+Declarative counterpart to `createReactRemote`. Accepts the same control options while isolating business props under `props` to avoid prop-name collisions:
+
+```tsx
+<ReactRemote
+  remote={loadProductApp}
+  loading={<div>Loading...</div>}
+  basename="/shop"
+  props={{ id: '42' }}
+/>
+```
+
+Keep the `remote` function reference stable across renders (define at module scope or wrap in `useCallback`) so parent rerenders do not reset loading state.
+
+### memoryRoute Options
+
+Pass a `memoryRoute` object literal to run a remote application on an isolated in-memory history stack without modifying the browser URL:
+
+| Field | Type | Default | Description |
+| :--- | :--- | :--- | :--- |
+| `entryPath` | `string` | `'/'` | Single initial path (e.g. `'/detail/42?tab=specs'`); used when `initialEntries` is omitted |
+| `initialEntries` | `BridgeMemoryRouteEntry[]` | `undefined` | Full initial history stack; each entry is a path string or `{ pathname, search, hash, state, key }` |
+| `initialIndex` | `number` | Last index | Active index within `initialEntries` |
+| `initialState` | `unknown` | `undefined` | Initial `location.state` attached when using `entryPath` |
+| `basename` | `string` | `'/'` | Optional basename scoped to the memory router |
+
+<Collapse title="Full Type Definitions">
+
+```ts
+type BridgeMemoryRouteEntry =
+  | string
+  | {
+      pathname?: string;
+      search?: string;
+      hash?: string;
+      state?: unknown;
+      key?: string;
+    };
+
+interface BridgeMemoryRouteOptions {
+  entryPath?: string;
+  initialEntries?: BridgeMemoryRouteEntry[];
+  initialIndex?: number;
+  initialState?: unknown;
+  basename?: string;
+}
+
+interface ReactRemoteErrorInfo {
+  error: Error;
+  retry: () => void;
+}
+
+interface CreateReactRemoteOptions<Source extends () => unknown = () => unknown> {
+  remote: Source;
+  instance?: ModuleFederation | null;
+  exportName?: string;
+  render?: 'component' | 'bridge';
+  loading?: React.ReactNode;
+  fallback?: (info: ReactRemoteErrorInfo) => React.ReactNode;
+  noSSR?: boolean;
+  dataFetchParams?: DataFetchParams;
+  injectScript?: boolean;
+  injectLink?: boolean;
+  delayLoading?: number;
+  basename?: string;
+  memoryRoute?: BridgeMemoryRouteOptions;
+  navigation?: BridgeNavigation;
+}
+```
+
+</Collapse>
+
+## Routing & Meta-Framework
+
+Exported from `@module-federation/bridge-react/base` (and `/server` on Node) for custom routers and meta-framework adapters. See [Lifecycle & Routing](/guide/bridge/react/framework-adapter/lifecycle-and-routing.html):
+
+| API | Signature | Purpose |
+| :--- | :--- | :--- |
+| `useBridgeRouter` | `() => ProviderParams \| null` | Reads consumer-supplied `basename`, `memoryRoute`, and `navigation` inside the remote tree |
+| `createBridgeRouterConnector` | `(options: { navigation?: BridgeNavigation; onError?: (err: unknown) => void }) => BridgeRouterConnector` | Creates a router-agnostic bidirectional sync connector (`attach` / `setNavigation` / `dispose`) |
+| `normalizeBridgeMemoryRoute` | `(memoryRoute?: BridgeMemoryRouteOptions) => NormalizedBridgeMemoryRoute \| undefined` | Normalizes `memoryRoute` into `{ initialEntries, initialIndex, activePath, basename }` across CSR, SSR, and Service Apps |
+
+## Legacy
+
+`createRemoteAppComponent` remains available for existing CSR Bridge applications. New code should use `createReactRemote` / `<ReactRemote>`:
+
+| Aspect | `createReactRemote` / `<ReactRemote>` | `createRemoteAppComponent` (Legacy) |
+| :--- | :--- | :--- |
+| Targets | Ordinary components, Bridge modules, and Service Apps | Bridge modules only |
+| Remote input | `remote: () => loadRemote(...)` or `() => Preloaded` | `loader: () => loadRemote(...)` |
+| Named export option | `exportName` | `export` |
+| `loading` / `fallback` | Optional; `fallback` is `({ error, retry }) => ReactNode` | Required; `fallback` is a React component |
+| Streaming SSR / Service Apps | Supported | Not supported (CSR only) |

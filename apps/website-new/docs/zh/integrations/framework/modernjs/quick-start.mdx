@@ -2,278 +2,122 @@
 title: "快速开始"
 ---
 
-# Modern.js
+import { PackageManagerTabs } from '@theme';
 
-本章节介绍如何在 Modern.js 中使用 Module Federation 插件，并提供一个简单的示例来演示如何创建生产者和消费者应用。
+# Modern.js 快速开始
 
-:::tip
+下面用最短步骤演示如何在 Modern.js v3 中通过内置 Module Federation 导出并消费远程应用（同时支持 CSR 与 Streaming SSR）。完整教程、配置项与生产部署请直接查阅 [Modern.js 官方文档](https://modernjs.dev/zh/guides/advanced-features/module-federation/introduce.html)。
 
-* 示例 Demo [Modern.js SSR](https://github.com/module-federation/module-federation-examples/tree/master/modernjs-ssr)
-
-:::
-
-## 环境准备
-
-### Node.js
-
-在开始使用前，你需要安装 [Node.js](https://nodejs.org/)，并保证 Node.js 版本不低于 v20.19.5，**我们推荐使用 Node.js 24 的 LTS 版本**。
-
-你可以通过以下命令检查当前使用的 Node.js 版本：
-
-```bash
-node -v
-```
-
-如果你当前的环境中尚未安装 Node.js，或是安装的版本低于 v20.19.5，可以通过 [nvm](https://github.com/nvm-sh/nvm) 或 [fnm](https://github.com/Schniz/fnm) 安装需要的版本。
-
-下面是通过 nvm 安装 Node.js 24 LTS 版本的例子：
-
-```bash
-# 安装 Node.js 24 的长期支持版本
-nvm install 24 --lts
-
-# 将刚安装的 Node.js 24 设置为默认版本
-nvm alias default 24
-
-# 切换到刚安装的 Node.js 24
-nvm use 24
-```
-
-:::tip nvm 和 fnm
-nvm 和 fnm 都是 Node.js 版本管理工具。相对来说，nvm 较为成熟和稳定，而 fnm 是使用 Rust 实现的，比 nvm 提供了更好的性能。
-:::
-
-此外，在安装 nvm 或 fnm 后，然后只要仓库根目录下有内容为 `lts/krypton` 的 `.nvmrc` 文件，进入这个仓库时就会自动安装或切换到正确的 Node.js 版本。
-
-### pnpm
-
-推荐使用 [pnpm](https://pnpm.io/installation) 来管理依赖：
-
-```bash
-npm install -g pnpm@8
-```
-
-:::note
-Modern.js 同样支持使用 `yarn`、`npm` 进行依赖管理。
-
-:::
-
-## 创建项目
-
-Modern.js 提供了 `@modern-js/create` 工具来创建项目，不需要全局安装，直接使用 `npx` 按需运行即可。
-
-### 创建消费者
-
-```bash
-npx @modern-js/create@latest modern-consumer
-```
-
-### 创建生产者
+## 创建应用并安装依赖
 
 ```bash
 npx @modern-js/create@latest modern-provider
+npx @modern-js/create@latest modern-consumer
 ```
 
-### 安装插件
+在两个项目中分别安装 `@module-federation/enhanced`（无需安装外置 Modern.js MF 插件）：
 
-Module Federation 为 Modern.js 提供了 配套的插件 `@module-federation/modern-js-v3`。
+<PackageManagerTabs
+  command={{
+    npm: 'npm install @module-federation/enhanced',
+    yarn: 'yarn add @module-federation/enhanced',
+    pnpm: 'pnpm add @module-federation/enhanced',
+  }}
+/>
 
-```bash
-pnpm add @module-federation/modern-js-v3
+## 导出应用或子路由作用域
+
+创建 `src/exports/ProductApp.tsx`，使用 `createRoot({ route? })` 与 `createModernBridgeComponent` 一键导出完整应用或指定子路由作用域：
+
+```tsx title="src/exports/ProductApp.tsx"
+import '@modern-js/runtime/registry/index';
+import { createRoot } from '@modern-js/runtime/react';
+import { createModernBridgeComponent } from '@modern-js/runtime/mf';
+
+// 传入 route 仅导出子路由作用域；省略 route 则导出完整应用
+const ProductRoot = createRoot({ route: '/product' });
+
+export default createModernBridgeComponent({
+  rootComponent: ProductRoot,
+});
 ```
 
-## 设置模块联邦配置
+在根目录创建 `module-federation.config.ts`：
 
-### 生产者
-
-#### 1. 创建配置文件
-
-在项目根目录创建 `module-federation.config.ts` 文件，并写入下列内容：
-
-```ts title='module-federation.config.ts'
-import { createModuleFederationConfig } from '@module-federation/modern-js-v3';
+```ts title="module-federation.config.ts"
+import { createModuleFederationConfig } from '@module-federation/enhanced';
 
 export default createModuleFederationConfig({
-  name: 'provider',
-  filename: 'remoteEntry.js',
+  name: 'shop',
+  manifest: { filePath: 'static' },
+  filename: 'static/remoteEntry.js',
   exposes: {
-    './Image': './src/components/Image.tsx',
+    './ProductApp': './src/exports/ProductApp.tsx',
   },
   shared: {
     react: { singleton: true },
-    'react-dom': { singleton: true },
+    'react-dom/': { singleton: true },
   },
 });
 ```
 
-#### 2. 应用插件
+在 `modern.config.ts` 中配置开发端口（如需开启流式 SSR，添加 `server.ssr: { mode: 'stream' }`）：
 
-在 `modern.config.ts` 应用 `@module-federation/modern-js-v3`：
-
-```ts title='modern.config.ts'
+```ts title="modern.config.ts"
 import { appTools, defineConfig } from '@modern-js/app-tools';
-import { moduleFederationPlugin } from '@module-federation/modern-js-v3';
 
-// https://modernjs.dev/en/configure/app/usage
 export default defineConfig({
   server: {
-    ssr: {
-      mode: 'stream',
-    },
-    port: 3006,
+    port: 3051,
+    ssr: { mode: 'stream' },
   },
-  plugins: [appTools(), moduleFederationPlugin()],
+  plugins: [appTools()],
 });
 ```
 
-#### 3. 创建导出组件
+## 挂载远程应用
 
-创建文件 `src/components/Image.tsx` ，内容如下：
+在消费者根目录创建 `module-federation.config.ts`：
 
-```tsx title='Image.tsx'
-import React from 'react';
-import styles from './Image.module.css';
-
-export default (): JSX.Element => (
-  <div
-    id="remote-components"
-    style={{
-      backgroundColor: '#1ee9c1',
-      color: 'lightgrey',
-      padding: '1rem',
-    }}
-  >
-    <h2>
-      <strong>remote</strong>&nbsp;image
-    </h2>
-    <button
-      id="remote-components-button"
-      style={{ marginBottom: '1rem' }}
-      onClick={() => alert('[remote-components] Client side Javascript works!')}
-    >
-      Click me to test i'm interactive!
-    </button>
-    <img
-      id="remote-components-image"
-      src="https://module-federation.io/module-federation-logo.svg"
-      style={{ width: '100px' }}
-      alt="serge"
-    />
-    <button className={styles['button']}>Button from remote</button>
-  </div>
-);
-```
-并创建对应的样式文件，内容如下：
-```css title='Image.module.css'
-.button {
-  background: red;
-}
-```
-
-### 消费者
-
-#### 1. 创建配置文件
-
-在项目根目录创建 `module-federation.config.ts` 文件，并写入下列内容：
-
-```ts title='module-federation.config.ts'
-import { createModuleFederationConfig } from '@module-federation/modern-js-v3';
+```ts title="module-federation.config.ts"
+import { createModuleFederationConfig } from '@module-federation/enhanced';
 
 export default createModuleFederationConfig({
-  name: 'consumer',
+  name: 'host',
   remotes: {
-    remote: 'provider@http://localhost:3006/mf-manifest.json',
+    shop: 'shop@http://localhost:3051/static/mf-manifest.json',
   },
   shared: {
     react: { singleton: true },
-    'react-dom': { singleton: true },
+    'react-dom/': { singleton: true },
   },
 });
 ```
 
-#### 2. 应用插件
+在消费者通配路由 `src/routes/inventory/$.tsx` 中使用 `createModernReactRemote` 挂载，框架会自动推导 `/inventory` 作为 `basename` 并双向同步导航：
 
-在 `modern.config.ts` 应用 `@module-federation/modern-js-v3`：
+```tsx title="src/routes/inventory/$.tsx"
+import { createModernReactRemote } from '@modern-js/runtime/mf';
+import { loadRemote } from '@module-federation/enhanced/runtime';
 
-```ts title='modern.config.ts'
-import { appTools, defineConfig } from '@modern-js/app-tools';
-import { moduleFederationPlugin } from '@module-federation/modern-js-v3';
-
-// https://modernjs.dev/en/configure/app/usage
-export default defineConfig({
-
-  server: {
-    ssr: {
-      mode: 'stream',
-    },
-    port: 3007,
-  },
-  plugins: [appTools(), moduleFederationPlugin()],
+export default createModernReactRemote({
+  remote: () => loadRemote('shop/ProductApp'),
+  loading: <div>Loading...</div>,
 });
 ```
-#### 3. 引用类型
 
-在 `tsconfig.json` 添加 `paths` 以获取生产者的类型：
+如果只需要在卡片或抽屉中以独立内存路由挂载（不修改浏览器 URL），传入 `memoryRoute` 对象即可：
 
-```json
-{
-  "compilerOptions": {
-    "paths": {
-      "*": ["./@mf-types/*"]
-    }
-  }
-}
-```
-#### 4. 消费生产者
-
-修改入口页面（`src/routes/page.tsx`），引用生产者提供的组件，内容如下：
-
-```tsx title='page.tsx'
-import ProviderImage from 'remote/Image';
-import './index.css';
-
-const Index = () => (
-  <div className="container-box">
-    <ProviderImage />
-  </div>
-);
-
-export default Index;
-```
-
-## CSS 闪烁问题
-
-启动项目访问 `http://localhost:3007/`，发现SSR 正常工作，页面可以正常渲染，但是会有样式闪烁的问题。这是因为生产者的样式文件无法注入到对应的 HTML 中。此问题可以通过 [createLazyComponent](/guide/bridge/react/load-component.html#什么是-createlazycomponent) 解决。
-
-修改消费者引用生产者处的代码：
-
-```tsx title='src/routes/page.tsx'
-import { getInstance } from '@module-federation/modern-js-v3/runtime';
-import { lazyLoadComponentPlugin } from '@module-federation/modern-js-v3/data-fetch';
-import './index.css';
-
-const instance = getInstance();
-instance.registerPlugins([lazyLoadComponentPlugin()]);
-
-const RemoteSSRComponent = instance.createLazyComponent({
-  loader: () => import('remote/Image'),
-  loading: 'loading...',
-  export: 'default',
-  fallback: ({ error }) => {
-    if (error instanceof Error && error.message.includes('not exist')) {
-      return <div>fallback - not existed id</div>;
-    }
-    return <div>fallback</div>;
-  },
+```tsx
+const ProductCard = createModernReactRemote({
+  remote: () => loadRemote('shop/ProductApp'),
+  memoryRoute: { entryPath: '/detail/42' },
 });
-
-const Index = () => (
-  <div className="container-box">
-    <RemoteSSRComponent />
-  </div>
-);
-
-export default Index;
 ```
 
-修改后重新访问页面，可以观测返回的 html 中会自动注入生产者的样式文件，从而解决 CSS 闪烁问题。
+## 下一步
+
+- [Modern.js 配置生产者](https://modernjs.dev/zh/guides/advanced-features/module-federation/producer.html) · [配置消费者](https://modernjs.dev/zh/guides/advanced-features/module-federation/consumer.html)
+- [Modern.js 应用级模块](https://modernjs.dev/zh/guides/advanced-features/module-federation/application.html)
+- [Modern.js 服务端渲染](https://modernjs.dev/zh/guides/advanced-features/module-federation/ssr/basic.html)
+- [Modern.js Service App](https://modernjs.dev/zh/guides/advanced-features/module-federation/service-app.html)

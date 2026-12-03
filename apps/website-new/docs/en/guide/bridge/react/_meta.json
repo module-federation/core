@@ -1,22 +1,29 @@
 [
   {
     "type": "file",
-    "name": "getting-started",
-    "label": "Getting Started"
-  },
-  {
-    "type": "file",
     "name": "export-app",
-    "label": "Export Application"
+    "label": "Export Component & App"
   },
   {
     "type": "file",
     "name": "load-app",
-    "label": "Load Application"
+    "label": "Load Module & Routing"
   },
   {
     "type": "file",
     "name": "load-component",
-    "label": "Lazy Load and Prefetch Components"
+    "label": "Lazy Load & Prefetch"
+  },
+  {
+    "type": "file",
+    "name": "api",
+    "label": "API"
+  },
+  {
+    "type": "dir",
+    "name": "framework-adapter",
+    "label": "Meta-Framework Adapter",
+    "collapsible": true,
+    "collapsed": true
   }
 ]

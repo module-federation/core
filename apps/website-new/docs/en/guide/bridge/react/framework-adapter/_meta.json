@@ -1,0 +1,22 @@
+[
+  {
+    "type": "file",
+    "name": "overview",
+    "label": "Overview"
+  },
+  {
+    "type": "file",
+    "name": "lifecycle-and-routing",
+    "label": "Lifecycle & Routing"
+  },
+  {
+    "type": "file",
+    "name": "ssr",
+    "label": "Streaming SSR Integration"
+  },
+  {
+    "type": "file",
+    "name": "service-app",
+    "label": "Service App Integration"
+  }
+]

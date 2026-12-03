@@ -1,0 +1,126 @@
+import ThemeDiagram from '@components/ThemeDiagram';
+
+# 接入流式 SSR
+
+本章介绍元框架如何接入 React Bridge 流式 SSR，使宿主与一个或多个远程 Bridge 模块在同一条 HTTP 流中合流输出，并在浏览器端分别独立水合。
+
+<ThemeDiagram
+  light="/guide/bridge/bridge-ssr-flow-zh-light.svg"
+  dark="/guide/bridge/bridge-ssr-flow-zh-dark.svg"
+  alt="Bridge 流式 SSR 与渐进式水合全链路"
+/>
+
+:::tip 开箱即用参考实现
+
+如果你使用 Modern.js，无需自行集成下文底层控制器——Modern.js 已在内置插件中完整实现了双端产物切换、渐进式水合与 `csr=1` 降级恢复，详见 [Modern.js 服务端渲染](https://modernjs.dev/zh/guides/advanced-features/module-federation/ssr/basic.html)。
+
+:::
+
+## 构建期双端入口分流
+
+为支持流式 SSR，元框架的构建插件需要将同一个生产者 expose 分别编译为**浏览器产物**与 **Node 服务端产物**：
+
+- **浏览器构建**：使用 `@module-federation/bridge-react/v19`（或 `/v18`），仅打包 `render` 与 `hydrate` 生命周期；
+- **Node 构建**：将生产者对框架封装入口（或显式的 `/v19`、`/v18` 导入）切向 `@module-federation/bridge-react/server`，仅打包 `renderStream`，避免引入 `react-dom/client`；
+- **消费端分流**：框架消费组件内部引用的 `@module-federation/bridge-react/base` 已配置 `exports` 的 `node` 条件，Node 构建会自动选中预留 SSR 任务的轻量实现，浏览器构建自动选中水合与容器管理实现。
+
+:::warning 保持单一 BridgeSSRContext 实例
+
+在宿主的 Node 服务端构建中，请确保框架的宿主 SSR 控制器与远程消费组件解析到**同一个** `@module-federation/bridge-react/ssr` 模块实例，避免因多份物理拷贝导致 React Context 无法连通；同时确保 `/server` 与 `/ssr-node` 永远不会被打入浏览器产物。
+
+:::
+
+## 生产者流式渲染与水合模式
+
+在框架封装的 Node 生产者入口中实现 `renderStream(element, info)`，将框架服务端渲染流包装为 `BridgeSSRResult` 返回：
+
+```tsx title="framework/mf/callbacks.node.tsx"
+import { PassThrough, Readable } from 'node:stream';
+import { renderToPipeableStream } from 'react-dom/server';
+import type { BridgeSSRRequest, BridgeSSRResult } from '@module-federation/bridge-react/server';
+
+export async function renderStream(
+  element: React.ReactElement,
+  info: BridgeSSRRequest,
+): Promise<BridgeSSRResult> {
+  const output = new PassThrough();
+  const root = renderToPipeableStream(element, {
+    identifierPrefix: info.identifierPrefix,
+    nonce: info.nonce,
+    onShellReady() {
+      root.pipe(output);
+    },
+    onShellError(error) {
+      output.destroy(error instanceof Error ? error : new Error(String(error)));
+    },
+  });
+
+  return {
+    stream: Readable.toWeb(output) as ReadableStream<Uint8Array>,
+    stylesheets: collectAppStylesheets(),
+    // 模式 A：完整水合——返回最终 snapshot Promise
+    snapshot: buildInitialSnapshot(),
+    abort: root.abort,
+  };
+}
+```
+
+### 完整水合 vs 渐进式水合
+
+元框架可根据自身数据加载模型选择以下任一模式：
+
+| 水合模式 | `BridgeSSRResult` 返回字段 | 客户端水合时机 |
+| :--- | :--- | :--- |
+| **完整水合** | `{ stream, snapshot, stylesheets?, abort }` | 等待远程 HTML 流与最终 `snapshot` 全部完成后一次性水合 |
+| **渐进式水合（推荐）** | `{ stream, hydration: { snapshot, updates, shellMarker }, stylesheets?, abort }` | 当 HTML 流输出匹配 `shellMarker` 的 `<template id="...">` 且首屏 `snapshot` 就绪时立即开始水合，慢速 deferred 数据通过有序 `updates` 流在后台持续补齐 |
+
+浏览器端对应的 `hydrate(App, container, info)` 从 `info.snapshot`（及渐进式模式下的 `info.updates`）恢复框架路由与 Loader 数据后，传入 `info.rootOptions`（包含服务端分配的 `identifierPrefix`）调用 `hydrateRoot`。
+
+## 宿主 SSR 管道接入
+
+在元框架的服务端页面渲染入口中，为每个进入的 SSR 请求创建一个 `createBridgeSSRController` 实例，并用 `BridgeSSRContext.Provider` 包裹宿主 React 树：
+
+```tsx title="framework/server/ssr-handler.tsx"
+import { BridgeSSRContext } from '@module-federation/bridge-react/ssr';
+import { createBridgeSSRController } from '@module-federation/bridge-react/ssr-node';
+
+const identifierPrefix = 'host-';
+const shellEndMarker = '<template id="bridge-host-shell"></template>';
+
+const bridge = createBridgeSSRController({
+  request,
+  nonce,
+  identifierPrefix,
+  shellEndMarker,
+  timeoutMs: 30_000,
+  onError(error, instanceId) {
+    logger.error({ error, instanceId });
+  },
+});
+
+const tree = (
+  <BridgeSSRContext.Provider value={bridge.context}>
+    <HostApp />
+    <template id="bridge-host-shell" />
+  </BridgeSSRContext.Provider>
+);
+
+// 1. 使用与宿主客户端水合一致的 identifierPrefix 将 tree 渲染为 rawHostStream
+// 2. 在任何远程流输出前，将 bridge.getBootstrap() 注入文档（包含接收脚本与已知样式表）
+// 3. 将原始宿主 React 流传入 bridge.processStream(rawHostStream)，再套用框架 HTML 文档模板
+// 4. 当请求中断或连接关闭时调用 bridge.abort(reason)
+```
+
+### 核心方法与降级机制
+
+- **`getBootstrap()`**：产出浏览器端接收器脚本与当前已收集到的远程样式表，必须在任何 Bridge 数据帧之前写入 HTML。后续才动态发现的远程样式会随对应实例元数据自动注入。
+- **`processStream(rawHostStream)`**：接收尚未套用外层文档模板的原始 React 流（内含精确匹配的 `shellEndMarker`），保证宿主外壳先抵达浏览器，再合流所有已激活的远程应用流，并在全部远程任务结束前保持响应开启。
+- **`csr=1` 自动降级恢复**：当远程流超时、渲染中断或客户端认领水合失败时，浏览器接收器会携带查询参数 `csr=1` 重新请求当前页面。**元框架服务端必须识别 `csr=1` 并直接返回纯 CSR 文档壳**，防止异常页面陷入无限重试循环。
+
+## 运行环境与限制
+
+- **React / React DOM**：流式 SSR 与独立水合要求 **React 18 或 19**，宿主须使用支持 Suspense 的流式渲染器，且服务端与客户端水合须保持相同的 `identifierPrefix`。
+- **Node.js**：服务端适配器要求 **Node.js 20+**（原生支持 Web Streams、`Request`、`AbortSignal` 与 Node/Web 流互转）。
+- **React 18.3.1 上游缺陷说明**：未打补丁的 React 18.3.1 `renderToPipeableStream` 在多字节 UTF-8 字符跨越内部缓冲区边界时可能混入 NUL 字节导致 HTML 属性损坏（参见 [React #26228](https://github.com/facebook/react/pull/26228) 与 [React #31134](https://github.com/facebook/react/issues/31134)），建议元框架以 **React 19** 作为应用级流式 SSR 的默认验证基线。
+
+下一步，请继续阅读 [接入 Service App](/guide/bridge/react/framework-adapter/service-app.html)。

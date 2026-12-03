@@ -1,0 +1,22 @@
+[
+  {
+    "type": "file",
+    "name": "overview",
+    "label": "概览"
+  },
+  {
+    "type": "file",
+    "name": "lifecycle-and-routing",
+    "label": "生命周期与路由连接"
+  },
+  {
+    "type": "file",
+    "name": "ssr",
+    "label": "接入流式 SSR"
+  },
+  {
+    "type": "file",
+    "name": "service-app",
+    "label": "接入 Service App"
+  }
+]

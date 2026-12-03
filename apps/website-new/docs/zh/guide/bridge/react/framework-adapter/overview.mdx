@@ -1,0 +1,62 @@
+# 概览
+
+> 本系列指南面向**元框架开发者或自研微前端基座维护者**。
+
+当你在维护一个自带路由系统、数据获取管线与 SSR 服务器的 React 元框架（例如 Modern.js 或团队自研框架）时，业务开发者不应在应用代码里手写 `renderStream`、搭建 HTTP Service 路由或配置构建期 Router Alias。通过在元框架内部接入 `@module-federation/bridge-react` 的底层子路径入口，你可以为框架用户直接提供开箱即用的应用导出、双向路由同步、流式 SSR 与 Service App 能力。
+
+:::tip 如果你是应用开发者
+
+如果你是在业务应用中使用 Module Federation，请直接前往对应框架的官方指南，无需自行接入本系列底层 API：
+
+- **Modern.js（官方完整内置参考实现）**：已原生内置本系列全部能力（`createModernBridgeComponent`、`createModernReactRemote`、渐进式流式 SSR 与 Service App），详见 [Modern.js Module Federation 指南](https://modernjs.dev/zh/guides/advanced-features/module-federation/introduce.html)。
+- **通用 Rsbuild / Rspack / Webpack / Vite 项目**：直接阅读 [导出组件与应用](/guide/bridge/react/export-app.html) 与 [加载模块与路由](/guide/bridge/react/load-app.html)。
+
+:::
+
+## 适配架构总览
+
+元框架接入 React Bridge 主要包含四个模块，可按框架自身能力分步集成：
+
+1. **构建插件与子路径入口（本页）**：关闭默认 React Router 构建期别名，区分浏览器与 Node 产物入口，并利用 Manifest 编译期元信息识别协议。
+2. **[生命周期与路由连接](/guide/bridge/react/framework-adapter/lifecycle-and-routing.html)**：基于无路由依赖入口（`@module-federation/bridge-react/base`）与 Node 专用入口（`@module-federation/bridge-react/server`）绑定框架自有的 `render` / `hydrate` / `renderStream` 生命周期，使用 `createBridgeRouterConnector` 双向同步宿主与子应用路由，并通过 `normalizeBridgeMemoryRoute` 统一处理内存路由（各子路径详见下方 [子路径入口](#子路径入口)）。
+3. **[接入流式 SSR](/guide/bridge/react/framework-adapter/ssr.html)**：在宿主 SSR 管道中接入 `createBridgeSSRController` 与 `BridgeSSRContext`，实现宿主与多个远程应用的同流输出、渐进式水合与 `csr=1` 降级恢复。
+4. **[接入 Service App](/guide/bridge/react/framework-adapter/service-app.html)**：在构建插件中生成 Service Manifest 元信息，在框架服务端自动挂载 `createBridgeServiceHandler` 与同源网关，并在双端运行时自动注册 `bridgeServicePlugin`。
+
+## 子路径入口
+
+与面向普通业务代码的默认入口不同，元框架适配层需要按浏览器构建与 Node 服务端构建精确选择子路径导出，确保 Node 端流处理与 HTML 解析代码永远不会进入浏览器 Bundle，同时避免在 Node 端引入 `react-dom/client`：
+
+| 子路径导出 | 目标构建端 | 核心导出与职责 |
+| :--- | :--- | :--- |
+| `@module-federation/bridge-react/base` | 浏览器 / Node（自动按 `node` 条件分流） | **无 React Router 依赖**的统一消费入口（`createReactRemote`、`ReactRemote`）及路由连接原语（`useBridgeRouter`、`createBridgeRouterConnector`、`normalizeBridgeMemoryRoute`） |
+| `@module-federation/bridge-react/v19`、`/v18` | 浏览器 | 浏览器端生产者工厂 `createBridgeComponent`（绑定对应版本的 `react-dom/client`） |
+| `@module-federation/bridge-react/server` | 仅 Node | Node 端 SSR 生产者工厂 `createBridgeComponent` 与 `normalizeBridgeMemoryRoute`（不依赖 DOM 与 `react-dom/client`） |
+| `@module-federation/bridge-react/ssr` | 通用 | `BridgeSSRContext` 及 SSR 预留/水合共享类型 |
+| `@module-federation/bridge-react/ssr-node` | 仅 Node | 宿主端流式合流控制器 `createBridgeSSRController` 与生产者流规范化工具 |
+| `@module-federation/bridge-react/service` | 浏览器 | 浏览器端 Service App 运行时插件 `bridgeServicePlugin`（配置同源 `ingressPath`） |
+| `@module-federation/bridge-react/service-node` | 仅 Node | Node 端 Service App 插件 `bridgeServicePlugin`、`createBridgeServiceHandler` 与 `fetchBridgeService` |
+
+## 构建插件基础约定
+
+在元框架的构建插件（CLI / Bundler Plugin）中，需先完成以下两项基础配置：
+
+### 关闭默认 React Router 构建期别名
+
+通用模式下 MF 构建插件会默认开启 `bridge.enableBridgeRouter: true`，通过构建别名代理 `react-router-dom`。元框架由自身运行时接管路由连接，因此框架构建插件应默认设置：
+
+```ts
+bridge: {
+  enableBridgeRouter: false,
+}
+```
+
+（若业务用户在配置中显式覆盖了 `enableBridgeRouter`，可保留用户显式配置。）
+
+### 编译期 Bridge 协议自动识别
+
+`@module-federation/manifest` 内置了静态 AST 分析器：
+
+- 当开发者的 expose 文件默认导出了 `createBridgeComponent(...)`（或遵循命名约定的框架封装工厂，如 `createModernBridgeComponent(...)`）时，编译器无需执行业务代码即可自动在 `mf-manifest.json` 的对应 expose 上写入 `render: 'bridge'`。
+- 若你的框架提供了自定义名称的生产者封装函数，也可以通过 `manifest.additionalData` 钩子为对应 expose 补充 `render: 'bridge'`，从而让消费端 `createReactRemote` 自动走 Bridge 独立 Root 渲染路径。
+
+下一步，请继续阅读 [生命周期与路由连接](/guide/bridge/react/framework-adapter/lifecycle-and-routing.html)。

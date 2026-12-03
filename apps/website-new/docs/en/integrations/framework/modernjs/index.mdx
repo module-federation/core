@@ -1,202 +1,55 @@
 # Modern.js Integration Overview
 
-import { Badge } from '@theme';
+[Modern.js](https://modernjs.dev/guides/get-started/introduction.html) is a progressive React web framework with **built-in** support for Module Federation 2.0 and React Bridge v2.
 
-[Modern.js](https://modernjs.dev/guides/get-started/introduction.html) is a progressive web development framework based on React. Internally at ByteDance, Modern.js supports the development of thousands of web applications.
+## Out-of-the-Box Capabilities
 
-The Module Federation team works closely with the Modern.js team and provides both `@module-federation/modern-js-v3` and `@module-federation/modern-js` to help users use Module Federation in Modern.js.
+In Modern.js v3, adding a `module-federation.config.ts` file (or configuring `moduleFederation` in `modern.config.ts`) automatically enables Module Federation across CSR, Streaming SSR, routing, and Service Apps—**no extra Modern.js MF plugin, no router alias setup, and no manual `render` / `hydrate` / `renderStream` or `createBridgeServiceHandler` boilerplate required**.
 
-We recommend upgrading to Modern.js v3 and using `@module-federation/modern-js-v3` first.
+| Capability | Modern.js Built-in Entry | Guide |
+| :--- | :--- | :--- |
+| Setup & unified consumption | `@module-federation/enhanced` + `@modern-js/runtime/mf` (`createReactRemote` / `<ReactRemote>`) | [Producer](https://modernjs.dev/guides/advanced-features/module-federation/producer.html) · [Consumer](https://modernjs.dev/guides/advanced-features/module-federation/consumer.html) |
+| Application modules & routing | `createRoot({ route? })`, `createModernBridgeComponent`, `createModernReactRemote`, `memoryRoute` | [Application Modules](https://modernjs.dev/guides/advanced-features/module-federation/application.html) |
+| Streaming SSR & progressive hydration | `server.ssr: { mode: 'stream' }` (zero-boilerplate Bridge SSR & Data Loader restoration) | [Server-Side Rendering](https://modernjs.dev/guides/advanced-features/module-federation/ssr/basic.html) |
+| Service Apps | `isService: true` + `moduleFederation.serviceProvider` / `services` | [Service Apps](https://modernjs.dev/guides/advanced-features/module-federation/service-app.html) |
+| Dynamic discovery & nested routing | `moduleFederation.discovery` + `useDiscovery()` | [Dynamic Discovery](https://modernjs.dev/guides/advanced-features/module-federation/discovery.html) |
+| Internationalization & deployment | i18n isolation & `modern deploy` | [i18n](https://modernjs.dev/guides/advanced-features/module-federation/i18n.html) · [Deploy](https://modernjs.dev/guides/advanced-features/module-federation/deploy.html) |
 
-## Supports
+## Minimal Setup
 
-- Modern.js v3: use `@module-federation/modern-js-v3` (recommended)
-- Modern.js v2.56.1 and later: use `@module-federation/modern-js`
-- Includes Server-Side Rendering (SSR)
-
-We highly recommend referencing these applications, which showcases the best practices for integrating Modern.js with Module Federation:
-
-* [Server-Side Rendering (SSR)](https://github.com/module-federation/core/tree/main/apps/modernjs-ssr)
-* [Component-Level Data Fetch](https://github.com/module-federation/core/tree/main/apps/modern-component-data-fetch)
-
-## Quick Start
-
-### Installation
-
-For Modern.js v3, install `@module-federation/modern-js-v3`:
+Install `@module-federation/enhanced`:
 
 import { PackageManagerTabs } from '@theme';
 
 <PackageManagerTabs
   command={{
-    npm: 'npm add @module-federation/modern-js-v3 --save',
-    yarn: 'yarn add @module-federation/modern-js-v3 --save',
-    pnpm: 'pnpm add @module-federation/modern-js-v3 --save',
-    bun: 'bun add @module-federation/modern-js-v3 --save',
+    npm: 'npm install @module-federation/enhanced',
+    yarn: 'yarn add @module-federation/enhanced',
+    pnpm: 'pnpm add @module-federation/enhanced',
+    bun: 'bun add @module-federation/enhanced',
   }}
 />
 
-If you are still using Modern.js v2, install `@module-federation/modern-js`:
-
-<PackageManagerTabs
-  command={{
-    npm: 'npm add @module-federation/modern-js --save',
-    yarn: 'yarn add @module-federation/modern-js --save',
-    pnpm: 'pnpm add @module-federation/modern-js --save',
-    bun: 'bun add @module-federation/modern-js --save',
-  }}
-/>
-
-### Apply Plugin
-
-The following example uses Modern.js v3. If you are still using Modern.js v2, replace `@module-federation/modern-js-v3` with `@module-federation/modern-js`.
-
-Apply this plugin in the `plugins` section of `modern.config.ts`:
-
-```ts title="modern.config.ts"
-import { appTools, defineConfig } from '@modern-js/app-tools';
-import { moduleFederationPlugin } from '@module-federation/modern-js-v3';
-
-export default defineConfig({
-  // moduleFederationPlugin is a plugin for modern.js that can make certain modifications to the build/runtime
-  plugins: [appTools(), moduleFederationPlugin()],
-});
-```
-
-Then, create the `module-federation.config.ts` file and add the required configuration:
+Add `module-federation.config.ts` at the project root:
 
 ```ts title="module-federation.config.ts"
-import { createModuleFederationConfig } from '@module-federation/modern-js-v3';
+import { createModuleFederationConfig } from '@module-federation/enhanced';
+
 export default createModuleFederationConfig({
   name: 'host',
   remotes: {
-    remote: 'remote@http://localhost:3006/mf-manifest.json',
+    remote: 'remote@http://localhost:3051/static/mf-manifest.json',
   },
   shared: {
     react: { singleton: true },
-    'react-dom': { singleton: true },
+    'react-dom/': { singleton: true },
   },
 });
 ```
 
-## Server-Side Rendering (SSR)
+Then import `createModernBridgeComponent`, `createModernReactRemote`, `createReactRemote`, and `<ReactRemote>` directly from `@modern-js/runtime/mf`. See [Quick Start](/integrations/framework/modernjs/quick-start.html) and the [Modern.js Module Federation Guide](https://modernjs.dev/guides/advanced-features/module-federation/introduce.html).
 
-:::info Note
-For a better performance experience, Module Federation & Modern.js SSR only supports stream SSR.
-:::
+## Legacy Plugin & Modern.js v2 Compatibility
 
-There is no difference in using Module Federation in SSR scenarios compared to CSR scenarios; developers can continue with their existing development practices.
-
-## Component-Level Data Fetch
-
-See [Data Fetching](/guide/data/data-fetch.html).
-
-In Modern.js v3, component-level data fetching has been built into the `@module-federation/modern-js-v3` plugin, so you no longer need to install `@module-federation/bridge-react` separately to use it.
-
-All data fetching APIs are placed in `@module-federation/modern-js-v3/data-fetch`. You can import and use them from this subpath.
-
-## Bridge API
-
-See [React Bridge](/guide/bridge/react/getting-started.html).
-
-In Modern.js v3, Bridge APIs are built into the `@module-federation/modern-js-v3` plugin, so you no longer need to install `@module-federation/bridge-react` separately to use Bridge APIs.
-
-All Bridge APIs are placed in `@module-federation/modern-js-v3/react`. You can import and use them from this subpath. If you need to explicitly distinguish calls to `createBridgeComponent` for React 18 or React 19, the Modern.js v3 plugin uses slightly different export paths:
-
-```ts
-// @module-federation/modern-js-v3
-import { createBridgeComponent } from '@module-federation/modern-js-v3/react'; // React 16/17
-import { createBridgeComponent } from '@module-federation/modern-js-v3/react-v18'; // React 18
-import { createBridgeComponent } from '@module-federation/modern-js-v3/react-v19'; // React 19
-```
-
-## Runtime API
-
-All Module Federation Runtime APIs are placed in `@module-federation/modern-js-v3/runtime`. You can import and use them from this subpath.
-
-
-### createRemoteComponent <Badge type="danger">Deprecated</Badge>
-
-::: danger
-This API has been deprecated. Please use [createLazyComponent](/guide/bridge/react/load-component.html#what-is-createlazycomponent) instead.
-:::
-
-The parameters for `createRemoteComponent` and `createLazyComponent` are identical. The only difference is that `createLazyComponent` needs to be called through an instance after registering the plugin.
-
-```diff
-- import { createRemoteComponent } from '@module-federation/modern-js-v3/runtime';
-+ import { getInstance } from '@module-federation/modern-js-v3/runtime';
-+ import { lazyLoadComponentPlugin } from '@module-federation/modern-js-v3/data-fetch';
-
-const instance = getInstance();
-// After registering the lazyLoadComponentPlugin, the instance will automatically add the createLazyComponent API
-instance.registerPlugins([lazyLoadComponentPlugin()]);
-
-- const LazyComponent = createRemoteComponent({
-+ const LazyComponent = instance.createLazyComponent({
-  loader: () => import('remote/Image'),
-  loading: <div>loading...</div>,
-  fallback: ({ error }) => {
-    console.error(error)
-    return <div>fallback</div>;
-  },
-});
-
-const App: FC = () => {
-  return <>
-    <LazyComponent />
-  </>;
-};
-export default App;
-```
-
-### createRemoteSSRComponent <Badge type="danger">Deprecated</Badge>
-
-::: danger
-This API has been deprecated. Please use [createLazyComponent](/guide/bridge/react/load-component.html#createlazycomponent-vs-createremoteappcomponent) instead.
-:::
-
-Migration is the same as [createRemoteComponent](#createremotecomponent).
-
-## Configuration
-
-### ssr
-
-- Type: `false`
-- Required: No
-- Default value: `undefined`
-
-`@module-federation/modern-js-v3` will automatically add SSR-related build presets based on `server.ssr` in the modern.js config.
-
-If the current project only needs to load MF in CSR, you can set `ssr: false` to help with progressive migration.
-
-```ts title='modern.config.ts'
-import { appTools, defineConfig } from '@modern-js/app-tools';
-import { moduleFederationPlugin } from '@module-federation/modern-js-v3';
-
-// https://modernjs.dev/en/configure/app/usage
-export default defineConfig({
-
-  server: {
-    ssr: {
-      mode: 'stream',
-    },
-  },
-  plugins: [
-    appTools(),
-    moduleFederationPlugin({ ssr: false })
-  ],
-});
-```
-
-### fetchServerQuery
-
-- Type: `Record<string, unknown>`
-- Required: No
-- Default: `undefined`
-
-If a downgrade occurs, an HTTP request will be sent to the server. This configuration can be used to add query parameters to that request.
-
-## Modern.js v2
-
-We recommend using Modern.js v3 as it offers better performance and more comprehensive features. However, we also provide the [@module-federation/modern-js](https://www.npmjs.com/package/@module-federation/modern-js) plugin for using Module Federation in Modern.js v2 projects.
+- **Migrating from `@module-federation/modern-js-v3`**: For gradual migration, set `moduleFederation: false` in `modern.config.ts` to keep using the legacy plugin temporarily. Once ready, remove the legacy plugin package and switch to `@module-federation/enhanced` and `@modern-js/runtime/mf`.
+- **Modern.js v2**: Use [@module-federation/modern-js](https://www.npmjs.com/package/@module-federation/modern-js) (Modern.js v2.56.1+).

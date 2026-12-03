@@ -1,201 +1,55 @@
 # Modern.js 接入概览
 
-import { Badge } from '@theme';
+[Modern.js](https://modernjs.dev/zh/guides/get-started/introduction.html) 是基于 React 的渐进式 Web 开发框架，已**原生内置** Module Federation 2.0 与 React Bridge v2 的全部集成能力。
 
-[Modern.js](https://modernjs.dev/zh/guides/get-started/introduction.html) 是一个基于 React 的渐进式 Web 开发框架。在字节跳动内部，Modern.js 支撑了数千个 Web 应用的研发。
+## 内置即用能力
 
-Module Federation 团队与 Modern.js 团队紧密合作，并提供 `@module-federation/modern-js-v3` 和 `@module-federation/modern-js` 两个插件来帮助用户在 Modern.js 中使用 Module Federation。
+在 Modern.js v3 应用中，只要根目录存在 `module-federation.config.ts`（或在 `modern.config.ts` 中配置 `moduleFederation`），框架会自动完成构建、双端 Manifest、异步入口、路由集成、流式 SSR 与 Service App 托管——**无需安装额外的 Modern.js MF 插件、无需手动配置 Router Alias、也无需手写 `render` / `hydrate` / `renderStream` 或 `createBridgeServiceHandler`**。
 
-推荐升级到 Modern.js v3，并优先使用 `@module-federation/modern-js-v3`。
+| 能力 | Modern.js 内置入口 | 详细文档 |
+| :--- | :--- | :--- |
+| 基础配置与统一消费 | `@module-federation/enhanced` + `@modern-js/runtime/mf`（`createReactRemote` / `<ReactRemote>`） | [配置生产者](https://modernjs.dev/zh/guides/advanced-features/module-federation/producer.html) · [配置消费者](https://modernjs.dev/zh/guides/advanced-features/module-federation/consumer.html) |
+| 应用级模块与路由连接 | `createRoot({ route? })`、`createModernBridgeComponent`、`createModernReactRemote`、`memoryRoute` | [应用级模块](https://modernjs.dev/zh/guides/advanced-features/module-federation/application.html) |
+| 流式 SSR 与渐进水合 | `server.ssr: { mode: 'stream' }`（零样板接入 Bridge SSR 与 Data Loader 恢复） | [服务端渲染](https://modernjs.dev/zh/guides/advanced-features/module-federation/ssr/basic.html) |
+| Service App 独立服务 | `isService: true` + `moduleFederation.serviceProvider` / `services` | [Service App](https://modernjs.dev/zh/guides/advanced-features/module-federation/service-app.html) |
+| 动态应用发现与多层路由 | `moduleFederation.discovery` + `useDiscovery()` | [动态应用发现](https://modernjs.dev/zh/guides/advanced-features/module-federation/discovery.html) |
+| 国际化与部署 | i18n 实例隔离与 `modern deploy` | [国际化](https://modernjs.dev/zh/guides/advanced-features/module-federation/i18n.html) · [部署](https://modernjs.dev/zh/guides/advanced-features/module-federation/deploy.html) |
 
-## 支持
+## 最简接入
 
-- Modern.js v3：推荐使用 `@module-federation/modern-js-v3`
-- Modern.js v2.56.1 及以上：使用 `@module-federation/modern-js`
-- 包含服务器端渲染（SSR）
-
-强烈推荐参考下列应用，它提供了 Modern.js 与 Module Federation 结合的最佳实践：
-
-* [服务端渲染（SSR）](https://github.com/module-federation/core/tree/main/apps/modernjs-ssr)
-* [组件级别数据获取](https://github.com/module-federation/core/tree/main/apps/modern-component-data-fetch)
-
-## 快速开始
-
-### 安装
-
-如果使用 Modern.js v3，安装 `@module-federation/modern-js-v3`：
+安装 `@module-federation/enhanced`：
 
 import { PackageManagerTabs } from '@theme';
 
 <PackageManagerTabs
   command={{
-    npm: 'npm add @module-federation/modern-js-v3 --save',
-    yarn: 'yarn add @module-federation/modern-js-v3 --save',
-    pnpm: 'pnpm add @module-federation/modern-js-v3 --save',
-    bun: 'bun add @module-federation/modern-js-v3 --save',
+    npm: 'npm install @module-federation/enhanced',
+    yarn: 'yarn add @module-federation/enhanced',
+    pnpm: 'pnpm add @module-federation/enhanced',
+    bun: 'bun add @module-federation/enhanced',
   }}
 />
 
-如果仍在使用 Modern.js v2，安装 `@module-federation/modern-js`：
-
-<PackageManagerTabs
-  command={{
-    npm: 'npm add @module-federation/modern-js --save',
-    yarn: 'yarn add @module-federation/modern-js --save',
-    pnpm: 'pnpm add @module-federation/modern-js --save',
-    bun: 'bun add @module-federation/modern-js --save',
-  }}
-/>
-
-### 应用插件
-
-下面以 Modern.js v3 为例。如果你仍在使用 Modern.js v2，将示例中的 `@module-federation/modern-js-v3` 替换为 `@module-federation/modern-js`。
-
-在 `modern.config.ts` 的 `plugins` 中应用此插件：
-
-```ts title="modern.config.ts"
-import { appTools, defineConfig } from '@modern-js/app-tools';
-import { moduleFederationPlugin } from '@module-federation/modern-js-v3';
-
-export default defineConfig({
-
-  // moduleFederationPlugin 是 modern.js 的插件，可以对构建/运行时做一定的修改
-  plugins: [appTools(), moduleFederationPlugin()],
-});
-```
-
-随后创建 `module-federation.config.ts` 文件，并写入需要的配置：
+在应用根目录创建 `module-federation.config.ts` 即可自动启用：
 
 ```ts title="module-federation.config.ts"
-import { createModuleFederationConfig } from '@module-federation/modern-js-v3';
+import { createModuleFederationConfig } from '@module-federation/enhanced';
+
 export default createModuleFederationConfig({
   name: 'host',
   remotes: {
-    remote: 'remote@http://localhost:3006/mf-manifest.json',
+    remote: 'remote@http://localhost:3051/static/mf-manifest.json',
   },
   shared: {
     react: { singleton: true },
-    'react-dom': { singleton: true },
+    'react-dom/': { singleton: true },
   },
 });
 ```
 
-## 服务端渲染（SSR）
+随后从 `@modern-js/runtime/mf` 直接使用 `createModernBridgeComponent`、`createModernReactRemote`、`createReactRemote` 与 `<ReactRemote>`，详见 [快速开始](/integrations/framework/modernjs/quick-start.html) 与 [Modern.js 官方文档](https://modernjs.dev/zh/guides/advanced-features/module-federation/introduce.html)。
 
-:::info 注意
-为更好的性能体验，Module Federation & Modern.js SSR 仅支持 stream SSR 。
-:::
+## 存量插件与 Modern.js v2 兼容
 
-在 SSR 场景与 CSR 场景中使用 Module Federation 没有任何区别，开发者保持按照原有的开发行为即可。
-
-## 组件级别数据获取
-
-参考[数据获取](/guide/data/data-fetch.html)。
-
-在 Modern.js v3 中，组件级别数据获取的功能已经被内置在 `@module-federation/modern-js-v3` 插件中，不需要额外安装 `@module-federation/bridge-react` 来使用组件级别数据获取的功能了。
-
-所有数据获取的 API 都被放在了 `@module-federation/modern-js-v3/data-fetch` 中，你可以从这个路径下引入并使用它们。
-
-## Bridge API
-
-参考 [React Bridge](/guide/bridge/react/getting-started.html)。
-
-在 Modern.js v3 中，Bridge API 已经被内置在 `@module-federation/modern-js-v3` 插件中，不需要额外安装 `@module-federation/bridge-react` 来使用 Bridge API。
-
-所有 Bridge API 都被放在了 `@module-federation/modern-js-v3/react` 中，你可以从这个路径下引入并使用它们。如果需要显式区分 React 18 或 React 19 下对 `createBridgeComponent` 的调用，Modern.js v3 插件的导出路径略有不同：
-
-```ts
-// @module-federation/modern-js-v3
-import { createBridgeComponent } from '@module-federation/modern-js-v3/react'; // React 16/17
-import { createBridgeComponent } from '@module-federation/modern-js-v3/react-v18'; // React 18
-import { createBridgeComponent } from '@module-federation/modern-js-v3/react-v19'; // React 19
-```
-
-## Runtime API
-
-所有 Module Federation 的 Runtime 相关 API 都被放在了 `@module-federation/modern-js-v3/runtime` 中，你可以从这个路径下引入并使用它们。
-
-### createRemoteComponent <Badge type="danger">废弃</Badge>
-
-::: danger
-此 API 已被废弃，请使用[createLazyComponent](/guide/bridge/react/load-component.html#什么是-createlazycomponent) 。
-:::
-
-`createRemoteComponent` 参数和 `createLazyComponent` 完全一致，区别在于 `createLazyComponent` 需要注册插件后，通过实例调用。
-
-```diff
-- import { createRemoteComponent } from '@module-federation/modern-js-v3/runtime';
-+ import { getInstance } from '@module-federation/modern-js-v3/runtime';
-+ import { lazyLoadComponentPlugin } from '@module-federation/modern-js-v3/data-fetch';
-
-const instance = getInstance();
-// 注册 lazyLoadComponentPlugin 插件后，instance 会自动添加 createLazyComponent API
-instance.registerPlugins([lazyLoadComponentPlugin()]);
-
-- const LazyComponent = createRemoteComponent({
-+ const LazyComponent = instance.createLazyComponent({
-  loader: () => import('remote/Image'),
-  loading: <div>loading...</div>,
-  fallback: ({ error }) => {
-    console.error(error)
-    return <div>fallback</div>;
-  },
-});
-
-const App: FC = () => {
-  return <>
-    <LazyComponent />
-  </>;
-};
-export default App;
-```
-
-### createRemoteSSRComponent <Badge type="danger">废弃</Badge>
-
-::: danger
-此 API 已被废弃，请使用[createLazyComponent](/guide/bridge/react/load-component.html#什么是-createlazycomponent) 。
-:::
-
-迁移方式同 [createRemoteComponent](#createremotecomponent)。
-
-## 配置
-
-### ssr
-
-- 类型：`false`
-- 是否必填：否
-- 默认值：`undefined`
-
-`@module-federation/modern-js-v3` 会根据 modern.js config 中的 `server.ssr` 来自动添加 SSR 相关的构建预设。
-
-如果当前项目仅需要在 CSR 加载 MF ，那么可以设置 `ssr: false` 来帮助渐进式迁移。
-
-```ts title='modern.config.ts'
-import { appTools, defineConfig } from '@modern-js/app-tools';
-import { moduleFederationPlugin } from '@module-federation/modern-js-v3';
-
-// https://modernjs.dev/en/configure/app/usage
-export default defineConfig({
-  server: {
-    ssr: {
-      mode: 'stream',
-    },
-  },
-  plugins: [
-    appTools(),
-    moduleFederationPlugin({ ssr: false })
-  ],
-});
-```
-
-### fetchServerQuery
-
-- 类型：`Record<string, unknown>`
-- 是否必填：否
-- 默认值：`undefined`
-
-如果发生降级，那么会向服务端发送一个 http 请求，此时可以通过此配置来添加请求的 query。
-
-## Modern.js v2
-
-我们推荐使用 Modern.js v3 版本，因为它提供了更好的性能和更完善的功能，但我们也提供了 [@module-federation/modern-js](https://www.npmjs.com/package/@module-federation/modern-js) 插件，用于在 Modern.js v2 项目中使用 Module Federation。
+- **Modern.js v3 存量项目**：如果你正在从旧版外置插件 `@module-federation/modern-js-v3` 渐进迁移，可在 `modern.config.ts` 中显式设置 `moduleFederation: false` 以暂时保留旧插件；完成迁移后移除旧插件依赖并改用 `@module-federation/enhanced` 与 `@modern-js/runtime/mf` 即可。
+- **Modern.js v2**：仍可使用 [@module-federation/modern-js](https://www.npmjs.com/package/@module-federation/modern-js) 插件（支持 Modern.js v2.56.1+）。

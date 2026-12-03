@@ -1,266 +1,236 @@
-# 导出应用
+import { PackageManagerTabs, Tab, Tabs } from '@theme';
 
-本章将介绍如何使用 `createBridgeComponent` 将您的 React 应用导出为可被远程加载的模块。
+# 导出组件与应用
+
+本章介绍如何使用 `createBridgeComponent` 将**单个 React 组件**（用于跨框架或跨 React 大版本独立实例渲染）或**带路由的完整 React 应用**包装为远程 Bridge 模块。完整参数见 [API](/guide/bridge/react/api.html#createbridgecomponent)。
+
+:::tip 使用 Modern.js？
+
+Modern.js 应用可直接使用 `@modern-js/runtime/mf` 导出的 `createModernBridgeComponent`，无需手动区分 React 版本入口或编写底层回调，详见 [Modern.js 应用级模块](https://modernjs.dev/zh/guides/advanced-features/module-federation/application.html)。
+
+:::
 
 ## 安装
 
-import { PackageManagerTabs } from '@theme';
-
 <PackageManagerTabs
   command={{
-    npm: 'npm install @module-federation/bridge-react@latest',
-    yarn: 'yarn add @module-federation/bridge-react@latest',
-    pnpm: 'pnpm add @module-federation/bridge-react@latest',
+    npm: 'npm install @module-federation/bridge-react @module-federation/enhanced',
+    yarn: 'yarn add @module-federation/bridge-react @module-federation/enhanced',
+    pnpm: 'pnpm add @module-federation/bridge-react @module-federation/enhanced',
   }}
 />
 
-## 基本使用
+## 创建导出文件
 
-### 步骤 1: 创建导出入口
+根据生产者使用的 React 版本选择对应的导入路径：
 
-要导出一个 React 应用，您需要创建一个专门的导出文件，使用 `createBridgeComponent` 将应用包装为远程模块。
+| React 版本 | 导入路径 |
+| :--- | :--- |
+| React 19 | `@module-federation/bridge-react/v19` |
+| React 18 | `@module-federation/bridge-react/v18` |
+| React 16 / 17 | `@module-federation/bridge-react` |
 
-假设您的应用入口是 `App.tsx`，创建一个新文件 `export-app.tsx`：
+你可以用 `createBridgeComponent` 导出**独立业务组件**（隔离框架实例与全局 Context），也可以导出**包含路由的完整应用**：
 
-```tsx
-// ./src/export-app.tsx
-import App from './App';
-import { createBridgeComponent } from '@module-federation/bridge-react';
+```tsx title="src/export-card.tsx（导出独立组件）"
+import { createBridgeComponent } from '@module-federation/bridge-react/v19';
+import UserProfileCard from './components/UserProfileCard';
 
-// 使用 createBridgeComponent 将 App 包装为远程模块并导出
 export default createBridgeComponent({
-  rootComponent: App
+  rootComponent: UserProfileCard,
 });
 ```
 
-### 步骤 2: 配置 `exposes` 导出
+```tsx title="src/export-app.tsx（导出带路由的应用）"
+import { BrowserRouter, Route, Routes } from 'react-router-dom';
+import { createBridgeComponent } from '@module-federation/bridge-react/v19';
 
-接下来需要在构建工具中配置 Module Federation，将创建的导出文件暴露给其他应用使用。
-
-:::tip 构建工具支持
-以下示例使用 Rsbuild 配置，请根据您使用的构建工具进行相应调整：
-- **Rsbuild**: `@module-federation/rsbuild-plugin`
-- **Rspack**: `@module-federation/enhanced/rspack`
-- **Webpack**: `@module-federation/enhanced/webpack`
-- **Vite**: `@module-federation/vite`
-
-:::
-
-```ts
-// rsbuild.config.ts
-import { pluginModuleFederation } from '@module-federation/rsbuild-plugin';
-
-export default {
-  plugins: [
-    pluginModuleFederation({
-      name: 'remote1',
-      exposes: {
-        './export-app': './src/export-app.tsx', // 导出应用类型远程模块
-      },
-    }),
-  ],
-};
-```
-
-## Bridge Router 配置
-
-React Bridge 提供了强大的路由协同能力，可根据当前路径动态为应用注入 basename 和路由上下文传递。
-
-:::info 路由框架支持
-- Bridge Router 目前支持 React Router v5、v6、v7 版本的路由代理功能。
-
-- 暂不支持其他路由框架如 `@tanstack/react-router`，针对非 React Router 的应用，需要显示关闭 `enableBridgeRouter`，并自行处理路由逻辑。
-
-:::
-
-
-### 启用 Bridge Router
-
-```ts
-// rsbuild.config.ts
-import { pluginModuleFederation } from '@module-federation/rsbuild-plugin';
-
-export default {
-  plugins: [
-    pluginModuleFederation({
-      name: 'remote1',
-      exposes: {
-        './export-app': './src/export-app.tsx',
-      },
-      bridge: {
-        // 启用 Bridge Router 路由能力，默认为 true
-        enableBridgeRouter: true,
-      }
-    }),
-  ],
-};
-```
-
-### 配置说明
-
-- **`enableBridgeRouter: true`** (默认值) - 自动处理 basename 和路由协同，支持 React Router v5、v6、v7
-- **`enableBridgeRouter: false`** - 禁用 Bridge 默认的路由代理能力，用户需手动处理路由集成
-
-:::warning 重要
-启用 Bridge Router 时，请勿将 `react-router-dom` 配置为 shared 依赖，否则会导致路由功能异常。
-:::
-
-## createBridgeComponent API 参考
-
-:::warning 重要
-`@module-federation/bridge-react/v18` 和 `/v19` 从 `react-dom/client` 导入 `createRoot`。
-
-如果你只将 `"react-dom"` 配置为 shared 依赖，`react-dom/client` 将不会被共享，可能导致 React 版本不匹配错误。请确保使用尾部斜杠前缀形式：
-
-```ts
-shared: {
-  'react-dom/': {
-    singleton: true,
-  },
+function App() {
+  return (
+    <BrowserRouter>
+      <Routes>
+        <Route path="/" element={<div>Home</div>} />
+        <Route path="/detail/:id" element={<div>Detail</div>} />
+      </Routes>
+    </BrowserRouter>
+  );
 }
-```
-:::
-
-### 函数签名
-
-```tsx
-function createBridgeComponent<T = any>(
-  bridgeInfo: Omit<ProviderFnParams<T>, 'createRoot'>
-): () => {
-  render(info: RenderParams): Promise<void>;
-  destroy(info: DestroyParams): void;
-}
-```
-
-### ProviderFnParams\<T\>
-
-桥接组件的配置参数：
-
-```tsx
-interface ProviderFnParams<T> {
-  // 根组件
-  rootComponent: React.ComponentType<T>;
-
-  // 自定义渲染函数（可选）
-  render?: (App: React.ReactElement, id?: HTMLElement | string) => RootType | Promise<RootType>;
-
-  // 自定义 createRoot 函数（可选，React 18+）
-  createRoot?: (container: Element | DocumentFragment, options?: CreateRootOptions) => Root;
-
-  // 默认的 createRoot 选项（React 18+）
-  defaultRootOptions?: CreateRootOptions;
-}
-```
-
-### RenderParams
-
-渲染参数接口：
-
-```tsx
-interface RenderParams {
-  moduleName?: string;
-  basename?: string;
-  memoryRoute?: {
-    entryPath: string;
-    initialState?: Record<string, unknown>;
-  };
-  dom: HTMLElement;                    // 渲染目标 DOM 元素
-  rootOptions?: CreateRootOptions;     // React 18+ 的 createRoot 选项
-  [key: string]: unknown;             // 其他自定义属性
-}
-```
-
-### DestroyParams
-
-销毁参数接口：
-
-```tsx
-interface DestroyParams {
-  moduleName: string;
-  dom: HTMLElement;
-}
-```
-
-### CreateRootOptions
-
-React 18+ 的 createRoot 选项：
-
-```tsx
-interface CreateRootOptions {
-  identifierPrefix?: string;                                    // 标识符前缀
-  onRecoverableError?: (error: unknown) => void;              // 可恢复错误处理
-  transitionCallbacks?: unknown;                               // 过渡回调
-}
-```
-
-### 高级用法示例
-
-#### 自定义渲染逻辑
-
-```tsx
-// ./src/export-app.tsx
-import App from './App';
-import { createBridgeComponent } from '@module-federation/bridge-react';
-import { createRoot } from 'react-dom/client';
 
 export default createBridgeComponent({
   rootComponent: App,
-
-  // 自定义渲染函数
-  render: (App, container) => {
-    const root = createRoot(container as HTMLElement, {
-      identifierPrefix: 'my-app-'
-    });
-    root.render(App);
-    return root;
-  },
-
-  // 默认的 createRoot 选项
-  defaultRootOptions: {
-    identifierPrefix: 'remote-app-',
-    onRecoverableError: (error) => {
-      console.error('Remote app recoverable error:', error);
-    }
-  }
 });
 ```
 
-#### 支持多个导出
+:::warning React 18 / 19 共享 react-dom/client
 
-```tsx
-// ./src/export-app.tsx
-import App from './App';
-import Dashboard from './Dashboard';
-import { createBridgeComponent } from '@module-federation/bridge-react';
-
-// 导出主应用
-export default createBridgeComponent({
-  rootComponent: App
-});
-
-// 导出仪表板组件
-export const dashboard = createBridgeComponent({
-  rootComponent: Dashboard
-});
-```
-
-对应的 Module Federation 配置：
+`@module-federation/bridge-react/v18` 与 `/v19` 从 `react-dom/client` 导入 `createRoot`。若与宿主共享同一版本 React，请在 `shared` 中使用带尾部斜杠的 `'react-dom/'`，确保 `react-dom/client` 一并共享：
 
 ```ts
-// rsbuild.config.ts
-export default {
+shared: {
+  react: { singleton: true },
+  'react-dom/': { singleton: true },
+}
+```
+
+（若你刻意通过 Bridge 隔离不同大版本的 React，则生产者可不共享 `react` / `react-dom/`，直接由自身独立实例渲染。）
+
+:::
+
+## 配置 exposes
+
+按项目使用的构建工具配置 `exposes`：
+
+<Tabs>
+  <Tab label="Rsbuild">
+
+```ts title="rsbuild.config.ts"
+import { defineConfig } from '@rsbuild/core';
+import { pluginModuleFederation } from '@module-federation/rsbuild-plugin';
+
+export default defineConfig({
   plugins: [
     pluginModuleFederation({
       name: 'remote1',
       exposes: {
-        './export-app': './src/export-app.tsx',     // 主应用
-        './dashboard': './src/export-app.tsx',      // 仪表板
+        './UserCard': './src/export-card.tsx',
+        './App': './src/export-app.tsx',
+      },
+      shared: {
+        react: { singleton: true },
+        'react-dom/': { singleton: true },
+      },
+    }),
+  ],
+});
+```
+
+  </Tab>
+  <Tab label="Rspack">
+
+```ts title="rspack.config.ts"
+import { ModuleFederationPlugin } from '@module-federation/enhanced/rspack';
+
+export default {
+  plugins: [
+    new ModuleFederationPlugin({
+      name: 'remote1',
+      exposes: {
+        './UserCard': './src/export-card.tsx',
+        './App': './src/export-app.tsx',
+      },
+      shared: {
+        react: { singleton: true },
+        'react-dom/': { singleton: true },
       },
     }),
   ],
 };
+```
+
+  </Tab>
+  <Tab label="Webpack">
+
+```js title="webpack.config.js"
+const { ModuleFederationPlugin } = require('@module-federation/enhanced/webpack');
+
+module.exports = {
+  plugins: [
+    new ModuleFederationPlugin({
+      name: 'remote1',
+      exposes: {
+        './UserCard': './src/export-card.tsx',
+        './App': './src/export-app.tsx',
+      },
+      shared: {
+        react: { singleton: true },
+        'react-dom/': { singleton: true },
+      },
+    }),
+  ],
+};
+```
+
+  </Tab>
+  <Tab label="Vite">
+
+```ts title="vite.config.ts"
+import { defineConfig } from 'vite';
+import react from '@vitejs/plugin-react';
+import { federation } from '@module-federation/vite';
+
+export default defineConfig({
+  plugins: [
+    react(),
+    federation({
+      name: 'remote1',
+      exposes: {
+        './UserCard': './src/export-card.tsx',
+        './App': './src/export-app.tsx',
+      },
+      shared: {
+        react: { singleton: true },
+        'react-dom/': { singleton: true },
+      },
+    }),
+  ],
+});
+```
+
+  </Tab>
+</Tabs>
+
+构建时，Module Federation 会自动识别 `createBridgeComponent` 的默认导出，并在 `mf-manifest.json` 中标记 `render: 'bridge'`，供消费端自动选择独立容器渲染路径。
+
+:::note 暴露多个 Bridge 模块
+
+统一消费 API 要求每个 Bridge 模块使用 `export default` 默认导出。如需从同一仓库暴露多个 Bridge 组件或子应用，请为每个目标分别建立独立的导出文件并在 `exposes` 中配置（如上例的 `'./UserCard'` 与 `'./App'`）。
+
+:::
+
+## Bridge Router 配置
+
+当导出的模块内部使用了 **React Router v5 / v6 / v7** 时，插件默认开启 `bridge.enableBridgeRouter: true`，自动为远程应用的 `BrowserRouter` / `RouterProvider` 注入宿主传入的 `basename`，并在收到 `memoryRoute` 时切换为内存路由（跨宿主重渲染缓存 Router 实例，保留内部导航历史栈）。
+
+```ts title="rsbuild.config.ts"
+pluginModuleFederation({
+  name: 'remote1',
+  exposes: {
+    './App': './src/export-app.tsx',
+  },
+  bridge: {
+    // 默认为 true；导出无路由纯组件、手动接管 basename 或使用非 React Router 方案时设为 false
+    enableBridgeRouter: true,
+  },
+});
+```
+
+:::warning 为什么开启 enableBridgeRouter 时不能将 react-router-dom 配为 shared？
+
+- **原因**：`enableBridgeRouter: true` 的本质是在编译期通过 Alias 把 `react-router-dom` 重定向到 Bridge 的路由代理层，从而自动读取宿主传入的 `basename` 或 `memoryRoute`。一旦将 `react-router-dom` 加入 `shared`，运行时会直接加载宿主共享的原始未包装包、绕开这层代理，导致自动路由注入失效（插件在构建阶段也会直接报错阻止）。
+- **如何共享或自管路由**：如果你希望共享 `react-router-dom`，或打算在生产者内自行读取 `useBridgeRouter()` / 交由元框架适配器（如 Modern.js）管理路由，只需将 `enableBridgeRouter` 设为 `false` 即可关闭自动代理。
+
+:::
+
+## 自定义 Root 选项
+
+如需为远程应用的 React Root 指定自定义 `identifierPrefix` 或可恢复错误监听，可传入 `defaultRootOptions`：
+
+```tsx title="src/export-app.tsx"
+import { createBridgeComponent } from '@module-federation/bridge-react/v19';
+import App from './App';
+
+export default createBridgeComponent({
+  rootComponent: App,
+  defaultRootOptions: {
+    identifierPrefix: 'remote-app-',
+    onRecoverableError: (error) => {
+      console.error('Remote recoverable error:', error);
+    },
+  },
+});
 ```
 
 ## 下一步
 
-导出应用配置完成后，您可以继续阅读 [加载远程应用](/guide/bridge/react/load-app.html) 来了解如何在宿主应用中加载这个远程应用。
+- [加载模块与路由](/guide/bridge/react/load-app.html)：在宿主中使用 `createReactRemote` / `<ReactRemote>` 消费并配置路由模式。
+- [API](/guide/bridge/react/api.html#createbridgecomponent)：查看 `createBridgeComponent` 完整参数表与类型定义。

@@ -1,109 +1,95 @@
-# Lazy Load and Prefetch Components
+import { PackageManagerTabs } from '@theme';
 
-This chapter introduces how to use `createLazyComponent` to load remote React components on demand in a host application.
+# Lazy Load & Prefetch Components
 
-`createLazyComponent` is a higher-level loading API for React component scenarios. Compared with directly loading a module and wiring up `React.lazy`, `Suspense`, and error boundaries yourself, it builds those pieces into the API and additionally provides:
+This guide explains how to lazy-load remote React components and prefetch their assets and data ahead of navigation.
 
-- **Declarative loading and fallback**: no need to manually wrap `React.Suspense` and error boundaries
-- **Data prefetching**: use `prefetch` to start dependency requests before the component loads, avoiding request waterfalls where data is requested only after the component is ready
-- **SSR control**: precisely control whether remote components render on the server, helping avoid CSS flickering issues
+:::tip Prefer the Unified Consumer API
+
+For most component consumption use cases, use [`createReactRemote` / `<ReactRemote>`](/guide/bridge/react/load-app.html) directly. It preserves ordinary component SSR, stylesheet injection, `dataFetchParams`, and `noSSR` automatically without manually registering `lazyLoadComponentPlugin`.
+
+Use the plugin APIs below when you want **explicit prefetching (`instance.prefetch`)** or are maintaining existing `createLazyComponent` code.
+
+:::
 
 ## Installation
 
-import { PackageManagerTabs } from '@theme';
-
 <PackageManagerTabs
   command={{
-    npm: 'npm install @module-federation/bridge-react@latest',
-    yarn: 'yarn add @module-federation/bridge-react@latest',
-    pnpm: 'pnpm add @module-federation/bridge-react@latest',
+    npm: 'npm install @module-federation/bridge-react @module-federation/enhanced',
+    yarn: 'yarn add @module-federation/bridge-react @module-federation/enhanced',
+    pnpm: 'pnpm add @module-federation/bridge-react @module-federation/enhanced',
   }}
 />
 
-## Basic Usage
-
-### Step 1: Register lazyLoadComponentPlugin
-
-Register the lazyLoadComponentPlugin plugin at runtime to enable createLazyComponent and prefetch APIs.
+## Register the Plugin
 
 ```tsx
-import { getInstance } from '@module-federation/runtime';
+import { getInstance } from '@module-federation/enhanced/runtime';
 import { lazyLoadComponentPlugin } from '@module-federation/bridge-react/data-fetch';
 
 const instance = getInstance();
-// Register lazyLoadComponentPlugin plugin
 instance.registerPlugins([lazyLoadComponentPlugin()]);
 ```
 
-### Step 2: Call createLazyComponent
+## Prefetch and Render Components
 
-After registering the `lazyLoadComponentPlugin` plugin, you can create lazy-loaded components using the `instance.createLazyComponent` method.
+Trigger `instance.prefetch` ahead of time (for example on link hover or route transition) to warm up remote assets and data fetchers, then render with `createReactRemote` or `instance.createLazyComponent`:
 
 ```tsx
-import { getInstance } from '@module-federation/runtime';
-import { lazyLoadComponentPlugin } from '@module-federation/bridge-react/data-fetch';
+import { getInstance, loadRemote } from '@module-federation/enhanced/runtime';
+import {
+  ERROR_TYPE,
+  lazyLoadComponentPlugin,
+} from '@module-federation/bridge-react/data-fetch';
 
 const instance = getInstance();
-// After registering lazyLoadComponentPlugin plugin, you can use `createLazyComponent` or `prefetch` APIs
 instance.registerPlugins([lazyLoadComponentPlugin()]);
 
-// Use instance.prefetch for remote module data prefetching
+// Prefetch remote component assets and data
 instance.prefetch({
-  id: 'dynamic_remote'
+  id: 'remote/Image',
+  preloadComponentResource: true,
 });
 
-// Use instance.createLazyComponent for lazy loading remote modules
-const LazyComponent = instance.createLazyComponent({
-  loader: () => loadRemote('dynamic_remote'),
-  loading: 'loading...',
-  fallback: ({ error }) => {
-    if (error instanceof Error && error.message.includes('not exist')) {
-      return <div>fallback - not existed id</div>;
+// Render via createLazyComponent (or use createReactRemote)
+const LazyImage = instance.createLazyComponent({
+  loader: () => loadRemote('remote/Image'),
+  loading: <div>loading...</div>,
+  fallback: ({ error, errorType, dataFetchMapKey }) => {
+    console.error(error);
+    if (errorType === ERROR_TYPE.LOAD_REMOTE) {
+      return <div>load remote failed</div>;
     }
-    return <div>fallback</div>;
+    if (errorType === ERROR_TYPE.DATA_FETCH) {
+      return <div>data fetch failed: {dataFetchMapKey}</div>;
+    }
+    return <div>unknown error</div>;
   },
 });
 ```
 
-## createLazyComponent API Reference
-
-### Function Signature
-
-```tsx
-function createLazyComponent<T, E extends keyof T>(
-  options: CreateLazyComponentOptions<T, E>
-): React.ComponentType<ComponentProps>
-```
+## API
 
 ### createLazyComponent
 
-> This API requires [registering the lazyLoadComponentPlugin plugin](#step-1-register-lazyloadcomponentplugin) first before it can be called.
+> Requires registering `lazyLoadComponentPlugin` first.
 
-import Collapse from '@components/Collapse'
+import Collapse from '@components/Collapse';
 
 <Collapse>
 ```ts
-declare function createLazyComponent(
-  props: CreateLazyComponentOptions
-): (props: ComponentType) => React.JSX.Element;
-
 type CreateLazyComponentOptions<T, E extends keyof T> = {
   loader: () => Promise<T>;
   loading: React.ReactNode;
   delayLoading?: number;
-  fallback: ReactNode | ((errorInfo: ErrorInfo) => ReactNode);
+  fallback: React.ReactNode | ((errorInfo: ErrorInfo) => React.ReactNode);
   export?: E;
   dataFetchParams?: DataFetchParams;
   noSSR?: boolean;
   injectScript?: boolean;
   injectLink?: boolean;
 };
-
-type ComponentType = T[E] extends (...args: any) => any
-  ? Parameters<T[E]>[0] extends undefined
-    ? Record<string, never>
-    : Parameters<T[E]>[0]
-  : Record<string, never>;
 
 type DataFetchParams = {
   isDowngrade: boolean;
@@ -117,179 +103,32 @@ type ErrorInfo = {
 ```
 </Collapse>
 
-In addition to loading components, this function also supports the following capabilities:
-
-1. In SSR mode, it will inject the corresponding producer's style tags/script resources, which can help avoid CSS flickering issues caused by streaming rendering and accelerate PID (First Paint Interactive Time).
-2. If the producer has a data fetching function, it will automatically call this function and inject the data.
-
-```tsx
-import React, { FC, memo, useEffect } from 'react';
-import { getInstance } from '@module-federation/enhanced/runtime';
-import { ERROR_TYPE } from '@module-federation/bridge-react/data-fetch';
-
-const instance = getInstance();
-const LazyComponent = instance.createLazyComponent({
-  loader: () => import('remote/Image'),
-  loading: <div>loading...</div>,
-  fallback: ({error,errorType,dataFetchMapKey}) => {
-    console.error(error)
-    if(errorType === ERROR_TYPE.LOAD_REMOTE){
-      return <div>load remote failed</div>
-    }
-    if(errorType === ERROR_TYPE.DATA_FETCH){
-      return <div>data fetch failed, the dataFetchMapKey key is: {dataFetchMapKey}</div>
-    }
-    return <div>error type is unknown</div>;
-  },
-});
-
-const App: FC = () => {
-  return <>
-    <LazyComponent />
-  </>;
-};
-export default App;
-```
-
-#### loader
-
-- Type: `() => Promise<T>`
-- Required: Yes
-- Default: `undefined`
-
-Function to load remote components, typically `()=>loadRemote(id)` or `()=>import(id)`.
-
-#### loading
-
-- Type: `React.ReactNode`
-- Required: Yes
-- Default: `undefined`
-
-Sets the module loading state.
-
-#### delayLoading
-
-- Type: `number`
-- Required: No
-- Default: `undefined`
-
-Sets the delay time for displaying loading state in milliseconds. If the loading time is less than this time, the loading state will not be displayed.
-
-#### fallback
-
-- Type: `(({ error }: { error: ErrorInfo}) => React.ReactElement)`
-- Required: Yes
-- Default: `undefined`
-
-The error component rendered when component **loading** or **rendering** fails.
-
-#### export
-
-- Type: `string`
-- Required: No
-- Default: `'default'`
-
-If the remote component is a named export, you can specify the component name to export through this parameter. By default, it loads the default export.
-
-#### dataFetchParams
-
-- Type: `DataFetchParams`
-- Required: No
-- Default: `undefined`
-
-If the remote component has a data fetching function, this will be passed to the data fetching function when set.
-
-#### noSSR
-
-- Type: `boolean`
-- Required: No
-- Default: `false`
-
-When set to `true`, this component will not render in SSR scenarios.
-
-#### injectScript
-
-- Type: `boolean`
-- Required: No
-- Default: `false`
-
-In SSR environment, if set to `true`, the created component will inject the corresponding script resources.
-
-For example, if `remote/button` has `__federation_button.js`, then in the HTML returned by SSR, the corresponding script will be injected before the component to accelerate interaction speed.
-
-```html
-<script async src="__federation_button.js" crossOrigin="anonymous"/>
-<button>remote button</button>
-```
-
-#### injectLink
-
-- Type: `boolean`
-- Required: No
-- Default: `true`
-
-In SSR environment, if set to `true`, the created component will inject the corresponding style resource links.
-
-For example, if `remote/button` has `__federation_button.css`, then in the HTML returned by SSR, the corresponding link will be injected before the component to avoid page flickering issues.
-
-```html
-<link href="__federation_button.css" rel="stylesheet" type="text/css">
-<button>remote button</button>
-```
+| Option | Type | Required | Default | Description |
+| :--- | :--- | :--- | :--- | :--- |
+| `loader` | `() => Promise<T>` | Yes | — | Loader function such as `() => loadRemote(id)` or `() => import(id)` |
+| `loading` | `React.ReactNode` | Yes | — | Placeholder displayed while loading |
+| `fallback` | `ReactNode \| ((errorInfo: ErrorInfo) => ReactNode)` | Yes | — | Fallback rendered when loading or data fetching fails |
+| `delayLoading` | `number` | No | `undefined` | Milliseconds to delay showing `loading` |
+| `export` | `string` | No | `'default'` | Named export to render |
+| `dataFetchParams` | `DataFetchParams` | No | `undefined` | Parameters forwarded to the remote component's data fetcher |
+| `noSSR` | `boolean` | No | `false` | Skip SSR when `true` |
+| `injectScript` | `boolean` | No | `false` | Inject remote script tags ahead of the component during SSR |
+| `injectLink` | `boolean` | No | `true` | Inject remote stylesheet links during SSR to avoid FOUC |
 
 ### prefetch
 
-> This API requires [registering the lazyLoadComponentPlugin plugin](#step-1-register-lazyloadcomponentplugin) first before it can be called.
+> Requires registering `lazyLoadComponentPlugin` first.
 
-<Collapse>
 ```ts
 type PrefetchOptions = {
   id: string;
   dataFetchParams?: DataFetchParams;
   preloadComponentResource?: boolean;
 };
-type DataFetchParams = {
-  isDowngrade: boolean;
-  _id?: string;
-} & Record<string, unknown>;
-```
-</Collapse>
-
-Preload component resource files and the component's data loader.
-
-```ts
-import React, { FC, memo, useEffect } from 'react';
-import { getInstance } from '@module-federation/enhanced/runtime';
-
-const instance = getInstance();
-
-instance.prefetch({
-  id: 'remote/Image',
-  preloadComponentResource: true,
-});
 ```
 
-#### id
-
-- Type: `string`
-- Required: Yes
-- Default: `undefined`
-
-The id of the component to preload.
-
-#### preloadComponentResource
-
-- Type: `boolean`
-- Required: No
-- Default: `false`
-
-Whether to preload the component's resource files.
-
-#### dataFetchParams
-
-- Type: `DataFetchParams`
-- Required: No
-- Default: `undefined`
-
-If the remote component has a data fetching function, this will be passed to the data fetching function when set.
- 
+| Option | Type | Required | Default | Description |
+| :--- | :--- | :--- | :--- | :--- |
+| `id` | `string` | Yes | — | Remote module ID to prefetch (e.g. `'remote/Image'`) |
+| `preloadComponentResource` | `boolean` | No | `false` | Also preload the remote component's JS / CSS assets |
+| `dataFetchParams` | `DataFetchParams` | No | `undefined` | Parameters passed to the remote data fetcher |
