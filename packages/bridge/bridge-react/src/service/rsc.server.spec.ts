@@ -11,6 +11,7 @@ import { bridgeStreamBootstrap } from '../ssr-stream/bootstrap';
 import {
   decodeFlightChunk,
   encodeFlightChunk,
+  encodeFlightFrames,
 } from '../ssr-stream/flight-encoding';
 import type { BridgeSSRMessage, BridgeSSRRequest } from '../types';
 
@@ -251,6 +252,117 @@ describe('Bridge RSC dual-mode stream & HTTP service', () => {
     const encBin = encodeFlightChunk(binary);
     expect(encBin.encoding).toBe('base64');
     expect(decodeFlightChunk(encBin.data, encBin.encoding)).toEqual(binary);
+
+    // Chunk starting with UTF-8 BOM bytes (0xEF 0xBB 0xBF) must NOT lose those 3 bytes
+    const bomPrefixed = Uint8Array.of(0xef, 0xbb, 0xbf, 0x41);
+    const encBom = encodeFlightChunk(bomPrefixed);
+    expect(decodeFlightChunk(encBom.data, encBom.encoding)).toEqual(
+      bomPrefixed,
+    );
+  });
+
+  it('bounds serialized JSON/HTML flight frames under maxFrameBytes even for 1 MiB all-zero or < escaped payloads', async () => {
+    const oneMiBZeros = new Uint8Array(1024 * 1024); // 1 MiB of 0x00 (6 MiB if JSON-escaped as \u0000)
+    const maxFrameBytes = 2 * 1024 * 1024;
+    const zeroFrames = Array.from(
+      encodeFlightFrames(oneMiBZeros, maxFrameBytes),
+    );
+    expect(zeroFrames.length).toBeGreaterThan(0);
+    for (const item of zeroFrames) {
+      expect(item.wireBytes).toBeLessThanOrEqual(maxFrameBytes);
+    }
+    const reassembledZeros = new Uint8Array(
+      zeroFrames.reduce(
+        (acc, item) =>
+          acc + decodeFlightChunk(item.frame.data, item.frame.encoding).length,
+        0,
+      ),
+    );
+    let offset = 0;
+    for (const item of zeroFrames) {
+      const part = decodeFlightChunk(item.frame.data, item.frame.encoding);
+      reassembledZeros.set(part, offset);
+      offset += part.length;
+    }
+    expect(reassembledZeros).toEqual(oneMiBZeros);
+
+    // Printable '<' (6x under HTML script escaping \u003c) and multi-slice splitting under small maxFrameBytes
+    const oneMiBAngles = new Uint8Array(1024 * 1024).fill(0x3c);
+    const angleFrames = Array.from(
+      encodeFlightFrames(oneMiBAngles, maxFrameBytes),
+    );
+    expect(angleFrames.length).toBeGreaterThanOrEqual(1);
+    for (const item of angleFrames) {
+      expect(item.wireBytes).toBeLessThanOrEqual(maxFrameBytes);
+    }
+    const splitFrames = Array.from(
+      encodeFlightFrames(encoder.encode('a"b"c"'.repeat(200)), 512),
+    );
+    expect(splitFrames.length).toBeGreaterThan(1);
+    for (const item of splitFrames) {
+      expect(item.wireBytes).toBeLessThanOrEqual(512);
+    }
+
+    // Impossibly tiny maxFrameBytes (< envelope size) must throw instead of emitting an oversized 1-byte frame
+    expect(() =>
+      Array.from(encodeFlightFrames(Uint8Array.of(0xff), 40)),
+    ).toThrow('Flight frame exceeds limit');
+
+    // Lazy generator: pulling 1 frame from a huge chunk must NOT encode remaining slices eagerly
+    const huge = new Uint8Array(8 * 1024 * 1024);
+    const iter = encodeFlightFrames(huge, 64 * 1024);
+    const firstStep = iter.next();
+    expect(firstStep.done).toBe(false);
+    expect(firstStep.value!.wireBytes).toBeLessThanOrEqual(64 * 1024);
+    iter.return();
+
+    // End-to-end over createBridgeServiceHandler + fetchBridgeService (default 3 MiB maxMessageBytes)
+    const provider = createBridgeRscServerComponent({
+      renderRscStream() {
+        return new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.enqueue(oneMiBZeros);
+            controller.close();
+          },
+        });
+      },
+      decodeRscStream: () => React.createElement('div', null, 'ok'),
+      renderHtmlStream: (element, info) =>
+        renderElementToWebStream(element, info),
+    });
+    const handler = createBridgeServiceHandler({
+      buildVersion: 'rsc-zero-test',
+      render: (info) => provider().renderStream!(info),
+    });
+
+    for (const acceptMode of ['html+flight', 'flight'] as const) {
+      const result = await fetchBridgeService(
+        {
+          instanceId: `zero-${acceptMode}`,
+          identifierPrefix: 'mf-zero-',
+          url: 'https://host.example/',
+          moduleName: 'catalog/List',
+          props: {},
+          acceptMode,
+          signal: new AbortController().signal,
+        },
+        {
+          url: 'https://producer.example/_modern/mf/service/List',
+          fetch: (input, init) => handler(new Request(input, init)),
+        },
+      );
+      const chunks: Uint8Array[] = [];
+      const reader = result.messages.getReader();
+      for (;;) {
+        const next = await reader.read();
+        if (next.done) break;
+        if (next.value.type === 'flight') {
+          chunks.push(decodeFlightChunk(next.value.data, next.value.encoding));
+        }
+      }
+      const total = chunks.reduce((s, c) => s + c.byteLength, 0);
+      expect(total).toBe(oneMiBZeros.byteLength);
+    }
   });
 
   it('streams html+flight over a single NDJSON connection with progressive Suspense and split multi-byte UTF-8', async () => {
