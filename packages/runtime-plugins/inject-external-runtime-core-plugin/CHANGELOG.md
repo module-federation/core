@@ -1,5 +1,11 @@
 # @module-federation/inject-external-runtime-core-plugin
 
+## 2.9.6
+
+### Patch Changes
+
+- @module-federation/runtime-tools@2.9.6
+
 ## 2.9.5
 
 ### Patch Changes
