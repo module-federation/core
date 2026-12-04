@@ -19,6 +19,8 @@ export default defineConfig({
         'ssr-edge': path.resolve(__dirname, 'src/ssr-edge.ts'),
         server: path.resolve(__dirname, 'src/server.ts'),
         'server.edge': path.resolve(__dirname, 'src/server.edge.ts'),
+        'rsc-server': path.resolve(__dirname, 'src/rsc-server.ts'),
+        'rsc-client': path.resolve(__dirname, 'src/rsc-client.ts'),
         service: path.resolve(__dirname, 'src/service.ts'),
         'service-node': path.resolve(__dirname, 'src/service-node.ts'),
         'service-edge': path.resolve(__dirname, 'src/service-edge.ts'),

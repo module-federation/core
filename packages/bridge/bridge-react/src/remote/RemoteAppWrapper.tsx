@@ -1,6 +1,10 @@
 /** Shared Bridge lifecycle used by legacy and unified consumers. */
 import type { receiveBridgeService } from '../service/browser';
-import type { BrowserServiceRequest } from '../service/config';
+import {
+  getBridgeService,
+  getBridgeServiceIngress,
+  type BrowserServiceRequest,
+} from '../service/config';
 import React, { forwardRef, useEffect, useRef, useState } from 'react';
 import type { ModuleFederation } from '@module-federation/enhanced/runtime';
 import type { BridgeOperationContext } from '@module-federation/bridge-shared';
@@ -44,6 +48,47 @@ export interface RemoteAppWrapperProps {
 const asError = (error: unknown) =>
   error instanceof Error ? error : new Error(String(error));
 
+const shallowEqualRecord = (
+  a: Record<string, unknown> | undefined,
+  b: Record<string, unknown> | undefined,
+): boolean => {
+  if (Object.is(a, b)) return true;
+  if (!a || !b) return false;
+  const keysA = Object.keys(a);
+  const keysB = Object.keys(b);
+  if (keysA.length !== keysB.length) return false;
+  for (let i = 0; i < keysA.length; i++) {
+    const key = keysA[i];
+    if (
+      !Object.prototype.hasOwnProperty.call(b, key) ||
+      !Object.is(a[key], b[key])
+    ) {
+      return false;
+    }
+  }
+  return true;
+};
+
+const sameRouting = (
+  a: BridgeRouting | undefined,
+  b: BridgeRouting | undefined,
+): boolean => {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  const sameMemoryRoute =
+    a.memoryRoute === b.memoryRoute ||
+    Boolean(
+      a.memoryRoute &&
+      b.memoryRoute &&
+      a.memoryRoute.entryPath === b.memoryRoute.entryPath,
+    );
+  return (
+    a.basename === b.basename &&
+    sameMemoryRoute &&
+    a.navigation === b.navigation
+  );
+};
+
 export const RemoteAppWrapper = forwardRef<
   HTMLDivElement,
   RemoteAppWrapperProps
@@ -69,20 +114,37 @@ export const RemoteAppWrapper = forwardRef<
   useEffect(() => {
     const element = dom.current!;
     const controller = new AbortController();
+    const initialProps = latest.current;
     let hydration: ReturnType<typeof claimRemoteHydration>;
     let service: ReturnType<typeof receiveBridgeService> | undefined;
+    let resolvedService: BrowserServiceRequest | undefined =
+      initialProps.service;
     let renderedProps: RemoteAppWrapperProps | undefined;
     let clientRelease: (() => void) | undefined;
-    const initialProps = latest.current;
     let destroyed = false;
+    const resolveFallbackService = (): BrowserServiceRequest | undefined => {
+      if (resolvedService) return resolvedService;
+      if (!moduleName || !instance || !instance.options?.remotes)
+        return undefined;
+      const binding = getBridgeService(instance, moduleName);
+      const ingressUrl = getBridgeServiceIngress(instance, binding.moduleName);
+      if (!ingressUrl) return undefined;
+      return {
+        moduleName: binding.moduleName,
+        url: ingressUrl,
+        timeoutMs: binding.timeoutMs,
+      };
+    };
     const getRenderInfo = () => {
       const { remoteProps, routing, fallback } = latest.current;
+      const activeService = resolveFallbackService();
       const info: RenderParams = {
         ...remoteProps,
         moduleName,
         dom: element,
         signal: controller.signal,
       };
+      if (activeService) info.service = activeService;
       if (fallback) info.fallback = fallback;
       // Keep the legacy flat mount fields for existing provider artifacts.
       if (routing?.basename !== undefined) info.basename = routing.basename;
@@ -103,9 +165,13 @@ export const RemoteAppWrapper = forwardRef<
             if (!owner.active || !owner.canRender || !owner.provider) return;
             const current = latest.current;
             if (
-              renderedProps?.remoteProps === current.remoteProps &&
-              renderedProps?.routing === current.routing &&
-              renderedProps?.fallback === current.fallback
+              renderedProps &&
+              shallowEqualRecord(
+                renderedProps.remoteProps,
+                current.remoteProps,
+              ) &&
+              sameRouting(renderedProps.routing, current.routing) &&
+              renderedProps.fallback === current.fallback
             )
               return;
             const info = getRenderInfo();
@@ -161,6 +227,7 @@ export const RemoteAppWrapper = forwardRef<
         hydration = claimRemoteHydration(instanceId, element);
         const serviceOptions =
           initialProps.service || (await initialProps.loadService?.());
+        if (serviceOptions) resolvedService = serviceOptions;
         if (!owner.active) return;
         if (!hydration && serviceOptions) {
           if (!instanceId)
@@ -222,10 +289,13 @@ export const RemoteAppWrapper = forwardRef<
         }
         if (hydration) {
           const claimed = hydration;
+          const activeService = resolveFallbackService();
           await hydrateRemoteRoot(
             provider,
             claimed.session,
-            initialParams,
+            activeService
+              ? { ...initialParams, service: activeService }
+              : initialParams,
             () => owner.active,
             (failure) => claimed.runtime.fallback?.(failure),
           );

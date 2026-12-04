@@ -26,10 +26,11 @@ export function bridgeErrorFrame(
 export type BridgeStreamFrame =
   | {
       type: 'meta';
+      mode?: 'ssr' | 'rsc';
       client?: import('../service/protocol').BridgeServiceClient;
       identifierPrefix: string;
       stylesheets?: string[];
-      hydration?: 'progressive';
+      hydration?: 'progressive' | 'flight';
     }
   | {
       type: 'client';
@@ -39,12 +40,15 @@ export type BridgeStreamFrame =
   | { type: 'ready'; snapshot: unknown }
   | { type: 'update'; value: unknown }
   | { type: 'data'; snapshot: unknown }
+  | { type: 'flight'; data: string; encoding?: 'utf8' | 'base64' }
   | { type: 'done' }
   | BridgeStreamErrorFrame;
 
 export interface BridgeBrowserSnapshot {
+  mode?: 'ssr' | 'rsc';
   client?: import('../service/protocol').BridgeServiceClient;
   updates?: ReadableStream<unknown>;
+  flight?: ReadableStream<Uint8Array>;
   snapshot: unknown;
   identifierPrefix: string;
 }

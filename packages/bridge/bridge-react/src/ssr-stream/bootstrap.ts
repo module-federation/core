@@ -166,7 +166,26 @@ export function bridgeStreamBootstrap(
     state.rejectReady(error);
     state.updateQueue = [];
     state.updateController?.error(error);
+    state.updateController = undefined;
+    state.flightQueue = [];
+    state.flightBytes = 0;
+    state.flightController?.error(error);
+    state.flightController = undefined;
     fallback(error);
+  };
+  const decodeFlight = (
+    data: string,
+    encoding?: 'utf8' | 'base64',
+  ): Uint8Array => {
+    if (encoding === 'base64') {
+      const binary = atob(data);
+      const bytes = new Uint8Array(binary.length);
+      for (let i = 0; i < binary.length; i++) {
+        bytes[i] = binary.charCodeAt(i);
+      }
+      return bytes;
+    }
+    return new TextEncoder().encode(data);
   };
   const expect = (id: string) => {
     // A null tombstone rejects late frames without retaining a released session.
@@ -192,6 +211,8 @@ export function bridgeStreamBootstrap(
       rejectReady,
       updateQueue: [],
       updateBytes: 0,
+      flightQueue: [],
+      flightBytes: 0,
       resolve,
       reject,
       pending: [],
@@ -219,6 +240,19 @@ export function bridgeStreamBootstrap(
       state.wantsUpdate = false;
       state.updateController.close();
       state.updateController = undefined;
+    }
+  };
+  const pullFlight = (state: any) => {
+    if (!state.flightController || !state.wantsFlight) return;
+    if (state.flightQueue.length) {
+      const next = state.flightQueue.shift();
+      state.flightBytes -= next.bytes;
+      state.wantsFlight = false;
+      state.flightController.enqueue(next.chunk);
+    } else if (state.streamDone) {
+      state.wantsFlight = false;
+      state.flightController.close();
+      state.flightController = undefined;
     }
   };
   const insert = (container: HTMLElement, html: string, state: any) => {
@@ -277,23 +311,25 @@ export function bridgeStreamBootstrap(
       state.cancelled
     )
       return;
-    const container = document.getElementById(id);
-    if (!container) return;
-    // React 19 may schedule its boundary insertion after the last script returns.
-    // Wait for the DOM state, keeping the watchdog active until it really completes.
-    const comments = document.createTreeWalker(container, 128);
-    let pending = false;
-    let comment: Node | null;
-    while ((comment = comments.nextNode())) {
-      if (comment.nodeValue === '$!') {
-        fail(state, Error('Bridge boundary requires client rendering'));
-        return;
+    if (!state.flightOnly) {
+      const container = document.getElementById(id);
+      if (!container) return;
+      // React 19 may schedule its boundary insertion after the last script returns.
+      // Wait for the DOM state, keeping the watchdog active until it really completes.
+      const comments = document.createTreeWalker(container, 128);
+      let pending = false;
+      let comment: Node | null;
+      while ((comment = comments.nextNode())) {
+        if (comment.nodeValue === '$!') {
+          fail(state, Error('Bridge boundary requires client rendering'));
+          return;
+        }
+        if (comment.nodeValue === '$?' || comment.nodeValue === '$~')
+          pending = true;
       }
-      if (comment.nodeValue === '$?' || comment.nodeValue === '$~')
-        pending = true;
+      if (pending) return;
+      if (!state.hasHTML) container.replaceChildren();
     }
-    if (pending) return;
-    if (!state.hasHTML) container.replaceChildren();
     state.complete = true;
     clearTimeout(state.timer);
     releaseStyles(state);
@@ -301,9 +337,11 @@ export function bridgeStreamBootstrap(
       snapshot: state.snapshot,
       client: state.client,
       identifierPrefix: state.identifierPrefix,
+      ...(state.mode ? { mode: state.mode } : {}),
+      ...(state.flightStream ? { flight: state.flightStream } : {}),
     };
     state.resolve(value);
-    if (!state.progressive) state.resolveReady(value);
+    if (!state.progressive && !state.flightOnly) state.resolveReady(value);
   };
   const drain = (id: string) => {
     const state = entries[id];
@@ -315,9 +353,11 @@ export function bridgeStreamBootstrap(
       if (
         (frame.type === 'html' ||
           frame.type === 'ready' ||
-          frame.type === 'done') &&
+          (frame.type === 'done' && !state.flightOnly)) &&
         (!container || !state.stylesReady)
       )
+        return;
+      if (frame.type === 'done' && state.flightOnly && !state.stylesReady)
         return;
       state.pending.shift();
       state.queuedBytes -= next.bytes;
@@ -329,14 +369,49 @@ export function bridgeStreamBootstrap(
             throw Error('Invalid Bridge stream metadata');
           }
           if (
+            frame.mode !== undefined &&
+            frame.mode !== 'ssr' &&
+            frame.mode !== 'rsc'
+          )
+            throw Error('Unsupported Bridge stream mode');
+          if (
             frame.hydration !== undefined &&
-            frame.hydration !== 'progressive'
+            frame.hydration !== 'progressive' &&
+            frame.hydration !== 'flight'
           )
             throw Error('Unsupported Bridge hydration mode');
+          if (frame.hydration === 'flight' && frame.mode !== 'rsc')
+            throw Error('Unsupported Bridge hydration mode');
+          state.mode = frame.mode;
           state.progressive = frame.hydration === 'progressive';
+          state.flightOnly = frame.hydration === 'flight';
           state.client = frame.client;
           state.meta = true;
           state.identifierPrefix = frame.identifierPrefix;
+          if (state.mode === 'rsc') {
+            state.flightStream = new ReadableStream<Uint8Array>(
+              {
+                start(controller) {
+                  state.flightController = controller;
+                },
+                pull() {
+                  state.wantsFlight = true;
+                  pullFlight(state);
+                },
+                cancel(reason) {
+                  state.flightController = undefined;
+                  state.flightQueue = [];
+                  state.flightBytes = 0;
+                  if (!state.cancelled && !state.complete)
+                    fail(
+                      state,
+                      reason || Error('Bridge flight stream cancelled'),
+                    );
+                },
+              },
+              { highWaterMark: 0 },
+            );
+          }
           if (
             frame.stylesheets !== undefined &&
             (!Array.isArray(frame.stylesheets) ||
@@ -363,6 +438,15 @@ export function bridgeStreamBootstrap(
               (error) => fail(state, error),
             );
           }
+          if (state.flightOnly) {
+            state.resolveReady({
+              snapshot: undefined,
+              client: state.client,
+              identifierPrefix: state.identifierPrefix,
+              mode: state.mode,
+              flight: state.flightStream,
+            });
+          }
         } else if (!state.meta) throw Error('Missing Bridge stream metadata');
         else if (frame.type === 'client') {
           if (
@@ -376,7 +460,11 @@ export function bridgeStreamBootstrap(
           // dependencies become visible to the same mounted client scope.
           state.client.dependencies = frame.client.dependencies;
         } else if (frame.type === 'html') {
-          if (state.hasData || typeof frame.html !== 'string')
+          if (
+            state.flightOnly ||
+            state.hasData ||
+            typeof frame.html !== 'string'
+          )
             throw Error('Invalid Bridge HTML frame');
           insert(container!, frame.html, state);
         } else if (frame.type === 'ready') {
@@ -407,7 +495,9 @@ export function bridgeStreamBootstrap(
             snapshot: frame.snapshot,
             client: state.client,
             identifierPrefix: state.identifierPrefix,
+            ...(state.mode ? { mode: state.mode } : {}),
             updates,
+            ...(state.flightStream ? { flight: state.flightStream } : {}),
           });
         } else if (frame.type === 'update') {
           if (!state.hasInitialData || state.hasData)
@@ -418,16 +508,35 @@ export function bridgeStreamBootstrap(
           state.updateQueue.push({ value: frame.value, bytes: next.bytes });
           pullUpdate(state);
         } else if (frame.type === 'data') {
-          if (state.hasData) throw Error('Duplicate Bridge snapshot');
+          if (state.flightOnly || state.hasData)
+            throw Error('Duplicate Bridge snapshot');
           state.snapshot = frame.snapshot;
           state.hasData = true;
+        } else if (frame.type === 'flight') {
+          if (
+            state.mode !== 'rsc' ||
+            typeof frame.data !== 'string' ||
+            (frame.encoding !== undefined &&
+              frame.encoding !== 'utf8' &&
+              frame.encoding !== 'base64')
+          )
+            throw Error('Unexpected Bridge flight frame');
+          const chunk = decodeFlight(frame.data, frame.encoding);
+          state.flightBytes += chunk.byteLength;
+          if (state.flightBytes > limit)
+            throw Error('Bridge pending flight data exceeds limit');
+          state.flightQueue.push({ chunk, bytes: chunk.byteLength });
+          pullFlight(state);
         } else if (frame.type === 'done') {
-          if (!state.hasData && !state.hasInitialData)
-            throw Error('Missing Bridge snapshot');
-          if (state.progressive && !state.hasInitialData)
-            throw Error('Missing Bridge hydration readiness');
+          if (!state.flightOnly) {
+            if (!state.hasData && !state.hasInitialData)
+              throw Error('Missing Bridge snapshot');
+            if (state.progressive && !state.hasInitialData)
+              throw Error('Missing Bridge hydration readiness');
+          }
           state.streamDone = true;
           pullUpdate(state);
+          pullFlight(state);
           finish(id, state);
         } else throw Error('Unknown Bridge stream frame');
       } catch (error) {
@@ -465,6 +574,7 @@ export function bridgeStreamBootstrap(
       releaseStyles(state);
       const error = Error('Bridge instance unmounted');
       state.updateController?.error(error);
+      state.flightController?.error(error);
       if (!state.complete) {
         state.reject(error);
         state.rejectReady(error);
@@ -472,6 +582,9 @@ export function bridgeStreamBootstrap(
       state.updateController = undefined;
       state.updateQueue = [];
       state.updateBytes = 0;
+      state.flightController = undefined;
+      state.flightQueue = [];
+      state.flightBytes = 0;
     },
     accept(id, frame) {
       expect(id);
@@ -529,12 +642,16 @@ export function bridgeStreamBootstrap(
         state.cancelled = true;
         const error = Error('Bridge document unloaded');
         state.updateController?.error(error);
+        state.flightController?.error(error);
         if (!state.complete) {
           state.reject(error);
           state.rejectReady(error);
         }
         state.updateController = undefined;
         state.updateQueue = [];
+        state.flightController = undefined;
+        state.flightQueue = [];
+        state.flightBytes = 0;
         clearTimeout(state.timer);
         releaseStyles(state);
       });

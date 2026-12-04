@@ -229,6 +229,7 @@ export function createBridgeServiceHandlerForPlatform(
         else if (result) {
           void result.stream.cancel(reason).catch(() => {});
           void result.hydration?.updates.cancel(reason).catch(() => {});
+          void result.flight?.cancel(reason).catch(() => {});
         }
         output.fail(error(reason));
         if (!request.signal.aborted) options.onError?.(error(reason));
@@ -315,13 +316,18 @@ export function createBridgeServiceHandlerForPlatform(
         result = await Promise.race([normalizing, interrupted.promise]);
         if (ended) throw error(aborter.signal.reason);
         const progressive = result.hydration === 'progressive';
+        const isRsc = result.mode === 'rsc';
+        const flightOnly = result.hydration === 'flight';
+        if (flightOnly && !isRsc)
+          throw Error('Flight-only hydration requires RSC mode');
         send({
           type: 'meta',
           protocol: BRIDGE_PRODUCER_PROTOCOL,
+          ...(result.mode ? { mode: result.mode } : {}),
           buildVersion: result.client?.snapshot.buildVersion || buildVersion,
           client: result.client,
           identifierPrefix: input.request.identifierPrefix,
-          hydration: progressive ? 'progressive' : 'complete',
+          hydration: result.hydration,
           stylesheets: result.stylesheets,
         });
         messageReader = result.messages.getReader();
@@ -351,7 +357,12 @@ export function createBridgeServiceHandlerForPlatform(
                   throw Error('Invalid Bridge producer client update');
                 send(message);
               } else if (message.type === 'html') {
-                if (data || typeof message.html !== 'string' || !message.html)
+                if (
+                  flightOnly ||
+                  data ||
+                  typeof message.html !== 'string' ||
+                  !message.html
+                )
                   throw Error('Invalid Bridge producer HTML message');
                 htmlReceived = true;
                 send(message);
@@ -373,8 +384,21 @@ export function createBridgeServiceHandlerForPlatform(
                   throw Error('Unexpected Bridge producer snapshot');
                 data = true;
                 send(message);
+              } else if (message.type === 'flight') {
+                if (
+                  !isRsc ||
+                  typeof message.data !== 'string' ||
+                  (message.encoding !== undefined &&
+                    message.encoding !== 'utf8' &&
+                    message.encoding !== 'base64')
+                )
+                  throw Error('Invalid Bridge producer flight message');
+                send(message);
               } else if (message.type === 'done') {
-                if (source.hydration === 'progressive' ? !ready : !data)
+                if (
+                  !flightOnly &&
+                  (source.hydration === 'progressive' ? !ready : !data)
+                )
                   throw Error('Bridge producer ended without hydration data');
                 done = true;
               } else throw Error('Unexpected Bridge producer message');

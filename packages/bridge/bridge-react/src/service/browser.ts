@@ -19,9 +19,10 @@ export function receiveBridgeService(
   const endpoint = new URL(options.url, location.href);
   if (endpoint.origin !== location.origin)
     throw Error('Browser Service ingress must be same-origin.');
-  const nonce =
+  const rawNonce =
     request.nonce ||
     document.querySelector<HTMLScriptElement>('script[nonce]')?.nonce;
+  const nonce = rawNonce && rawNonce !== 'undefined' ? rawNonce : undefined;
   bridgeStreamBootstrap({ nonce });
   const runtime = window.__MF_BRIDGE_SSR__ as BridgeStreamBrowserRuntime;
   const renderId = `${instanceId}-mount-${++sequence}`;
@@ -45,11 +46,12 @@ export function receiveBridgeService(
     try {
       runtime.accept(sessionId, {
         type: 'meta',
+        ...(result.mode ? { mode: result.mode } : {}),
         identifierPrefix,
         client: result.client,
         stylesheets: result.stylesheets,
-        ...(result.hydration === 'progressive'
-          ? { hydration: 'progressive' as const }
+        ...(result.hydration === 'progressive' || result.hydration === 'flight'
+          ? { hydration: result.hydration }
           : {}),
       });
       while (true) {

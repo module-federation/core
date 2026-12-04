@@ -6,7 +6,7 @@ export const CONTENT_TYPE = 'application/x-ndjson';
 export const DEFAULT_FRAME_BYTES = 3 * 1024 * 1024;
 export const DEFAULT_BUFFER_BYTES = 4 * 1024 * 1024;
 export const BUFFER_HEADER = 'x-mf-bridge-buffer-bytes';
-export type HydrationMode = 'progressive' | 'complete';
+export type HydrationMode = 'progressive' | 'complete' | 'flight';
 /** Selected by the producer for this render, never inferred from a Host cache. */
 export interface BridgeServiceClient {
   name: string;
@@ -17,6 +17,7 @@ export interface BridgeServiceClient {
 export type Meta = {
   type: 'meta';
   protocol: typeof BRIDGE_PRODUCER_PROTOCOL;
+  mode?: 'ssr' | 'rsc';
   buildVersion: string;
   identifierPrefix: string;
   hydration: HydrationMode;
@@ -206,6 +207,9 @@ export function validateServiceRequest(
       (typeof input.basename !== 'string' ||
         !input.basename.startsWith('/'))) ||
     (input.nonce !== undefined && typeof input.nonce !== 'string') ||
+    (input.acceptMode !== undefined &&
+      input.acceptMode !== 'html+flight' &&
+      input.acceptMode !== 'flight') ||
     (input.headers !== undefined &&
       (!record(input.headers) ||
         Object.values(input.headers).some(
