@@ -1,5 +1,14 @@
 # @module-federation/manifest
 
+## 2.9.6
+
+### Patch Changes
+
+- Updated dependencies [057acf3]
+  - @module-federation/dts-plugin@2.9.6
+  - @module-federation/sdk@2.9.6
+  - @module-federation/managers@2.9.6
+
 ## 2.9.5
 
 ### Patch Changes

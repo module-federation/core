@@ -1,5 +1,13 @@
 # @module-federation/webpack-bundler-runtime
 
+## 2.9.6
+
+### Patch Changes
+
+- @module-federation/runtime@2.9.6
+- @module-federation/sdk@2.9.6
+- @module-federation/error-codes@2.9.6
+
 ## 2.9.5
 
 ### Patch Changes

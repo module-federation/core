@@ -1,5 +1,18 @@
 # @module-federation/metro
 
+## 2.9.6
+
+### Patch Changes
+
+- d429b9c: Handle remote HMR URLs with implicit or default ports and IPv6 hosts without relying on the native URL polyfill. Compare the server scheme, hostname, and effective port in the React Native compatibility client, so a different port or an origin embedded in a path cannot register a foreign graph.
+- 9a8aaf3: Keep host split imports on the host's loader after a remote entry runs. The Federation transformer uses the prefix Metro supplies for each bundle instead of reading the last entry's prefix at runtime.
+- 6076909: fix(metro): load only the shared modules a remote declares in its `init`. A remote no longer fails to initialize with `#RUNTIME-015` (`TypeError: undefined is not a function`) when the share scope it is given holds a package that it doesn't declare.
+- ab0840f: Keep Fast Refresh working in Metro and Expo remotes after another bundle loads. A remote uses its own Refresh adapter if it has one. Otherwise, it looks up the renderer that loaded it. Nested remotes inherit that renderer, and a failed load does not prevent a retry from using the right adapter.
+- Updated dependencies [057acf3]
+  - @module-federation/dts-plugin@2.9.6
+  - @module-federation/runtime@2.9.6
+  - @module-federation/sdk@2.9.6
+
 ## 2.9.5
 
 ### Patch Changes

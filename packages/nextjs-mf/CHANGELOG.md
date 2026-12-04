@@ -1,5 +1,19 @@
 # @module-federation/nextjs-mf
 
+## 8.9.3
+
+### Patch Changes
+
+- Updated dependencies [ba09a8c]
+- Updated dependencies [d9bff6d]
+- Updated dependencies [b14966f]
+  - @module-federation/runtime-core@2.9.6
+  - @module-federation/node@2.7.56
+  - @module-federation/runtime@2.9.6
+  - @module-federation/enhanced@2.9.6
+  - @module-federation/webpack-bundler-runtime@2.9.6
+  - @module-federation/sdk@2.9.6
+
 ## 8.9.2
 
 ### Patch Changes
