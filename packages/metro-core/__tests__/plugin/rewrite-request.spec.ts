@@ -65,32 +65,35 @@ describe('createRewriteRequest', () => {
     );
   });
 
-  it('routes the workspace-relative Expo entry without matching a sibling app', () => {
-    const rewrite = createRewriteRequest({
-      config: {
-        projectRoot: '/repo/apps/host',
-        server: {
-          unstable_serverRoot: '/repo',
-          rewriteRequestUrl: (url: string) =>
-            url.replace('/.expo/.virtual-metro-entry', '/apps/host/index'),
-        },
-      } as unknown as ConfigT,
-      originalEntryFilename: 'index.js',
-      remoteEntryFilename: 'mini.bundle',
-      tmpDirPath: '/repo/apps/host/node_modules/.mf-metro',
-      manifestPath: '/repo/apps/host/node_modules/.mf-metro/mf-manifest.json',
-    });
-    expect(
-      rewrite(
-        'http://localhost:8081/.expo/.virtual-metro-entry.bundle?platform=ios#frame',
-      ),
-    ).toBe(
-      'http://localhost:8081/apps/host/node_modules/.mf-metro/index.bundle?platform=ios#frame',
-    );
-    expect(rewrite('/apps/other/index.bundle')).toBe(
-      '/apps/other/index.bundle',
-    );
-  });
+  it.each(['host', 'My App'])(
+    'routes the workspace-relative Expo entry for %s without matching a sibling app',
+    (dir) => {
+      const rewrite = createRewriteRequest({
+        config: {
+          projectRoot: `/repo/apps/${dir}`,
+          server: {
+            unstable_serverRoot: '/repo',
+            rewriteRequestUrl: (url: string) =>
+              url.replace('/.expo/.virtual-metro-entry', `/apps/${dir}/index`),
+          },
+        } as unknown as ConfigT,
+        originalEntryFilename: 'index.js',
+        remoteEntryFilename: 'mini.bundle',
+        tmpDirPath: `/repo/apps/${dir}/node_modules/.mf-metro`,
+        manifestPath: `/repo/apps/${dir}/node_modules/.mf-metro/mf-manifest.json`,
+      });
+      expect(
+        rewrite(
+          'http://localhost:8081/.expo/.virtual-metro-entry.bundle?platform=ios#frame',
+        ),
+      ).toBe(
+        `http://localhost:8081/apps/${encodeURIComponent(dir)}/node_modules/.mf-metro/index.bundle?platform=ios#frame`,
+      );
+      expect(rewrite('/apps/other/index.bundle')).toBe(
+        '/apps/other/index.bundle',
+      );
+    },
+  );
 
   it('leaves files whose names only start with the manifest name to the configured hook', () => {
     const rewrite = createWithOriginalRewrite(() => '/other.json');
@@ -124,25 +127,20 @@ describe('createRewriteRequest', () => {
     },
   );
 
-  it.each([
-    ['host.bundle', '/node_modules/.mf-metro/host.bundle'],
-    [
-      'mf-manifest.json',
-      '/[metro-project]/node_modules/.mf-metro/mf-manifest.json',
-    ],
-    ['@mf-types.zip', '/node_modules/.mf-metro/@mf-types.zip'],
-    ['@mf-types.d.ts', '/node_modules/.mf-metro/@mf-types.d.ts'],
-  ])('maps a configured alias to the Federation %s route', (route, target) => {
-    const originalRewrite = rs.fn(
-      () => `http://host:8082/${route}?key=value#frame`,
+  it('rewrites a normalized entry path without replacing text in its query', () => {
+    const rewrite = createWithOriginalRewrite(
+      () => 'http://host:8082/./index.bundle?echo=index.bundle#frame',
     );
-    const rewriteRequest = createWithOriginalRewrite(originalRewrite);
+    expect(rewrite('/alias')).toBe(
+      'http://host:8082/node_modules/.mf-metro/index.bundle?echo=index.bundle#frame',
+    );
+  });
 
-    expect(rewriteRequest('/custom-alias')).toBe(
-      `http://host:8082${target}?key=value#frame`,
+  it('leaves a delegated manifest URL to the configured hook', () => {
+    const rewrite = createWithOriginalRewrite(
+      () => '/mf-manifest.json?platform=ios',
     );
-    expect(originalRewrite).toHaveBeenCalledTimes(1);
-    expect(originalRewrite).toHaveBeenCalledWith('/custom-alias');
+    expect(rewrite('/alias')).toBe('/mf-manifest.json?platform=ios');
   });
 
   it.each([

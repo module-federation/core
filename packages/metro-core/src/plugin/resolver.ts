@@ -55,18 +55,19 @@ export function createResolveRequest({
   isRemote,
   customResolver,
 }: CreateResolveRequestOptions): CustomResolver {
-  const hostEntryPathRegex = getEntryPathRegex({
-    entry: paths.hostEntry,
-    projectDir: paths.projectDir,
-  });
-  const remoteEntryPathRegex = getEntryPathRegex({
-    entry: paths.remoteEntry,
-    projectDir: paths.projectDir,
-  });
+  const hostEntry = removeExtension(paths.hostEntry);
+  const remoteEntry = removeExtension(paths.remoteEntry);
 
   return function resolveRequest(context, moduleName, platform) {
+    // Metro resolves bundle entries relative to the request's origin module.
+    const entry = moduleName.startsWith('./')
+      ? path.resolve(
+          path.dirname(context.originModulePath),
+          moduleName.replace(/\.js$/, ''),
+        )
+      : undefined;
     // virtual entrypoint for host
-    if (moduleName.match(hostEntryPathRegex)) {
+    if (entry === hostEntry) {
       const hostEntryGenerator = () =>
         getHostEntryModule(options, {
           originalEntry: paths.originalEntry,
@@ -77,7 +78,7 @@ export function createResolveRequest({
     }
 
     // virtual entrypoint for remote containers
-    if (moduleName.match(remoteEntryPathRegex)) {
+    if (entry === remoteEntry) {
       const remoteEntryGenerator = () =>
         getRemoteEntryModule(options, {
           tmpDir: paths.tmpDir,
@@ -240,13 +241,4 @@ function replaceModule(from: RegExp, to: string | null) {
     }
     return resolved;
   };
-}
-
-function getEntryPathRegex(paths: {
-  entry: string;
-  projectDir: string;
-}): RegExp {
-  const relativeEntryPath = path.relative(paths.projectDir, paths.entry);
-  const entryName = toPosixPath(removeExtension(relativeEntryPath));
-  return new RegExp(`^\\./${entryName}(\\.js)?$`);
 }
