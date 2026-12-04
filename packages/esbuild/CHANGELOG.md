@@ -1,5 +1,13 @@
 # @module-federation/esbuild
 
+## 0.0.120
+
+### Patch Changes
+
+- @module-federation/runtime@2.9.6
+- @module-federation/webpack-bundler-runtime@2.9.6
+- @module-federation/sdk@2.9.6
+
 ## 0.0.119
 
 ### Patch Changes

@@ -37,7 +37,7 @@ function installExpoRuntime(
   global: Record<string, unknown>,
   prefix: string,
   filename: string,
-  refresh: { register: ReturnType<typeof rs.fn> },
+  refresh: { register: ReturnType<typeof rs.fn> } | undefined,
 ) {
   const metroRequire = Object.assign(() => prefix, { Refresh: refresh });
   const runtime = {
@@ -84,7 +84,6 @@ function installExpoRuntime(
 const otherPatches = {
   defaultRefreshSymbols: 'global.$RefreshReg$ = global.$RefreshReg$ ??',
   prefixModuleIDs: 'RefreshRuntime.register(type, __METRO_GLOBAL_PREFIX__ +',
-  patchRequireRefresh: 'global[global.__METRO_GLOBAL_PREFIX__ +',
 };
 
 describe('patch-require babel plugin', () => {
@@ -123,8 +122,7 @@ describe('patch-require babel plugin', () => {
     for (const name of ['__r', '__c', '__registerSegment', '__accept']) {
       expect(code).toContain(`global[\`\${__METRO_GLOBAL_PREFIX__}${name}\`]`);
     }
-    // Expo's copy defaults the refresh symbols, prefixes module IDs and
-    // patches requireRefresh itself
+    // Expo already defaults the refresh symbols and prefixes module IDs.
     for (const patched of Object.values(otherPatches)) {
       expect(code).not.toContain(patched);
     }
@@ -194,6 +192,44 @@ describe('patch-require babel plugin', () => {
     delete global.host__ReactRefresh;
     expect(runtime.requireRefresh()).toBe(fallbackRefresh);
   });
+
+  it.each([
+    '/repo/node_modules/metro-runtime/src/polyfills/require.js',
+    '/repo/node_modules/@expo/cli/build/metro-require/require.js',
+  ])(
+    'keeps the renderer owner after another remote changes the global: %s',
+    (filename) => {
+      const hostRefresh = { register: rs.fn() };
+      const otherRefresh = { register: rs.fn() };
+      const global: Record<string, any> = {
+        __METRO_GLOBAL_PREFIX__: 'otherRemote',
+        __FEDERATION__: {
+          __NATIVE__: {
+            remote: { refreshProvider: 'host' },
+            nestedRemote: { refreshProvider: 'host' },
+          },
+        },
+        otherRemote__ReactRefresh: otherRefresh,
+      };
+      const runtimes = ['remote', 'nestedRemote'].map((prefix) =>
+        installExpoRuntime(global, prefix, filename, undefined),
+      );
+
+      // The host can finish installing its adapter after entry loading begins.
+      for (const runtime of runtimes) {
+        expect(runtime.requireRefresh()).toBeUndefined();
+      }
+      global.host__ReactRefresh = hostRefresh;
+      for (const runtime of runtimes) {
+        expect(runtime.requireRefresh()).toBe(hostRefresh);
+      }
+
+      // A real local adapter remains the first choice.
+      global.remote__ReactRefresh = otherRefresh;
+      expect(runtimes[0].requireRefresh()).toBe(otherRefresh);
+      expect(runtimes[1].requireRefresh()).toBe(hostRefresh);
+    },
+  );
 
   it('leaves unrelated require modules unchanged', () => {
     const code = transform('/repo/src/require.js');
