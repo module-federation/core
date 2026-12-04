@@ -1,17 +1,19 @@
-import { getRemoteEntry } from '@module-federation/runtime';
-import { getGlobalSnapshotInfoByModuleInfo } from '@module-federation/runtime-core';
+import {
+  getRemoteEntry,
+  getGlobalSnapshotInfoByModuleInfo,
+} from '@module-federation/runtime-core/kernel';
 import type { ShareArgs } from '@module-federation/runtime/types';
 import { TreeShakingStatus } from '@module-federation/sdk';
 import { getSharedFallbackGetter } from '../src/getSharedFallbackGetter';
-import { init } from '../src/init';
+import { bundlerRuntime } from '../src';
+
 import type { WebpackRequire } from '../src/types';
 
-jest.mock('@module-federation/runtime', () => ({
-  getRemoteEntry: jest.fn(),
-}));
+const { init } = bundlerRuntime;
 
-jest.mock('@module-federation/runtime-core', () => ({
-  ...jest.requireActual('@module-federation/runtime-core'),
+jest.mock('@module-federation/runtime-core/kernel', () => ({
+  ...jest.requireActual('@module-federation/runtime-core/kernel'),
+  getRemoteEntry: jest.fn(),
   getGlobalSnapshotInfoByModuleInfo: jest.fn(),
 }));
 
@@ -51,7 +53,13 @@ describe('unlayered snapshot fallback execution', () => {
       get: jest.fn(() => () => secondaryValue),
     };
     const loadFullEntry = jest.fn(async () => fullEntry);
-    jest.mocked(getRemoteEntry).mockResolvedValue(secondaryEntry);
+    jest
+      .mocked(getRemoteEntry)
+      .mockImplementation(async (options) =>
+        options.remoteInfo.entry === '/secondary.js'
+          ? secondaryEntry
+          : loadFullEntry(options),
+      );
     jest.mocked(getGlobalSnapshotInfoByModuleInfo).mockReturnValue({
       shared: [
         ...(shareScope
@@ -73,7 +81,7 @@ describe('unlayered snapshot fallback execution', () => {
         },
       ],
     } as ReturnType<typeof getGlobalSnapshotInfoByModuleInfo>);
-    const origin = { name: 'snapshot-host' };
+    const origin = { name: 'snapshot-host', platform: {} };
     const webpackRequire = {
       p: '/assets/',
       federation: {

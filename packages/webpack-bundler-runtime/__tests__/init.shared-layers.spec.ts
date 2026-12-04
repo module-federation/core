@@ -1,12 +1,15 @@
 import { TreeShakingStatus } from '@module-federation/sdk';
-import { init } from '../src/init';
+import { bundlerRuntime } from '../src';
+
 import type { WebpackRequire } from '../src/types';
 import type { ShareArgs } from '@module-federation/runtime/types';
-import { getGlobalSnapshotInfoByModuleInfo } from '@module-federation/runtime-core';
+import { getGlobalSnapshotInfoByModuleInfo } from '@module-federation/runtime-core/kernel';
 import { createInstance } from '@module-federation/runtime';
 
-jest.mock('@module-federation/runtime-core', () => ({
-  ...jest.requireActual('@module-federation/runtime-core'),
+const { init } = bundlerRuntime;
+
+jest.mock('@module-federation/runtime-core/kernel', () => ({
+  ...jest.requireActual('@module-federation/runtime-core/kernel'),
   getGlobalSnapshotInfoByModuleInfo: jest.fn(),
 }));
 
