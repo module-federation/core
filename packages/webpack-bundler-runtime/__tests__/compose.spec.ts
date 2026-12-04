@@ -294,7 +294,7 @@ describe('adapters against enabled and disabled handlers', () => {
   });
 
   test.each([{ declaredShareScopes: [] }, { declaredShareScopes: ['extra'] }])(
-    'container uses the composed declared record $declaredShareScopes before published fields',
+    'container binds only the scopes in $declaredShareScopes',
     async ({ declaredShareScopes }) => {
       const { federation, webpackRequire } = boot(
         { shared },
@@ -312,8 +312,6 @@ describe('adapters against enabled and disabled handlers', () => {
       const S = federation.instance!.shareScopeMap;
       for (const scope of Object.keys(S)) delete S[scope];
       federation.declaredShareScopes = declaredShareScopes;
-      federation.shareScopeDispatch = 'declared';
-      federation.additionalShareScopeKeys = ['private'];
       const hostMap = { host: {}, extra: {} };
 
       await federation.bundlerRuntime.initContainerEntry({
