@@ -1,9 +1,26 @@
+import { utf8ByteLength } from './utf8';
+
 export type BridgeFlightEncoding = 'utf8' | 'base64';
 
+export type EncodedFlightFrame = {
+  frame: {
+    type: 'flight';
+    data: string;
+    encoding?: BridgeFlightEncoding;
+  };
+  wireBytes: number;
+};
+
 const textEncoder = new TextEncoder();
-const textDecoderFatal = new TextDecoder('utf-8', { fatal: true });
+// `ignoreBOM: true` is mandatory: stream chunk boundaries are arbitrary, so a
+// chunk starting with 0xEF 0xBB 0xBF must preserve all 3 bytes verbatim.
+const textDecoderFatal = new TextDecoder('utf-8', {
+  fatal: true,
+  ignoreBOM: true,
+});
 
 const BASE64_CHUNK_SIZE = 0x2000;
+const FRAME_ENVELOPE_RESERVE_BYTES = 64;
 
 function bytesToBase64(bytes: Uint8Array): string {
   let binary = '';
@@ -30,17 +47,29 @@ function base64ToBytes(encoded: string): Uint8Array {
   return bytes;
 }
 
+function serializedFlightDataBytes(data: string): number {
+  return utf8ByteLength(JSON.stringify(data).replace(/</g, '\\u003c'));
+}
+
 /**
  * Encode raw Flight bytes into a JSON-safe wire string without Node Buffer.
- * Valid UTF-8 chunks stay compact as plain UTF-8; split multi-byte sequences
- * or binary RSC rows transparently fall back to base64 to preserve exact bytes.
+ * Valid UTF-8 chunks stay compact as plain UTF-8 unless control/escaped
+ * characters make JSON escaping significantly larger than base64; split
+ * multi-byte sequences or binary RSC rows fall back to base64.
  */
 export function encodeFlightChunk(bytes: Uint8Array): {
   data: string;
   encoding?: BridgeFlightEncoding;
 } {
   try {
-    return { data: textDecoderFatal.decode(bytes) };
+    const decoded = textDecoderFatal.decode(bytes);
+    if (bytes.byteLength >= 32) {
+      const base64Len = Math.ceil(bytes.byteLength / 3) * 4 + 22;
+      if (serializedFlightDataBytes(decoded) > base64Len) {
+        return { data: bytesToBase64(bytes), encoding: 'base64' };
+      }
+    }
+    return { data: decoded };
   } catch {
     return { data: bytesToBase64(bytes), encoding: 'base64' };
   }
@@ -56,7 +85,7 @@ export function decodeFlightChunk(
   return textEncoder.encode(data);
 }
 
-/** Split oversized chunks so serialized JSON flight frames stay below frame limits. */
+/** Split oversized chunks by raw byte count. */
 export function sliceFlightBytes(
   bytes: Uint8Array,
   maxSliceBytes: number,
@@ -74,4 +103,46 @@ export function sliceFlightBytes(
     );
   }
   return slices;
+}
+
+/**
+ * Split and encode a Flight chunk so every serialized wire frame (including
+ * JSON/HTML script escaping such as `\u0000` and `\u003c`) stays strictly
+ * within `maxFrameBytes`.
+ */
+export function encodeFlightFrames(
+  bytes: Uint8Array,
+  maxFrameBytes: number,
+): EncodedFlightFrame[] {
+  if (bytes.byteLength === 0) return [];
+  const payloadBudget = Math.max(
+    1,
+    maxFrameBytes - FRAME_ENVELOPE_RESERVE_BYTES,
+  );
+  const initialMaxSlice = Math.max(1, Math.floor((payloadBudget * 3) / 4));
+  const pending = sliceFlightBytes(bytes, initialMaxSlice).reverse();
+  const out: EncodedFlightFrame[] = [];
+
+  while (pending.length > 0) {
+    const slice = pending.pop()!;
+    const encoded = encodeFlightChunk(slice);
+    const frame: EncodedFlightFrame['frame'] = {
+      type: 'flight',
+      data: encoded.data,
+      ...(encoded.encoding ? { encoding: encoded.encoding } : {}),
+    };
+    const wireBytes =
+      utf8ByteLength(JSON.stringify(frame).replace(/</g, '\\u003c')) + 1;
+
+    if (wireBytes <= maxFrameBytes || slice.byteLength <= 1) {
+      out.push({ frame, wireBytes });
+      continue;
+    }
+
+    const mid = slice.byteLength >> 1;
+    pending.push(slice.subarray(mid));
+    pending.push(slice.subarray(0, mid));
+  }
+
+  return out;
 }

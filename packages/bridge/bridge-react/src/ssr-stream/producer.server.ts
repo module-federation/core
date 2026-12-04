@@ -6,7 +6,7 @@ import type {
   BridgeSSRResult,
 } from '../ssr';
 import { createHTMLFramer, type HTMLFrame } from './frames.server';
-import { encodeFlightChunk, sliceFlightBytes } from './flight-encoding';
+import { encodeFlightFrames } from './flight-encoding';
 import { createReactStreamScriptIsolator } from './script-isolation.server';
 import { channel } from './message-channel.server';
 import type { BridgeServerPlatform } from './platform';
@@ -160,31 +160,24 @@ export function createNormalizeBridgeSSR(platform: BridgeServerPlatform) {
         if (!raw.flight) return;
         flightReader = raw.flight.getReader();
         const reader = flightReader;
-        const maxSliceBytes = Math.max(1, Math.floor(maxFrameBytes / 2));
         flightTask = (async () => {
           while (true) {
             const next = await wait(reader.read());
             if (next.done) break;
             if (!next.value || next.value.byteLength === 0) continue;
-            for (const slice of sliceFlightBytes(next.value, maxSliceBytes)) {
-              const encoded = encodeFlightChunk(slice);
-              const frame: Extract<BridgeSSRMessage, { type: 'flight' }> = {
-                type: 'flight',
-                data: encoded.data,
-                ...(encoded.encoding ? { encoding: encoded.encoding } : {}),
-              };
+            for (const { frame, wireBytes } of encodeFlightFrames(
+              next.value,
+              maxFrameBytes,
+            )) {
               if (flightReleased) {
                 send(frame);
               } else {
-                const frameBytes = platform.utf8ByteLength(
-                  JSON.stringify(frame),
-                );
-                if (pendingFlightBytes + frameBytes > maxBufferedBytes) {
+                if (pendingFlightBytes + wireBytes > maxBufferedBytes) {
                   throw Error(
                     'Bridge producer flight buffer exceeded maxBufferedBytes before shell ready',
                   );
                 }
-                pendingFlightBytes += frameBytes;
+                pendingFlightBytes += wireBytes;
                 pendingFlight.push(frame);
               }
             }
