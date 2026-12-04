@@ -53,7 +53,7 @@
 - 是否必填：否
 - 默认值：`false`
 
-当设置为 `true` 时，该选项会在构建期间将全局常量 `FEDERATION_OPTIMIZE_NO_SNAPSHOT_PLUGIN` 定义为 `true`。在 `@module-federation/runtime-core` 中，这会阻止 `snapshotPlugin()` 与 `generatePreloadAssetsPlugin()` 被打包并在 Module Federation 实例中初始化。
+当设置为 `true` 时，插件生成的 federation 启动代码不会导入 `@module-federation/runtime-core` 的 snapshot 能力，因此 `snapshotPlugin()` 与 `generatePreloadAssetsPlugin()` 不会被打包，也不会在 Module Federation 实例中初始化。
 
 **影响：**
 
@@ -101,7 +101,7 @@
 
 ### 优化标记对 `remoteEntry.js` 体积的影响
 
-下表展示了 `disableSnapshot`、`target: 'web'` 与 `externalRuntime` 这几个优化标记在不同组合下，对生成的 `remoteEntry.js` 文件体积的影响。这些数据可帮助你在运行时功能与包体积之间做出取舍。
+下表记录了早期基于 define 的实现中，`disableSnapshot`、`target: 'web'` 与 `externalRuntime` 不同组合的历史测量结果。这些数据不代表当前组合式运行时的体积。在将这些数据用于体积预算前，请使用相同的依赖版本和构建设置重新测量当前组合式运行时。
 
 | 优化标记组合                       | remoteEntry.js | Gzip Size | Brotli Size |
 | ---------------------------------- | :------------: | :-------: | :---------: |
@@ -114,6 +114,6 @@
 
 **说明：**
 
-- 同时开启 `disableSnapshot` 与 `target: 'web'` 可获得更明显的体积下降，配合 `externalRuntime: true` 时效果最佳。
-- 使用外部运行时（`externalRuntime: true`）可大幅缩小 remote entry 体积，但前提是消费者侧提供运行时。
-- 更小的包体积通常意味着更快的加载速度与更好的性能，但也可能禁用部分能力（各标记行为见上文）。
+- `externalRuntime` 和 `provideExternalRuntime` 采用完整运行时路径。消费方构建的 `disableRemote`、`disableShared` 和 `disableSnapshot` 选项不会裁剪所提供的运行时。
+- 外部运行时可以减少重复下载，但提供方必须在页面加载前提供具有兼容能力的运行时。
+- 只应关闭确定不会使用的能力，并在调整选项后验证实际应用流程。

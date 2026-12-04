@@ -54,8 +54,10 @@ const fullSnapshot =
       }
     : snapshot;
 
-// Each check stays inline so the bundler folds it at parse time and drops the
-// unused capability import.
+// Deprecated migration bridge for integrations such as Vite that still emit
+// capability defines. Keep these readers at the public root only; the composed
+// kernel selects capabilities explicitly and never reads these defines.
+// Inline checks also preserve parse-time folding for those older integrations.
 const legacyCapabilities = (): ResolvedCapabilities => ({
   shared:
     typeof FEDERATION_OPTIMIZE_NO_SHARED === 'boolean' &&

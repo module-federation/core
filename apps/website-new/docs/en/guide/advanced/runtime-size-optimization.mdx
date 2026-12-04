@@ -56,48 +56,37 @@ For Webpack, change the import to `@module-federation/enhanced/webpack`.
 
 This combination is suitable for a minimal producer that only exposes modules, does not consume other Remotes, does not use shared dependencies, and does not depend on Manifest / Snapshot data. Start from the defaults and enable only options that are safe for your build.
 
-### Configure a runtime-only project with environment variables
+### Compose the runtime in a project without ModuleFederationPlugin
 
-If your project bundles `@module-federation/runtime` or `@module-federation/runtime-core` directly without `ModuleFederationPlugin`, use environment variables and replace them with build-time booleans in your bundler configuration.
+If your project bundles the runtime directly without `ModuleFederationPlugin`, use the ESM entry `@module-federation/runtime/compose` and import the capabilities it needs. Omitted capabilities are excluded from that ESM graph in every optimization mode. CommonJS compatibility entries do not provide the same structural guarantee; importing the full root elsewhere also includes its dependencies.
 
-For example, a project that does not consume Remotes, use shared dependencies or Snapshot data, and has no `exposes` can build with:
+For example, a web host that only consumes Remotes:
 
-```bash
-FEDERATION_OPTIMIZE_NO_REMOTE=true \
-FEDERATION_OPTIMIZE_NO_SHARED=true \
-FEDERATION_OPTIMIZE_NO_SNAPSHOT_PLUGIN=true \
-FEDERATION_HAS_EXPOSES=false \
-pnpm build
+```ts
+import { init } from '@module-federation/runtime/compose';
+import { remote } from '@module-federation/runtime-core/remote';
+import { web } from '@module-federation/runtime-core/platform/web';
+
+const host = init({ name: 'host', remotes }, { remote, platform: web });
+await host.loadRemote('shop/Button');
 ```
 
-Webpack must replace the values explicitly:
+Add `shared` from `@module-federation/runtime-core/shared` and `snapshot` from `@module-federation/runtime-core/snapshot` when the build needs them. `import { init } from '@module-federation/runtime'` still gives the full runtime.
 
-```ts title="webpack.config.ts"
-import webpack from 'webpack';
+Other application modules can use the initialized composition without importing the full constructor:
 
-const federationDefines = {
-  FEDERATION_OPTIMIZE_NO_REMOTE: JSON.stringify(
-    process.env.FEDERATION_OPTIMIZE_NO_REMOTE === 'true',
-  ),
-  FEDERATION_OPTIMIZE_NO_SHARED: JSON.stringify(
-    process.env.FEDERATION_OPTIMIZE_NO_SHARED === 'true',
-  ),
-  FEDERATION_OPTIMIZE_NO_SNAPSHOT_PLUGIN: JSON.stringify(
-    process.env.FEDERATION_OPTIMIZE_NO_SNAPSHOT_PLUGIN === 'true',
-  ),
-  FEDERATION_HAS_EXPOSES: JSON.stringify(
-    process.env.FEDERATION_HAS_EXPOSES !== 'false',
-  ),
-};
+```ts
+import { getInstance, loadRemote } from '@module-federation/runtime/instance';
 
-export default {
-  plugins: [new webpack.DefinePlugin(federationDefines)],
-};
+await loadRemote('shop/Button');
+const host = getInstance();
 ```
 
-With Rspack, pass the same `federationDefines` object to `rspack.DefinePlugin`. With Vite, pass it to the top-level `define` option.
+Capabilities and the platform are fixed when the instance is created. Calling composed `init` again with the same name and version reuses a compatible instance; an incompatible composition fails before changing its options. Use a distinct name or `createInstance` when an independent composition is needed.
 
-Leaving environment variables as runtime strings is not enough. The bundler must replace them with `true` or `false` at build time so the minifier can remove the corresponding code. All capabilities remain enabled when no value is provided, preserving existing behavior.
+:::info
+Enhanced and Rspack no longer emit capability defines. The public runtime-core root temporarily retains the deprecated `FEDERATION_OPTIMIZE_NO_REMOTE`, `FEDERATION_OPTIMIZE_NO_SHARED`, and `FEDERATION_OPTIMIZE_NO_SNAPSHOT_PLUGIN` readers for integrations such as Vite that still emit them. Explicit compositions ignore these defines. `FEDERATION_HAS_EXPOSES` and `FEDERATION_BUILD_IDENTIFIER` readers are removed.
+:::
 
 ## What each option removes
 
@@ -126,7 +115,7 @@ Keep this capability when React, Vue, a component library, or another dependency
 
 ### disableSnapshot
 
-Removes Manifest / Snapshot and related preload capabilities. It can reduce the output further, but its impact is broader than the other options.
+Removes automatic Manifest / Snapshot discovery and the related preload plugins. A remote-enabled runtime still contains the snapshot service used by its remote handler, so this option does not promise to remove every snapshot-related module.
 
 Enable it only when using plain JavaScript Remotes without type synchronization, hot updates, preloading, DevTools, dynamic discovery, or another Snapshot-dependent feature. See the [Manifest / Snapshot guide](/guide/basic/manifest-snapshot.html#impact-of-disablesnapshot) for the complete impact.
 
@@ -172,7 +161,7 @@ Remote consumption must remain enabled.
 
 `externalRuntime` extracts runtime code from each `remoteEntry.js` so multiple builds can reuse one external runtime. It mainly reduces duplicate downloads. `disableRemote`, `disableShared`, and `disableSnapshot` remove capabilities that the build does not need.
 
-You can combine both approaches: remove unused capabilities first, then use `externalRuntime` to reduce duplicated code across outputs. When using an external runtime, the page must provide a compatible runtime in advance. See [experiments.externalRuntime](/configure/experiments.html#externalruntime) for configuration details.
+`externalRuntime` and `provideExternalRuntime` select the full-runtime path. A consuming build's `disableRemote`, `disableShared`, or `disableSnapshot` options do not prune the supplied runtime. The build warns when these options are combined; the provider must supply compatible capabilities before the page loads. Other full-runtime fallbacks, including runtime aliases or externals, have the same limitation. See [experiments.externalRuntime](/configure/experiments.html#externalruntime) for configuration details.
 
 ## Verify that the optimization works
 
@@ -184,7 +173,7 @@ Record the output size before optimization with the same build mode, minificatio
 
 Build and record the size of `remoteEntry.js` or the file that actually contains the runtime. Confirm each reduction before combining options so it is easier to identify both the benefit and any lost behavior.
 
-The repository test fixture produced the following results. All three builds target the web and disable Snapshot support to isolate the two options. These values illustrate the relative reduction; actual results vary by project and version.
+The following figures are historical measurements of the earlier define-based implementation, not measurements of the composed runtime described above. All three builds target the web and disable Snapshot support to isolate the two options. Re-measure the current composition with the same dependencies and build settings before using these figures for a size budget.
 
 | Configuration | Minified size | Reduction |
 | --- | ---: | ---: |

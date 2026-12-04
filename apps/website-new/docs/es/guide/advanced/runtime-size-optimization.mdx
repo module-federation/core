@@ -14,11 +14,11 @@ Estas opciones eliminan código en tiempo de build. No son feature flags que se 
 
 No decidas solo a partir de la etiqueta de Host o Remote. Un Remote puede consumir otros Remotes, mientras que un Host puede prescindir por completo de las dependencias shared. Basa la decisión en lo que este build hace realmente.
 
-| Capacidad | Mantenla cuando | Actívala cuando seguro que no se usa |
-| --- | --- | --- |
-| Consumo de remotes | `remotes` está configurado, o el build llama a `loadRemote`, `registerRemotes` o `preloadRemote` | `disableRemote` |
-| Dependencias shared | `shared` está configurado, o el build registra, inicializa o carga dependencias shared | `disableShared` |
-| Manifest / Snapshot | El build usa remotes con Manifest, precarga, sincronización de tipos, actualizaciones en caliente, DevTools o plugins de runtime que dependen de los datos de Snapshot | `disableSnapshot` |
+| Capacidad           | Mantenla cuando                                                                                                                                                        | Actívala cuando seguro que no se usa |
+| ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------ |
+| Consumo de remotes  | `remotes` está configurado, o el build llama a `loadRemote`, `registerRemotes` o `preloadRemote`                                                                       | `disableRemote`                      |
+| Dependencias shared | `shared` está configurado, o el build registra, inicializa o carga dependencias shared                                                                                 | `disableShared`                      |
+| Manifest / Snapshot | El build usa remotes con Manifest, precarga, sincronización de tipos, actualizaciones en caliente, DevTools o plugins de runtime que dependen de los datos de Snapshot | `disableSnapshot`                    |
 
 `disableRemote` elimina la capacidad del build actual de consumir otros Remotes. No elimina los `exposes` del lado del producer ni el `container.get` que genera el bundler. Un producer que solo expone módulos y nunca consume otro Remote puede activarla igualmente.
 
@@ -56,48 +56,37 @@ Para Webpack, cambia el import a `@module-federation/enhanced/webpack`.
 
 Esta combinación es adecuada para un producer mínimo que solo expone módulos, no consume otros Remotes, no usa dependencias shared y no depende de los datos de Manifest / Snapshot. Parte de los valores por defecto y activa solo las opciones que sean seguras para tu build.
 
-### Configurar un proyecto solo de runtime con variables de entorno
+### Componer el runtime en un proyecto sin ModuleFederationPlugin
 
-Si tu proyecto empaqueta `@module-federation/runtime` o `@module-federation/runtime-core` directamente sin `ModuleFederationPlugin`, usa variables de entorno y reemplázalas por booleanos en tiempo de build en la configuración de tu bundler.
+Si tu proyecto empaqueta el runtime directamente sin `ModuleFederationPlugin`, usa la entrada ESM `@module-federation/runtime/compose` e importa las capacidades que necesita. Las capacidades que omitas quedan excluidas de ese grafo ESM en cualquier modo de optimización. Las entradas de compatibilidad CommonJS no ofrecen la misma garantía estructural; importar la entrada principal completa en otra parte también incluye sus dependencias.
 
-Por ejemplo, un proyecto que no consume Remotes, no usa dependencias shared ni datos de Snapshot y no tiene `exposes` puede hacer build con:
+Por ejemplo, un Host web que solo consume Remotes:
 
-```bash
-FEDERATION_OPTIMIZE_NO_REMOTE=true \
-FEDERATION_OPTIMIZE_NO_SHARED=true \
-FEDERATION_OPTIMIZE_NO_SNAPSHOT_PLUGIN=true \
-FEDERATION_HAS_EXPOSES=false \
-pnpm build
+```ts
+import { init } from '@module-federation/runtime/compose';
+import { remote } from '@module-federation/runtime-core/remote';
+import { web } from '@module-federation/runtime-core/platform/web';
+
+const host = init({ name: 'host', remotes }, { remote, platform: web });
+await host.loadRemote('shop/Button');
 ```
 
-Webpack debe reemplazar los valores de forma explícita:
+Añade `shared` de `@module-federation/runtime-core/shared` y `snapshot` de `@module-federation/runtime-core/snapshot` cuando el build los necesite. `import { init } from '@module-federation/runtime'` sigue proporcionando el runtime completo.
 
-```ts title="webpack.config.ts"
-import webpack from 'webpack';
+Otros módulos de la aplicación pueden usar la composición ya inicializada sin importar el constructor completo:
 
-const federationDefines = {
-  FEDERATION_OPTIMIZE_NO_REMOTE: JSON.stringify(
-    process.env.FEDERATION_OPTIMIZE_NO_REMOTE === 'true',
-  ),
-  FEDERATION_OPTIMIZE_NO_SHARED: JSON.stringify(
-    process.env.FEDERATION_OPTIMIZE_NO_SHARED === 'true',
-  ),
-  FEDERATION_OPTIMIZE_NO_SNAPSHOT_PLUGIN: JSON.stringify(
-    process.env.FEDERATION_OPTIMIZE_NO_SNAPSHOT_PLUGIN === 'true',
-  ),
-  FEDERATION_HAS_EXPOSES: JSON.stringify(
-    process.env.FEDERATION_HAS_EXPOSES !== 'false',
-  ),
-};
+```ts
+import { getInstance, loadRemote } from '@module-federation/runtime/instance';
 
-export default {
-  plugins: [new webpack.DefinePlugin(federationDefines)],
-};
+await loadRemote('shop/Button');
+const host = getInstance();
 ```
 
-Con Rspack, pasa el mismo objeto `federationDefines` a `rspack.DefinePlugin`. Con Vite, pásalo a la opción `define` de nivel superior.
+Las capacidades y la plataforma quedan fijadas al crear la instancia. Volver a llamar al `init` de composición con el mismo nombre y versión reutiliza una instancia compatible; una composición incompatible lanza un error antes de cambiar sus opciones. Usa un nombre distinto o `createInstance` cuando necesites una composición independiente.
 
-No basta con dejar las variables de entorno como cadenas en runtime. El bundler debe reemplazarlas por `true` o `false` en tiempo de build para que el minificador pueda eliminar el código correspondiente. Si no se proporciona ningún valor, todas las capacidades siguen activadas y se conserva el comportamiento existente.
+:::info
+Enhanced y Rspack ya no generan defines de capacidades. La entrada principal pública de runtime-core conserva temporalmente la lectura de los defines obsoletos `FEDERATION_OPTIMIZE_NO_REMOTE`, `FEDERATION_OPTIMIZE_NO_SHARED` y `FEDERATION_OPTIMIZE_NO_SNAPSHOT_PLUGIN` para integraciones como Vite que todavía los generan. Las composiciones explícitas ignoran estos defines. Se ha eliminado la lectura de `FEDERATION_HAS_EXPOSES` y `FEDERATION_BUILD_IDENTIFIER`.
+:::
 
 ## Qué elimina cada opción
 
@@ -126,7 +115,7 @@ Mantén esta capacidad cuando React, Vue, una biblioteca de componentes u otra d
 
 ### disableSnapshot
 
-Elimina Manifest / Snapshot y las capacidades de precarga relacionadas. Puede reducir aún más la salida, pero su impacto es más amplio que el de las otras opciones.
+Elimina el descubrimiento automático mediante Manifest / Snapshot y los plugins de precarga relacionados. Un runtime con consumo de remotes activado sigue incluyendo el servicio de snapshots que usa su manejador de remotes, por lo que esta opción no garantiza la eliminación de todos los módulos relacionados con snapshots.
 
 Actívala solo si usas Remotes de JavaScript puro sin sincronización de tipos, actualizaciones en caliente, precarga, DevTools, descubrimiento dinámico ni ninguna otra funcionalidad que dependa de Snapshot. Consulta la [guía de Manifest / Snapshot](/guide/basic/manifest-snapshot.html#impact-of-disablesnapshot) para ver el impacto completo.
 
@@ -172,7 +161,7 @@ El consumo de remotes debe seguir activado.
 
 `externalRuntime` extrae el código del runtime de cada `remoteEntry.js` para que varios builds puedan reutilizar un único runtime externo. Sobre todo reduce las descargas duplicadas. `disableRemote`, `disableShared` y `disableSnapshot` eliminan capacidades que el build no necesita.
 
-Puedes combinar ambos enfoques: primero elimina las capacidades que no usas y después usa `externalRuntime` para reducir el código duplicado entre salidas. Cuando usas un runtime externo, la página debe proporcionar de antemano un runtime compatible. Consulta [experiments.externalRuntime](/configure/experiments.html#externalruntime) para ver los detalles de configuración.
+`externalRuntime` y `provideExternalRuntime` seleccionan la ruta del runtime completo. Las opciones `disableRemote`, `disableShared` o `disableSnapshot` del build consumidor no eliminan capacidades del runtime proporcionado. El build muestra una advertencia al combinar estas opciones; el proveedor debe suministrar capacidades compatibles antes de que se cargue la página. Otras alternativas que usan el runtime completo, incluidos los alias del runtime o los externals, tienen la misma limitación. Consulta [experiments.externalRuntime](/configure/experiments.html#externalruntime) para ver los detalles de configuración.
 
 ## Verificar que la optimización funciona
 
@@ -184,20 +173,20 @@ Registra el tamaño de la salida antes de optimizar con el mismo modo de build, 
 
 Haz build y registra el tamaño de `remoteEntry.js` o del archivo que realmente contiene el runtime. Confirma cada reducción antes de combinar opciones, para que sea más fácil identificar tanto el beneficio como cualquier comportamiento perdido.
 
-El fixture de pruebas del repositorio produjo los siguientes resultados. Los tres builds tienen como target la web y desactivan el soporte de Snapshot para aislar las dos opciones. Estos valores ilustran la reducción relativa; los resultados reales varían según el proyecto y la versión.
+Las siguientes cifras son mediciones históricas de la implementación anterior basada en defines, no del runtime compuesto descrito arriba. Los tres builds tienen como target la web y desactivan el soporte de Snapshot para aislar las dos opciones. Vuelve a medir la composición actual con las mismas dependencias y configuración de build antes de usar estas cifras para fijar un límite de tamaño.
 
-| Configuración | Tamaño minificado | Reducción |
-| --- | ---: | ---: |
-| Remote y shared activados | 73,154 B | - |
-| `disableRemote: true` | 52,916 B | aprox. 27.66% |
-| `disableShared: true` | 50,008 B | aprox. 31.64% |
+| Configuración             | Tamaño minificado |     Reducción |
+| ------------------------- | ----------------: | ------------: |
+| Remote y shared activados |          73,154 B |             - |
+| `disableRemote: true`     |          52,916 B | aprox. 27.66% |
+| `disableShared: true`     |          50,008 B | aprox. 31.64% |
 
 Cuando `exposes` no está configurado, la reducción afecta al `main.js` del consumer, no al `remoteEntry.js` del producer. Los siguientes builds usan la misma entrada, las mismas dependencias y la misma configuración de producción; solo cambia la inicialización de la entrada del contenedor.
 
-| `main.js` del consumer | Minificado | Gzip | Reducción |
-| --- | ---: | ---: | ---: |
-| Con inicialización de la entrada del contenedor | 79,328 B | 23,897 B | - |
-| Sin `exposes` | 78,344 B | 23,689 B | 984 B (1.24%), 208 B gzip (0.87%) |
+| `main.js` del consumer                          | Minificado |     Gzip |                         Reducción |
+| ----------------------------------------------- | ---------: | -------: | --------------------------------: |
+| Con inicialización de la entrada del contenedor |   79,328 B | 23,897 B |                                 - |
+| Sin `exposes`                                   |   78,344 B | 23,689 B | 984 B (1.24%), 208 B gzip (0.87%) |
 
 ### 3. Prueba los flujos reales de la aplicación
 

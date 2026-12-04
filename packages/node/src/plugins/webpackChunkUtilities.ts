@@ -315,16 +315,17 @@ export function generateLoadScript(runtimeTemplate: any): string {
               }
             }
             try {
-              const federation = ${RuntimeGlobals.require}.federation;
-              const platform = federation.instance.platform;
-              const loader = platform && platform.loadScriptNode
-                ? platform
-                : federation.runtime && federation.runtime.loadScriptNode
-                  ? federation.runtime
-                  : null;
-              if (!loader) throw new Error('No Node script loader: the federation instance needs a node or universal platform to load remote entries in Node.');
+              const { instance, runtime } = ${RuntimeGlobals.require}.federation;
+              if (!instance) {
+                throw new Error('Cannot load ' + url + ': there is no federation instance; the federation runtime has not been initialized.');
+              }
+              // Only runtimes without a platform use the legacy namespace loader.
+              const loader = instance.platform ?? runtime;
+              if (!loader || !loader.loadScriptNode) {
+                throw new Error('No Node script loader: the federation instance needs a node or universal platform to load remote entries in Node.');
+              }
               const res = await loader.loadScriptNode(url, { attrs: {} });
-              const enhancedRemote = federation.instance.initRawContainer(name, url, res);
+              const enhancedRemote = instance.initRawContainer(name, url, res);
               // use normal global assignment
               if(!usesInternalRef && !globalThis[name]) {
                 globalThis[name] = enhancedRemote

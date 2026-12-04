@@ -38,17 +38,6 @@ type RuntimeEntrySpec = {
   cjs: string;
 };
 
-function hasExposes(
-  exposes: moduleFederationPlugin.ModuleFederationPluginOptions['exposes'],
-): boolean {
-  return Boolean(
-    exposes &&
-    (Array.isArray(exposes)
-      ? exposes.length > 0
-      : Object.keys(exposes).length > 0),
-  );
-}
-
 function resolveRuntimeEntry(
   spec: RuntimeEntrySpec,
   implementation: string | undefined,
@@ -86,50 +75,29 @@ export function resolveRspackRuntimeImplementation(
   );
 }
 
-/** @deprecated The wrapper no longer aliases `@module-federation/runtime$`. */
-export function resolveRspackRuntimeAlias(
-  implementation: string,
-  resolve: ResolveFn = require.resolve,
-) {
-  return resolveRuntimeEntry(
-    {
-      bundler: '@module-federation/runtime/bundler',
-      esm: '@module-federation/runtime/dist/index.js',
-      cjs: '@module-federation/runtime/dist/index.cjs',
-    },
-    implementation,
-    resolve,
-  );
-}
-
 export class ModuleFederationPlugin implements RspackPluginInstance {
   readonly name = PLUGIN_NAME;
   private _options: moduleFederationPlugin.ModuleFederationPluginOptions;
   private _statsPlugin?: StatsPlugin;
 
   constructor(options: moduleFederationPlugin.ModuleFederationPluginOptions) {
+    if (
+      options.experiments &&
+      Object.prototype.hasOwnProperty.call(
+        options.experiments,
+        'composedRuntime',
+      )
+    ) {
+      throw new Error(
+        'experiments.composedRuntime has been removed. Runtime composition is enabled by default; remove this option from your configuration.',
+      );
+    }
     this._options = options;
   }
 
-  private _patchBundlerConfig(
-    compiler: Compiler,
-  ): Record<string, string | boolean> {
-    const { name, experiments, exposes } = this._options;
+  private _patchBundlerConfig(compiler: Compiler): void {
+    const { experiments } = this._options;
     const definePluginOptions: Record<string, string | boolean> = {};
-    if (name) {
-      definePluginOptions['FEDERATION_BUILD_IDENTIFIER'] = JSON.stringify(
-        composeKeyWithSeparator(name, utils.getBuildVersion()),
-      );
-    }
-    // Add FEDERATION_OPTIMIZE_NO_SNAPSHOT_PLUGIN
-    const disableSnapshot = experiments?.optimization?.disableSnapshot ?? false;
-    definePluginOptions['FEDERATION_OPTIMIZE_NO_SNAPSHOT_PLUGIN'] =
-      disableSnapshot;
-    definePluginOptions['FEDERATION_OPTIMIZE_NO_REMOTE'] =
-      experiments?.optimization?.disableRemote ?? false;
-    definePluginOptions['FEDERATION_OPTIMIZE_NO_SHARED'] =
-      experiments?.optimization?.disableShared ?? false;
-    definePluginOptions['FEDERATION_HAS_EXPOSES'] = hasExposes(exposes);
 
     // Determine ENV_TARGET: only if manually specified in experiments.optimization.target
     if (
@@ -149,10 +117,7 @@ export class ModuleFederationPlugin implements RspackPluginInstance {
     }
     // No inference for ENV_TARGET. If not manually set and valid, it's not defined.
 
-    if (!experiments?.composedRuntime) {
-      new compiler.webpack.DefinePlugin(definePluginOptions).apply(compiler);
-    }
-    return definePluginOptions;
+    new compiler.webpack.DefinePlugin(definePluginOptions).apply(compiler);
   }
 
   private _checkSingleton(compiler: Compiler): void {
@@ -183,7 +148,7 @@ export class ModuleFederationPlugin implements RspackPluginInstance {
       throw new Error('[ ModuleFederationPlugin ]: name is required');
     }
     this._checkSingleton(compiler);
-    const defines = this._patchBundlerConfig(compiler);
+    this._patchBundlerConfig(compiler);
     const containerManager = new ContainerManager();
     containerManager.init(options);
 
@@ -239,6 +204,17 @@ export class ModuleFederationPlugin implements RspackPluginInstance {
       }
     }
 
+    const buildId = composeKeyWithSeparator(
+      options.name,
+      utils.getBuildVersion(),
+    );
+    // rspack's native runtime passes no id to init; this plugin sets it before the share scope registers.
+    // A data: module, because @rspack/core before 1.6 takes no runtime plugin params.
+    options.runtimePlugins = [
+      ...(options.runtimePlugins || []),
+      `data:text/javascript,export default function(){return{name:"build-id-plugin",beforeInit(args){args.userOptions.id||=${JSON.stringify(buildId)};return args}}}`,
+    ];
+
     const aliasesBeforeNative = compiler.options.resolve.alias as
       | Record<string, unknown>
       | undefined;
@@ -262,29 +238,26 @@ export class ModuleFederationPlugin implements RspackPluginInstance {
           ? '@module-federation/runtime'
           : undefined;
 
-    if (options.experiments?.composedRuntime) {
-      new ComposedRuntimePlugin(
-        options,
-        {
-          runtimeTools: implementationPath,
-          // Historical native roots remain supported alongside public entries.
-          bundlerRuntime: require.resolve(
-            '@module-federation/webpack-bundler-runtime',
-            { paths: [implementationPath] },
-          ),
-          runtime: require.resolve('@module-federation/runtime', {
-            paths: [implementationPath],
-          }),
-          // Only aliases introduced by the native plugin may be exempted.
-          runtimeAliasKey,
-          runtimeAlias: runtimeAliasKey
-            ? aliasesAfterNative?.[runtimeAliasKey]
-            : undefined,
-        },
-        composeKeyWithSeparator(options.name, utils.getBuildVersion()),
-        defines,
-      ).apply(compiler);
-    }
+    new ComposedRuntimePlugin(
+      options,
+      {
+        runtimeTools: implementationPath,
+        // Historical native roots remain supported alongside public entries.
+        bundlerRuntime: require.resolve(
+          '@module-federation/webpack-bundler-runtime',
+          { paths: [implementationPath] },
+        ),
+        runtime: require.resolve('@module-federation/runtime', {
+          paths: [implementationPath],
+        }),
+        // Only aliases introduced by the native plugin may be exempted.
+        runtimeAliasKey,
+        runtimeAlias: runtimeAliasKey
+          ? aliasesAfterNative?.[runtimeAliasKey]
+          : undefined,
+      },
+      buildId,
+    ).apply(compiler);
 
     if (!disableManifest) {
       this._statsPlugin = new StatsPlugin(options, {

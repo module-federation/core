@@ -52,10 +52,10 @@ const mockWebpackRequire = {
   o: jest.fn(),
   l: jest.fn(),
   federation: {
-    runtime: {
-      loadScriptNode: jest.fn().mockResolvedValue({}),
-    },
     instance: {
+      platform: {
+        loadScriptNode: jest.fn().mockResolvedValue({}),
+      },
       initRawContainer: jest.fn().mockReturnValue({}),
     },
     chunkMatcher: jest.fn().mockReturnValue(true),
@@ -770,6 +770,26 @@ describe('runtimePlugin', () => {
   });
 
   describe('setupScriptLoader', () => {
+    const runScriptLoader = async (federation: Record<string, unknown>) => {
+      const originalRequire = (global as any).__webpack_require__;
+      const webpackRequire = { ...originalRequire, federation };
+      (global as any).__webpack_require__ = webpackRequire;
+      try {
+        setupScriptLoader();
+        return await new Promise((resolve) =>
+          webpackRequire.l(
+            'http://localhost:3001/remoteEntry.js',
+            resolve,
+            'compat-remote',
+            '',
+          ),
+        );
+      } finally {
+        (global as any).__webpack_require__ = originalRequire;
+        delete (globalThis as any)['compat-remote'];
+      }
+    };
+
     it('should set up webpack_require.l function', () => {
       const originalL = (global as any).__webpack_require__.l;
 
@@ -788,27 +808,30 @@ describe('runtimePlugin', () => {
       );
 
       expect(
-        (global as any).__webpack_require__.federation.runtime.loadScriptNode,
+        (global as any).__webpack_require__.federation.instance.platform
+          .loadScriptNode,
       ).toHaveBeenCalledWith('http://localhost:3001/remoteEntry.js', {
         attrs: { globalName: 'test-remote' },
       });
     });
 
-    it('loads through the instance platform when it has loadScriptNode', async () => {
+    it('loads through the instance platform', async () => {
       const federation = (global as any).__webpack_require__.federation;
       const calls: unknown[][] = [];
       const container = { get: jest.fn() };
-      const legacyLoader = jest.fn();
       const originalInstance = federation.instance;
       const originalRuntime = federation.runtime;
+      const legacyLoader = jest.fn();
       federation.runtime = { loadScriptNode: legacyLoader };
-      federation.instance = {
-        platform: {
-          loadScriptNode: async (...args: unknown[]) => {
-            calls.push(args);
-            return container;
-          },
+      const platform = {
+        async loadScriptNode(...args: unknown[]) {
+          expect(this).toBe(platform);
+          calls.push(args);
+          return container;
         },
+      };
+      federation.instance = {
+        platform,
         initRawContainer: (_name: string, _url: string, res: unknown) => ({
           wrapped: res,
         }),
@@ -839,19 +862,84 @@ describe('runtimePlugin', () => {
       }
     });
 
-    it('falls back to federation.runtime.loadScriptNode without a platform loader', async () => {
-      const federation = (global as any).__webpack_require__.federation;
+    it('uses the namespace loader for an older instance without a platform', async () => {
       const container = { get: jest.fn() };
-      const originalInstance = federation.instance;
-      const originalRuntime = federation.runtime;
-      federation.runtime = {
-        loadScriptNode: jest.fn().mockResolvedValue(container),
-      };
-      federation.instance = {
-        platform: { isBrowser: () => false },
-        initRawContainer: (_name: string, _url: string, res: unknown) => ({
-          wrapped: res,
+      const runtime = {
+        loadScriptNode: jest.fn(async function (this: unknown) {
+          expect(this).toBe(runtime);
+          return container;
         }),
+      };
+      const initRawContainer = jest.fn(
+        (_name: string, _url: string, res: unknown) => ({ wrapped: res }),
+      );
+
+      const result = await runScriptLoader({
+        runtime,
+        instance: { initRawContainer },
+      });
+
+      expect(runtime.loadScriptNode).toHaveBeenCalledWith(
+        'http://localhost:3001/remoteEntry.js',
+        { attrs: { globalName: 'compat-remote' } },
+      );
+      expect(initRawContainer).toHaveBeenCalledWith(
+        'compat-remote',
+        'http://localhost:3001/remoteEntry.js',
+        container,
+      );
+      expect(result).toEqual({ wrapped: container });
+    });
+
+    it.each(['throw', 'reject'])(
+      'passes a legacy loader %s to the callback',
+      async (failure) => {
+        const error = new Error('legacy loader failed');
+        const initRawContainer = jest.fn();
+        const result = await runScriptLoader({
+          runtime: {
+            loadScriptNode: () => {
+              if (failure === 'throw') throw error;
+              return Promise.reject(error);
+            },
+          },
+          instance: { initRawContainer },
+        });
+
+        expect(result).toBe(error);
+        expect(initRawContainer).not.toHaveBeenCalled();
+      },
+    );
+
+    it('reports a missing instance before using the namespace loader', async () => {
+      const legacyLoader = jest.fn();
+      const result = (await runScriptLoader({
+        runtime: { loadScriptNode: legacyLoader },
+      })) as Error;
+
+      expect(result).toBeInstanceOf(Error);
+      expect(result.message).toMatch(/no federation instance/);
+      expect(legacyLoader).not.toHaveBeenCalled();
+    });
+
+    it('reports a named error for an older instance without any loader', async () => {
+      const initRawContainer = jest.fn();
+      const result = (await runScriptLoader({
+        instance: { initRawContainer },
+      })) as Error;
+
+      expect(result).toBeInstanceOf(Error);
+      expect(result.message).toMatch(/Node script loader/);
+      expect(initRawContainer).not.toHaveBeenCalled();
+    });
+
+    it('fails the load when the instance platform has no Node loader', async () => {
+      const federation = (global as any).__webpack_require__.federation;
+      const originalInstance = federation.instance;
+      federation.runtime = { loadScriptNode: jest.fn() };
+      federation.instance = {
+        platform: { isBrowser: () => true },
+        initRawContainer: jest.fn(),
       };
       try {
         setupScriptLoader();
@@ -859,28 +947,28 @@ describe('runtimePlugin', () => {
         (global as any).__webpack_require__.l(
           'http://localhost:3001/remoteEntry.js',
           done,
-          'legacy-remote',
+          'web-remote',
           '',
         );
         await new Promise(process.nextTick);
 
-        expect(federation.runtime.loadScriptNode).toHaveBeenCalledWith(
-          'http://localhost:3001/remoteEntry.js',
-          { attrs: { globalName: 'legacy-remote' } },
+        expect(federation.runtime.loadScriptNode).not.toHaveBeenCalled();
+        expect(done).toHaveBeenCalledWith(
+          expect.objectContaining({
+            message: expect.stringMatching(
+              /needs a node or universal platform/,
+            ),
+          }),
         );
-        expect(done).toHaveBeenCalledWith({ wrapped: container });
       } finally {
         federation.instance = originalInstance;
-        federation.runtime = originalRuntime;
-        delete (globalThis as any)['legacy-remote'];
+        delete federation.runtime;
       }
     });
 
     it('routes a missing instance error to the loader callback', async () => {
       const federation = (global as any).__webpack_require__.federation;
       const originalInstance = federation.instance;
-      const originalRuntime = federation.runtime;
-      federation.runtime = { loadScriptNode: jest.fn().mockResolvedValue({}) };
       federation.instance = undefined;
       try {
         setupScriptLoader();
@@ -895,10 +983,10 @@ describe('runtimePlugin', () => {
         ).not.toThrow();
         await new Promise(process.nextTick);
 
-        expect(done).toHaveBeenCalledWith(expect.any(TypeError));
+        expect(done).toHaveBeenCalledWith(expect.any(Error));
+        expect(done.mock.calls[0][0].message).toMatch(/no federation instance/);
       } finally {
         federation.instance = originalInstance;
-        federation.runtime = originalRuntime;
       }
     });
 
@@ -1060,10 +1148,10 @@ describe('runtimePlugin', () => {
         ...mockWebpackRequire,
         federation: {
           ...mockWebpackRequire.federation,
-          runtime: {
-            loadScriptNode: jest.fn().mockResolvedValue({}),
-          },
           instance: {
+            platform: {
+              loadScriptNode: jest.fn().mockResolvedValue({}),
+            },
             initRawContainer: jest.fn().mockReturnValue({}),
           },
         },
@@ -1136,10 +1224,10 @@ describe('runtimePlugin', () => {
         ...mockWebpackRequire,
         federation: {
           ...mockWebpackRequire.federation,
-          runtime: {
-            loadScriptNode: jest.fn().mockResolvedValue({}),
-          },
           instance: {
+            platform: {
+              loadScriptNode: jest.fn().mockResolvedValue({}),
+            },
             initRawContainer: jest.fn().mockReturnValue({}),
           },
         },
@@ -1176,7 +1264,8 @@ describe('runtimePlugin', () => {
       );
 
       expect(
-        (global as any).__webpack_require__.federation.runtime.loadScriptNode,
+        (global as any).__webpack_require__.federation.instance.platform
+          .loadScriptNode,
       ).toHaveBeenCalledWith('http://localhost:3001/remoteEntry.js', {
         attrs: { globalName: 'test-remote' },
       });
@@ -1206,8 +1295,11 @@ describe('runtimePlugin', () => {
 
     it('should handle errors in loadScriptNode', async () => {
       // Mock loadScriptNode to reject with an error
-      (global as any).__webpack_require__.federation.runtime.loadScriptNode =
-        jest.fn().mockRejectedValue(new Error('Loading error'));
+      (
+        global as any
+      ).__webpack_require__.federation.instance.platform.loadScriptNode = jest
+        .fn()
+        .mockRejectedValue(new Error('Loading error'));
 
       const doneMock = jest.fn();
 
@@ -1274,10 +1366,10 @@ describe('runtimePlugin', () => {
         ...mockWebpackRequire,
         federation: {
           ...mockWebpackRequire.federation,
-          runtime: {
-            loadScriptNode: jest.fn().mockResolvedValue({}),
-          },
           instance: {
+            platform: {
+              loadScriptNode: jest.fn().mockResolvedValue({}),
+            },
             initRawContainer: jest.fn().mockReturnValue({}),
           },
         },
@@ -1308,10 +1400,11 @@ describe('runtimePlugin', () => {
       expect((global as any).__webpack_require__).toBeDefined();
       expect((global as any).__webpack_require__.federation).toBeDefined();
       expect(
-        (global as any).__webpack_require__.federation.runtime,
+        (global as any).__webpack_require__.federation.instance.platform,
       ).toBeDefined();
       expect(
-        (global as any).__webpack_require__.federation.runtime.loadScriptNode,
+        (global as any).__webpack_require__.federation.instance.platform
+          .loadScriptNode,
       ).toBeDefined();
       expect((global as any).__webpack_require__.l).toBeDefined();
       expect((global as any).__webpack_require__.f).toBeDefined();
@@ -1378,10 +1471,10 @@ describe('runtimePlugin', () => {
         ...mockWebpackRequire,
         federation: {
           ...mockWebpackRequire.federation,
-          runtime: {
-            loadScriptNode: jest.fn().mockResolvedValue({}),
-          },
           instance: {
+            platform: {
+              loadScriptNode: jest.fn().mockResolvedValue({}),
+            },
             initRawContainer: jest.fn().mockReturnValue({}),
           },
         },
@@ -1410,7 +1503,9 @@ describe('runtimePlugin', () => {
 
     it('should load remote entries correctly', () => {
       const loadScriptNodeMock = jest.fn().mockResolvedValue({});
-      (global as any).__webpack_require__.federation.runtime.loadScriptNode =
+      (
+        global as any
+      ).__webpack_require__.federation.instance.platform.loadScriptNode =
         loadScriptNodeMock;
 
       const doneMock = jest.fn();

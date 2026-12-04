@@ -33,10 +33,10 @@ import type { moduleFederationPlugin } from '@module-federation/sdk';
 import logger from '../../logger';
 import { normalizeManifestOptions } from './manifest-options';
 
+// These files are imported into webpack's ESM runtime graph, even when the
+// build-time NextFederationPlugin was loaded from a CommonJS next.config.js.
 const resolveRuntimePluginPath = (): string =>
-  process.env.IS_ESM_BUILD === 'true'
-    ? require.resolve('@module-federation/nextjs-mf/dist/src/plugins/container/runtimePlugin.mjs')
-    : require.resolve('@module-federation/nextjs-mf/dist/src/plugins/container/runtimePlugin.js');
+  require.resolve('@module-federation/nextjs-mf/dist/src/plugins/container/runtimePlugin.mjs');
 
 const resolveNoopPath = (): string =>
   process.env.IS_ESM_BUILD === 'true'
@@ -49,12 +49,7 @@ const resolveNodeRuntimePluginPath = (): string => {
   );
 
   return require.resolve(
-    path.join(
-      nodePackageRoot,
-      process.env.IS_ESM_BUILD === 'true'
-        ? 'dist/src/runtimePlugin.mjs'
-        : 'dist/src/runtimePlugin.js',
-    ),
+    path.join(nodePackageRoot, 'dist/src/runtimePlugin.mjs'),
   );
 };
 /**

@@ -53,7 +53,7 @@ This object contains flags related to build-time optimizations that can affect t
 - Required: No
 - Default: `false`
 
-When set to `true`, this option defines the `FEDERATION_OPTIMIZE_NO_SNAPSHOT_PLUGIN` global constant as `true` during the build. In the `@module-federation/runtime-core`, this prevents the `snapshotPlugin()` and `generatePreloadAssetsPlugin()` from being included and initialized within the Module Federation instance.
+When set to `true`, the federation bootstrap that the plugin generates does not import the snapshot capability of `@module-federation/runtime-core`. The `snapshotPlugin()` and `generatePreloadAssetsPlugin()` are then not in the build and are not initialized within the Module Federation instance.
 
 **Impact:**
 
@@ -101,7 +101,7 @@ Explicitly setting this value is recommended to ensure the intended optimization
 
 ### Impact of Optimization Flags on `remoteEntry.js` Size
 
-The following table demonstrates how different combinations of the `disableSnapshot`, `target: 'web'`, and `externalRuntime` optimization flags affect the size of the generated `remoteEntry.js` file. These measurements can help you choose the right trade-off between runtime features and bundle size for your use case.
+The following table contains historical measurements of the earlier define-based implementation with different combinations of `disableSnapshot`, `target: 'web'`, and `externalRuntime`. These figures do not measure the current composed runtime. Re-measure the current composition with the same dependency versions and build settings before using these figures for a size budget.
 
 | Optimization Flags                      | remoteEntry.js | Gzip Size | Brotli Size |
 | --------------------------------------- | :------------: | :-------: | :---------: |
@@ -114,6 +114,6 @@ The following table demonstrates how different combinations of the `disableSnaps
 
 **Notes:**
 
-- Enabling both `disableSnapshot` and `target: 'web'` provides the greatest reduction in bundle size, especially when combined with `externalRuntime: true`.
-- Using the external runtime (`externalRuntime: true`) can dramatically reduce the size of your remote entry, but requires that the consumer provides the runtime.
-- Smaller bundle sizes can lead to faster load times and improved performance, but may disable certain features (see above for details on what each flag does).
+- `externalRuntime` and `provideExternalRuntime` select the full-runtime path. A consuming build's `disableRemote`, `disableShared`, and `disableSnapshot` options do not prune the supplied runtime.
+- An external runtime can reduce duplicate downloads, but the provider must supply a runtime with compatible capabilities before the page loads.
+- Disable only capabilities that the build will definitely not use, and verify real application flows after changing the options.

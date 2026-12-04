@@ -6,7 +6,13 @@ const {
   normalizeWebpackPath,
 } = require('@module-federation/sdk/normalize-webpack-path');
 
-async function compile(webpack, ModuleFederationPlugin, context, options) {
+async function compile(
+  webpack,
+  ModuleFederationPlugin,
+  context,
+  options,
+  fullRuntime,
+) {
   const compiler = webpack({
     context,
     mode: 'development',
@@ -15,6 +21,17 @@ async function compile(webpack, ModuleFederationPlugin, context, options) {
     entry: './index.js',
     output: { path: path.join(context, options.name) },
     optimization: { minimize: false },
+    // An explicit runtime-root alias selects the supported full-runtime path.
+    resolve: fullRuntime
+      ? {
+          alias: {
+            '@module-federation/runtime$': require.resolve(
+              '@module-federation/runtime',
+              { paths: [require.resolve('@module-federation/runtime-tools')] },
+            ),
+          },
+        }
+      : undefined,
     plugins: [
       new ModuleFederationPlugin({
         remotes: {},
@@ -42,6 +59,14 @@ async function compile(webpack, ModuleFederationPlugin, context, options) {
     });
     assert.deepEqual(stats.toJson({ all: false, errors: true }).errors, []);
     const { compilation } = stats;
+    assert.equal(
+      [...compilation.modules].some((module) =>
+        /webpack-bundler-runtime[\\/]dist[\\/]compose\.js$/.test(
+          module.resource || '',
+        ),
+      ),
+      !fullRuntime,
+    );
     const bootstrapDependencies =
       compilation.globalEntry.includeDependencies.filter(
         (dependency) => dependency.type === 'federation runtime dependency',
@@ -86,13 +111,18 @@ async function main() {
     const {
       ModuleFederationPlugin,
     } = require('@module-federation/enhanced/webpack');
-    for (const composedRuntime of [false, true]) {
+    for (const fullRuntime of [false, true]) {
       for (const virtualRuntimeEntry of [false, true]) {
-        await compile(webpack, ModuleFederationPlugin, context, {
-          name: `commonjs_${composedRuntime}_${virtualRuntimeEntry}`,
-          experiments: { composedRuntime },
-          virtualRuntimeEntry,
-        });
+        await compile(
+          webpack,
+          ModuleFederationPlugin,
+          context,
+          {
+            name: `commonjs_${fullRuntime}_${virtualRuntimeEntry}`,
+            virtualRuntimeEntry,
+          },
+          fullRuntime,
+        );
       }
     }
   } finally {

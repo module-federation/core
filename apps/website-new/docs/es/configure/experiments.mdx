@@ -53,7 +53,7 @@ Este objeto contiene flags relacionados con optimizaciones en tiempo de build qu
 - Obligatorio: No
 - Valor por defecto: `false`
 
-Si lo estableces en `true`, esta opción define la constante global `FEDERATION_OPTIMIZE_NO_SNAPSHOT_PLUGIN` como `true` durante el build. En `@module-federation/runtime-core`, esto impide que `snapshotPlugin()` y `generatePreloadAssetsPlugin()` se incluyan e inicialicen dentro de la instancia de Module Federation.
+Si lo estableces en `true`, el código de arranque de federación que genera el plugin no importa la capacidad snapshot de `@module-federation/runtime-core`. Por tanto, `snapshotPlugin()` y `generatePreloadAssetsPlugin()` no forman parte del build ni se inicializan dentro de la instancia de Module Federation.
 
 **Impacto:**
 
@@ -101,19 +101,19 @@ Se recomienda establecer este valor de forma explícita para garantizar que se a
 
 ### Impacto de los flags de optimización en el tamaño de `remoteEntry.js`
 
-La siguiente tabla muestra cómo distintas combinaciones de los flags de optimización `disableSnapshot`, `target: 'web'` y `externalRuntime` afectan al tamaño del archivo `remoteEntry.js` generado. Estas mediciones pueden ayudarte a elegir el equilibrio adecuado entre funcionalidades del runtime y tamaño del bundle para tu caso de uso.
+La siguiente tabla recoge mediciones históricas de la implementación anterior basada en defines, con distintas combinaciones de `disableSnapshot`, `target: 'web'` y `externalRuntime`. Estas cifras no representan el runtime compuesto actual. Vuelve a medir la composición actual con las mismas versiones de dependencias y configuración de build antes de usar estas cifras para fijar un límite de tamaño.
 
-| Flags de optimización                         | remoteEntry.js | Tamaño Gzip | Tamaño Brotli |
-| --------------------------------------------- | :------------: | :---------: | :-----------: |
-| Ningún flag de optimización habilitado        |      69K       |   21437 B   |    19024 B    |
-| `disableSnapshot: true`                       |      65K       |   20096 B   |    17860 B    |
-| `target: 'web'`                               |      60K       |   19314 B   |    17105 B    |
-| Ambos habilitados                             |      56K       |   17998 B   |    15982 B    |
-| Ambos habilitados + `externalRuntime: true`   |      14K       |   5381 B    |    4703 B     |
-| Ambos desactivados + `externalRuntime: true`  |      22K       |   8222 B    |    7269 B     |
+| Flags de optimización                        | remoteEntry.js | Tamaño Gzip | Tamaño Brotli |
+| -------------------------------------------- | :------------: | :---------: | :-----------: |
+| Ningún flag de optimización habilitado       |      69K       |   21437 B   |    19024 B    |
+| `disableSnapshot: true`                      |      65K       |   20096 B   |    17860 B    |
+| `target: 'web'`                              |      60K       |   19314 B   |    17105 B    |
+| Ambos habilitados                            |      56K       |   17998 B   |    15982 B    |
+| Ambos habilitados + `externalRuntime: true`  |      14K       |   5381 B    |    4703 B     |
+| Ambos desactivados + `externalRuntime: true` |      22K       |   8222 B    |    7269 B     |
 
 **Notas:**
 
-- Habilitar a la vez `disableSnapshot` y `target: 'web'` ofrece la mayor reducción del tamaño del bundle, sobre todo si se combina con `externalRuntime: true`.
-- Usar el runtime externo (`externalRuntime: true`) puede reducir drásticamente el tamaño de tu remote entry, pero requiere que el consumer proporcione el runtime.
-- Un bundle más pequeño puede traducirse en tiempos de carga más rápidos y un mejor rendimiento, pero puede desactivar ciertas funcionalidades (consulta más arriba qué hace cada flag).
+- `externalRuntime` y `provideExternalRuntime` seleccionan la ruta del runtime completo. Las opciones `disableRemote`, `disableShared` y `disableSnapshot` del build consumidor no eliminan capacidades del runtime proporcionado.
+- Un runtime externo puede reducir las descargas duplicadas, pero el proveedor debe suministrar un runtime con capacidades compatibles antes de que se cargue la página.
+- Desactiva solo capacidades que el build no vaya a usar y verifica los flujos reales de la aplicación después de cambiar las opciones.

@@ -16,6 +16,7 @@ import {
   type GraphModule,
   type Participant,
   type RuntimeFamily,
+  type RuntimeMode,
 } from '@module-federation/managers';
 import type { moduleFederationPlugin } from '@module-federation/sdk';
 
@@ -43,14 +44,12 @@ export class ComposedRuntimePlugin {
       runtimeAliasKey?: string;
     },
     private readonly _buildId: string,
-    private readonly _defines: Record<string, string | boolean>,
   ) {}
 
   apply(compiler: Compiler): void {
     let composition: Composition | undefined;
-    let deciding: Promise<string | undefined> | undefined;
-    let legacyReason: string | undefined;
-    let composed = false;
+    let deciding: Promise<RuntimeMode> | undefined;
+    let mode: RuntimeMode | undefined;
 
     // VirtualModulesPlugin reads its modules in afterEnvironment.
     compiler.hooks.environment.tap(PLUGIN_NAME, () => {
@@ -59,33 +58,37 @@ export class ComposedRuntimePlugin {
     // rspack reads resolve.alias and its builtin plugins when it creates its native
     // compiler, after beforeRun and watchRun.
     const decide = async () => {
-      deciding ??= this._decide(compiler, composition!).then((reason) => {
-        this._applyDefines(compiler, reason === undefined);
-        return reason;
-      });
-      legacyReason = await deciding;
-      composed = legacyReason === undefined;
+      deciding ??= this._decide(compiler, composition!);
+      mode = await deciding;
     };
     compiler.hooks.beforeRun.tapPromise(PLUGIN_NAME, decide);
     compiler.hooks.watchRun.tapPromise(PLUGIN_NAME, decide);
     compiler.hooks.thisCompilation.tap(PLUGIN_NAME, (compilation) => {
-      if (legacyReason !== undefined) {
-        const disabled = this._options.experiments?.externalRuntime
-          ? (
-              ['disableRemote', 'disableShared', 'disableSnapshot'] as const
-            ).filter(
-              (option) => this._options.experiments?.optimization?.[option],
-            )
-          : [];
-        const optimizationNote = disabled.length
-          ? ` The ${disabled.join(', ')} options do not prune externally supplied runtime code; its provider controls its capabilities.`
-          : '';
-        compilation.warnings.push(
-          new compiler.webpack.WebpackError(
-            `experiments.composedRuntime is set, but this build uses the full federation runtime because ${legacyReason}.${optimizationNote}`,
+      const { WebpackError } = compiler.webpack;
+      if (mode?.mode === 'unsupported') {
+        compilation.errors.push(
+          new WebpackError(
+            `The federation runtime cannot be composed: ${mode.reason}.`,
           ),
         );
-      } else if (composed) {
+        return;
+      }
+      if (mode?.mode === 'legacy') {
+        const disabled = (
+          ['disableRemote', 'disableShared', 'disableSnapshot'] as const
+        ).filter((option) => this._options.experiments?.optimization?.[option]);
+        const optimizationNote = disabled.length
+          ? ` The ${disabled.join(', ')} options do not prune the full runtime selected for this build.`
+          : '';
+        if (!mode.requested || disabled.length) {
+          compilation.warnings.push(
+            new WebpackError(
+              `This build uses the full federation runtime because ${mode.reason}.${optimizationNote}`,
+            ),
+          );
+        }
+      }
+      if (mode?.mode === 'composed') {
         compilation.hooks.finishModules.tap(PLUGIN_NAME, (modules) =>
           checkGraph(compilation, modules, composition!),
         );
@@ -127,7 +130,7 @@ export class ComposedRuntimePlugin {
   private async _decide(
     compiler: Compiler,
     { family, plan, imports, bootstrapPath, renderError }: Composition,
-  ): Promise<string | undefined> {
+  ): Promise<RuntimeMode> {
     const { resolve } = compiler.options;
     const alias = (resolve.alias ?? {}) as Record<string, unknown>;
     const exactRoot = `${RUNTIME}$`;
@@ -155,7 +158,7 @@ export class ComposedRuntimePlugin {
       aliasExemptions: [this._native.runtimeTools, ...runtimeAliases],
       virtualModulesPlugin: Boolean(virtualModulesPluginOf(compiler)),
     });
-    if (mode.mode === 'legacy') return mode.reason;
+    if (mode.mode !== 'composed') return mode;
     if (!bootstrapPath) throw renderError;
     const bundlerEntries = resolveNativeRuntimeEntries(
       '@module-federation/webpack-bundler-runtime',
@@ -170,7 +173,10 @@ export class ComposedRuntimePlugin {
       ),
     ]) {
       if (alias[entry] !== undefined) {
-        return `resolve.alias already maps ${entry}`;
+        return {
+          mode: 'legacy',
+          reason: `resolve.alias already maps ${entry}`,
+        };
       }
     }
     const runtimeEntry = imports?.[`${RUNTIME}/bundler-interop`];
@@ -192,15 +198,7 @@ export class ComposedRuntimePlugin {
       composedAliases[exactRoot] = runtimeEntry;
     }
     resolve.alias = composedAliases as typeof resolve.alias;
-    return undefined;
-  }
-
-  private _applyDefines(compiler: Compiler, composed: boolean) {
-    const { DefinePlugin } = compiler.webpack;
-    if (!composed) return new DefinePlugin(this._defines).apply(compiler);
-    const { ENV_TARGET } = this._defines;
-    if (ENV_TARGET !== undefined)
-      new DefinePlugin({ ENV_TARGET }).apply(compiler);
+    return mode;
   }
 }
 
