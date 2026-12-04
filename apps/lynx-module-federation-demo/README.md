@@ -110,7 +110,9 @@ against the signed app bundle.
 
 ## Run the standalone iOS app
 
-The app under `ios/` embeds `LynxView` on iPhone and iPad.
+The app under `ios/` embeds `LynxView` on iPhone and iPad and requires iOS 15 or later.
+The simulator CI job uses Xcode 16.4 on macOS 15. This minimum applies only
+to the standalone app, not to the Federation adapter or Lynx Explorer.
 It does not require Lynx Explorer. Its exact official starter source and commit
 are recorded in `ios/UPSTREAM.md`.
 

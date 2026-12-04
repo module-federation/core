@@ -1,6 +1,7 @@
 source 'https://cdn.cocoapods.org/'
 
-platform :ios, '13.0'
+minimum_ios = '15.0'
+platform :ios, minimum_ios
 
 target 'OrbitControl' do
   pod 'Lynx', '3.9.0', :subspecs => ['Framework']
@@ -14,7 +15,18 @@ end
 
 post_install do |installer|
   installer.pods_project.targets.each do |target|
+    if target.name == 'Lynx'
+      target.source_build_phase.files.each do |file|
+        flags = file.settings&.[]('COMPILER_FLAGS')
+        next unless flags
+        file.settings['COMPILER_FLAGS'] = flags.split.reject { |flag| flag == '-Werror' }.join(' ')
+      end
+    end
     target.build_configurations.each do |config|
+      deployment_target = config.build_settings['IPHONEOS_DEPLOYMENT_TARGET']
+      if deployment_target && Gem::Version.new(deployment_target) < Gem::Version.new(minimum_ios)
+        config.build_settings['IPHONEOS_DEPLOYMENT_TARGET'] = minimum_ios
+      end
       config.build_settings['GCC_TREAT_WARNINGS_AS_ERRORS'] = 'NO'
       config.build_settings['OTHER_CFLAGS'] = '$(inherited) -Wno-error -Wno-c99-designator'
       config.build_settings['OTHER_CPLUSPLUSFLAGS'] = '$(inherited) -Wno-error -Wno-c99-designator'
