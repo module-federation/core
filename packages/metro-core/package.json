@@ -70,11 +70,11 @@
   },
   "peerDependencies": {
     "@babel/types": "^7.25.0",
-    "metro": "^0.82.1",
-    "metro-config": "^0.82.1",
-    "metro-file-map": "^0.82.1",
-    "metro-resolver": "^0.82.1",
-    "metro-source-map": "^0.82.1",
+    "metro": "^0.82.1 || ^0.87.1",
+    "metro-config": "^0.82.1 || ^0.87.1",
+    "metro-file-map": "^0.82.1 || ^0.87.1",
+    "metro-resolver": "^0.82.1 || ^0.87.1",
+    "metro-source-map": "^0.82.1 || ^0.87.1",
     "react": ">=19.0.0",
     "react-native": ">=0.79.0"
   },
