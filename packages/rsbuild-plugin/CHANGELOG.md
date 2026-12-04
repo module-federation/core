@@ -1,5 +1,14 @@
 # @module-federation/rsbuild-plugin
 
+## 2.9.7
+
+### Patch Changes
+
+- Updated dependencies [3365035]
+  - @module-federation/enhanced@2.9.7
+  - @module-federation/node@2.7.57
+  - @module-federation/sdk@2.9.7
+
 ## 2.9.6
 
 ### Patch Changes

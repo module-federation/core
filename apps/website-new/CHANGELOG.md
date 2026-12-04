@@ -1,5 +1,13 @@
 # website-new
 
+## 1.3.38
+
+### Patch Changes
+
+- @module-federation/rspress-plugin@2.9.7
+- @module-federation/runtime@2.9.7
+- @module-federation/error-codes@2.9.7
+
 ## 1.3.37
 
 ### Patch Changes
