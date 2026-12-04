@@ -32,7 +32,7 @@ export function initializeSharing({
   const shareScopeKeys = ordered ? shareScopeName : [shareScopeName];
   var initializeSharingPromises: Array<Promise<boolean> | boolean | void> = [];
   let dispatch: DispatchState | undefined;
-  if (webpackRequire.federation.shareScopeDispatch === 'declared') {
+  if (webpackRequire.federation.declaredShareScopes !== undefined) {
     dispatch = dispatchStates.get(webpackRequire);
     if (!dispatch) {
       dispatch = {
