@@ -37,15 +37,12 @@ export interface BridgeRscClientProviderParams {
   ) => RscPayload;
   /** `hydrateRoot` from `react-dom/client` (resolved via Producer's shared/fallback ReactDOM). */
   hydrateRoot: (
-    container: Element | DocumentFragment,
+    container: Element,
     children: React.ReactNode,
     options?: CreateRootOptions,
   ) => Root;
   /** `createRoot` from `react-dom/client` (resolved via Producer's shared/fallback ReactDOM). */
-  createRoot: (
-    container: Element | DocumentFragment,
-    options?: CreateRootOptions,
-  ) => Root;
+  createRoot: (container: Element, options?: CreateRootOptions) => Root;
   defaultRootOptions?: CreateRootOptions;
   /**
    * Optional custom pure-Flight fetcher for CSR mounts and mounted prop updates.

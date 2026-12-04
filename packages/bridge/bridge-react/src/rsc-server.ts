@@ -13,13 +13,9 @@ import {
   type RscPayload,
 } from './provider/rsc-shell';
 import { BRIDGE_PRODUCER_PROTOCOL } from './service/protocol';
-import {
-  encodeFlightChunk,
-  sliceFlightBytes,
-} from './ssr-stream/flight-encoding';
+import { encodeFlightFrames } from './ssr-stream/flight-encoding';
 import { channel } from './ssr-stream/message-channel.server';
 import { normalizeBridgeSSR } from './ssr-stream/producer.server';
-import { utf8ByteLength } from './ssr-stream/utf8';
 
 export { BRIDGE_RSC_SNAPSHOT_PROTOCOL, RscShell } from './provider/rsc-shell';
 export type { RscPayload } from './provider/rsc-shell';
@@ -209,21 +205,17 @@ function createFlightOnlyResult(
 
   async function produce() {
     try {
-      const maxSliceBytes = Math.max(1, Math.floor(maxFrameBytes / 2));
       flightReader = flightStream.getReader();
       while (true) {
         const next = await wait(flightReader.read());
         if (next.done) break;
         if (!next.value || next.value.byteLength === 0) continue;
-        for (const slice of sliceFlightBytes(next.value, maxSliceBytes)) {
+        for (const { frame, wireBytes } of encodeFlightFrames(
+          next.value,
+          maxFrameBytes,
+        )) {
           if (stopped) throw new Error('Bridge producer is closed');
-          const encoded = encodeFlightChunk(slice);
-          const message: BridgeSSRMessage = {
-            type: 'flight',
-            data: encoded.data,
-            ...(encoded.encoding ? { encoding: encoded.encoding } : {}),
-          };
-          output.push(message, utf8ByteLength(JSON.stringify(message)));
+          output.push(frame, wireBytes);
         }
       }
       if (stopped) throw new Error('Bridge producer is closed');
