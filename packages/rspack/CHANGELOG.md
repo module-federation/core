@@ -1,5 +1,17 @@
 # @module-federation/rspack
 
+## 2.9.7
+
+### Patch Changes
+
+- @module-federation/runtime-tools@2.9.7
+- @module-federation/manifest@2.9.7
+- @module-federation/inject-external-runtime-core-plugin@2.9.7
+- @module-federation/sdk@2.9.7
+- @module-federation/managers@2.9.7
+- @module-federation/dts-plugin@2.9.7
+- @module-federation/bridge-react-webpack-plugin@2.9.7
+
 ## 2.9.6
 
 ### Patch Changes

@@ -1,5 +1,11 @@
 # @module-federation/bridge-react-webpack-plugin
 
+## 2.9.7
+
+### Patch Changes
+
+- @module-federation/sdk@2.9.7
+
 ## 2.9.6
 
 ### Patch Changes

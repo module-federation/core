@@ -1,5 +1,12 @@
 # remote5
 
+## 2.0.26
+
+### Patch Changes
+
+- @module-federation/rsbuild-plugin@2.9.7
+- @module-federation/bridge-react@2.9.7
+
 ## 2.0.25
 
 ### Patch Changes
