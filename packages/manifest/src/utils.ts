@@ -8,6 +8,9 @@ import type { SharedManager } from '@module-federation/managers';
 import fs from 'fs';
 import {
   StatsAssets,
+  type StatsShared,
+  type StatsSharedRequirement,
+  type StatsExpose,
   moduleFederationPlugin,
   simpleJoinRemoteEntry,
   ManifestFileName,
@@ -31,17 +34,12 @@ const collectAssets = (
   jsTargetSet: Set<string>,
   cssTargetSet: Set<string>,
 ) => {
+  const dev = isDev();
   assets.forEach((file) => {
     if (file.endsWith('.css')) {
       cssTargetSet.add(file);
-    } else {
-      if (isDev()) {
-        if (!isHotFile(file)) {
-          jsTargetSet.add(file);
-        }
-      } else {
-        jsTargetSet.add(file);
-      }
+    } else if (!dev || !isHotFile(file)) {
+      jsTargetSet.add(file);
     }
   });
 };
@@ -62,6 +60,10 @@ export function splitSharedIdentifier(
   };
 }
 
+export function matchesSharedKey(key: string, name: string): boolean {
+  return key === name || (key.endsWith('/') && name.startsWith(key));
+}
+
 export function createSharedOptionsLookup(
   shared: SharedManager['normalizedOptions'],
 ) {
@@ -75,10 +77,7 @@ export function createSharedOptionsLookup(
   return (name: string, shareScope: string | string[], layer?: string) => {
     const scope = JSON.stringify(shareScope);
     const matches = entries.filter(
-      (entry) =>
-        entry.scope === scope &&
-        (entry.key === name ||
-          (entry.key.endsWith('/') && name.startsWith(entry.key))),
+      (entry) => entry.scope === scope && matchesSharedKey(entry.key, name),
     );
     return (
       matches.find((entry) => entry.options.layer === layer) ??
@@ -97,6 +96,28 @@ export function getSharedIdentityKey(
     ? `m${shareScope.length}:${shareScope.map(component).join('')}`
     : `s${component(shareScope)}`;
   return `${component(scope)}${layer === undefined ? 'n' : `l${component(layer)}`}${component(name)}`;
+}
+
+export function getStatsSharedIdentity(share: StatsSharedRequirement): string {
+  return getSharedIdentityKey(
+    share.name,
+    share.shareScope ?? 'default',
+    share.layer,
+  );
+}
+
+// Native emitters that supply requiredShared distinguish aliases by both
+// share scope and layer. Earlier emitters only report the backing file.
+export function exposeAcceptsShare(
+  expose: StatsExpose,
+  identity: string,
+): boolean {
+  return (
+    expose.requiredShared === undefined ||
+    expose.requiredShared.some(
+      (requirement) => getStatsSharedIdentity(requirement) === identity,
+    )
+  );
 }
 
 export function getSharedIdentity(
@@ -202,6 +223,17 @@ function getSharedModuleName(name: string, identifier?: string): string {
   return identity.layer !== undefined || identity.shareScope !== 'default'
     ? identity.key
     : identity.name;
+}
+
+export function getSharedAssetFiles(shared: StatsShared[]): Set<string> {
+  return new Set(
+    shared.flatMap(({ assets: { js, css } }) => [
+      ...js.sync,
+      ...js.async,
+      ...css.sync,
+      ...css.async,
+    ]),
+  );
 }
 
 export function getAssetsByChunkIDs(
