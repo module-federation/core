@@ -30,17 +30,23 @@ export async function loadAndGetRemote(id) {
 }
 
 export async function loadRemoteToRegistry(id) {
-  const promise = loading[id];
-  if (promise) {
-    await promise;
-  } else {
-    registry[id] = {};
-    loading[id] = (async () => {
-      const remoteModule = await loadRemote(id);
-      cloneModule(remoteModule, registry[id]);
-    })();
-    await loading[id];
+  if (!loading[id]) {
+    // importers of a failed load hold this placeholder, so a retry fills it
+    const placeholder = (registry[id] ??= {});
+    // loadRemote is called once this is in `loading`, so a runtime hook that
+    // loads the same module joins this load
+    loading[id] = Promise.resolve()
+      .then(() => loadRemote(id))
+      .then(
+        (remoteModule) => cloneModule(remoteModule, placeholder),
+        (error) => {
+          // the remote may be reachable later
+          delete loading[id];
+          throw error;
+        },
+      );
   }
+  await loading[id];
 }
 
 export function loadSharedToRegistry(id) {
