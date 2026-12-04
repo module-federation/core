@@ -106,43 +106,54 @@ export function sliceFlightBytes(
 }
 
 /**
- * Split and encode a Flight chunk so every serialized wire frame (including
- * JSON/HTML script escaping such as `\u0000` and `\u003c`) stays strictly
- * within `maxFrameBytes`.
+ * Lazily split and encode a Flight chunk one frame at a time so:
+ * 1. Every emitted wire frame (including JSON/HTML script escaping and NDJSON
+ *    delimiter) is strictly `<= maxFrameBytes` (throwing if `maxFrameBytes` is
+ *    too small to fit even a 1-byte frame envelope).
+ * 2. Callers enforcing `maxBufferedBytes` or stream backpressure stop encoding
+ *    immediately without materializing the entire input chunk in memory first.
  */
-export function encodeFlightFrames(
+export function* encodeFlightFrames(
   bytes: Uint8Array,
   maxFrameBytes: number,
-): EncodedFlightFrame[] {
-  if (bytes.byteLength === 0) return [];
+): Generator<EncodedFlightFrame, void, unknown> {
+  if (bytes.byteLength === 0) return;
   const payloadBudget = Math.max(
     1,
     maxFrameBytes - FRAME_ENVELOPE_RESERVE_BYTES,
   );
   const initialMaxSlice = Math.max(1, Math.floor((payloadBudget * 3) / 4));
-  const pending = sliceFlightBytes(bytes, initialMaxSlice).reverse();
-  const out: EncodedFlightFrame[] = [];
 
-  while (pending.length > 0) {
-    const slice = pending.pop()!;
-    const encoded = encodeFlightChunk(slice);
-    const frame: EncodedFlightFrame['frame'] = {
-      type: 'flight',
-      data: encoded.data,
-      ...(encoded.encoding ? { encoding: encoded.encoding } : {}),
-    };
-    const wireBytes =
-      utf8ByteLength(JSON.stringify(frame).replace(/</g, '\\u003c')) + 1;
+  for (let offset = 0; offset < bytes.byteLength; offset += initialMaxSlice) {
+    const windowSlice = bytes.subarray(
+      offset,
+      Math.min(offset + initialMaxSlice, bytes.byteLength),
+    );
+    const pending: Uint8Array[] = [windowSlice];
 
-    if (wireBytes <= maxFrameBytes || slice.byteLength <= 1) {
-      out.push({ frame, wireBytes });
-      continue;
+    while (pending.length > 0) {
+      const slice = pending.pop()!;
+      const encoded = encodeFlightChunk(slice);
+      const frame: EncodedFlightFrame['frame'] = {
+        type: 'flight',
+        data: encoded.data,
+        ...(encoded.encoding ? { encoding: encoded.encoding } : {}),
+      };
+      const wireBytes =
+        utf8ByteLength(JSON.stringify(frame).replace(/</g, '\\u003c')) + 1;
+
+      if (wireBytes <= maxFrameBytes) {
+        yield { frame, wireBytes };
+        continue;
+      }
+
+      if (slice.byteLength <= 1) {
+        throw new Error('Flight frame exceeds limit');
+      }
+
+      const mid = slice.byteLength >> 1;
+      pending.push(slice.subarray(mid));
+      pending.push(slice.subarray(0, mid));
     }
-
-    const mid = slice.byteLength >> 1;
-    pending.push(slice.subarray(mid));
-    pending.push(slice.subarray(0, mid));
   }
-
-  return out;
 }

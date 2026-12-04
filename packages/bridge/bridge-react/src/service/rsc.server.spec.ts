@@ -264,7 +264,9 @@ describe('Bridge RSC dual-mode stream & HTTP service', () => {
   it('bounds serialized JSON/HTML flight frames under maxFrameBytes even for 1 MiB all-zero or < escaped payloads', async () => {
     const oneMiBZeros = new Uint8Array(1024 * 1024); // 1 MiB of 0x00 (6 MiB if JSON-escaped as \u0000)
     const maxFrameBytes = 2 * 1024 * 1024;
-    const zeroFrames = encodeFlightFrames(oneMiBZeros, maxFrameBytes);
+    const zeroFrames = Array.from(
+      encodeFlightFrames(oneMiBZeros, maxFrameBytes),
+    );
     expect(zeroFrames.length).toBeGreaterThan(0);
     for (const item of zeroFrames) {
       expect(item.wireBytes).toBeLessThanOrEqual(maxFrameBytes);
@@ -286,19 +288,33 @@ describe('Bridge RSC dual-mode stream & HTTP service', () => {
 
     // Printable '<' (6x under HTML script escaping \u003c) and multi-slice splitting under small maxFrameBytes
     const oneMiBAngles = new Uint8Array(1024 * 1024).fill(0x3c);
-    const angleFrames = encodeFlightFrames(oneMiBAngles, maxFrameBytes);
+    const angleFrames = Array.from(
+      encodeFlightFrames(oneMiBAngles, maxFrameBytes),
+    );
     expect(angleFrames.length).toBeGreaterThanOrEqual(1);
     for (const item of angleFrames) {
       expect(item.wireBytes).toBeLessThanOrEqual(maxFrameBytes);
     }
-    const splitFrames = encodeFlightFrames(
-      encoder.encode('a"b"c"'.repeat(200)),
-      512,
+    const splitFrames = Array.from(
+      encodeFlightFrames(encoder.encode('a"b"c"'.repeat(200)), 512),
     );
     expect(splitFrames.length).toBeGreaterThan(1);
     for (const item of splitFrames) {
       expect(item.wireBytes).toBeLessThanOrEqual(512);
     }
+
+    // Impossibly tiny maxFrameBytes (< envelope size) must throw instead of emitting an oversized 1-byte frame
+    expect(() =>
+      Array.from(encodeFlightFrames(Uint8Array.of(0xff), 40)),
+    ).toThrow('Flight frame exceeds limit');
+
+    // Lazy generator: pulling 1 frame from a huge chunk must NOT encode remaining slices eagerly
+    const huge = new Uint8Array(8 * 1024 * 1024);
+    const iter = encodeFlightFrames(huge, 64 * 1024);
+    const firstStep = iter.next();
+    expect(firstStep.done).toBe(false);
+    expect(firstStep.value!.wireBytes).toBeLessThanOrEqual(64 * 1024);
+    iter.return();
 
     // End-to-end over createBridgeServiceHandler + fetchBridgeService (default 3 MiB maxMessageBytes)
     const provider = createBridgeRscServerComponent({
