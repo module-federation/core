@@ -230,7 +230,7 @@ async function bundleFederatedRemote(
     path.relative(config.projectRoot, containerEntryFilepath),
   );
   resolver.resolve({
-    from: config.projectRoot,
+    from: `${config.projectRoot}/.`,
     to: `./${relativeContainerEntryPath}`,
   });
 
