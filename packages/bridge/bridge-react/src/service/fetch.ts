@@ -97,6 +97,7 @@ export async function fetchBridgeService(
               url: info.url,
               headers: info.headers,
               nonce: info.nonce,
+              ...(info.acceptMode ? { acceptMode: info.acceptMode } : {}),
               moduleName: info.moduleName,
               basename: info.basename,
               memoryRoute: info.memoryRoute,
@@ -152,10 +153,14 @@ export async function fetchBridgeService(
           if (
             frame.type !== 'meta' ||
             frame.protocol !== BRIDGE_PRODUCER_PROTOCOL ||
+            (frame.mode !== undefined &&
+              frame.mode !== 'ssr' &&
+              frame.mode !== 'rsc') ||
             typeof frame.buildVersion !== 'string' ||
             !frame.buildVersion ||
             frame.identifierPrefix !== info.identifierPrefix ||
-            !['progressive', 'complete'].includes(frame.hydration)
+            !['progressive', 'complete', 'flight'].includes(frame.hydration) ||
+            (frame.hydration === 'flight' && frame.mode !== 'rsc')
           )
             throw new Error('Bridge service metadata/buildVersion mismatch.');
           validateStylesheets(frame.stylesheets);
@@ -163,6 +168,7 @@ export async function fetchBridgeService(
           meta = frame;
           initial.resolve({
             protocol: BRIDGE_PRODUCER_PROTOCOL,
+            ...(meta.mode ? { mode: meta.mode } : {}),
             stylesheets: meta.stylesheets,
             client: meta.client,
             hydration: meta.hydration,
@@ -182,7 +188,12 @@ export async function fetchBridgeService(
             new TextEncoder().encode(JSON.stringify(frame)).byteLength,
           );
         } else if (frame.type === 'html') {
-          if (data || typeof frame.html !== 'string' || !frame.html)
+          if (
+            meta.hydration === 'flight' ||
+            data ||
+            typeof frame.html !== 'string' ||
+            !frame.html
+          )
             throw new Error('Invalid Bridge service HTML frame.');
           htmlReceived = true;
           messages.push(
@@ -225,8 +236,24 @@ export async function fetchBridgeService(
             frame,
             new TextEncoder().encode(JSON.stringify(frame)).byteLength,
           );
+        } else if (frame.type === 'flight') {
+          if (
+            meta.mode !== 'rsc' ||
+            typeof frame.data !== 'string' ||
+            (frame.encoding !== undefined &&
+              frame.encoding !== 'utf8' &&
+              frame.encoding !== 'base64')
+          )
+            throw new Error('Invalid Bridge service flight frame.');
+          messages.push(
+            frame,
+            new TextEncoder().encode(JSON.stringify(frame)).byteLength,
+          );
         } else if (frame.type === 'done') {
-          if (meta.hydration === 'complete' ? !data : !ready)
+          if (
+            meta.hydration !== 'flight' &&
+            (meta.hydration === 'complete' ? !data : !ready)
+          )
             throw new Error('Bridge service ended without hydration data.');
           done = true;
         } else if (frame.type === 'error') {

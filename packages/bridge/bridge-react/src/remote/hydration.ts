@@ -41,13 +41,14 @@ export async function hydrateRemoteRoot(
       `Bridge provider ${initialParams.moduleName} does not support hydration.`,
     );
   }
-  const { snapshot, identifierPrefix, updates } = await (session.ready ||
-    session.done);
+  const { snapshot, identifierPrefix, updates, flight } =
+    await (session.ready || session.done);
   if (!isActive()) return false;
   await provider.hydrate({
     ...initialParams,
     snapshot,
     updates,
+    ...(flight ? { flight } : {}),
     rootOptions: {
       ...initialParams.rootOptions,
       identifierPrefix,

@@ -148,7 +148,14 @@ function createConsumer<P extends object>(
 ) {
   return function RemoteConsumer(props: P) {
     const options = getOptions();
-    const instance = options.instance || getInstance();
+    const instance =
+      options.instance ||
+      getInstance() ||
+      (
+        globalThis as {
+          __FEDERATION__?: { __INSTANCES__?: ModuleFederation[] };
+        }
+      ).__FEDERATION__?.__INSTANCES__?.[0];
     const [attempt, setAttempt] = useState(0);
     const retry = useCallback(() => setAttempt((value) => value + 1), []);
     const paramsKey = JSON.stringify(options.dataFetchParams);

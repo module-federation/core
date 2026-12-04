@@ -49,6 +49,8 @@ export function createBaseBridgeComponent<T>({
         rootOptions,
         snapshot: _snapshot,
         updates: _updates,
+        flight: _flight,
+        service: _service,
         signal,
         ...propsInfo
       } = info;

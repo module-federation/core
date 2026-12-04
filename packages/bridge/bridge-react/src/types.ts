@@ -54,6 +54,14 @@ export interface Root {
  */
 export type RootType = HTMLElement | Root;
 
+export type BridgeServiceAcceptMode = 'html+flight' | 'flight';
+
+export type BridgeStreamMode = 'ssr' | 'rsc';
+
+export type BridgeFlightEncoding = 'utf8' | 'base64';
+
+export type BridgeHydrationMode = 'progressive' | 'complete' | 'flight';
+
 /**
  * Parameters for the render function
  */
@@ -64,6 +72,8 @@ export interface RenderParams {
   memoryRoute?: BridgeMemoryRoute;
   dom: HTMLElement;
   signal?: AbortSignal;
+  /** Same-origin Service ingress metadata used by RSC client providers for flight refreshes. */
+  service?: import('./service/config').BrowserServiceRequest;
   /**
    * Options to pass to createRoot for React 18 and 19
    * @example
@@ -225,6 +235,8 @@ export interface BridgeProviderInstance<
 export interface HydrateParams extends RenderParams {
   snapshot: unknown;
   updates?: ReadableStream<unknown>;
+  /** Initial RSC Flight stream multiplexed alongside SSR HTML frames. */
+  flight?: ReadableStream<Uint8Array>;
 }
 
 /** Application props and mount inputs rendered by the producer. */
@@ -241,6 +253,12 @@ export interface BridgeSSRRequest extends BridgeSSRRenderParams {
   url: string;
   headers?: Record<string, string>;
   nonce?: string;
+  /**
+   * Representation requested from the producer:
+   * - `'html+flight'` (default): initial SSR HTML + multiplexed Flight stream (for RSC) or standard SSR.
+   * - `'flight'`: Flight-only stream without producer HTML SSR (for client-side updates / mounts).
+   */
+  acceptMode?: BridgeServiceAcceptMode;
   signal: AbortSignal;
   /** Server-local producer ownership, never sent in messages or HTTP payloads. */
   work?: { track<T>(promise: Promise<T>): Promise<T> };
@@ -248,8 +266,10 @@ export interface BridgeSSRRequest extends BridgeSSRRenderParams {
 
 interface BridgeSSRStream {
   client?: import('./service/protocol').BridgeServiceClient;
+  mode?: BridgeStreamMode;
   stylesheets?: string[];
   stream: ReadableStream<Uint8Array>;
+  flight?: ReadableStream<Uint8Array>;
   abort(reason?: unknown): void;
 }
 
@@ -272,14 +292,16 @@ export type BridgeSSRMessage =
   | { type: 'ready'; snapshot: unknown }
   | { type: 'update'; value: unknown }
   | { type: 'data'; snapshot: unknown }
+  | { type: 'flight'; data: string; encoding?: BridgeFlightEncoding }
   | { type: 'done' };
 
 /** Complete producer-owned messages. Consumers preserve their order. */
 export interface BridgeSSRMessageResult {
   client?: import('./service/protocol').BridgeServiceClient;
   protocol: 'module-federation/bridge-ssr/producer/v1';
+  mode?: BridgeStreamMode;
   stylesheets?: string[];
-  hydration: 'progressive' | 'complete';
+  hydration: BridgeHydrationMode;
   messages: ReadableStream<BridgeSSRMessage>;
   abort(reason?: unknown): void;
 }

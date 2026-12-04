@@ -29,8 +29,10 @@ export const BridgeSSRContext =
   React.createContext<BridgeSSRContextValue | null>(null);
 
 export interface BridgeSSRBrowserSnapshot {
+  mode?: 'ssr' | 'rsc';
   client?: import('./service/protocol').BridgeServiceClient;
   updates?: ReadableStream<unknown>;
+  flight?: ReadableStream<Uint8Array>;
   snapshot: unknown;
   identifierPrefix: string;
 }

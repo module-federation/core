@@ -200,6 +200,8 @@ for (const format of ['es', 'cjs']) {
 // WinterTC / Edge entries must have zero node:* imports and zero Buffer globals.
 for (const entry of [
   'server.edge',
+  'rsc-server',
+  'rsc-client',
   'ssr-edge',
   'service-edge',
   'service-runtime-plugin.node',
@@ -232,5 +234,17 @@ for (const entry of [
     !/\bBuffer\b/.test(text),
     `${entry} referenced the Node Buffer global`,
   );
+  if (entry === 'rsc-client') {
+    assert(
+      !imports.some((id) =>
+        /^(acorn$|htmlparser2$|react-dom\/server)/.test(id),
+      ),
+      `${entry} imported server-only dependencies`,
+    );
+    assert(
+      !text.includes('normalizeBridgeSSR'),
+      `${entry} retained producer HTML framing code`,
+    );
+  }
   console.log(`${entry}: WinterTC Edge runtime boundary passed`);
 }
