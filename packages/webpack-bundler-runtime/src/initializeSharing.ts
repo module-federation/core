@@ -1,4 +1,3 @@
-import { getDeclaredShareScopes } from './getDeclaredShareScopes';
 import { FEDERATION_SUPPORTED_TYPES } from './constant';
 import { attachShareScopeMap } from './attachShareScopeMap';
 import {
@@ -33,7 +32,7 @@ export function initializeSharing({
   const shareScopeKeys = ordered ? shareScopeName : [shareScopeName];
   var initializeSharingPromises: Array<Promise<boolean> | boolean | void> = [];
   let dispatch: DispatchState | undefined;
-  if (getDeclaredShareScopes(webpackRequire.federation) !== undefined) {
+  if (webpackRequire.federation.declaredShareScopes !== undefined) {
     dispatch = dispatchStates.get(webpackRequire);
     if (!dispatch) {
       dispatch = {

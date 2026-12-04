@@ -222,10 +222,6 @@ export interface Federation {
   // Emitted provider scopes opt this build into declared dispatch. An empty
   // list still opts in; undefined preserves legacy unlayered initialization.
   declaredShareScopes?: string[];
-  /** @deprecated Read for compatibility with published Enhanced builds. */
-  shareScopeDispatch?: 'declared';
-  /** @deprecated New compiler output uses declaredShareScopes. */
-  additionalShareScopeKeys?: string[];
   runtime?: typeof runtime;
   instance?: runtime.ModuleFederation;
   initOptions?: InitOptions;
