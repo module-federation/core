@@ -10,6 +10,7 @@ import {
 } from '@module-federation/rsbuild-plugin/utils';
 import logger from '../logger';
 import { isDev } from './utils';
+import { withReactSharedDefaults } from './reactShared';
 
 import type { InternalModernPluginOptions } from '../types';
 import type {
@@ -176,6 +177,9 @@ export const patchMFConfig = (
   mfConfig: moduleFederationPlugin.ModuleFederationPluginOptions,
   isServer: boolean,
 ) => {
+  if (mfConfig.shared) {
+    mfConfig.shared = withReactSharedDefaults(mfConfig.shared);
+  }
   addDataFetchExposes(mfConfig.exposes, isServer);
 
   if (mfConfig.remoteType === undefined) {
