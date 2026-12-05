@@ -1,5 +1,23 @@
 # @module-federation/enhanced
 
+## 2.9.6
+
+### Patch Changes
+
+- Updated dependencies [b14966f]
+- Updated dependencies [057acf3]
+  - @module-federation/rspack@2.9.6
+  - @module-federation/dts-plugin@2.9.6
+  - @module-federation/cli@2.9.6
+  - @module-federation/manifest@2.9.6
+  - @module-federation/runtime-tools@2.9.6
+  - @module-federation/webpack-bundler-runtime@2.9.6
+  - @module-federation/inject-external-runtime-core-plugin@2.9.6
+  - @module-federation/sdk@2.9.6
+  - @module-federation/managers@2.9.6
+  - @module-federation/bridge-react-webpack-plugin@2.9.6
+  - @module-federation/error-codes@2.9.6
+
 ## 2.9.5
 
 ### Patch Changes

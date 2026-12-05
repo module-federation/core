@@ -1,5 +1,14 @@
 # @module-federation/node
 
+## 2.7.56
+
+### Patch Changes
+
+- b14966f: Set the configured public path for Rspack `modern-module` entries, keep Rspack container references bundled in Rstest, and pass the active context to Rspack's Node chunk runtime.
+  - @module-federation/runtime@2.9.6
+  - @module-federation/enhanced@2.9.6
+  - @module-federation/sdk@2.9.6
+
 ## 2.7.55
 
 ### Patch Changes
