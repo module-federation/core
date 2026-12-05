@@ -61,7 +61,7 @@ export const consumeTypesAPI = async (
       ? dtsManagerOptions.host.remoteTypeUrls()
       : Promise.resolve(dtsManagerOptions.host.remoteTypeUrls);
   return fetchRemoteTypeUrlsPromise.then((remoteTypeUrls) => {
-    consumeTypes({
+    return consumeTypes({
       ...dtsManagerOptions,
       host: {
         ...dtsManagerOptions.host,
@@ -120,7 +120,20 @@ export class ConsumeTypesPlugin implements WebpackPluginInstance {
     const promise = consumeTypesAPI(
       dtsManagerOptions,
       fetchRemoteTypeUrlsResolve,
-    );
+    ).then(() => {
+      logger.debug('fetch remote types success!');
+    });
+
+    if (
+      dtsOptions.generateTypes === false &&
+      !dtsManagerOptions.host.typesOnBuild &&
+      !dtsManagerOptions.host.abortOnError
+    ) {
+      void promise.catch((error) => {
+        logger.error(error);
+      });
+      return;
+    }
 
     compiler.hooks.thisCompilation.tap('mf:generateTypes', (compilation) => {
       compilation.hooks.processAssets.tapPromise(
@@ -133,7 +146,6 @@ export class ConsumeTypesPlugin implements WebpackPluginInstance {
         async () => {
           // await consume types promise to make sure the consumer not throw types error
           await promise;
-          logger.debug('fetch remote types success!');
         },
       );
     });
