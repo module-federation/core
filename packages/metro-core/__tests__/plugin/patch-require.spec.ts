@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { runInNewContext } from 'node:vm';
 import { describe, expect, it, rs } from '@rstest/core';
@@ -87,6 +88,100 @@ const otherPatches = {
 };
 
 describe('patch-require babel plugin', () => {
+  it('registers component and export families under one bundle prefix', () => {
+    const filename = require.resolve('metro-runtime/src/polyfills/require.js', {
+      paths: [require.resolve('metro')],
+    });
+    const { code } = transformSync(readFileSync(filename, 'utf8'), {
+      babelrc: false,
+      configFile: false,
+      filename,
+      plugins: [patchRequire],
+    });
+    const register = rs.fn();
+    runInNewContext(
+      `const global = globalThis; ${code}
+      host__d(function (global) { global.$RefreshReg$(() => null, 'Card'); }, 7, []);
+      host__r(7);`,
+      {
+        __DEV__: true,
+        __METRO_GLOBAL_PREFIX__: 'host',
+        host__ReactRefresh: { register },
+      },
+    );
+    expect(register.mock.calls.map(([, id]) => id)).toEqual([
+      'host 7 Card',
+      'host 7 %exports%',
+    ]);
+  });
+
+  it.each(
+    [
+      {
+        runtime: 'Metro 0.82.1–0.82.4',
+        componentRegistration:
+          "RefreshRuntime.register(type, moduleId + ' ' + id);",
+        exportRegistration:
+          'registerExportsForReactRefresh(Refresh, moduleObject.exports, moduleId);',
+      },
+      {
+        runtime: 'Metro 0.82.5 / 0.87.1',
+        componentRegistration: `
+          const prefixedModuleId = __METRO_GLOBAL_PREFIX__ + ' ' + moduleId + ' ' + id;
+          RefreshRuntime.register(type, prefixedModuleId);
+        `,
+        exportRegistration: `
+          const prefixedModuleId = __METRO_GLOBAL_PREFIX__ + ' ' + moduleId;
+          registerExportsForReactRefresh(Refresh, moduleObject.exports, prefixedModuleId);
+        `,
+      },
+    ].flatMap((runtime) => [1, 2].map((passes) => ({ ...runtime, passes }))),
+  )(
+    'isolates $runtime family IDs after $passes transformations',
+    ({ componentRegistration, exportRegistration, passes }) => {
+      // Keep the two call sites from the published polyfills. The export
+      // helper appends its suffix after the module ID has been prefixed.
+      let code = `
+        const Refresh = RefreshRuntime;
+        function registerComponent(type, moduleId, id) {
+          ${componentRegistration}
+        }
+        function registerModule(moduleId, moduleObject) {
+          ${exportRegistration}
+        }
+        function registerExportsForReactRefresh(Refresh, moduleExports, moduleID) {
+          Refresh.register(moduleExports, moduleID + ' %exports%');
+        }
+        registerComponent(component, 7, 'Card');
+        registerModule(7, { exports: component });
+      `;
+      for (let pass = 0; pass < passes; pass++) {
+        code = transformSync(code, {
+          babelrc: false,
+          configFile: false,
+          filename: '/repo/node_modules/metro-runtime/src/polyfills/require.js',
+          plugins: [patchRequire],
+        }).code;
+      }
+
+      const component = () => null;
+      const register = rs.fn();
+      for (const prefix of ['host', 'remote']) {
+        runInNewContext(code, {
+          component,
+          RefreshRuntime: { register },
+          __METRO_GLOBAL_PREFIX__: prefix,
+        });
+      }
+      expect(register.mock.calls).toEqual([
+        [component, 'host 7 Card'],
+        [component, 'host 7 %exports%'],
+        [component, 'remote 7 Card'],
+        [component, 'remote 7 %exports%'],
+      ]);
+    },
+  );
+
   it('patches Metro require globals with POSIX paths', () => {
     const code = transform(
       '/repo/node_modules/metro-runtime/src/polyfills/require.js',
