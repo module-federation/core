@@ -1,5 +1,11 @@
 # @module-federation/observability-plugin
 
+## 2.6.7
+
+### Patch Changes
+
+- @module-federation/sdk@2.9.7
+
 ## 2.6.6
 
 ### Patch Changes
