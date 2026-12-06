@@ -166,11 +166,15 @@ describe('ModuleHandler', () => {
   describe('shared identifiers', () => {
     const collectShared = (
       bundler: 'webpack' | 'rspack',
-      identifiers: [string, string][],
+      identifiers: [string, string, (string | null)?][],
     ) => {
       const modules = identifiers.map(
-        ([moduleType, identifier]) =>
-          ({ moduleType, identifier }) as StatsModule,
+        ([moduleType, identifier, ...layer]) =>
+          ({
+            moduleType,
+            identifier,
+            ...(layer.length ? { layer: layer[0] } : {}),
+          }) as StatsModule,
       );
       const moduleHandler = new ModuleHandler(
         { name: 'host', exposes: { './Button': './src/Button.tsx' } },
@@ -225,6 +229,54 @@ describe('ModuleHandler', () => {
       expect(
         Object.values(sharedMap).find((shared) => shared.name === 'react-dom'),
       ).toMatchObject({ version: '19.0.0' });
+    });
+
+    it.each(['false', 'true'])(
+      'does not read native webpack eager=%s as a layer',
+      (eager) => {
+        // Webpack's built-in ConsumeSharedModule identifier ends with `eager`
+        // and has no layer field; stats report `layer: null` for both modules.
+        const sharedMap = collectShared('webpack', [
+          [
+            'provide-module',
+            'provide module (default) shared@1.0.0 = /app/shared.js',
+            null,
+          ],
+          [
+            'consume-shared-module',
+            `consume-shared-module|default|shared|=1.0.0|false|/app/shared.js|false|${eager}`,
+            null,
+          ],
+        ]);
+
+        expect(Object.keys(sharedMap)).toEqual(['shared']);
+        expect(sharedMap.shared).toMatchObject({
+          id: 'host:shared',
+          name: 'shared',
+        });
+        expect(sharedMap.shared).not.toHaveProperty('layer');
+      },
+    );
+
+    it('keeps the stats layer for enhanced webpack consume identifiers', () => {
+      const sharedMap = collectShared('webpack', [
+        [
+          'consume-shared-module',
+          'consume-shared-module|default|react-dom|=19.0.0|false|/node_modules/react-dom/index.js|true|false|server',
+          'server',
+        ],
+        [
+          'consume-shared-module',
+          'consume-shared-module|default|react|=19.0.0|false|/node_modules/react/index.js|true|false|undefined',
+          null,
+        ],
+      ]);
+
+      expect(
+        Object.values(sharedMap).find((shared) => shared.name === 'react-dom'),
+      ).toMatchObject({ layer: 'server' });
+      expect(sharedMap.react).toBeDefined();
+      expect(sharedMap.react).not.toHaveProperty('layer');
     });
   });
 
