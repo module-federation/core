@@ -31,13 +31,18 @@ describe('loadMetroConfig', () => {
     expect(config.resolver.platforms).toEqual(['ios', 'android', 'native']);
   });
 
-  it('adds the platforms that the CLI reports', async () => {
-    const config = await load({ ios: {}, macos: {} });
-
-    expect(config.resolver.platforms).toEqual([
-      'ios',
+  it('puts the platforms that the CLI reports first', async () => {
+    // the order is part of Metro's cache key, which `react-native start`
+    // computes from the platforms of the CLI
+    expect((await load({ android: {}, ios: {} })).resolver.platforms).toEqual([
       'android',
+      'ios',
+      'native',
+    ]);
+    expect((await load({ ios: {}, macos: {} })).resolver.platforms).toEqual([
+      'ios',
       'macos',
+      'android',
       'native',
     ]);
   });

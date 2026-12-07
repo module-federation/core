@@ -200,6 +200,35 @@ Both commands support all the same options as the standard `react-native bundle`
 
 > **Note**: These commands are provided by the `@module-federation/metro-plugin-rnc-cli` package.
 
+### Expo apps
+
+In an Expo app, `bundle-mf-host` and `bundle-mf-remote` take the place of Expo CLI (`expo export:embed`), which does more than load the project's Metro config. When the project declares `expo` in its own `package.json`, the commands add these parts of it:
+
+- **Env files**: the project's `.env` files are loaded with the `@expo/env` of the installed Expo CLI, for the mode that is bundled (`--dev false` loads `production`), before the Metro config is loaded. Variables that are already set are kept. When that `@expo/env` provides `getOriginalEnv`, values that a parent Expo CLI loaded from env files are dropped first, as Expo CLI does.
+- **Dependencies of `expo` and `expo-router`**: a dependency of these packages that the project cannot resolve, for example `@babel/runtime` with pnpm, is resolved from the package. Node-only dependencies (`@expo/config`, `@expo/config-plugins`, `schema-utils`, `semver`) are not.
+- **`expo/AppEntry.js`**: its `../../App` import is resolved from the project root when `expo` is not installed in the project's own `node_modules`.
+- **Streams polyfill**: `expo/virtual/streams.js` is added to the polyfills of a host. A remote has no polyfills.
+- **Transform cache**: when Expo's Metro config provides `VaryingCacheStore` (SDK 58), the cache stores are wrapped with it, as Expo CLI does, so a cached transform is not reused after a value that Expo's transformer inlined, such as an `EXPO_PUBLIC_*` variable, changed. `EXPO_NO_CACHE_VARY=1` turns it off.
+- **Assets in a workspace**: the server root is the project root, so assets are saved where the bundle refers to them.
+
+These parts of Expo CLI's bundling are not supported:
+
+- The `tsconfig.json` `paths` and `baseUrl` resolver.
+- Expo's autolinking module resolver.
+- The transform options that Expo CLI derives from the app config: `engine: 'hermes'` with the `hermes-stable` transform profile, `routerRoot` (an Expo Router app whose routes are not in `app`, such as `src/app`, does not find them), `reactCompiler`, async routes and `baseUrl`.
+- Expo's module runtime (`metro-require`) and its `$$require_external` polyfill.
+
+A tool that loads the Metro config with `loadMetroConfig` before it runs a bundle command can load the env files first, so that its config sees the same variables:
+
+```ts
+import { loadExpoEnv, loadMetroConfig } from '@module-federation/metro/commands';
+
+loadExpoEnv(projectRoot, dev);
+const config = await loadMetroConfig(cliConfig);
+```
+
+`loadExpoEnv(projectRoot, dev)` does nothing outside an Expo project.
+
 ## Rock Integration
 
 For projects using [Rock](https://www.rockjs.dev/) (formerly RNEF), add the Module Federation plugin to your `rock.config.mjs`:

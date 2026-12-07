@@ -5,17 +5,41 @@ import type { CustomResolver } from 'metro-resolver';
 
 // The bundle commands run in React Native's CLI. In an Expo app that replaces
 // Expo CLI (`expo export:embed`), which loads the project's `.env` files and
-// extends the project's Metro config before it bundles. This module does the
-// same for the bundle commands, so their bundles run like the ones Expo CLI
-// builds.
+// adds to the project's Metro config before it bundles. This module adds the
+// parts of it that the bundle commands depend on; it does not make them
+// equivalent to Expo CLI.
 
 /** Packages whose dependencies Expo CLI resolves for the whole project. */
 const EXPO_ORIGIN_PACKAGES = ['expo', 'expo-router'];
 
+/**
+ * Dependencies of the origin packages that Expo CLI does not resolve through
+ * them: they only run in Node, in scripts and config plugins.
+ */
+const EXCLUDED_ORIGIN_DEPENDENCIES: Record<string, true> = {
+  '@expo/config': true,
+  '@expo/config-plugins': true,
+  'schema-utils': true,
+  semver: true,
+};
+
+/** Matches the module that requires `../../App` from inside `expo`. */
+const EXPO_APP_ENTRY_RE = /[/\\]node_modules[/\\]expo[/\\]AppEntry\.js$/;
+
 interface PackageJson {
   dependencies?: Record<string, string>;
+  devDependencies?: Record<string, string>;
   peerDependenciesMeta?: Record<string, { optional?: boolean }>;
 }
+
+interface ExpoEnv {
+  loadProjectEnv: (projectRoot: string, options: { mode: string }) => unknown;
+  /** Not in `@expo/env` 1.0 and 2.0. */
+  getOriginalEnv?: () => NodeJS.ProcessEnv;
+}
+
+type CacheStores = ConfigT['cacheStores'];
+type CacheStore = CacheStores[number];
 
 function resolvePackageDir(name: string, from: string): string | undefined {
   try {
@@ -27,6 +51,14 @@ function resolvePackageDir(name: string, from: string): string | undefined {
   }
 }
 
+function readPackageJson(dir: string): PackageJson | undefined {
+  const filePath = path.join(dir, 'package.json');
+  if (!fs.existsSync(filePath)) {
+    return undefined;
+  }
+  return JSON.parse(fs.readFileSync(filePath, 'utf-8')) as PackageJson;
+}
+
 function getPackageName(moduleName: string) {
   const segments = moduleName.split('/');
   return moduleName.startsWith('@')
@@ -35,28 +67,55 @@ function getPackageName(moduleName: string) {
 }
 
 /**
+ * Returns the directory of `expo` if the project is an Expo app: one that
+ * declares `expo` in its own `package.json`, as Expo requires of an app in a
+ * workspace too. A project that can only resolve `expo` from a workspace root
+ * is not one.
+ */
+function resolveExpoDir(projectRoot: string): string | undefined {
+  const pkg = readPackageJson(projectRoot);
+  if (!pkg?.dependencies?.expo && !pkg?.devDependencies?.expo) {
+    return undefined;
+  }
+  return resolvePackageDir('expo', projectRoot);
+}
+
+/** Replaces the variables of `process.env`, which stays the same object. */
+function replaceProcessEnv(env: NodeJS.ProcessEnv) {
+  for (const key of Object.keys(process.env)) {
+    if (!(key in env)) {
+      delete process.env[key];
+    }
+  }
+  Object.assign(process.env, env);
+}
+
+/**
  * Loads the project's `.env` files like Expo CLI does before it bundles, so
  * that `EXPO_PUBLIC_*` variables are inlined. Variables that are already set
- * are kept. Does nothing outside an Expo project.
+ * are kept, except those that a parent Expo CLI loaded from env files. Does
+ * nothing outside an Expo project.
+ *
+ * Call it before the Metro config is loaded, so that the config sees the
+ * variables too.
  */
 export function loadExpoEnv(projectRoot: string, dev: boolean) {
-  const expoDir = resolvePackageDir('expo', projectRoot);
+  const expoDir = resolveExpoDir(projectRoot);
   if (!expoDir) {
     return;
   }
-  // a dependency of `expo` or, in older SDKs, only of its CLI
-  const envDir =
-    resolvePackageDir('@expo/env', expoDir) ??
-    resolvePackageDir(
-      '@expo/env',
-      resolvePackageDir('@expo/cli', expoDir) ?? expoDir,
-    );
+  // the `@expo/env` of the Expo CLI that the project would bundle with
+  const cliDir = resolvePackageDir('@expo/cli', expoDir);
+  const envDir = cliDir && resolvePackageDir('@expo/env', cliDir);
   if (!envDir) {
     return;
   }
-  const expoEnv = require(envDir) as {
-    loadProjectEnv: (projectRoot: string, options: { mode: string }) => unknown;
-  };
+  const expoEnv = require(envDir) as ExpoEnv;
+  // Expo CLI drops what a parent process loaded from env files first, which
+  // would otherwise keep the env files of this mode from being loaded
+  if (expoEnv.getOriginalEnv) {
+    replaceProcessEnv(expoEnv.getOriginalEnv());
+  }
   expoEnv.loadProjectEnv(projectRoot, {
     mode: dev ? 'development' : 'production',
   });
@@ -73,24 +132,18 @@ function createExpoFallbackResolver(
 ): CustomResolver {
   const origins = EXPO_ORIGIN_PACKAGES.flatMap((name) => {
     const dir = resolvePackageDir(name, projectRoot);
-    if (!dir) {
+    const pkg = dir && readPackageJson(dir);
+    if (!dir || !pkg) {
       return [];
     }
-    const pkg = JSON.parse(
-      fs.readFileSync(path.join(dir, 'package.json'), 'utf-8'),
-    ) as PackageJson;
     const optionalPeers = Object.entries(pkg.peerDependenciesMeta ?? {})
       .filter(([, meta]) => meta.optional)
       .map(([peerName]) => peerName);
-    return [
-      {
-        dir,
-        dependencies: new Set([
-          ...Object.keys(pkg.dependencies ?? {}),
-          ...optionalPeers,
-        ]),
-      },
-    ];
+    const dependencies = [
+      ...Object.keys(pkg.dependencies ?? {}),
+      ...optionalPeers,
+    ].filter((dependency) => EXCLUDED_ORIGIN_DEPENDENCIES[dependency] !== true);
+    return [{ dir, dependencies: new Set(dependencies) }];
   });
 
   return (context, moduleName, platform) => {
@@ -99,6 +152,22 @@ function createExpoFallbackResolver(
         ? resolveRequest(context, moduleName, platform)
         : context.resolveRequest(context, moduleName, platform);
     } catch (error) {
+      // `expo/AppEntry.js` imports the app as `../../App`, which only works
+      // when `expo` is installed in the project's own node_modules
+      if (
+        moduleName === '../../App' &&
+        EXPO_APP_ENTRY_RE.test(context.originModulePath)
+      ) {
+        return context.resolveRequest(
+          {
+            ...context,
+            nodeModulesPaths: [],
+            originModulePath: path.join(projectRoot, 'index.js'),
+          },
+          './App',
+          platform,
+        );
+      }
       const packageName = getPackageName(moduleName);
       const origin = origins.find(({ dependencies }) =>
         dependencies.has(packageName),
@@ -125,11 +194,38 @@ function createExpoFallbackResolver(
 }
 
 /**
+ * Wraps the cache stores with the `VaryingCacheStore` of Expo's Metro config,
+ * like Expo CLI does. Expo's transformer records the values it inlines (such
+ * as `EXPO_PUBLIC_*` variables) in a transform result, and the store misses
+ * when they changed. Metro's cache key does not include them.
+ */
+function withCacheVary(expoDir: string, cacheStores: CacheStores) {
+  const noCacheVary = process.env.EXPO_NO_CACHE_VARY;
+  if (noCacheVary?.toLowerCase() === 'true' || noCacheVary === '1') {
+    return cacheStores;
+  }
+  const metroConfigDir = resolvePackageDir('@expo/metro-config', expoDir);
+  const storePath =
+    metroConfigDir &&
+    path.join(metroConfigDir, 'build/cache-vary/VaryingCacheStore.js');
+  // added in SDK 58
+  if (!storePath || !fs.existsSync(storePath)) {
+    return cacheStores;
+  }
+  const { VaryingCacheStore } = require(storePath) as {
+    VaryingCacheStore: new (store: CacheStore) => CacheStore;
+  };
+  return cacheStores.map((store) =>
+    store instanceof VaryingCacheStore ? store : new VaryingCacheStore(store),
+  );
+}
+
+/**
  * Applies what Expo CLI adds to the project's Metro config and the bundle
  * commands depend on. Returns the config as is outside an Expo project.
  */
 export function withExpoCliDefaults(config: ConfigT): ConfigT {
-  const expoDir = resolvePackageDir('expo', config.projectRoot);
+  const expoDir = resolveExpoDir(config.projectRoot);
   if (!expoDir) {
     return config;
   }
@@ -141,6 +237,7 @@ export function withExpoCliDefaults(config: ConfigT): ConfigT {
 
   return {
     ...config,
+    cacheStores: withCacheVary(expoDir, config.cacheStores),
     resolver: {
       ...config.resolver,
       resolveRequest: createExpoFallbackResolver(
