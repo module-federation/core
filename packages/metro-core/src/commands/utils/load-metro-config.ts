@@ -3,12 +3,21 @@ import type { ConfigT, InputConfigT, YargArguments } from 'metro-config';
 import { loadConfig, mergeConfig, resolveConfig } from 'metro-config';
 import { CLIError } from '../../utils/errors';
 import type { Config } from '../types';
+import { withExpoCliDefaults } from './expo';
 
 function getOverrideConfig(cfg: Config, config: ConfigT): InputConfigT {
   // create alias for path - seems like a bug in rslib
   const nodePath = path;
   const resolver: Partial<ConfigT['resolver']> = {
-    platforms: [...Object.keys(cfg.platforms), 'native'],
+    // the platforms of the Metro config are kept: an Expo app declares them
+    // there and has no platform packages for the CLI to report
+    platforms: [
+      ...new Set([
+        ...(config.resolver?.platforms ?? []),
+        ...Object.keys(cfg.platforms),
+        'native',
+      ]),
+    ],
   };
 
   return {
@@ -41,5 +50,5 @@ export default async function loadMetroConfig(
 
   const overrideConfig = getOverrideConfig(cfg, config);
 
-  return mergeConfig(config, overrideConfig);
+  return withExpoCliDefaults(mergeConfig(config, overrideConfig));
 }

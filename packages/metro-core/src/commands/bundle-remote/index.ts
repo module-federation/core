@@ -13,6 +13,7 @@ import { Server } from '../../utils/metro-compat';
 import type { Config } from '../types';
 import { createModulePathRemapper } from '../utils/create-module-path-remapper';
 import { createResolver } from '../utils/create-resolver';
+import { loadExpoEnv } from '../utils/expo';
 import loadMetroConfig from '../utils/load-metro-config';
 import {
   normalizeOutputRelativePath,
@@ -109,6 +110,8 @@ async function bundleFederatedRemote(
   cfg: Config,
   args: BundleFederatedRemoteArgs,
 ): Promise<void> {
+  loadExpoEnv(cfg.root, args.dev);
+
   const rawConfig = await loadMetroConfig(cfg, {
     maxWorkers: args.maxWorkers,
     resetCache: args.resetCache,
