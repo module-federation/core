@@ -12,9 +12,6 @@ const CLI_BIN = 'build/bin.js';
 
 const XCODE_ENV_HEADER =
   '# Bundle with Module Federation (@module-federation/metro-plugin-rnc-cli)';
-const XCODE_ENV_BLOCK = new RegExp(
-  `\\n*${XCODE_ENV_HEADER.replace(/[()/]/g, '\\$&')}\\nexport BUNDLE_COMMAND=[^\\n]*\\nexport CLI_PATH=[^\\n]*\\n?`,
-);
 
 /**
  * Finds React Native Community CLI the way Node.js would from the project and
@@ -48,8 +45,19 @@ function findCliPath(projectRoot) {
  * Expo CLI. React Native's bundle script runs in the project root.
  */
 function setXcodeBundleCommand(contents, cliPath) {
+  const lines = contents.split('\n');
+  // the three lines of an earlier prebuild, and the empty line before them
+  const start = lines.indexOf(XCODE_ENV_HEADER);
+  if (start !== -1) {
+    const hasEmptyLineBefore = lines[start - 1] === '';
+    lines.splice(
+      hasEmptyLineBefore ? start - 1 : start,
+      hasEmptyLineBefore ? 4 : 3,
+    );
+  }
+
   return [
-    contents.replace(XCODE_ENV_BLOCK, '\n').trimEnd(),
+    lines.join('\n').trimEnd(),
     '',
     XCODE_ENV_HEADER,
     `export BUNDLE_COMMAND=${BUNDLE_COMMAND}`,
