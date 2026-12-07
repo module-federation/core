@@ -24,7 +24,7 @@ npm install --save-dev @react-native-community/cli @react-native-community/cli-p
 }
 ```
 
-The native projects that `expo prebuild` generates bundle a Release build with Expo CLI, which doesn't run Module Federation. The config plugin makes them bundle with `bundle-mf-host` instead. Run `npx expo prebuild` again after adding it. On EAS Build, set `EAS_BUILD_DISABLE_BUNDLE_JAVASCRIPT_STEP=1` in the build profile, because that step bundles with Expo CLI before the native build.
+The native projects that `expo prebuild` generates bundle a Release build with Expo CLI, which doesn't run Module Federation. The config plugin makes them bundle with `bundle-mf-host` instead. Run `npx expo prebuild` again after adding it. On EAS Build, set `EAS_BUILD_DISABLE_BUNDLE_JAVASCRIPT_STEP=1` in the build profile, because that step bundles with Expo CLI before the native build. Build Release from Xcode or `xcodebuild`, with `./gradlew`, or on EAS Build. `npx expo run:ios --configuration Release` and `npx expo run:android --variant release` also bundle with Expo CLI before the native build, with no option to skip it.
 
 ## Usage
 

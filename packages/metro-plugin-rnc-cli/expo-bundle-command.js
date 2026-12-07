@@ -12,6 +12,7 @@ const CLI_BIN = 'build/bin.js';
 
 const XCODE_ENV_HEADER =
   '# Bundle with Module Federation (@module-federation/metro-plugin-rnc-cli)';
+const XCODE_ENV_EXPORTS = ['export BUNDLE_COMMAND=', 'export CLI_PATH='];
 
 /**
  * Finds React Native Community CLI the way Node.js would from the project and
@@ -46,19 +47,24 @@ function findCliPath(projectRoot) {
  */
 function setXcodeBundleCommand(contents, cliPath) {
   const lines = contents.split('\n');
-  // the three lines of an earlier prebuild, and the empty line before them
-  const start = lines.indexOf(XCODE_ENV_HEADER);
-  if (start !== -1) {
-    const hasEmptyLineBefore = lines[start - 1] === '';
-    lines.splice(
-      hasEmptyLineBefore ? start - 1 : start,
-      hasEmptyLineBefore ? 4 : 3,
-    );
+  // the lines of an earlier prebuild: the header, the plugin's own exports
+  // right after it, and the empty line before it. Any other line stays.
+  const header = lines.indexOf(XCODE_ENV_HEADER);
+  if (header !== -1) {
+    let end = header + 1;
+    while (
+      end < lines.length &&
+      XCODE_ENV_EXPORTS.some((prefix) => lines[end].startsWith(prefix))
+    ) {
+      end += 1;
+    }
+    const start = lines[header - 1] === '' ? header - 1 : header;
+    lines.splice(start, end - start);
   }
 
+  const before = lines.join('\n').trimEnd();
   return [
-    lines.join('\n').trimEnd(),
-    '',
+    ...(before ? [before, ''] : []),
     XCODE_ENV_HEADER,
     `export BUNDLE_COMMAND=${BUNDLE_COMMAND}`,
     `export CLI_PATH="${cliPath}"`,

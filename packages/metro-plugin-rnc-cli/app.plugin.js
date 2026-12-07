@@ -23,12 +23,13 @@ module.exports = function withModuleFederationBundle(config) {
     (modConfig) => {
       const { platformProjectRoot, projectRoot } = modConfig.modRequest;
       const envPath = path.join(platformProjectRoot, '.xcode.env');
+      // the build phase sources the file only when it exists
+      const contents = fs.existsSync(envPath)
+        ? fs.readFileSync(envPath, 'utf8')
+        : '';
       fs.writeFileSync(
         envPath,
-        setXcodeBundleCommand(
-          fs.readFileSync(envPath, 'utf8'),
-          findCliPath(projectRoot),
-        ),
+        setXcodeBundleCommand(contents, findCliPath(projectRoot)),
       );
       return modConfig;
     },

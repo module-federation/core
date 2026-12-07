@@ -92,6 +92,23 @@ export CLI_PATH="../../cli/bin.js"
 `,
     );
   });
+
+  it('keeps the lines after a block that a user edited by hand', () => {
+    const withoutCliPath = `${EXPO_XCODE_ENV}
+# Bundle with Module Federation (@module-federation/metro-plugin-rnc-cli)
+export BUNDLE_COMMAND=bundle-mf-host
+export SENTRY_DISABLE_AUTO_UPLOAD=true
+`;
+
+    expect(setXcodeBundleCommand(withoutCliPath, CLI_PATH)).toBe(
+      `${EXPO_XCODE_ENV}export SENTRY_DISABLE_AUTO_UPLOAD=true
+
+# Bundle with Module Federation (@module-federation/metro-plugin-rnc-cli)
+export BUNDLE_COMMAND=bundle-mf-host
+export CLI_PATH="${CLI_PATH}"
+`,
+    );
+  });
 });
 
 describe('findCliPath', () => {

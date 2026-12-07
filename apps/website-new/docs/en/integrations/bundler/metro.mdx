@@ -220,7 +220,7 @@ Add the config plugin to your app config (`app.json`):
 }
 ```
 
-Then generate the native projects again with `npx expo prebuild`. The plugin sets the bundle command and the CLI in `ios/.xcode.env` and `android/app/build.gradle`, so builds from Xcode, Gradle and EAS Build all use it.
+Then generate the native projects again with `npx expo prebuild`. The plugin sets the bundle command and the CLI in `ios/.xcode.env` and `android/app/build.gradle`. Build Release from Xcode or `xcodebuild`, with `./gradlew`, or on EAS Build with the setting below. `npx expo run:ios --configuration Release` and `npx expo run:android --variant release` are not covered: before the native build, they bundle the app with Expo CLI, which doesn't run Module Federation, and they have no option to skip that step.
 
 On [EAS Build](https://docs.expo.dev/build/introduction/), also disable the step that bundles the app with Expo CLI before the native build:
 
