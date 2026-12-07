@@ -69,7 +69,7 @@ async function bundleFederatedHost(
         path.relative(config.projectRoot, hostEntryFilepath),
       );
       resolver.resolve({
-        from: config.projectRoot,
+        from: `${config.projectRoot}/.`,
         to: `./${relativeHostEntryPath}`,
       });
 

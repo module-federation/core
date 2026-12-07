@@ -1,5 +1,30 @@
 # @module-federation/rspress-plugin
 
+## 2.9.6
+
+### Patch Changes
+
+- @module-federation/enhanced@2.9.6
+- @module-federation/rsbuild-plugin@2.9.6
+- @module-federation/sdk@2.9.6
+- @module-federation/error-codes@2.9.6
+
+## 2.9.5
+
+### Patch Changes
+
+- Updated dependencies [394619a]
+- Updated dependencies [d6cd24b]
+- Updated dependencies [394619a]
+- Updated dependencies [394619a]
+- Updated dependencies [5c54699]
+- Updated dependencies [394619a]
+- Updated dependencies [394619a]
+  - @module-federation/rsbuild-plugin@2.9.5
+  - @module-federation/enhanced@2.9.5
+  - @module-federation/sdk@2.9.5
+  - @module-federation/error-codes@2.9.5
+
 ## 2.9.4
 
 ### Patch Changes

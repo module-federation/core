@@ -1,21 +1,15 @@
-function parseUrl(url) {
-  const urlPattern = /^((https?):\/\/([^:/]+)(?::(\d+))?)\/?(.*)?$/;
-  const match = url.match(urlPattern);
-
-  if (!match) {
-    throw new Error('Invalid URL: ' + url);
-  }
-
-  const [, origin, scheme, host, port, path] = match;
-  return { origin, scheme, host, port, path };
-}
+const { parseHmrUrl } = require(__HMR_URL_PARSER_PATH__);
 
 export function setup() {
   const HMRClient = require('react-native/Libraries/Utilities/HMRClient');
   const platform = require('react-native').Platform.OS;
-  const { scheme, host, port, path } = parseUrl(
-    globalThis.__FEDERATION__.__NATIVE__[__METRO_GLOBAL_PREFIX__].origin,
-  );
+  const entry =
+    globalThis.__FEDERATION__.__NATIVE__[__METRO_GLOBAL_PREFIX__].origin;
+  const parsed = parseHmrUrl(entry);
+  if (!parsed) {
+    throw new Error('Invalid HMR URL: ' + entry);
+  }
+  const { scheme, host, port, path } = parsed;
 
   HMRClient.default.setup(platform, path, host, port, true, scheme);
 }

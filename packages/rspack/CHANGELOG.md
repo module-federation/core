@@ -1,5 +1,36 @@
 # @module-federation/rspack
 
+## 2.9.6
+
+### Patch Changes
+
+- b14966f: Set the configured public path for Rspack `modern-module` entries, keep Rspack container references bundled in Rstest, and pass the active context to Rspack's Node chunk runtime.
+- Updated dependencies [057acf3]
+  - @module-federation/dts-plugin@2.9.6
+  - @module-federation/manifest@2.9.6
+  - @module-federation/runtime-tools@2.9.6
+  - @module-federation/inject-external-runtime-core-plugin@2.9.6
+  - @module-federation/sdk@2.9.6
+  - @module-federation/managers@2.9.6
+  - @module-federation/bridge-react-webpack-plugin@2.9.6
+
+## 2.9.5
+
+### Patch Changes
+
+- Updated dependencies [394619a]
+- Updated dependencies [394619a]
+- Updated dependencies [5c54699]
+- Updated dependencies [394619a]
+- Updated dependencies [9a3257d]
+  - @module-federation/managers@2.9.5
+  - @module-federation/sdk@2.9.5
+  - @module-federation/manifest@2.9.5
+  - @module-federation/runtime-tools@2.9.5
+  - @module-federation/dts-plugin@2.9.5
+  - @module-federation/bridge-react-webpack-plugin@2.9.5
+  - @module-federation/inject-external-runtime-core-plugin@2.9.5
+
 ## 2.9.4
 
 ### Patch Changes

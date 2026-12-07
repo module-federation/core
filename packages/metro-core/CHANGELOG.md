@@ -1,5 +1,35 @@
 # @module-federation/metro
 
+## 2.9.6
+
+### Patch Changes
+
+- d429b9c: Handle remote HMR URLs with implicit or default ports and IPv6 hosts without relying on the native URL polyfill. Compare the server scheme, hostname, and effective port in the React Native compatibility client, so a different port or an origin embedded in a path cannot register a foreign graph.
+- 9a8aaf3: Keep host split imports on the host's loader after a remote entry runs. The Federation transformer uses the prefix Metro supplies for each bundle instead of reading the last entry's prefix at runtime.
+- 6076909: fix(metro): load only the shared modules a remote declares in its `init`. A remote no longer fails to initialize with `#RUNTIME-015` (`TypeError: undefined is not a function`) when the share scope it is given holds a package that it doesn't declare.
+- ab0840f: Keep Fast Refresh working in Metro and Expo remotes after another bundle loads. A remote uses its own Refresh adapter if it has one. Otherwise, it looks up the renderer that loaded it. Nested remotes inherit that renderer, and a failed load does not prevent a retry from using the right adapter.
+- Updated dependencies [057acf3]
+  - @module-federation/dts-plugin@2.9.6
+  - @module-federation/runtime@2.9.6
+  - @module-federation/sdk@2.9.6
+
+## 2.9.5
+
+### Patch Changes
+
+- 2d0f786: fix(metro): find `@react-native/community-cli-plugin` when `react-native` is a symlink. `bundle-mf-host` no longer fails with "Community CLI plugin is not installed." for React Native Community CLI projects installed with pnpm.
+- 7ed1f3f: fix(metro): load an eager shared module synchronously when it is required before its async load finishes. A host entry that imports a shared package other than `react` or `react-native` no longer gets an empty object at startup.
+- 89d5987: fix(metro): keep the federation bundle loader installed under Expo. Expo's own loader no longer replaces it in a host, and a remote that does not bundle `expo` no longer fails its first split bundle with "undefined is not a function".
+- ce6960a: fix(metro): replace Expo's `getDevServer` in a remote, as is already done for React Native's. Under Expo CLI a remote's HMR client registered the host's entry with the remote's dev server, and the app reloaded in a loop. The replacement module now also returns `bundleLoadedFromServer: true`, as React Native's and Expo's `getDevServer` do.
+- e40b11f: fix(metro): prefix the require globals in Expo CLI's require runtime. A host or remote served by Expo CLI no longer fails with "Property '<name>\_\_r' doesn't exist".
+- 3342314: fix(metro): rewrite only the path of dev server URLs. An entry whose name is also part of the server's host, such as a remote named `host` served from `localhost`, no longer breaks HMR registration and symbolication.
+- Updated dependencies [394619a]
+- Updated dependencies [5c54699]
+- Updated dependencies [394619a]
+  - @module-federation/sdk@2.9.5
+  - @module-federation/runtime@2.9.5
+  - @module-federation/dts-plugin@2.9.5
+
 ## 2.9.4
 
 ### Patch Changes

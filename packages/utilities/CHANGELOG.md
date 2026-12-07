@@ -1,5 +1,20 @@
 # @module-federation/utilities
 
+## 3.1.108
+
+### Patch Changes
+
+- @module-federation/sdk@2.9.6
+
+## 3.1.107
+
+### Patch Changes
+
+- Updated dependencies [394619a]
+- Updated dependencies [5c54699]
+- Updated dependencies [394619a]
+  - @module-federation/sdk@2.9.5
+
 ## 3.1.106
 
 ### Patch Changes

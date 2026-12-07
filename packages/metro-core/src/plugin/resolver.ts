@@ -4,6 +4,7 @@ import type { ModuleFederationConfigNormalized } from '../types';
 import type { VirtualModuleManager } from '../utils';
 import {
   ASYNC_REQUIRE,
+  EXPO_GET_DEV_SERVER_REGEX,
   GET_DEV_SERVER_REGEX,
   HMR_CLIENT_REGEX,
   INIT_HOST,
@@ -54,18 +55,19 @@ export function createResolveRequest({
   isRemote,
   customResolver,
 }: CreateResolveRequestOptions): CustomResolver {
-  const hostEntryPathRegex = getEntryPathRegex({
-    entry: paths.hostEntry,
-    projectDir: paths.projectDir,
-  });
-  const remoteEntryPathRegex = getEntryPathRegex({
-    entry: paths.remoteEntry,
-    projectDir: paths.projectDir,
-  });
+  const hostEntry = removeExtension(paths.hostEntry);
+  const remoteEntry = removeExtension(paths.remoteEntry);
 
   return function resolveRequest(context, moduleName, platform) {
+    // Metro resolves bundle entries relative to the request's origin module.
+    const entry = moduleName.startsWith('./')
+      ? path.resolve(
+          path.dirname(context.originModulePath),
+          moduleName.replace(/\.js$/, ''),
+        )
+      : undefined;
     // virtual entrypoint for host
-    if (moduleName.match(hostEntryPathRegex)) {
+    if (entry === hostEntry) {
       const hostEntryGenerator = () =>
         getHostEntryModule(options, {
           originalEntry: paths.originalEntry,
@@ -76,7 +78,7 @@ export function createResolveRequest({
     }
 
     // virtual entrypoint for remote containers
-    if (moduleName.match(remoteEntryPathRegex)) {
+    if (entry === remoteEntry) {
       const remoteEntryGenerator = () =>
         getRemoteEntryModule(options, {
           tmpDir: paths.tmpDir,
@@ -172,9 +174,12 @@ export function createResolveRequest({
       const res = customResolver
         ? customResolver(context, moduleName, platform)
         : context.resolveRequest(context, moduleName, platform);
-      const from = GET_DEV_SERVER_REGEX;
       const to = resolveModule('getDevServer.ts');
-      return replaceModule(from, to)(res);
+      // React Native's module, and Expo's own copy that its HMR client reads
+      return [GET_DEV_SERVER_REGEX, EXPO_GET_DEV_SERVER_REGEX].reduce(
+        (resolved, from) => replaceModule(from, to)(resolved),
+        res,
+      );
     }
 
     // replace HMRClient module with HMRClientShim when using bundle commands
@@ -236,13 +241,4 @@ function replaceModule(from: RegExp, to: string | null) {
     }
     return resolved;
   };
-}
-
-function getEntryPathRegex(paths: {
-  entry: string;
-  projectDir: string;
-}): RegExp {
-  const relativeEntryPath = path.relative(paths.projectDir, paths.entry);
-  const entryName = toPosixPath(removeExtension(relativeEntryPath));
-  return new RegExp(`^\\./${entryName}(\\.js)?$`);
 }
