@@ -21,6 +21,12 @@ export type BridgeServiceFetchResolver = (
 /** Request policy is private Host configuration, separate from public discovery. */
 export interface BridgeServicePolicy {
   timeoutMs?: number;
+  /**
+   * Allow pure-CSR browsers (without a Host server / BFF ingress) to send
+   * Service requests directly to the Producer's `serviceBaseUrl + servicePath`
+   * over CORS. Defaults to `false` (recommended same-origin server ingress).
+   */
+  direct?: boolean;
   /** Business request headers allowed to reach application loaders. */
   forwardHeaders?: string[];
   /** Service-to-service authentication, separate from business request headers. */
@@ -41,11 +47,13 @@ export interface BridgeServicePluginOptions {
 }
 export type BrowserBridgeServices = Record<
   string,
-  Pick<BridgeServicePolicy, 'timeoutMs'>
+  Pick<BridgeServicePolicy, 'timeoutMs' | 'direct'>
 >;
 export interface BrowserBridgeServiceOptions {
-  /** A same-origin path prefix. The resolved module ID is appended as one segment. */
-  ingressPath: string;
+  /** A same-origin path prefix. The resolved module ID is appended as one segment. Optional when `direct: true` is used. */
+  ingressPath?: string | false;
+  /** Default all browser Service requests to direct cross-origin Producer endpoints (requires Producer CORS). @default false */
+  direct?: boolean;
   services?: BrowserBridgeServices;
 }
 // ESM and CJS runtime plugins can coexist in one bundler compilation. Bind
@@ -141,6 +149,8 @@ export function getBridgeService(instance: ModuleFederation, id: string) {
 export interface BrowserServiceRequest {
   moduleName: string;
   url: string;
+  /** Set when `direct: true` authorizes cross-origin requests directly to the Producer's `serviceBaseUrl` origin. */
+  direct?: boolean;
   buildVersion?: string;
   timeoutMs?: number;
 }

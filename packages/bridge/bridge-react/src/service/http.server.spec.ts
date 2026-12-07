@@ -594,3 +594,149 @@ describe('Service inbound body lifetime', () => {
     );
   });
 });
+
+describe('Pure static CSR direct mode & Producer CORS', () => {
+  it('handles OPTIONS preflight and Origin allowlists when cors is configured, while defaulting to 405 without cors', async () => {
+    const fDefault = fixture();
+    const defaultOptionsRes = await fDefault.handler(
+      new Request('https://service.test/render', {
+        method: 'OPTIONS',
+        headers: { origin: 'https://static-csr.test' },
+      }),
+    );
+    expect(defaultOptionsRes.status).toBe(405);
+
+    const corsAllowlistHandler = createBridgeServiceHandler({
+      buildVersion: 'build-1',
+      cors: ['https://static-csr.test'],
+      render: fDefault.render,
+    });
+
+    // Allowed origin preflight -> 204
+    const preflightOk = await corsAllowlistHandler(
+      new Request('https://service.test/render', {
+        method: 'OPTIONS',
+        headers: { origin: 'https://static-csr.test' },
+      }),
+    );
+    expect(preflightOk.status).toBe(204);
+    expect(preflightOk.headers.get('access-control-allow-origin')).toBe(
+      'https://static-csr.test',
+    );
+    expect(preflightOk.headers.get('access-control-allow-headers')).toContain(
+      'x-mf-bridge-buffer-bytes',
+    );
+    expect(preflightOk.headers.get('vary')).toBe('Origin');
+
+    // Disallowed origin preflight -> 403
+    const preflightDenied = await corsAllowlistHandler(
+      new Request('https://service.test/render', {
+        method: 'OPTIONS',
+        headers: { origin: 'https://untrusted.test' },
+      }),
+    );
+    expect(preflightDenied.status).toBe(403);
+
+    // Disallowed origin POST -> 403 without invoking render
+    const postDenied = await corsAllowlistHandler(
+      new Request('https://service.test/render', {
+        method: 'POST',
+        headers: {
+          origin: 'https://untrusted.test',
+          'content-type': 'application/json',
+        },
+        body: '{}',
+      }),
+    );
+    expect(postDenied.status).toBe(403);
+    expect(fDefault.render).not.toHaveBeenCalled();
+
+    // Allowed origin POST -> 200 with CORS headers
+    const result = await fetchBridgeService(input(), {
+      url: 'https://service.test/render',
+      serviceHeaders: { origin: 'https://static-csr.test' },
+      fetch: async (url, init) => {
+        const res = await corsAllowlistHandler(new Request(url, init));
+        expect(res.headers.get('access-control-allow-origin')).toBe(
+          'https://static-csr.test',
+        );
+        return res;
+      },
+    });
+    expect((await collect(result.messages)).at(-1)).toEqual({ type: 'done' });
+  });
+
+  it('enforces same-origin ingress by default in browser receiveBridgeService and allows cross-origin Producer when direct: true', async () => {
+    const { JSDOM } = await import('jsdom');
+    const { receiveBridgeService } = await import('./browser');
+    const dom = new JSDOM(
+      '<!doctype html><html><body><div id="csr-slot"></div></body></html>',
+      { url: 'https://static-csr.test/' },
+    );
+    const prevWindow = globalThis.window;
+    const prevDocument = globalThis.document;
+    const prevLocation = globalThis.location;
+    const prevMutationObserver = globalThis.MutationObserver;
+    const prevFetch = globalThis.fetch;
+    globalThis.window = dom.window as unknown as Window & typeof globalThis;
+    globalThis.document = dom.window.document;
+    globalThis.location = dom.window.location;
+    globalThis.MutationObserver = dom.window.MutationObserver;
+    try {
+      const f = fixture();
+      const corsHandler = createBridgeServiceHandler({
+        buildVersion: 'build-1',
+        cors: true,
+        render: f.render,
+      });
+      globalThis.fetch = ((url: string | URL | Request, init?: RequestInit) =>
+        corsHandler(new Request(url, init))) as typeof fetch;
+
+      const element = dom.window.document.getElementById('csr-slot')!;
+      // Default (`direct` omitted/false) rejects cross-origin Producer URL
+      expect(() =>
+        receiveBridgeService(
+          element,
+          'csr-1',
+          {
+            url: 'https://static-csr.test/',
+            props: { city: '上海' },
+            signal: new AbortController().signal,
+          },
+          {
+            moduleName: 'weather/App',
+            url: 'https://producer.test/_modern/mf/service/App',
+          },
+        ),
+      ).toThrow('Browser Service ingress must be same-origin.');
+
+      // Opt-in `direct: true` streams directly from cross-origin Producer
+      const received = receiveBridgeService(
+        element,
+        'csr-1',
+        {
+          url: 'https://static-csr.test/',
+          props: { city: '上海' },
+          signal: new AbortController().signal,
+        },
+        {
+          moduleName: 'weather/App',
+          url: 'https://producer.test/_modern/mf/service/App',
+          direct: true,
+        },
+      );
+      await received.done;
+      const ready = await received.session.ready!;
+      expect(ready.snapshot).toEqual({ initial: true });
+      expect(element.innerHTML).toContain('晴');
+      received.release();
+    } finally {
+      globalThis.window = prevWindow;
+      globalThis.document = prevDocument;
+      globalThis.location = prevLocation;
+      globalThis.MutationObserver = prevMutationObserver;
+      globalThis.fetch = prevFetch;
+      dom.window.close();
+    }
+  });
+});

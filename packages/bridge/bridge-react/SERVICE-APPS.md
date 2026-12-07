@@ -4,7 +4,7 @@ A Service App runs application SSR and initial data access in its producer HTTP 
 
 ## Capabilities and deployment
 
-Export `createBridgeComponent({ rootComponent, isService: true, render, hydrate, renderStream })`. A framework helper can supply the three callbacks. Source declarations keep `isService`, while the generated manifest carries `render: 'bridge'` and a relative `servicePath` for that expose. The deployment supplies one public `metaData.serviceBaseUrl`. Snapshot generation preserves both as the expose's `servicePath` and the Snapshot's `serviceBaseUrl`. A mixed remote's other exposes retain their existing behavior.
+Export `createBridgeComponent({ rootComponent, isService: true, render, hydrate, renderStream })`. A framework helper can supply the three callbacks. Enable `manifest: { collectBridgeMetadata: true }` in standalone bundler configurations (Modern.js enables it by default for producers). Source declarations keep `isService`, while the generated manifest carries `render: 'bridge'` and a relative `servicePath` for that expose. The deployment supplies one public `metaData.serviceBaseUrl`. Snapshot generation preserves both as the expose's `servicePath` and the Snapshot's `serviceBaseUrl`. A mixed remote's other exposes retain their existing behavior.
 
 The runtime derives the producer HTTP URL from the final resolved Snapshot. For example, `serviceBaseUrl: 'https://weather.example/app/'` and `servicePath: 'services/App'` resolve to `https://weather.example/app/services/App`. This is independent of the manifest's static-asset `publicPath`, remote entry and CDN. A platform can supply its selected Snapshot through the existing snapshot hooks. A present but invalid `servicePath`, missing base URL or invalid URL fails Service loading before the Node entry is attempted.
 
@@ -101,7 +101,7 @@ The Host keeps the Service container empty from its first render and displays lo
 
 The existing receiver manages CSS, HTML insertion, initial snapshot, updates and completion. The existing `hydrateRemoteRoot` calls hydrate once when initial content and resources are ready. Reading continues for slow regions. Props updates, navigation and destroy retain the existing provider lifecycle. An initial SSR session is claimed rather than requested again. `noSSR` renders directly in the browser. A released session cannot deliver into a new mount.
 
-The same-origin ingress must select upstreams from trusted configuration and validate source origin, module, page URL and bounded parameters. Forwarded business headers and upstream authentication are separate. A static Host still needs this service or gateway. Nested application status, redirects and response headers do not automatically replace the Host response.
+The same-origin ingress must select upstreams from trusted configuration and validate source origin, module, page URL and bounded parameters. Forwarded business headers and upstream authentication are separate. When a pure static CSR Host has no backend server or gateway at all and the producer is publicly reachable, consumers may opt into `bridgeServicePlugin({ direct: true })` (or per-service `services: { 'weather/App': { direct: true } }`) paired with `cors` on `createBridgeServiceHandler` (`cors: ['https://csr-host.example']` or `cors: true`); same-origin server forwarding remains the recommended default. Nested application status, redirects and response headers do not automatically replace the Host response.
 
 ## Result cache and limits
 

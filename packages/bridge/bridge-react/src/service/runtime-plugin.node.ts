@@ -11,6 +11,7 @@ import { fetchBridgeService } from './fetch';
 
 const POLICY_KEYS = new Set([
   'timeoutMs',
+  'direct',
   'forwardHeaders',
   'serviceHeaders',
   'fetch',
@@ -25,6 +26,7 @@ function isPolicyObject(value: unknown): boolean {
   return entries.every(([key, item]) => {
     if (!POLICY_KEYS.has(key)) return false;
     if (key === 'timeoutMs') return typeof item === 'number';
+    if (key === 'direct') return typeof item === 'boolean';
     if (key === 'forwardHeaders') return Array.isArray(item);
     if (key === 'serviceHeaders')
       return Boolean(item && typeof item === 'object' && !Array.isArray(item));
