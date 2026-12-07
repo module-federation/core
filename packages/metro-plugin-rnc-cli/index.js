@@ -12,7 +12,17 @@ const bundleMFHostCommand = {
   name: 'bundle-mf-host',
   description: 'Bundles a Module Federation host',
   func: bundleFederatedHost,
-  options: bundleFederatedHostOptions,
+  options: [
+    ...bundleFederatedHostOptions,
+    {
+      // React Native's Xcode build script passes this option to every CLI
+      // other than its own, to load the project config. Community CLI has
+      // loaded it already.
+      name: '--config-cmd [string]',
+      description:
+        '[Internal] Passed by the Xcode build script. Has no effect.',
+    },
+  ],
 };
 
 const bundleMFRemoteCommand = {

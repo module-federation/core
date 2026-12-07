@@ -25,10 +25,16 @@
     "directory": "packages/metro-plugin-rnc-cli"
   },
   "files": [
+    "app.plugin.js",
+    "expo-bundle-command.js",
+    "index.js",
     "react-native.config.js"
   ],
   "main": "./index.js",
-  "exports": "./index.js",
+  "exports": {
+    ".": "./index.js",
+    "./app.plugin.js": "./app.plugin.js"
+  },
   "peerDependencies": {
     "@module-federation/metro": "workspace:*"
   },

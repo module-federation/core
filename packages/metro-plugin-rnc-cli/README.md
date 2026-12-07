@@ -10,6 +10,22 @@ Module Federation for React Native Community CLI using Metro bundler. This plugi
 npm install --save-dev @module-federation/metro-plugin-rnc-cli
 ```
 
+2. In an Expo app, also install React Native Community CLI and add the config plugin to your app config:
+
+```bash
+npm install --save-dev @react-native-community/cli @react-native-community/cli-platform-ios @react-native-community/cli-platform-android
+```
+
+```json
+{
+  "expo": {
+    "plugins": ["@module-federation/metro-plugin-rnc-cli"]
+  }
+}
+```
+
+The native projects that `expo prebuild` generates bundle a Release build with Expo CLI, which doesn't run Module Federation. The config plugin makes them bundle with `bundle-mf-host` instead. Run `npx expo prebuild` again after adding it. On EAS Build, set `EAS_BUILD_DISABLE_BUNDLE_JAVASCRIPT_STEP=1` in the build profile, because that step bundles with Expo CLI before the native build.
+
 ## Usage
 
 ### Bundle a Module Federation Host
