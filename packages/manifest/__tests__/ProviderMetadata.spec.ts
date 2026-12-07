@@ -10,89 +10,146 @@ import path from 'node:path';
 import { StatsPlugin } from '../src/StatsPlugin';
 import { collectGraph } from '../src/collectGraph';
 
-const webpack = process.getBuiltinModule('module').createRequire(__filename)(
-  'webpack',
+const nodeRequire = process
+  .getBuiltinModule('module')
+  .createRequire(__filename);
+const webpack = nodeRequire('webpack');
+const { ModuleFederationPlugin: EnhancedPlugin } = nodeRequire(
+  '../../enhanced/dist/src/webpack.js',
 );
 
-it('emits concrete providers with the main Webpack collector', async () => {
-  const directory = await realpath(
-    await mkdtemp(path.join(tmpdir(), 'mf-providers-')),
-  );
-  try {
-    await writeFile(path.join(directory, 'package.json'), '{}');
-    await writeFile(path.join(directory, 'entry.js'), '');
-    await writeFile(
-      path.join(directory, 'shared.js'),
-      'module.exports = "shared";',
+it.each([false, true])(
+  'reports the assets of the selected providers (layered: %s)',
+  async (layered) => {
+    const directory = await realpath(
+      await mkdtemp(path.join(layered ? __dirname : tmpdir(), 'mf-providers-')),
     );
-    const options = {
-      name: 'host',
-      shared: {
-        first: {
-          import: './shared.js?first',
-          shareKey: 'shared',
-          version: '1.0.0',
-        },
-        second: {
-          import: './shared.js?second',
-          shareKey: 'shared',
-          version: '2.0.0',
-        },
-      },
-    };
-    const compiler = webpack({
-      context: directory,
-      mode: 'development',
-      entry: './entry.js',
-      output: { path: directory, publicPath: '/' },
-      plugins: [new webpack.container.ModuleFederationPlugin(options)],
-    });
-    new StatsPlugin(options, {
-      pluginVersion: 'test',
-      bundler: 'webpack',
-    }).apply(compiler);
-    await new Promise<void>((resolve, reject) => {
-      compiler.run((error, stats) =>
-        compiler.close((closeError) => {
-          if (error || closeError) reject(error || closeError);
-          else if (stats.hasErrors()) reject(new Error(stats.toString()));
-          else resolve();
-        }),
+    try {
+      await writeFile(path.join(directory, 'package.json'), '{}');
+      await writeFile(
+        path.join(directory, 'entry.js'),
+        layered
+          ? `
+      module.exports = async version => {
+        const factory = await __webpack_require__.federation.instance.loadShare('shared', {
+          customShareInfo: { scope: ['default'], shareConfig: { layer: 'server', requiredVersion: version, strictVersion: true } }
+        });
+        return factory();
+      };
+    `
+          : `
+      module.exports = async version => {
+        await __webpack_init_sharing__('default');
+        return (await __webpack_share_scopes__.default.shared[version].get())();
+      };
+    `,
       );
-    });
-    const stats = JSON.parse(
-      await readFile(path.join(directory, 'mf-stats.json'), 'utf8'),
-    ) as Stats;
-    expect(stats.shared).toHaveLength(1);
-    const providers = stats.shared[0].providers!;
-    expect(
-      providers.map(({ version, import: imported }) => ({ version, imported })),
-    ).toEqual([
-      { version: '1.0.0', imported: './shared.js?first' },
-      { version: '2.0.0', imported: './shared.js?second' },
-    ]);
-    for (const provider of providers) {
-      expect(provider.assets.js.sync).toHaveLength(1);
-      await readFile(path.join(directory, provider.assets.js.sync[0]));
+      for (const label of ['first', 'second']) {
+        await writeFile(
+          path.join(directory, `${label}.js`),
+          `module.exports = "provider-${label}-marker";`,
+        );
+      }
+      const options = {
+        name: 'host',
+        shared: {
+          first: {
+            ...(layered && { layer: 'server' }),
+            import: './first.js?first',
+            shareKey: 'shared',
+            version: '1.0.0',
+          },
+          second: {
+            ...(layered && { layer: 'server' }),
+            import: './second.js?second',
+            shareKey: 'shared',
+            version: '2.0.0',
+          },
+        },
+      };
+      const compiler = webpack({
+        context: directory,
+        mode: 'development',
+        target: 'node',
+        entry: './entry.js',
+        output: {
+          path: directory,
+          publicPath: '/',
+          library: { type: 'commonjs2' },
+        },
+        experiments: { layers: true },
+        plugins: [
+          layered
+            ? new EnhancedPlugin({ ...options, dts: false, manifest: false })
+            : new webpack.container.ModuleFederationPlugin(options),
+        ],
+      });
+      new StatsPlugin(options, {
+        pluginVersion: 'test',
+        bundler: 'webpack',
+      }).apply(compiler);
+      await new Promise<void>((resolve, reject) => {
+        compiler.run((error, stats) =>
+          compiler.close((closeError) => {
+            if (error || closeError) reject(error || closeError);
+            else if (stats.hasErrors()) reject(new Error(stats.toString()));
+            else resolve();
+          }),
+        );
+      });
+      const stats = JSON.parse(
+        await readFile(path.join(directory, 'mf-stats.json'), 'utf8'),
+      ) as Stats;
+      expect(stats.shared).toHaveLength(1);
+      expect(stats.shared[0].layer).toBe(layered ? 'server' : undefined);
+      const providers = stats.shared[0].providers!;
+      expect(
+        providers.map(({ version, import: imported }) => ({
+          version,
+          imported,
+        })),
+      ).toEqual([
+        { version: '1.0.0', imported: './first.js?first' },
+        { version: '2.0.0', imported: './second.js?second' },
+      ]);
+      const load = process.getBuiltinModule('module').createRequire(__filename)(
+        path.join(directory, 'main.js'),
+      );
+      for (const [index, provider] of providers.entries()) {
+        expect(provider.assets.js.sync).toHaveLength(1);
+        const marker = await load(provider.version);
+        expect(marker).toBe(
+          `provider-${index === 0 ? 'first' : 'second'}-marker`,
+        );
+        const source = await readFile(
+          path.join(directory, provider.assets.js.sync[0]),
+          'utf8',
+        );
+        expect(source).toContain(marker);
+        expect(source).not.toContain(
+          `provider-${index === 0 ? 'second' : 'first'}-marker`,
+        );
+      }
+      const manifest = JSON.parse(
+        await readFile(path.join(directory, 'mf-manifest.json'), 'utf8'),
+      );
+      expect(manifest.shared[0].providers).toEqual(providers);
+      stats.shared[0].providers = [providers[0]];
+      const projected = new ManifestManager().generateManifest({
+        stats,
+        compiler,
+        compilation: {} as Compilation,
+        publicPath: '/',
+        bundler: 'webpack',
+      });
+      expect(projected.shared[0].providers).toBeUndefined();
+      expect(projected.shared[0].version).toBe(stats.shared[0].version);
+    } finally {
+      await rm(directory, { recursive: true, force: true });
     }
-    const manifest = JSON.parse(
-      await readFile(path.join(directory, 'mf-manifest.json'), 'utf8'),
-    );
-    expect(manifest.shared[0].providers).toEqual(providers);
-    stats.shared[0].providers = [providers[0]];
-    const projected = new ManifestManager().generateManifest({
-      stats,
-      compiler,
-      compilation: {} as Compilation,
-      publicPath: '/',
-      bundler: 'webpack',
-    });
-    expect(projected.shared[0].providers).toBeUndefined();
-    expect(projected.shared[0].version).toBe(stats.shared[0].version);
-  } finally {
-    await rm(directory, { recursive: true, force: true });
-  }
-}, 30_000);
+  },
+  30_000,
+);
 
 it('collects concrete provider versions and assets without changing the legacy row', () => {
   const compiler = { context: '/project' } as Compiler;

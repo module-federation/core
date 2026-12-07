@@ -6,22 +6,15 @@ This package contains the manifest plugin for webpack/rspack internal.
 
 ### Provider metadata proposal
 
-The independent provider-metadata draft records multiple concrete version/import
-pairs and their assets in an optional `shared[].providers` array. Existing shared
-fields remain unchanged; singleton and consumer-only rows omit the array.
-This draft implements [RFC #5082](https://github.com/module-federation/core/issues/5082)
-for review independently of the active layers stack. It preserves the mapping
-between each concrete provider and its import/assets that a single shared
-summary cannot express.
+[RFC #5082](https://github.com/module-federation/core/issues/5082) is closed as
+not planned. This draft and [the native Rspack draft](https://github.com/web-infra-dev/rspack/pull/15687)
+are independent of the layers PRs.
 
-Webpack/Rspack parity is a goal for that RFC. This main-based draft uses the
-existing stats collector; graph collection, layer/scope identity integration and
-native Rspack emission must be reconciled before adoption. The earlier stacked
-implementation and its layer tests remain preserved in [PR #5078](https://github.com/module-federation/core/pull/5078)
-at [commit 964500cbb](https://github.com/module-federation/core/commit/964500cbb7debbe644c7c64ac0780d2255526233).
-The subsequent resolved-provider-identifier fix is included in this draft; its
-original commit and full history are retained at local ref
-`backup/provider-before-independent-draft-3afa5e71e` (`3afa5e71e`).
+With asset analysis enabled, a shared entry with multiple concrete version/import
+pairs can report each pair's files in `providers`. Both `mf-stats.json` and
+`mf-manifest.json` retain the existing summary version and assets. Readers that
+do not use `providers` can ignore it. The field is absent for single-provider
+and consumer-only entries. It does not affect runtime version selection.
 
 ## Installation
 
