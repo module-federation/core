@@ -51,5 +51,5 @@ export default async function loadMetroConfig(
 
   const overrideConfig = getOverrideConfig(cfg, config);
 
-  return withExpoCliDefaults(mergeConfig(config, overrideConfig));
+  return withExpoCliDefaults(mergeConfig(config, overrideConfig), cfg.root);
 }

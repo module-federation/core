@@ -13,7 +13,7 @@ import { Server } from '../../utils/metro-compat';
 import type { Config } from '../types';
 import { createModulePathRemapper } from '../utils/create-module-path-remapper';
 import { createResolver } from '../utils/create-resolver';
-import { loadExpoEnv } from '../utils/expo';
+import { getExpoBundleOptions, loadExpoEnv } from '../utils/expo';
 import loadMetroConfig from '../utils/load-metro-config';
 import {
   normalizeOutputRelativePath,
@@ -271,6 +271,8 @@ async function bundleFederatedRemote(
       return acc;
     }, {} as ModuleDescriptor);
 
+  const expoBundleOptions = getExpoBundleOptions(cfg.root, args.dev);
+
   const requests = Object.entries({
     ...containerModule,
     ...exposedModules,
@@ -312,12 +314,15 @@ async function bundleFederatedRemote(
 
       return {
         targetDir: path.dirname(moduleBundleFilepath),
-        requestOpts: getRequestOpts(args, {
-          isContainerModule,
-          entryFile: moduleInputFilepath,
-          sourceUrl: moduleBundleUrl,
-          sourceMapUrl: moduleSourceMapUrl,
-        }),
+        requestOpts: {
+          ...getRequestOpts(args, {
+            isContainerModule,
+            entryFile: moduleInputFilepath,
+            sourceUrl: moduleBundleUrl,
+            sourceMapUrl: moduleSourceMapUrl,
+          }),
+          ...expoBundleOptions,
+        },
         saveBundleOpts: getSaveBundleOpts(args, {
           bundleOutput: moduleBundleFilepath,
           sourcemapOutput: moduleSourceMapFilepath,

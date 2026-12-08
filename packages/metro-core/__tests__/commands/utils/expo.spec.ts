@@ -3,11 +3,21 @@ import os from 'node:os';
 import path from 'node:path';
 import type { ConfigT } from 'metro-config';
 import type { CustomResolver, Resolution } from 'metro-resolver';
+import MetroResolver from 'metro-resolver';
 import { afterAll, afterEach, describe, expect, it } from '@rstest/core';
 import {
+  getExpoBundleOptions,
   loadExpoEnv,
   withExpoCliDefaults,
+  withExpoStreamsPolyfill,
 } from '../../../src/commands/utils/expo';
+
+// a CommonJS module whose exports a named import does not find
+const {
+  FailedToResolveNameError,
+  InvalidPackageError,
+  resolve: resolveWithMetro,
+} = MetroResolver;
 
 type ResolutionContext = Parameters<CustomResolver>[0];
 type CacheStore = ConfigT['cacheStores'][number];
@@ -23,6 +33,8 @@ const LOADED = '__EXPO_ENV_LOADED';
 exports.loadProjectEnv = (projectRoot, { mode }) => {
   if (process.env[LOADED]) return;
   process.env.EXPO_PUBLIC_FIXTURE = projectRoot + ':' + mode;
+  // what an env file reads when it refers to \${NODE_ENV}
+  process.env.EXPO_PUBLIC_NODE_ENV = String(process.env.NODE_ENV);
   process.env[LOADED] = JSON.stringify(['EXPO_PUBLIC_FIXTURE']);
 };`;
 const EXPO_ENV_WITH_ORIGINAL_ENV = `${EXPO_ENV}
@@ -57,7 +69,9 @@ describe('Expo CLI defaults for the bundle commands', () => {
 
   // pnpm layout: the project links to expo in the store, and the dependencies
   // of expo are only installed next to it there
-  function createExpoStore(name: string, sdk: 'current' | 'legacy') {
+  function createExpoStore(name: string, metroConfigVersion: string) {
+    // SDK 58 added what tells a parent's env files apart and the cache store
+    const isCurrent = metroConfigVersion.startsWith('58.');
     const storeModules = path.join(tmpDir, name, 'node_modules');
     const expoDir = path.join(storeModules, 'expo');
     writeFile(
@@ -69,6 +83,7 @@ describe('Expo CLI defaults for the bundle commands', () => {
           '@expo/cli': '*',
           '@expo/config': '*',
           '@expo/metro-config': '*',
+          'not-installed': '*',
         },
         peerDependencies: { react: '*', 'react-native-webview': '*' },
         peerDependenciesMeta: { 'react-native-webview': { optional: true } },
@@ -91,10 +106,13 @@ describe('Expo CLI defaults for the bundle commands', () => {
     writeFile(path.join(storeModules, '@expo/env/package.json'), '{}');
     writeFile(
       path.join(storeModules, '@expo/env/index.js'),
-      sdk === 'current' ? EXPO_ENV_WITH_ORIGINAL_ENV : EXPO_ENV,
+      isCurrent ? EXPO_ENV_WITH_ORIGINAL_ENV : EXPO_ENV,
     );
-    writeFile(path.join(storeModules, '@expo/metro-config/package.json'), '{}');
-    if (sdk === 'current') {
+    writeFile(
+      path.join(storeModules, '@expo/metro-config/package.json'),
+      JSON.stringify({ version: metroConfigVersion }),
+    );
+    if (isCurrent) {
       writeFile(
         path.join(
           storeModules,
@@ -122,11 +140,18 @@ describe('Expo CLI defaults for the bundle commands', () => {
     return projectRoot;
   }
 
-  const { storeModules, expoDir } = createExpoStore('store', 'current');
+  const { storeModules, expoDir } = createExpoStore('store', '58.0.25');
   const streamsPolyfill = path.join(expoDir, 'virtual/streams.js');
   const expoProject = createProject('project', expoDir);
-  const legacyStore = createExpoStore('legacy-store', 'legacy');
+  // SDK 53
+  const legacyStore = createExpoStore('legacy-store', '0.20.10');
   const legacyProject = createProject('legacy-project', legacyStore.expoDir);
+  // expo 53.0.1
+  const firstLegacyStore = createExpoStore('first-legacy-store', '0.20.9');
+  const firstLegacyProject = createProject(
+    'first-legacy-project',
+    firstLegacyStore.expoDir,
+  );
 
   const bareProject = path.join(tmpDir, 'bare');
   fs.mkdirSync(bareProject);
@@ -144,7 +169,12 @@ describe('Expo CLI defaults for the bundle commands', () => {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   });
 
+  const nodeEnv = process.env.NODE_ENV;
+
   afterEach(() => {
+    process.env.NODE_ENV = nodeEnv;
+    delete process.env.EXPO_NO_CLIENT_ENV_VARS;
+    delete process.env.EXPO_PUBLIC_NODE_ENV;
     delete process.env.EXPO_PUBLIC_FIXTURE;
     delete process.env.EXPO_PUBLIC_KEPT;
     delete process.env.__EXPO_ENV_LOADED;
@@ -162,6 +192,7 @@ describe('Expo CLI defaults for the bundle commands', () => {
     return {
       projectRoot,
       cacheStores: overrides.cacheStores ?? [],
+      cacheVersion: 'metro',
       resolver: { resolveRequest: overrides.resolveRequest },
       serializer: {
         getPolyfills: () => overrides.polyfills ?? ['/polyfills/console.js'],
@@ -170,45 +201,92 @@ describe('Expo CLI defaults for the bundle commands', () => {
     } as unknown as ConfigT;
   }
 
-  // Metro's own resolution, reduced to relative paths and the node_modules
-  // lookup from the importing module
-  const resolveFromOrigin: CustomResolver = (context, moduleName) => {
-    let dir = path.dirname(context.originModulePath);
-    if (moduleName.startsWith('.')) {
-      const filePath = `${path.resolve(dir, moduleName)}.js`;
-      if (fs.existsSync(filePath)) {
-        return { type: 'sourceFile', filePath };
-      }
-      throw new Error(`Cannot find module '${moduleName}'`);
-    }
-    while (dir.startsWith(tmpDir)) {
-      const base = path.join(dir, 'node_modules', moduleName);
-      const filePath = [`${base}.js`, path.join(base, 'index.js')].find(
-        (candidate) => fs.existsSync(candidate),
-      );
-      if (filePath) {
-        return { type: 'sourceFile', filePath };
-      }
-      dir = path.dirname(dir);
-    }
-    throw new Error(`Cannot find module '${moduleName}'`);
-  };
+  // the context that Metro resolves with, reading the fixture from disk
+  function createMetroContext(
+    originModulePath: string,
+    resolveRequest: CustomResolver,
+  ) {
+    const readPackage = (packageJsonPath: string) =>
+      fs.existsSync(packageJsonPath)
+        ? JSON.parse(fs.readFileSync(packageJsonPath, 'utf-8'))
+        : null;
+    return {
+      allowHaste: false,
+      assetExts: new Set<string>(),
+      customResolverOptions: {},
+      disableHierarchicalLookup: false,
+      doesFileExist: (filePath: string) => fs.existsSync(filePath),
+      extraNodeModules: null,
+      fileSystemLookup: (filePath: string) => {
+        const stats = fs.statSync(filePath, { throwIfNoEntry: false });
+        return stats
+          ? {
+              exists: true,
+              type: stats.isDirectory() ? 'd' : 'f',
+              realPath: fs.realpathSync(filePath),
+            }
+          : { exists: false };
+      },
+      getPackage: readPackage,
+      getPackageForModule: (modulePath: string) => {
+        for (
+          let dir = path.dirname(modulePath);
+          dir.startsWith(tmpDir);
+          dir = path.dirname(dir)
+        ) {
+          const packageJson = readPackage(path.join(dir, 'package.json'));
+          if (packageJson) {
+            return {
+              packageJson,
+              packageRelativePath: path.relative(dir, modulePath),
+              rootPath: dir,
+            };
+          }
+        }
+        return null;
+      },
+      mainFields: ['main'],
+      nodeModulesPaths: [],
+      originModulePath,
+      preferNativePlatform: false,
+      redirectModulePath: (modulePath: string) => modulePath,
+      resolveAsset: () => undefined,
+      resolveHasteModule: () => undefined,
+      resolveHastePackage: () => undefined,
+      resolveRequest,
+      sourceExts: ['js'],
+      unstable_conditionNames: [],
+      unstable_conditionsByPlatform: {},
+      unstable_enablePackageExports: false,
+      unstable_logWarning: () => undefined,
+    } as unknown as ResolutionContext;
+  }
 
+  // resolves like Metro does: through the resolver of the config, which gets
+  // Metro's own resolution to delegate to
   function resolve(
     config: ConfigT,
     moduleName: string,
     originModulePath = path.join(expoProject, 'index.js'),
   ) {
-    const context = {
-      originModulePath,
-      resolveRequest: resolveFromOrigin,
-    } as unknown as ResolutionContext;
-    // eslint-disable-next-line @typescript-eslint/no-non-null-assertion
-    return config.resolver.resolveRequest!(context, moduleName, 'ios');
+    return resolveWithMetro(
+      createMetroContext(
+        originModulePath,
+        config.resolver.resolveRequest as CustomResolver,
+      ),
+      moduleName,
+      'ios',
+    );
   }
 
-  it('resolves the dependencies of expo that the project cannot resolve', () => {
-    const config = withExpoCliDefaults(createConfig(expoProject));
+  // the defaults of an app whose Metro project is the app itself
+  const withDefaults = (
+    appRoot: string,
+    overrides?: Parameters<typeof createConfig>[1],
+  ) => withExpoCliDefaults(createConfig(appRoot, overrides), appRoot);
+
+  it('resolves the dependencies of expo that the app cannot resolve', () => {
+    const config = withDefaults(expoProject);
 
     expect(resolve(config, '@babel/runtime/helpers/extends')).toEqual({
       type: 'sourceFile',
@@ -221,28 +299,39 @@ describe('Expo CLI defaults for the bundle commands', () => {
     });
   });
 
-  it('reports the original failure for a module that expo does not depend on', () => {
-    const config = withExpoCliDefaults(createConfig(expoProject));
+  it('reports the failure of the app for a module that expo cannot provide', () => {
+    const config = withDefaults(expoProject);
+    const failure = (moduleName: string) => {
+      try {
+        resolve(config, moduleName);
+      } catch (error) {
+        return error;
+      }
+      return undefined;
+    };
 
-    // a required peer dependency has to be installed by the project
-    expect(() => resolve(config, 'react')).toThrow(
-      /Cannot find module 'react'/,
-    );
-    expect(() => resolve(config, 'left-pad')).toThrow(
-      /Cannot find module 'left-pad'/,
-    );
+    // a required peer dependency has to be installed by the app
+    expect(failure('react')).toBeInstanceOf(FailedToResolveNameError);
+    expect(failure('left-pad')).toBeInstanceOf(FailedToResolveNameError);
+    // a dependency of expo that is not installed: the lookup from the app is
+    // reported, not the one from expo
+    expect(failure('not-installed')).toMatchObject({
+      dirPaths: expect.arrayContaining([
+        path.join(expoProject, 'node_modules'),
+      ]),
+    });
   });
 
-  it('does not resolve the Node-only dependencies of expo for the project', () => {
-    const config = withExpoCliDefaults(createConfig(expoProject));
+  it('does not resolve the Node-only dependencies of expo for the app', () => {
+    const config = withDefaults(expoProject);
 
     expect(() => resolve(config, '@expo/config')).toThrow(
-      /Cannot find module '@expo\/config'/,
+      FailedToResolveNameError,
     );
   });
 
-  it('resolves the app of expo/AppEntry.js from the project', () => {
-    const config = withExpoCliDefaults(createConfig(expoProject));
+  it('resolves the app of expo/AppEntry.js from the app', () => {
+    const config = withDefaults(expoProject);
 
     expect(
       resolve(config, '../../App', path.join(expoDir, 'AppEntry.js')),
@@ -252,40 +341,94 @@ describe('Expo CLI defaults for the bundle commands', () => {
     });
   });
 
-  it("prefers the resolution of the project's own resolver", () => {
+  it("prefers the resolution of the app's own resolver", () => {
     const resolution: Resolution = {
       type: 'sourceFile',
       filePath: '/shared/runtime.js',
     };
-    const config = withExpoCliDefaults(
-      createConfig(expoProject, {
-        resolveRequest: () => resolution,
-      }),
-    );
+    const config = withDefaults(expoProject, {
+      resolveRequest: () => resolution,
+    });
 
     expect(resolve(config, '@babel/runtime/helpers/extends')).toBe(resolution);
   });
 
-  it("adds Expo's streams polyfill to a host once", () => {
-    const getPolyfills = (polyfills: string[]) =>
-      withExpoCliDefaults(
-        createConfig(expoProject, { polyfills }),
-      ).serializer.getPolyfills({ platform: 'ios' });
+  it("resolves the specifier that the app's own resolver asked for", () => {
+    const config = withDefaults(expoProject, {
+      resolveRequest: (context, moduleName, platform) =>
+        context.resolveRequest(
+          context,
+          moduleName === 'legacy-helper'
+            ? '@babel/runtime/helpers/extends'
+            : moduleName,
+          platform,
+        ),
+    });
 
-    expect(getPolyfills(['/polyfills/console.js'])).toEqual([
-      '/polyfills/console.js',
-      streamsPolyfill,
-    ]);
-    expect(getPolyfills(['/polyfills/console.js', streamsPolyfill])).toEqual([
-      '/polyfills/console.js',
-      streamsPolyfill,
-    ]);
-    // the plugin removes the polyfills of a remote
-    expect(getPolyfills([])).toEqual([]);
+    expect(resolve(config, 'legacy-helper')).toEqual({
+      type: 'sourceFile',
+      filePath: path.join(storeModules, '@babel/runtime/helpers/extends.js'),
+    });
   });
 
-  it('serves from the project, where the bundle expects its assets', () => {
-    const config = withExpoCliDefaults(createConfig(expoProject));
+  it('reports a broken package of the app instead of using the one of expo', () => {
+    const brokenProject = createProject('broken-project', expoDir);
+    writeFile(
+      path.join(
+        brokenProject,
+        'node_modules/react-native-webview/package.json',
+      ),
+      JSON.stringify({ main: './missing.js' }),
+    );
+    const config = withDefaults(brokenProject);
+
+    expect(() =>
+      resolve(
+        config,
+        'react-native-webview',
+        path.join(brokenProject, 'index.js'),
+      ),
+    ).toThrow(InvalidPackageError);
+  });
+
+  describe('streams polyfill of a host', () => {
+    const getPolyfills = (appRoot: string, polyfills: string[]) =>
+      withExpoStreamsPolyfill(
+        createConfig(appRoot, { polyfills }),
+        appRoot,
+      ).serializer.getPolyfills({ platform: 'ios' });
+
+    it('is added once', () => {
+      expect(getPolyfills(expoProject, ['/polyfills/console.js'])).toEqual([
+        '/polyfills/console.js',
+        streamsPolyfill,
+      ]);
+      expect(
+        getPolyfills(expoProject, ['/polyfills/console.js', streamsPolyfill]),
+      ).toEqual(['/polyfills/console.js', streamsPolyfill]);
+    });
+
+    it('is added to a host that lists its polyfills elsewhere', () => {
+      // `serializer.polyfillModuleNames` leaves `getPolyfills` empty
+      expect(getPolyfills(expoProject, [])).toEqual([streamsPolyfill]);
+    });
+
+    it('is left out when the transformer would add imports to it', () => {
+      expect(getPolyfills(legacyProject, [])).toEqual([
+        path.join(legacyStore.expoDir, 'virtual/streams.js'),
+      ]);
+      expect(getPolyfills(firstLegacyProject, [])).toEqual([]);
+    });
+
+    it('is left out of an app without expo', () => {
+      const config = createConfig(bareProject);
+
+      expect(withExpoStreamsPolyfill(config, bareProject)).toBe(config);
+    });
+  });
+
+  it("serves from Metro's project root, where the bundle expects its assets", () => {
+    const config = withDefaults(expoProject);
 
     expect(config.server.unstable_serverRoot).toBe(expoProject);
   });
@@ -316,9 +459,9 @@ describe('Expo CLI defaults for the bundle commands', () => {
     });
 
     it('misses when a value that the transformer inlined changed', async () => {
-      const [store] = withExpoCliDefaults(
-        createConfig(expoProject, { cacheStores: [createMemoryStore()] }),
-      ).cacheStores;
+      const [store] = withDefaults(expoProject, {
+        cacheStores: [createMemoryStore()],
+      }).cacheStores;
       const key = Buffer.from('transform-key');
 
       process.env.EXPO_PUBLIC_FIXTURE = 'v1';
@@ -331,46 +474,90 @@ describe('Expo CLI defaults for the bundle commands', () => {
     });
 
     it('wraps a cache store once', () => {
-      const [store] = withExpoCliDefaults(
-        createConfig(expoProject, { cacheStores: [createMemoryStore()] }),
-      ).cacheStores;
+      const [store] = withDefaults(expoProject, {
+        cacheStores: [createMemoryStore()],
+      }).cacheStores;
 
       expect(
-        withExpoCliDefaults(createConfig(expoProject, { cacheStores: [store] }))
-          .cacheStores[0],
+        withDefaults(expoProject, { cacheStores: [store] }).cacheStores[0],
       ).toBe(store);
     });
 
-    it('keeps the cache stores when cache vary is off or unavailable', () => {
+    it('uses another cache when a public variable changed before SDK 58', () => {
       const cacheStores = [createMemoryStore()];
+      const getCache = () => {
+        const config = withDefaults(legacyProject, { cacheStores });
+        expect(config.cacheStores).toBe(cacheStores);
+        return config.cacheVersion;
+      };
 
-      expect(
-        withExpoCliDefaults(createConfig(legacyProject, { cacheStores }))
-          .cacheStores,
-      ).toBe(cacheStores);
+      process.env.EXPO_PUBLIC_FIXTURE = 'v1';
+      const cache = getCache();
+      expect(getCache()).toBe(cache);
 
+      process.env.EXPO_PUBLIC_FIXTURE = 'v2';
+      expect(getCache()).not.toBe(cache);
+
+      // the same variables give the same cache, in whatever order they were set
+      delete process.env.EXPO_PUBLIC_FIXTURE;
+      process.env.EXPO_PUBLIC_KEPT = 'kept';
+      process.env.EXPO_PUBLIC_FIXTURE = 'v1';
+      const cacheWithBoth = getCache();
+      expect(cacheWithBoth).not.toBe(cache);
+      delete process.env.EXPO_PUBLIC_KEPT;
+      process.env.EXPO_PUBLIC_KEPT = 'kept';
+      expect(getCache()).toBe(cacheWithBoth);
+    });
+
+    it('keeps the cache as is when cache vary is off', () => {
+      const cacheStores = [createMemoryStore()];
       process.env.EXPO_NO_CACHE_VARY = 'true';
-      expect(
-        withExpoCliDefaults(createConfig(expoProject, { cacheStores }))
-          .cacheStores,
-      ).toBe(cacheStores);
+      process.env.EXPO_PUBLIC_FIXTURE = 'v1';
+
+      for (const appRoot of [expoProject, legacyProject]) {
+        const config = withDefaults(appRoot, { cacheStores });
+
+        expect(config.cacheStores).toBe(cacheStores);
+        expect(config.cacheVersion).toBe('metro');
+      }
     });
   });
 
-  it('leaves the config of a project without expo as is', () => {
+  it('leaves the config of an app without expo as is', () => {
     const config = createConfig(bareProject);
 
-    expect(withExpoCliDefaults(config)).toBe(config);
+    expect(withExpoCliDefaults(config, bareProject)).toBe(config);
   });
 
-  it('leaves a project that does not use the expo of its workspace as is', () => {
+  it('leaves an app that does not use the expo of its workspace as is', () => {
     const config = createConfig(workspaceBareProject);
 
-    expect(withExpoCliDefaults(config)).toBe(config);
+    expect(withExpoCliDefaults(config, workspaceBareProject)).toBe(config);
+    expect(withExpoStreamsPolyfill(config, workspaceBareProject)).toBe(config);
 
     loadExpoEnv(workspaceBareProject, false);
     expect(process.env.EXPO_PUBLIC_FIXTURE).toBeUndefined();
     expect(process.env.__EXPO_ENV_LOADED).toBeUndefined();
+    expect(process.env.NODE_ENV).toBe(nodeEnv);
+  });
+
+  it('goes by the app, not by the project root of Metro', () => {
+    // a bare app that bundles from the root of an Expo workspace
+    const expoRootConfig = createConfig(expoProject);
+    expect(withExpoCliDefaults(expoRootConfig, bareProject)).toBe(
+      expoRootConfig,
+    );
+
+    // an Expo app that bundles from a root without expo
+    const bareRootConfig = withExpoCliDefaults(
+      createConfig(bareProject),
+      expoProject,
+    );
+    expect(resolve(bareRootConfig, '@babel/runtime/helpers/extends')).toEqual({
+      type: 'sourceFile',
+      filePath: path.join(storeModules, '@babel/runtime/helpers/extends.js'),
+    });
+    expect(bareRootConfig.server.unstable_serverRoot).toBe(bareProject);
   });
 
   it('loads the env files of the mode that is bundled', () => {
@@ -380,6 +567,22 @@ describe('Expo CLI defaults for the bundle commands', () => {
     loadExpoEnv(expoProject, true);
     expect(process.env.EXPO_PUBLIC_FIXTURE).toBe(`${expoProject}:development`);
   });
+
+  it.each([
+    ['SDK 58', expoProject],
+    ['SDK 53', legacyProject],
+  ])(
+    'sets NODE_ENV to the mode before the env files are read (%s)',
+    (_sdk, appRoot) => {
+      loadExpoEnv(appRoot, false);
+      expect(process.env.EXPO_PUBLIC_NODE_ENV).toBe('production');
+      expect(process.env.NODE_ENV).toBe('production');
+
+      delete process.env.__EXPO_ENV_LOADED;
+      loadExpoEnv(appRoot, true);
+      expect(process.env.EXPO_PUBLIC_NODE_ENV).toBe('development');
+    },
+  );
 
   it('replaces what a parent Expo CLI loaded from env files', () => {
     process.env.EXPO_PUBLIC_FIXTURE = 'parent';
@@ -399,5 +602,17 @@ describe('Expo CLI defaults for the bundle commands', () => {
     loadExpoEnv(legacyProject, false);
 
     expect(process.env.EXPO_PUBLIC_FIXTURE).toBe('parent');
+  });
+
+  it('keeps the reads of public variables when the app opts out of inlining', () => {
+    const preserved = { customTransformOptions: { preserveEnvVars: true } };
+
+    expect(getExpoBundleOptions(expoProject, false)).toEqual({});
+
+    process.env.EXPO_NO_CLIENT_ENV_VARS = '1';
+    expect(getExpoBundleOptions(expoProject, false)).toEqual(preserved);
+    // Expo CLI does not inline in a development bundle
+    expect(getExpoBundleOptions(expoProject, true)).toEqual({});
+    expect(getExpoBundleOptions(bareProject, false)).toEqual({});
   });
 });
