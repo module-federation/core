@@ -81,4 +81,56 @@ describe('getResourceUrl', () => {
     expect(result).toBe('');
     consoleWarnSpy.mockRestore();
   });
+
+  test('should return absolute sourceUrl directly even without publicPath or getPublicPath', () => {
+    module = {} as ModuleInfo;
+    expect(
+      getResourceUrl(module, 'https://cdn.example.com/app/remoteEntry.js'),
+    ).toBe('https://cdn.example.com/app/remoteEntry.js');
+    expect(
+      getResourceUrl(module, 'http://cdn.example.com/app/remoteEntry.js'),
+    ).toBe('http://cdn.example.com/app/remoteEntry.js');
+    expect(getResourceUrl(module, '//cdn.example.com/app/remoteEntry.js')).toBe(
+      '//cdn.example.com/app/remoteEntry.js',
+    );
+    expect(
+      getResourceUrl(
+        { publicPath: 'https://other.example.com/' } as ModuleInfo,
+        'https://cdn.example.com/app/remoteEntry.js',
+      ),
+    ).toBe('https://cdn.example.com/app/remoteEntry.js');
+  });
+
+  test('should infer publicPath from absolute remoteEntry, ssrRemoteEntry, or version when publicPath is omitted', () => {
+    mockedEnv.isBrowserEnvValue = true;
+    expect(
+      getResourceUrl(
+        {
+          remoteEntry: 'https://cdn.example.com/app/v1/remoteEntry.js',
+        } as ModuleInfo,
+        'static/js/chunk.js',
+      ),
+    ).toBe('https://cdn.example.com/app/v1/static/js/chunk.js');
+
+    expect(
+      getResourceUrl(
+        {
+          version: 'https://cdn.example.com/app/v2/mf-manifest.json',
+        } as ModuleInfo,
+        'static/css/app.css',
+      ),
+    ).toBe('https://cdn.example.com/app/v2/static/css/app.css');
+
+    mockedEnv.isBrowserEnvValue = false;
+    mockedEnv.isReactNativeEnv.mockReturnValue(false);
+    expect(
+      getResourceUrl(
+        {
+          remoteEntry: 'https://cdn.example.com/app/client/remoteEntry.js',
+          ssrRemoteEntry: 'https://internal.example.com/app/ssr/remoteEntry.js',
+        } as ModuleInfo,
+        'chunks/page.js',
+      ),
+    ).toBe('https://internal.example.com/app/ssr/chunks/page.js');
+  });
 });

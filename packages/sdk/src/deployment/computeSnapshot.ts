@@ -385,6 +385,8 @@ export async function computeDeploymentSnapshot(
       versionOrUrl: effectiveVersion,
       discoverChildren: hasChildren,
       ...(app.props ? { props: { ...app.props } } : {}),
+      ...(app.title !== undefined ? { title: app.title } : {}),
+      ...(app.meta ? { meta: { ...app.meta } } : {}),
       ...(app.render ? { render: app.render } : {}),
     });
 

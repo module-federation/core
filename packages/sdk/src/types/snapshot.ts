@@ -1,18 +1,31 @@
 import { TreeShakingStatus } from '../constant';
 import { RemoteEntryType, StatsAssets, ExposeRenderMetadata } from './stats';
 
+export interface SlimStatsAssets {
+  js?: {
+    sync?: string[];
+    async?: string[];
+  };
+  css?: {
+    sync?: string[];
+    async?: string[];
+  };
+}
+
+export type SnapshotModuleAssets = StatsAssets | SlimStatsAssets;
+
 interface BasicModuleInfo {
   dev?: {
     version?: string;
     remotes?: { [nameWithType: string]: string };
   };
   version: string;
-  buildVersion: string;
-  remoteTypes: string;
-  remoteTypesZip: string;
+  buildVersion?: string;
+  remoteTypes?: string;
+  remoteTypesZip?: string;
   remoteTypesAPI?: string;
-  remotesInfo: Record<string, { matchedVersion: string }>;
-  shared: Array<{
+  remotesInfo?: Record<string, { matchedVersion: string }>;
+  shared?: Array<{
     sharedName: string;
     layer?: string;
     shareScope?: string | string[];
@@ -20,7 +33,7 @@ interface BasicModuleInfo {
     fallbackName?: string;
     fallbackType?: RemoteEntryType;
     version?: string;
-    assets: StatsAssets;
+    assets?: SnapshotModuleAssets;
     treeShakingStatus?: TreeShakingStatus;
     secondarySharedTreeShakingEntry?: string;
     secondarySharedTreeShakingName?: string;
@@ -31,7 +44,7 @@ export interface BasicProviderModuleInfo extends BasicModuleInfo {
   /** Absolute HTTP service base copied from the selected manifest/deployment. */
   serviceBaseUrl?: string;
   remoteEntry: string;
-  remoteEntryType: RemoteEntryType;
+  remoteEntryType?: RemoteEntryType;
   // ssrRemoteEntry/ssrRemoteEntryType only appear while manifest has serveSideRemoteEntry field
   ssrRemoteEntry?: string;
   ssrRemoteEntryType?: RemoteEntryType;
@@ -40,7 +53,7 @@ export interface BasicProviderModuleInfo extends BasicModuleInfo {
     ExposeRenderMetadata & {
       moduleName: string;
       modulePath?: string;
-      assets: StatsAssets;
+      assets?: SnapshotModuleAssets;
     }
   >;
 }
@@ -65,7 +78,7 @@ export interface PureEntryProvider extends ManifestProvider {
 }
 
 interface BasicConsumerModuleInfo extends BasicModuleInfo {
-  consumerList: Array<string>;
+  consumerList?: Array<string>;
 }
 
 export interface ConsumerModuleInfoWithPublicPath
@@ -90,7 +103,8 @@ export type ConsumerModuleInfo =
 
 export type ProviderModuleInfo =
   | BasicProviderModuleInfoWithPublicPath
-  | BasicProviderModuleInfoWithGetPublicPath;
+  | BasicProviderModuleInfoWithGetPublicPath
+  | BasicProviderModuleInfo;
 
 export type ModuleInfo =
   | ConsumerModuleInfo

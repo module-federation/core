@@ -6,8 +6,12 @@ import {
   computeDeploymentSnapshot,
   createDeploymentClient,
   createDiscoveryHandler,
+  createHttpDeploymentClient,
   createMemoryDeploymentStore,
   DeploymentSnapshotExpiredError,
+  projectDeploymentSnapshot,
+  projectGlobalModuleInfo,
+  projectModuleInfoEntry,
   resolveManifest,
   SNAPSHOT_EXPIRED_CODE,
 } from '../src/deployment';
@@ -595,6 +599,305 @@ describe('@module-federation/sdk deployment helpers', () => {
       source: 'shop-children',
       moduleName: 'app:shop',
       expose: './App',
+    });
+  });
+
+  it('projectModuleInfoEntry and projectGlobalModuleInfo slim snapshots with configurable assetsMode and preserve protocol fields', () => {
+    const richProvider = {
+      version: '1.0.0',
+      buildVersion: 'build-42',
+      globalName: 'svc_shop',
+      serviceBaseUrl: 'https://svc.example.com',
+      remoteEntry: 'remoteEntry.js',
+      remoteEntryType: 'global',
+      ssrRemoteEntry: 'ssr/remoteEntry.js',
+      ssrRemoteEntryType: 'commonjs-module',
+      getPublicPath: 'function() { return "https://cdn.example.com/shop/"; }',
+      remoteTypes: '@mf-types/index.d.ts',
+      remoteTypesZip: '@mf-types.zip',
+      remoteTypesAPI: 'https://types.example.com',
+      consumerList: ['portal'],
+      remotesInfo: {
+        ui_lib: { matchedVersion: '2.0.0' },
+      },
+      shared: [
+        {
+          sharedName: 'react',
+          version: '19.0.0',
+          assets: {
+            js: { sync: ['react.sync.js'], async: ['react.async.js'] },
+            css: { sync: [], async: ['react.async.css'] },
+          },
+        },
+      ],
+      modules: [
+        {
+          moduleName: 'App',
+          modulePath: './App',
+          render: 'bridge' as const,
+          servicePath: '/__mf_service/App',
+          assets: {
+            js: {
+              sync: ['static/js/app.sync.js'],
+              async: ['static/js/heavy.async.js'],
+            },
+            css: {
+              sync: ['static/css/app.sync.css'],
+              async: ['static/css/lazy.async.css'],
+            },
+          },
+        },
+      ],
+    };
+
+    const slimDefault = projectModuleInfoEntry(richProvider as any) as any;
+    // Static publicPath replaces getPublicPath; default remoteEntryType/types/consumerList/shared omitted.
+    expect(slimDefault.publicPath).toBe('https://cdn.example.com/shop/');
+    expect(slimDefault.getPublicPath).toBeUndefined();
+    expect(slimDefault.remoteEntryType).toBeUndefined();
+    expect(slimDefault.remoteTypes).toBeUndefined();
+    expect(slimDefault.remoteTypesZip).toBeUndefined();
+    expect(slimDefault.remoteTypesAPI).toBeUndefined();
+    expect(slimDefault.consumerList).toBeUndefined();
+    expect(slimDefault.shared).toBeUndefined();
+    // Protocol & second-layer dependency fields preserved.
+    expect(slimDefault.buildVersion).toBe('build-42');
+    expect(slimDefault.serviceBaseUrl).toBe('https://svc.example.com');
+    expect(slimDefault.ssrRemoteEntry).toBe('ssr/remoteEntry.js');
+    expect(slimDefault.ssrRemoteEntryType).toBe('commonjs-module');
+    expect(slimDefault.remotesInfo).toEqual({
+      ui_lib: { matchedVersion: '2.0.0' },
+    });
+    expect(slimDefault.modules).toEqual([
+      {
+        moduleName: 'App',
+        modulePath: './App',
+        render: 'bridge',
+        servicePath: '/__mf_service/App',
+        assets: {
+          js: { sync: ['static/js/app.sync.js'] },
+          css: { sync: ['static/css/app.sync.css'] },
+        },
+      },
+    ]);
+
+    // Configurable assetsMode: 'none' and includeShared: true.
+    const noAssets = projectModuleInfoEntry(richProvider as any, {
+      assetsMode: 'none',
+      includeShared: true,
+    }) as any;
+    expect(noAssets.modules[0].assets).toBeUndefined();
+    expect(noAssets.modules[0].servicePath).toBe('/__mf_service/App');
+    expect(noAssets.shared).toHaveLength(1);
+    expect(noAssets.shared[0].assets).toBeUndefined();
+
+    // Configurable assetsMode: 'all'.
+    const allAssets = projectModuleInfoEntry(richProvider as any, {
+      assetsMode: 'all',
+    }) as any;
+    expect(allAssets.modules[0].assets.js.async).toEqual([
+      'static/js/heavy.async.js',
+    ]);
+
+    // Transitive closure scoping via projectGlobalModuleInfo.
+    const scoped = projectGlobalModuleInfo(
+      {
+        portal: {
+          version: '',
+          remotesInfo: {
+            svc_shop: { matchedVersion: '1.0.0' },
+            unused_app: { matchedVersion: '9.9.9' },
+          },
+        } as any,
+        'svc_shop:1.0.0': richProvider as any,
+        'ui_lib:2.0.0': {
+          version: '2.0.0',
+          globalName: 'ui_lib',
+          remoteEntry: 'remoteEntry.js',
+          remoteEntryType: 'module',
+          publicPath: 'https://cdn.example.com/ui/',
+          remotesInfo: {},
+          shared: [],
+          modules: [],
+        } as any,
+        'unused_app:9.9.9': {
+          version: '9.9.9',
+          globalName: 'unused_app',
+          remoteEntry: 'remoteEntry.js',
+          publicPath: 'https://cdn.example.com/unused/',
+          modules: [],
+        } as any,
+      },
+      {
+        keys: ['portal', 'svc_shop:1.0.0'],
+        consumerKey: 'portal',
+      },
+    );
+
+    expect(Object.keys(scoped).sort()).toEqual([
+      'portal',
+      'svc_shop:1.0.0',
+      'ui_lib:2.0.0',
+    ]);
+    expect((scoped.portal as any).remotesInfo).toEqual({
+      svc_shop: { matchedVersion: '1.0.0' },
+    });
+    // Non-global remoteEntryType is preserved; empty remotesInfo is omitted.
+    expect((scoped['ui_lib:2.0.0'] as any).remoteEntryType).toBe('module');
+    expect((scoped['ui_lib:2.0.0'] as any).remotesInfo).toBeUndefined();
+  });
+
+  it('supports progressive phases (initial / completion / route), CDN immutable caching, priority forwarding, and sid drift 409 across handler & HTTP client', async () => {
+    const store = createMemoryDeploymentStore();
+    const depV1 = await computeDeploymentSnapshot(
+      {
+        consumer: 'portal',
+        sid: 'sid-v1',
+        applications: [
+          {
+            manifestUrl: 'https://cdn.example.com/shop/v1/mf-manifest.json',
+            route: 'shop/*',
+            expose: './App',
+            title: 'Shop',
+            meta: { icon: 'cart' },
+            children: false,
+          },
+          {
+            manifestUrl: 'https://cdn.example.com/rec/v1/mf-manifest.json',
+            route: 'rec/*',
+            expose: './App',
+            title: 'Recommend',
+            meta: { icon: 'star' },
+            children: false,
+          },
+        ],
+      },
+      { loadManifest },
+    );
+    const depId1 = await store.save('portal', depV1);
+    await store.activate('portal', depId1);
+
+    // Direct projection check: initial phase keeps only matched module + transitive ui_lib, unmatched sibling as skeleton.
+    const initialProj = projectDeploymentSnapshot(depV1, {
+      phase: 'initial',
+      pathname: '/shop/home',
+    });
+    expect(initialProj.hasCompletion).toBe(true);
+    expect(initialProj.sid).toBe('sid-v1');
+    expect(initialProj.routes).toEqual([
+      expect.objectContaining({
+        route: 'shop/*',
+        moduleName: 'shop',
+        title: 'Shop',
+        meta: { icon: 'cart' },
+      }),
+      {
+        route: 'rec/*',
+        title: 'Recommend',
+        meta: { icon: 'star' },
+      },
+    ]);
+    expect(Object.keys(initialProj.moduleInfo).sort()).toEqual([
+      'portal',
+      'shop:https://cdn.example.com/shop/v1/mf-manifest.json',
+      'ui_lib:https://cdn.example.com/ui/v1/mf-manifest.json',
+    ]);
+
+    // HTTP handler + HTTP client end-to-end across initial, completion, route, and 409 drift.
+    const handler = createDiscoveryHandler({
+      rootSource: 'portal',
+      readDeployment: (input) => store.read(input),
+    });
+
+    const recordedCalls: Array<{
+      url: string;
+      priority?: string;
+      cacheControl: string | null;
+    }> = [];
+    const mockFetch = async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      const response = await handler(new Request(url, init));
+      recordedCalls.push({
+        url,
+        priority: (init as RequestInit & { priority?: string })?.priority,
+        cacheControl: response.headers.get('cache-control'),
+      });
+      return response;
+    };
+
+    const httpClient = createHttpDeploymentClient({
+      endpoint: 'https://portal.test/api/discovery',
+      fetch: mockFetch as typeof fetch,
+    });
+
+    const initialRes = await httpClient.getApplications({
+      consumer: null,
+      pathname: '/shop/home',
+      search: '',
+      basename: '/',
+      mountId: 'root',
+      phase: 'initial',
+      priority: 'high',
+    });
+    expect(initialRes.sid).toBe('sid-v1');
+    expect(initialRes.hasCompletion).toBe(true);
+    expect(recordedCalls[0].cacheControl).toBe('no-store');
+    expect(recordedCalls[0].priority).toBe('high');
+
+    const completionRes = await httpClient.getApplications({
+      consumer: null,
+      pathname: '/',
+      search: '',
+      basename: '/',
+      mountId: 'root',
+      phase: 'completion',
+      priority: 'low',
+      sid: initialRes.sid,
+    });
+    expect(completionRes.routes).toHaveLength(2);
+    expect((completionRes.routes[1] as any).moduleName).toBe('recommendation');
+    expect(recordedCalls[1].priority).toBe('low');
+    expect(recordedCalls[1].cacheControl).toBe(
+      'public, max-age=31536000, immutable',
+    );
+
+    const routeRes = await httpClient.getApplications({
+      consumer: null,
+      pathname: '/rec/top',
+      search: '',
+      basename: '/',
+      mountId: 'root',
+      phase: 'route',
+      priority: 'high',
+      sid: initialRes.sid,
+    });
+    expect(routeRes.routes).toHaveLength(1);
+    expect((routeRes.routes[0] as any).moduleName).toBe('recommendation');
+    expect(recordedCalls[2].priority).toBe('high');
+    expect(recordedCalls[2].cacheControl).toBe(
+      'public, max-age=31536000, immutable',
+    );
+
+    // Publish v2 with a new sid -> completion/route bound to sid-v1 returns 409 & throws DeploymentSnapshotExpiredError.
+    const depV2 = { ...depV1, sid: 'sid-v2' };
+    const depId2 = await store.save('portal', depV2);
+    await store.activate('portal', depId2);
+
+    await expect(
+      httpClient.getApplications({
+        consumer: null,
+        pathname: '/rec/top',
+        search: '',
+        basename: '/',
+        mountId: 'root',
+        phase: 'route',
+        priority: 'high',
+        sid: 'sid-v1',
+      }),
+    ).rejects.toMatchObject({
+      code: SNAPSHOT_EXPIRED_CODE,
+      expectedSid: 'sid-v1',
+      receivedSid: 'sid-v2',
     });
   });
 });

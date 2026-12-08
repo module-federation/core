@@ -7,6 +7,7 @@ import {
   MANIFEST_EXT,
 } from './constant';
 import { getProcessEnv, isBrowserEnv, isReactNativeEnv } from './env';
+import { inferAutoPublicPath } from './generateSnapshotFromManifest';
 
 const LOG_CATEGORY = '[ Federation Runtime ]';
 
@@ -179,7 +180,12 @@ const generateShareFilename = (pkgName: string, withExt: boolean): string => {
 
 type ResourceUrlInfo =
   | { getPublicPath: string }
-  | { publicPath: string; ssrPublicPath?: string };
+  | { publicPath: string; ssrPublicPath?: string }
+  | { remoteEntry?: string; ssrRemoteEntry?: string; version?: string };
+
+function isAbsoluteResourceUrl(url: string): boolean {
+  return /^https?:\/\//i.test(url) || url.startsWith('//');
+}
 
 function getResourceUrl(module: ModuleInfo, sourceUrl: string): string;
 function getResourceUrl(module: ResourceUrlInfo, sourceUrl: string): string;
@@ -187,7 +193,15 @@ function getResourceUrl(
   module: ModuleInfo | ResourceUrlInfo,
   sourceUrl: string,
 ): string {
-  if ('getPublicPath' in module) {
+  if (isAbsoluteResourceUrl(sourceUrl)) {
+    return sourceUrl;
+  }
+
+  if (
+    'getPublicPath' in module &&
+    typeof module.getPublicPath === 'string' &&
+    module.getPublicPath
+  ) {
     let publicPath;
 
     if (!module.getPublicPath.startsWith('function')) {
@@ -197,7 +211,7 @@ function getResourceUrl(
     }
 
     return `${publicPath}${sourceUrl}`;
-  } else if ('publicPath' in module) {
+  } else if ('publicPath' in module && typeof module.publicPath === 'string') {
     if (
       !isBrowserEnv() &&
       !isReactNativeEnv() &&
@@ -208,6 +222,26 @@ function getResourceUrl(
     }
     return `${module.publicPath}${sourceUrl}`;
   } else {
+    const fallbackBase =
+      !isBrowserEnv() &&
+      !isReactNativeEnv() &&
+      'ssrRemoteEntry' in module &&
+      typeof module.ssrRemoteEntry === 'string' &&
+      isAbsoluteResourceUrl(module.ssrRemoteEntry)
+        ? module.ssrRemoteEntry
+        : 'remoteEntry' in module &&
+            typeof module.remoteEntry === 'string' &&
+            isAbsoluteResourceUrl(module.remoteEntry)
+          ? module.remoteEntry
+          : 'version' in module &&
+              typeof module.version === 'string' &&
+              isAbsoluteResourceUrl(module.version)
+            ? module.version
+            : undefined;
+    if (fallbackBase) {
+      return `${inferAutoPublicPath(fallbackBase)}${sourceUrl}`;
+    }
+
     console.warn(
       'Cannot get resource URL. If in debug mode, please ignore.',
       module,
