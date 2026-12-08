@@ -4,7 +4,7 @@ import ThemeDiagram from '@components/ThemeDiagram';
 
 :::tip 开箱即用参考实现
 
-Modern.js 已完整内置本章全部构建插件与服务端/运行时集成（用户仅需配置 `isService: true` 与 `moduleFederation.serviceProvider` / `services`），详见 [Modern.js Service App 指南](https://modernjs.dev/zh/guides/advanced-features/module-federation/service-app.html)。
+Modern.js 已完整内置本章全部构建插件与服务端/运行时集成（用户仅需配置 `isService: true` 与 `moduleFederation.serviceProvider` / `services`），详见 [Modern.js Service App 指南](https://modernjs.dev/zh/guides/advanced-features/module-federation/service-app/basic.html)。
 
 :::
 
@@ -35,7 +35,7 @@ export default createFrameworkBridgeComponent({
 
 在编译阶段，Module Federation Core 与元框架构建插件按以下分工协作生成 `mf-manifest.json`：
 
-1. **Core 自动静态识别**：`@module-federation/manifest` 在编译期扫描 `exposes` AST，识别到 `createBridgeComponent({ isService: true })` 后，自动在构建统计对象 `stats.exposes[i]` 上标记 `render: 'bridge'` 与 `isService: true`。
+1. **Core 静态识别（按需开启）**：`@module-federation/manifest` 在编译期可通过 `manifest: { collectBridgeMetadata: true }` 扫描 `exposes` AST（Core 中默认 `false` 以避免非 Bridge 项目的额外开销；Modern.js 等内置框架会对带 `exposes` 的生产者默认开启），识别到 `createBridgeComponent({ isService: true })` 后，自动在构建统计对象 `stats.exposes[i]` 上标记 `render: 'bridge'` 与 `isService: true`。
 2. **元框架构建插件补充部署路由元信息**：由于 Core 本身不感知元框架将 HTTP 服务挂载在哪个域名和路由前缀下，`ManifestManager` 要求元框架插件（例如通过 `manifest.additionalData` 钩子）为包含 Service expose 的构建补充两个公开地址字段：
    - `stats.metaData.serviceBaseUrl`：生产者 HTTP 服务的公开基址（例如由框架配置的公开 `origin` + `server.baseUrl` 合成，如 `'https://weather.example.com/weather/'`，与静态资源 CDN `publicPath` 相互独立）；
    - `stats.exposes[i].servicePath`：该 expose 相对于 `serviceBaseUrl` 的服务端点路径（例如 `'_mf/service/WeatherApp'`）。
@@ -146,13 +146,46 @@ bridgeServicePlugin({
 });
 ```
 
-2. **宿主服务端同源网关**：在宿主服务器挂载匹配 `/_mf/service/:encodedModuleId` 的路由处理器：
+2. **宿主服务端同源网关（默认推荐）**：在宿主服务器挂载匹配 `/_mf/service/:encodedModuleId` 的路由处理器：
    - 校验请求 `Origin` / `Referer`、页面 URL 与参数边界（切勿信任浏览器 POST 体传入任意远程 URL）；
    - 在服务端根据宿主可信 `remotes` 配置（及服务端 `runtimePlugins`）解析出目标模块的最终 Snapshot，获取可信上游 Service URL；
    - 附加上游认证头 `serviceHeaders` 与白名单 `forwardHeaders`（可将透明转发层的 `forwardHttpErrors` 设为 `true` 以保留水合前上游 HTTP 状态码），将流式响应回传给浏览器接收器。
+
+3. **纯静态无后端 CSR 宿主（可选 `direct: true` + `cors` 直连模式）**：若消费端部署在无 BFF/网关的纯静态托管环境（CDN / OSS / S3）且生产者公网可达，可在生产者 `createBridgeServiceHandler` 中开启 `cors: ['https://csr-host.example.com']`（支持 `boolean | string | string[]`，自动处理 `OPTIONS` 204 预检与 Origin 白名单校验），并在浏览器端 `bridgeServicePlugin` 中显式配置 `direct: true`（全局或按模块策略）。开启后浏览器将直接向 Snapshot 中的 `serviceBaseUrl + servicePath` 发起请求（不携带宿主域名 Cookie，也无法使用服务端私有 `serviceHeaders`）；凡具备服务端或边缘网关能力的宿主，仍应优先使用默认同源网关模式。
+
+## Edge 运行时与自定义传输
+
+在 Cloudflare Workers 等纯 WinterTC 边缘运行时中（无 `node:*`、`Buffer`、`eval` / `vm`），使用专用 Edge 子路径入口并配合 `fetch` / `resolveFetch` 接入 Service Binding 或 Workers for Platforms：
+
+- **构建裁剪**：在 Rspack / Enhanced MF 插件配置中设置 `experiments.optimization.target: 'webworker'`，自动移除 Node `eval` / `vm` 入口加载代码，同时保留非浏览器服务端语义。
+- **零 Node 依赖子路径**：服务端合流使用 `@module-federation/bridge-react/ssr-edge`（调用 `controller.processReadableStream(readableStream)`），Service 端点与插件使用 `@module-federation/bridge-react/service-edge`，生产者入口使用 `@module-federation/bridge-react/server-edge`（或依赖打包器自动匹配 `workerd` / `worker` / `edge-light` 条件导出）。
+- **自定义传输（`fetch` 与 `resolveFetch`）**：`bridgeServicePlugin` 支持按模块 ID、容器名、全局通配 `'*'` 或顶层默认项注入自定义 `fetch` 或按请求动态解析的 `resolveFetch`（同时适用于 Node 与 Edge）：
+
+```ts title="framework/runtime/service.edge.ts"
+import { bridgeServicePlugin } from '@module-federation/bridge-react/service-edge';
+
+bridgeServicePlugin({
+  // 顶层或 '*' 默认策略：例如按 remoteName 路由到 Cloudflare Workers for Platforms
+  '*': {
+    resolveFetch: ({ remoteName }) => {
+      const worker = env.DISPATCHER.get(remoteName);
+      return (input, init) => worker.fetch(input, init);
+    },
+  },
+  // 单模块精确策略：直连同节点 Service Binding（零公网往返）
+  'weather/WeatherApp': {
+    timeoutMs: 15_000,
+    forwardHeaders: ['accept-language'],
+    fetch: (input, init) => env.WEATHER_SERVICE.fetch(input, init),
+  },
+});
+```
 
 ## 运行限制与默认配额
 
 - **业务 Props 约束**：跨 HTTP 传输的业务 Props 必须可 JSON 序列化。
 - **`memoryRoute` 边界校验**：`createBridgeServiceHandler` 内置 HTTP 入参校验，自动验证并透传 `/` 开头的 `entryPath`、最多 256 条 `/` 开头 `pathname` 的 `initialEntries`、合法整数 `initialIndex`、可序列化 `initialState` 与 `/` 开头的 `basename`。
-- **结果缓存与体积限制**：缓存默认关闭，开启时需指定 `maxAgeMs`（默认上限 128 条 / 32 MiB / 单条 `min(1 MiB, maxBytes)`），HTTP 响应始终带 `Cache-Control: no-store`；单条消息/请求体默认上限 3 MiB、单帧 HTML 2 MiB、待处理队列 4 MiB，默认超时 30 秒直至流完整结束（EOF）。
+- **结果缓存与体积限制**：缓存默认关闭，开启时需指定 `maxAgeMs`（Node 默认上限 128 条 / 32 MiB / 单条 `min(1 MiB, maxBytes)`；Edge Isolate 默认上限 64 条 / 4 MiB / 单条 `min(512 KiB, maxBytes)`，可通过 `maxEntries`、`maxBytes`、`maxEntryBytes` 或 `runtime: 'node' | 'edge'` 调整），HTTP 响应始终带 `Cache-Control: no-store`；单条消息/请求体默认上限 3 MiB、单帧 HTML 2 MiB、待处理队列 4 MiB，默认超时 30 秒直至流完整结束（EOF）。
+- **重定向拒绝**：`fetchBridgeService` 使用 `redirect: 'manual'` 并显式拒绝 3xx 重定向，确保在 `workerd` 与 Node 中行为一致且不会跟随不可信上游跳转。
+
+下一步，请继续阅读 [接入 RSC Service App](/guide/bridge/react/framework-adapter/rsc-service-app.html)。

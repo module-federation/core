@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="980" height="240" viewBox="0 0 980 240" fill="none">
+  <rect x="0.5" y="0.5" width="979" height="239" rx="12" fill="#141417" stroke="#27272a" />
+  
+    <path d="M24.0 31.3 L229.8 31.4 L228.5 209.5 L24.8 210.0" fill="#1c1c21" stroke="none" /><path d="M24.3 30.7 C66.7 29.7, 107.9 30.1, 231.3 28.6 M23.6 29.9 C97.4 29.8, 169.6 29.5, 230.0 29.9 M231.4 31.4 C231.0 88.6, 232.3 150.8, 229.7 209.3 M230.5 29.4 C229.2 92.6, 229.2 154.1, 230.6 210.5 M231.1 210.4 C177.6 210.6, 125.6 209.9, 24.2 209.2 M229.8 210.1 C160.4 210.7, 91.2 210.7, 24.1 209.8 M24.7 210.3 C24.6 154.8, 23.7 95.7, 24.4 28.9 M24.4 210.5 C24.0 162.1, 24.2 113.8, 24.5 30.6" fill="none" stroke="#d4d4d8" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
+    <text x="42" y="62" fill="#f4f4f5" font-family="'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif" font-size="13.5" font-weight="700">1. Stage</text>
+    <rect x="42" y="78" width="122" height="22" rx="11" fill="#132742" stroke="#228be6" stroke-width="1.2" />
+  <text x="103" y="92.8" text-anchor="middle" fill="#74c0fc" font-family="'SF Mono', 'JetBrains Mono', monospace" font-size="10.8" font-weight="600">txId = tx_01</text>
+    <rect x="42" y="118" width="170" height="72" rx="6" fill="#18181c" stroke="#3f3f46" />
+    <text x="127" y="148" text-anchor="middle" fill="#f4f4f5" font-family="'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif" font-size="12" font-weight="600">Match path layers</text>
+    <text x="127" y="172" text-anchor="middle" fill="#71717a" font-family="'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif" font-size="11">No active mutation</text>
+
+    <path d="M235.7 119.6 C240.6 120.6, 247.4 119.2, 262.7 119.7 M235.8 120.2 C243.0 119.4, 249.7 119.7, 261.8 119.9" fill="none" stroke="#4dabf7" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" /><path d="M253.8 123.0 C255.7 122.2, 257.2 122.1, 261.5 120.2 M254.0 123.4 C255.8 122.5, 258.2 121.7, 261.7 120.2" fill="none" stroke="#4dabf7" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" /><path d="M254.0 117.0 C255.7 117.8, 257.0 117.4, 262.2 119.6 M253.9 116.5 C256.8 117.8, 259.3 118.8, 261.7 120.2" fill="none" stroke="#4dabf7" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" />
+
+    <path d="M266.9 31.4 L475.2 29.2 L473.5 209.4 L269.5 211.2" fill="#132742" stroke="none" /><path d="M268.5 29.5 C310.8 31.4, 357.3 30.6, 472.9 30.1 M267.6 29.8 C313.4 30.4, 359.3 30.7, 474.5 29.7 M472.8 31.4 C475.1 70.5, 474.2 110.7, 472.9 208.7 M473.3 30.0 C474.0 95.3, 474.1 161.8, 473.7 210.2 M473.9 210.0 C428.1 209.1, 382.8 210.9, 268.6 211.1 M474.2 210.4 C392.2 209.2, 310.6 209.4, 268.0 209.5 M266.5 209.7 C268.1 140.2, 268.0 73.0, 267.4 28.9 M268.6 209.7 C268.0 141.1, 268.5 73.2, 267.6 30.3" fill="none" stroke="#4dabf7" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+    <text x="286" y="62" fill="#74c0fc" font-family="'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif" font-size="13.5" font-weight="700">2. Commit</text>
+    <rect x="286" y="78" width="128" height="22" rx="11" fill="#18181c" stroke="#2f9e44" stroke-width="1.2" />
+  <text x="350" y="92.8" text-anchor="middle" fill="#8ce99a" font-family="'SF Mono', 'JetBrains Mono', monospace" font-size="10.8" font-weight="600">onCommit(tx)</text>
+    <rect x="286" y="118" width="170" height="72" rx="6" fill="#18181c" stroke="#228be6" />
+    <text x="371" y="148" text-anchor="middle" fill="#f4f4f5" font-family="'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif" font-size="12" font-weight="600">Atomic route mount</text>
+    <text x="371" y="172" text-anchor="middle" fill="#71717a" font-family="'SF Mono', 'JetBrains Mono', ui-monospace, Menlo, monospace" font-size="10.5">abort → onDiscard</text>
+
+    <path d="M480.7 120.7 C484.7 119.6, 490.9 121.2, 505.9 121.0 M479.7 120.5 C488.9 119.5, 498.3 119.8, 506.6 119.6" fill="none" stroke="#4dabf7" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" /><path d="M498.3 123.5 C499.8 123.0, 500.9 121.6, 506.4 119.5 M498.0 123.5 C500.4 122.4, 503.7 121.3, 506.1 120.1" fill="none" stroke="#4dabf7" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" /><path d="M497.2 116.2 C499.8 117.2, 502.0 118.2, 505.9 120.2 M497.8 116.1 C499.8 116.9, 501.6 118.1, 506.1 120.1" fill="none" stroke="#4dabf7" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" />
+
+    <path d="M513.0 31.5 L717.5 30.2 L718.5 209.2 L511.0 209.2" fill="#1c1c21" stroke="none" /><path d="M512.6 31.2 C557.7 30.4, 604.0 31.1, 717.3 28.8 M511.7 29.8 C572.0 30.9, 631.5 30.5, 717.6 29.6 M717.3 31.3 C719.2 88.4, 719.2 145.7, 719.3 211.1 M717.6 30.7 C717.2 99.6, 717.4 167.9, 718.5 209.9 M719.4 209.6 C637.3 210.3, 557.6 209.2, 513.1 210.3 M718.7 209.4 C665.3 209.1, 612.4 209.5, 511.8 210.5 M511.4 209.1 C510.5 164.7, 511.2 119.3, 510.5 28.9 M511.3 210.4 C510.4 157.6, 511.1 104.5, 512.2 29.9" fill="none" stroke="#51cf66" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" />
+    <text x="530" y="62" fill="#8ce99a" font-family="'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif" font-size="13.5" font-weight="700">3. SSR Hydrate</text>
+    <rect x="530" y="78" width="152" height="22" rx="11" fill="#132a1c" stroke="#2f9e44" stroke-width="1.2" />
+  <text x="606" y="92.8" text-anchor="middle" fill="#8ce99a" font-family="'SF Mono', 'JetBrains Mono', monospace" font-size="10.8" font-weight="600">dehydrate → hydrate</text>
+    <rect x="530" y="118" width="170" height="72" rx="6" fill="#18181c" stroke="#2f9e44" />
+    <text x="615" y="148" text-anchor="middle" fill="#f4f4f5" font-family="'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif" font-size="12" font-weight="600">Inlines exact sid</text>
+    <text x="615" y="172" text-anchor="middle" fill="#8ce99a" font-family="'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif" font-size="11">0 hydration drift</text>
+
+    <path d="M722.8 118.9 C728.9 121.1, 737.2 120.0, 749.1 119.5 M723.5 119.4 C729.6 120.0, 736.5 120.3, 749.9 120.6" fill="none" stroke="#fcc419" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" /><path d="M741.4 124.0 C743.8 122.5, 745.9 122.5, 750.1 120.1 M741.9 123.7 C744.0 122.9, 745.9 121.7, 749.8 119.9" fill="none" stroke="#fcc419" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" /><path d="M741.6 116.6 C743.8 116.8, 745.7 117.9, 749.5 119.5 M741.8 116.2 C744.4 117.3, 747.1 118.7, 749.8 119.9" fill="none" stroke="#fcc419" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" />
+
+    <path d="M756.6 30.4 L954.7 30.7 L957.1 208.9 L755.2 210.7" fill="#2b2110" stroke="none" /><path d="M757.1 29.0 C801.6 28.3, 846.6 30.6, 957.3 30.9 M755.5 30.6 C831.7 28.6, 905.9 29.2, 956.4 29.8 M956.1 30.9 C954.7 83.9, 955.2 137.3, 955.8 210.2 M956.5 30.1 C954.4 97.9, 954.5 164.0, 956.2 209.4 M956.8 209.1 C901.3 208.6, 844.8 208.5, 756.8 208.9 M956.4 210.1 C886.0 210.5, 817.3 210.4, 756.3 209.6 M757.1 209.3 C756.1 146.1, 753.8 80.6, 754.6 30.2 M755.6 209.6 C755.5 163.0, 755.6 117.3, 755.3 29.7" fill="none" stroke="#fcc419" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" />
+    <text x="774" y="62" fill="#ffd43b" font-family="'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif" font-size="13.5" font-weight="700">4. Drift Guard</text>
+    <rect x="774" y="78" width="118" height="22" rx="11" fill="#18181c" stroke="#e67700" stroke-width="1.2" />
+  <text x="833" y="92.8" text-anchor="middle" fill="#ffd43b" font-family="'SF Mono', 'JetBrains Mono', monospace" font-size="10.8" font-weight="600">HTTP 409</text>
+    <rect x="774" y="118" width="164" height="72" rx="6" fill="#18181c" stroke="#e67700" />
+    <text x="856" y="148" text-anchor="middle" fill="#f4f4f5" font-family="'SF Mono', 'JetBrains Mono', ui-monospace, Menlo, monospace" font-size="11.5" font-weight="600">v1 → v2 (new sid)</text>
+    <text x="856" y="172" text-anchor="middle" fill="#a1a1aa" font-family="'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif" font-size="11">Safe reload / defer</text>
+  
+</svg>

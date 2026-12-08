@@ -1,0 +1,76 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="980" height="352" viewBox="0 0 980 352" fill="none">
+  <rect x="0.5" y="0.5" width="979" height="351" rx="12" fill="#ffffff" stroke="#e9ecef" />
+  
+    <!-- Left Window: URL-Routed Portal -->
+    <path d="M23.8 22.6 L466.7 22.5 L467.1 329.0 L24.4 328.6" fill="#f8f9fa" stroke="none" /><path d="M24.0 24.6 C117.6 23.9, 210.3 24.6, 467.5 24.1 M24.2 24.3 C193.3 23.7, 361.9 23.1, 468.4 24.0 M468.9 24.1 C467.6 96.1, 467.2 165.7, 468.2 327.1 M468.5 23.9 C466.4 123.5, 467.4 222.3, 468.0 328.2 M468.7 327.4 C306.2 328.9, 145.5 328.1, 24.0 328.1 M468.3 328.3 C365.1 326.7, 262.5 327.3, 23.9 327.8 M24.7 327.1 C24.2 240.3, 23.2 151.9, 23.0 25.1 M24.1 327.6 C22.7 227.4, 23.2 127.5, 23.8 23.8" fill="none" stroke="#343a40" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+  <path d="M23.6 53.8 C119.1 53.2, 213.0 54.1, 468.2 54.5 M23.7 54.1 C194.4 53.2, 365.0 53.0, 468.1 54.0" fill="none" stroke="#adb5bd" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" />
+  <circle cx="40" cy="39" r="3.8" fill="#ff8787" />
+  <circle cx="53" cy="39" r="3.8" fill="#ffd43b" />
+  <circle cx="66" cy="39" r="3.8" fill="#69db7c" />
+  <rect x="82" y="31" width="236" height="16" rx="4" fill="#ffffff" stroke="#ced4da" />
+  <text x="90" y="42.5" fill="#868e96" font-family="'SF Mono', 'JetBrains Mono', ui-monospace, Menlo, monospace" font-size="10">/weather/forecast/mon</text>
+    <text x="44" y="80" fill="#212529" font-family="'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif" font-size="13.5" font-weight="700">URL-Routed Portal</text>
+    <rect x="326" y="63" width="124" height="22" rx="11" fill="#ffffff" stroke="#ced4da" stroke-width="1.2" />
+  <text x="388" y="77.8" text-anchor="middle" fill="#495057" font-family="'SF Mono', 'JetBrains Mono', monospace" font-size="10.8" font-weight="600">basename sync</text>
+
+    <!-- Left nav skeleton + single routed app -->
+    <path d="M45.1 97.2 L140.6 98.7 L141.3 308.7 L43.3 309.2" fill="#ffffff" stroke="none" /><path d="M44.9 97.1 C64.8 98.8, 84.9 97.1, 139.5 96.5 M43.8 97.5 C63.6 97.1, 85.2 97.9, 139.9 98.7 M138.9 97.4 C140.5 141.7, 139.3 184.8, 138.9 309.2 M140.1 98.4 C140.1 153.2, 139.3 208.4, 139.5 307.8 M139.9 306.5 C102.7 308.7, 63.5 309.9, 45.4 307.0 M140.5 308.0 C111.5 307.3, 83.2 306.8, 44.0 308.0 M43.4 308.4 C43.7 231.0, 44.1 155.7, 44.7 98.9 M44.2 307.5 C42.9 259.5, 43.3 209.8, 43.8 98.1" fill="none" stroke="#adb5bd" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
+    <rect x="56" y="116" width="72" height="18" rx="4" fill="#e7f5ff" stroke="#74c0fc" />
+    <text x="92" y="129" text-anchor="middle" fill="#1864ab" font-family="'SF Mono', 'JetBrains Mono', ui-monospace, Menlo, monospace" font-size="9.5">/weather</text>
+    <rect x="56" y="144" width="72" height="12" rx="4" fill="#e9ecef" />
+    <rect x="56" y="166" width="72" height="12" rx="4" fill="#e9ecef" />
+
+    <path d="M151.5 97.0 L446.8 98.5 L449.3 306.7 L150.6 307.7" fill="#ffffff" stroke="none" /><path d="M151.7 99.1 C215.4 98.1, 280.4 99.5, 447.5 96.9 M152.1 98.1 C260.6 98.0, 368.0 97.2, 448.5 97.8 M446.7 97.3 C449.8 169.8, 449.9 240.1, 447.9 307.2 M447.9 98.5 C449.1 141.4, 448.3 185.9, 447.3 307.5 M447.7 308.4 C373.0 307.4, 300.3 307.7, 152.0 307.7 M447.6 307.5 C377.7 308.0, 308.4 308.8, 151.6 308.4 M150.6 307.2 C152.7 248.8, 152.3 192.1, 151.6 99.3 M151.9 308.6 C150.7 244.9, 151.3 182.3, 151.6 97.9" fill="none" stroke="#1971c2" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
+    <text x="170" y="126" fill="#1864ab" font-family="'SF Mono', 'JetBrains Mono', ui-monospace, Menlo, monospace" font-size="12" font-weight="700">WeatherApp</text>
+    <rect x="170" y="140" width="140" height="10" rx="5" fill="#ced4da" />
+    <path d="M170.5 165.9 L431.2 165.1 L430.2 288.6 L169.7 287.3" fill="#ebfbee" stroke="none" /><path d="M170.9 165.1 C226.4 166.6, 284.9 166.2, 430.8 166.9 M170.1 165.7 C260.3 165.8, 349.8 166.3, 430.3 166.3 M430.8 165.1 C430.7 211.9, 430.0 260.4, 429.9 287.4 M430.1 166.1 C430.3 200.0, 430.3 234.1, 430.2 288.0 M430.3 287.3 C376.7 288.3, 321.0 287.0, 169.3 287.4 M429.6 288.1 C370.3 287.5, 311.0 287.7, 169.7 288.5 M169.6 289.4 C170.6 245.3, 171.5 204.3, 170.9 166.1 M169.5 287.6 C170.2 262.6, 170.8 237.5, 170.1 166.1" fill="none" stroke="#2f9e44" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="6 4" />
+    <text x="186" y="196" fill="#2b8a3e" font-family="'SF Mono', 'JetBrains Mono', ui-monospace, Menlo, monospace" font-size="11.5" font-weight="700">Nested: WindApp</text>
+    <rect x="186" y="212" width="180" height="10" rx="5" fill="#8ce99a" />
+    <rect x="186" y="232" width="120" height="10" rx="5" fill="#8ce99a" fill-opacity="0.6" />
+    <text x="186" y="270" fill="#868e96" font-family="'SF Mono', 'JetBrains Mono', ui-monospace, Menlo, monospace" font-size="10">/weather/wind/*</text>
+
+    <!-- Right Window: Route-Free Agentic Client -->
+    <path d="M504.2 24.7 L956.4 23.0 L957.0 329.1 L504.4 327.0" fill="#f8f9fa" stroke="none" /><path d="M504.4 23.8 C605.3 24.3, 707.6 23.8, 956.5 23.9 M503.8 24.1 C610.4 24.8, 716.9 24.4, 956.4 23.8 M957.1 24.1 C956.5 104.1, 956.2 184.6, 954.9 328.3 M956.1 24.6 C956.6 138.7, 956.2 252.6, 956.5 328.2 M956.2 328.0 C776.3 328.0, 595.0 327.5, 503.4 327.5 M956.1 328.2 C811.6 328.6, 667.7 329.0, 503.7 327.7 M503.3 329.1 C503.5 251.6, 503.2 175.2, 504.5 24.3 M503.9 327.6 C503.3 232.6, 502.9 137.0, 503.5 23.5" fill="none" stroke="#1971c2" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+  <path d="M504.4 53.8 C608.5 53.1, 713.1 53.3, 956.5 53.9 M504.1 53.7 C607.2 54.4, 711.1 54.1, 956.2 54.3" fill="none" stroke="#adb5bd" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" />
+  <circle cx="520" cy="39" r="3.8" fill="#ff8787" />
+  <circle cx="533" cy="39" r="3.8" fill="#ffd43b" />
+  <circle cx="546" cy="39" r="3.8" fill="#69db7c" />
+  <rect x="562" y="31" width="236" height="16" rx="4" fill="#ffffff" stroke="#ced4da" />
+  <text x="570" y="42.5" fill="#868e96" font-family="'SF Mono', 'JetBrains Mono', ui-monospace, Menlo, monospace" font-size="10">/workspace  (URL fixed)</text>
+    <text x="524" y="80" fill="#1864ab" font-family="'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif" font-size="13.5" font-weight="700">Route-Free Agentic Client</text>
+    <rect x="814" y="63" width="124" height="22" rx="11" fill="#e7f5ff" stroke="#74c0fc" stroke-width="1.2" />
+  <text x="876" y="77.8" text-anchor="middle" fill="#1864ab" font-family="'SF Mono', 'JetBrains Mono', monospace" font-size="10.8" font-weight="600">memoryRoute</text>
+
+    <!-- AI Chat Sidebar -->
+    <path d="M524.8 99.5 L644.8 98.3 L644.3 308.2 L523.7 308.8" fill="#ffffff" stroke="none" /><path d="M523.4 97.2 C550.6 99.1, 576.9 99.0, 643.8 98.4 M523.7 97.6 C558.4 97.7, 593.4 97.6, 644.0 98.4 M644.2 97.4 C643.4 154.7, 643.2 213.9, 643.1 306.7 M643.9 97.6 C643.5 181.5, 644.7 264.6, 643.8 308.4 M644.8 309.2 C598.9 306.3, 549.7 306.4, 524.4 309.4 M644.6 308.6 C616.9 307.3, 588.9 308.6, 524.4 307.7 M522.6 307.0 C524.3 247.6, 523.5 183.7, 524.0 96.7 M524.3 307.5 C523.2 249.6, 524.2 190.2, 524.2 97.3" fill="none" stroke="#adb5bd" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
+    <text x="536" y="122" fill="#212529" font-family="'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif" font-size="11.5" font-weight="700">Agent Chat</text>
+    <rect x="534" y="134" width="100" height="44" rx="6" fill="#e7f5ff" stroke="#74c0fc" />
+    <rect x="542" y="144" width="76" height="6" rx="3" fill="#a5d8ff" />
+    <rect x="542" y="156" width="56" height="6" rx="3" fill="#a5d8ff" />
+    <rect x="534" y="192" width="84" height="8" rx="4" fill="#ced4da" />
+    <rect x="534" y="208" width="68" height="8" rx="4" fill="#e9ecef" />
+
+    <!-- 2 Side-by-Side Isolated Multi-Page App Cards -->
+    <path d="M655.4 97.4 L789.3 99.4 L791.1 306.7 L657.4 309.1" fill="#e7f5ff" stroke="none" /><path d="M655.5 96.5 C685.6 98.9, 718.6 99.7, 790.9 97.6 M656.7 97.3 C698.4 98.4, 741.6 98.1, 789.5 97.8 M790.5 98.8 C790.5 177.5, 790.3 258.2, 791.4 306.8 M789.6 97.5 C790.9 153.6, 789.8 210.4, 790.5 308.6 M788.5 307.5 C747.1 307.2, 702.3 306.5, 654.9 308.0 M789.6 307.9 C741.3 308.4, 693.8 307.9, 655.6 308.1 M657.3 307.1 C656.5 235.1, 654.7 160.7, 655.8 98.7 M656.6 307.6 C655.3 250.2, 655.5 191.0, 656.1 97.6" fill="none" stroke="#1971c2" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" />
+    <text x="723" y="124" text-anchor="middle" fill="#1864ab" font-family="'SF Mono', 'JetBrains Mono', ui-monospace, Menlo, monospace" font-size="11.5" font-weight="700">WeatherApp</text>
+    <rect x="675" y="134" width="96" height="22" rx="11" fill="#ffffff" stroke="#74c0fc" stroke-width="1.2" />
+  <text x="723" y="148.8" text-anchor="middle" fill="#1864ab" font-family="'SF Mono', 'JetBrains Mono', monospace" font-size="10.8" font-weight="600">mem: /mon</text>
+    <rect x="670" y="170" width="106" height="58" rx="5" fill="#ffffff" stroke="#74c0fc" />
+    <rect x="680" y="182" width="66" height="8" rx="4" fill="#a5d8ff" />
+    <rect x="680" y="198" width="84" height="8" rx="4" fill="#e9ecef" />
+    <rect x="670" y="240" width="50" height="16" rx="4" fill="#ffffff" stroke="#74c0fc" />
+    <rect x="726" y="240" width="50" height="16" rx="4" fill="#a5d8ff" />
+    <text x="723" y="286" text-anchor="middle" fill="#495057" font-family="'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif" font-size="10.5">Own internal router</text>
+
+    <path d="M801.7 98.1 L935.7 98.6 L936.6 309.2 L801.7 307.7" fill="#ebfbee" stroke="none" /><path d="M801.6 97.3 C833.2 98.7, 865.5 98.7, 934.5 98.4 M802.0 97.6 C848.1 97.1, 893.6 96.7, 936.2 97.3 M935.5 98.9 C935.9 154.8, 934.9 210.3, 935.4 309.3 M935.7 98.3 C936.1 175.4, 936.5 252.5, 936.4 308.6 M934.4 308.9 C888.6 307.0, 843.2 309.8, 801.6 307.7 M935.5 307.2 C889.8 307.3, 844.0 307.3, 801.3 308.6 M803.0 307.3 C803.2 250.7, 802.3 194.6, 802.3 98.3 M801.8 307.8 C803.4 256.4, 803.0 203.8, 802.4 97.5" fill="none" stroke="#2f9e44" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" />
+    <text x="869" y="124" text-anchor="middle" fill="#2b8a3e" font-family="'SF Mono', 'JetBrains Mono', ui-monospace, Menlo, monospace" font-size="11.5" font-weight="700">AirQuality</text>
+    <rect x="821" y="134" width="96" height="22" rx="11" fill="#ffffff" stroke="#69db7c" stroke-width="1.2" />
+  <text x="869" y="148.8" text-anchor="middle" fill="#2b8a3e" font-family="'SF Mono', 'JetBrains Mono', monospace" font-size="10.8" font-weight="600">mem: /map</text>
+    <rect x="816" y="170" width="106" height="58" rx="5" fill="#ffffff" stroke="#69db7c" />
+    <rect x="826" y="182" width="76" height="8" rx="4" fill="#8ce99a" />
+    <rect x="826" y="198" width="54" height="8" rx="4" fill="#e9ecef" />
+    <rect x="816" y="240" width="50" height="16" rx="4" fill="#8ce99a" />
+    <rect x="872" y="240" width="50" height="16" rx="4" fill="#ffffff" stroke="#69db7c" />
+    <text x="869" y="286" text-anchor="middle" fill="#495057" font-family="'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif" font-size="10.5">Zero URL collision</text>
+  
+</svg>

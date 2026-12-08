@@ -28,7 +28,7 @@
       {
         "kind": "resource",
         "title": "Modern.js Service App 指南",
-        "url": "https://modernjs.dev/zh/guides/advanced-features/module-federation/service-app.html"
+        "url": "https://modernjs.dev/zh/guides/advanced-features/module-federation/service-app/basic.html"
       }
     ]
   },
@@ -168,6 +168,32 @@
         "kind": "doc",
         "title": "Shared 配置",
         "url": "/configure/shared"
+      }
+    ]
+  },
+  "RSC Service App": {
+    "summary": "基于 React Server Components 的远程 Service App，通过单条 NDJSON 流同时传输首屏 HTML 与 Flight 字节流，并在客户端 Props 更新时跳过 HTML SSR 直接返回纯 Flight 帧。",
+    "references": [
+      {
+        "kind": "doc",
+        "title": "接入 RSC Service App",
+        "url": "/guide/bridge/react/framework-adapter/rsc-service-app"
+      },
+      {
+        "kind": "resource",
+        "title": "Modern.js RSC Service App 指南",
+        "url": "https://modernjs.dev/zh/guides/advanced-features/module-federation/service-app/rsc.html"
+      }
+    ]
+  },
+  "Flight 流": {
+    "summary": "React Server Components 序列化输出的结构化流式协议载荷，客户端无需重新执行服务端代码即可水合或增量更新组件树。",
+    "aliases": ["Flight Stream"],
+    "references": [
+      {
+        "kind": "doc",
+        "title": "接入 RSC Service App",
+        "url": "/guide/bridge/react/framework-adapter/rsc-service-app"
       }
     ]
   }

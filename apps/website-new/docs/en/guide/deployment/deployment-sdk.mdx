@@ -36,6 +36,8 @@ export const portalConfig: DeploymentConfig = {
   applications: [
     {
       route: 'shop/*',
+      title: 'Shop', // Optional: preserved on lightweight RouteSkeleton entries
+      meta: { icon: 'shop' }, // Optional: custom display metadata preserved on skeletons
       manifestUrl: 'https://cdn.example.com/shop/v1/mf-manifest.json',
       expose: './App',
       // Delegate nested child routes under /shop/* to an independent source
@@ -44,6 +46,7 @@ export const portalConfig: DeploymentConfig = {
     },
     {
       route: 'billing/*',
+      title: 'Billing',
       manifestUrl: 'https://cdn.example.com/billing/v1/mf-manifest.json',
       expose: './App',
       children: false,
@@ -107,7 +110,7 @@ export async function publishAll() {
 
 ## Expose the Discovery Endpoint
 
-`createDiscoveryHandler` uses the standard Web `Request -> Response` API, so it works out of the box in Node.js, Modern.js BFF, Hono, Next.js Route Handlers, and Cloudflare Workers:
+`createDiscoveryHandler` uses the standard Web `Request -> Response` API, so it works out of the box in Node.js, Modern.js BFF, Hono, Next.js Route Handlers, and Cloudflare Workers — with built-in support for progressive discovery `phase`s, slim snapshot `projection`, HTTP `409` consistency enforcement, and immutable CDN caching:
 
 ```ts title="platform/server.ts"
 import { createDiscoveryHandler } from '@module-federation/sdk';
@@ -116,7 +119,10 @@ import { deploymentStore } from './publish';
 export const handleDiscovery = createDiscoveryHandler({
   rootSource: 'portal',
   readDeployment: input => deploymentStore.read(input),
+  // Optional: default slim projection (progressive phases default to { assetsMode: 'sync', includeShared: false })
+  projection: { assetsMode: 'sync', includeShared: false },
   // Optional: resolve tenant / canary source from headers, cookies, or query params
+  // Note: configuring getConsumerContext automatically switches sid-bound GET cache headers to `private` to prevent cross-tenant CDN leakage
   getConsumerContext: request => {
     const url = new URL(request.url);
     return {
@@ -126,7 +132,7 @@ export const handleDiscovery = createDiscoveryHandler({
 });
 ```
 
-## Delivery Modes and Consistency
+## Delivery Modes, Slim Projection, and Consistency
 
 ### Full vs. Layered Delivery
 
@@ -144,6 +150,19 @@ const fullPortalSnap = {
   },
 };
 ```
+
+### Snapshot Projection and Progressive Discovery Phases
+
+When a single shell mounts many sibling sub-applications, raw module snapshots include unmatched apps along with async chunk lists, type artifact fields, and empty shared arrays. The SDK exports composable projection helpers (`projectDeploymentSnapshot`, `projectGlobalModuleInfo`, `projectModuleInfoEntry`, `toRouteSkeleton`, `matchDeploymentRoute`, `extractStaticPublicPath`) and supports four discovery phases in `createDiscoveryHandler` and `createDeploymentClient`:
+
+- **`'initial'`**: Returns the full route list with the matched route fully addressed and unmatched siblings projected into lightweight navigation skeletons, plus module snapshots scoped strictly to the matched chain and its transitive static dependencies.
+- **`'completion'`**: Returns full addressing and projected snapshots for sibling routes so the browser can index them in memory during idle time.
+- **`'route'`**: Resolves only the single route matching the requested path and its transitive dependency closure for priority races or on-demand mode.
+- **`'eager'`**: Returns all full routes and module snapshots in one response.
+
+The default sync-only mode (`assetsMode: 'sync'`) retains sync JS/CSS asset lists, transitive remote entries, and Service App / SSR protocol fields while stripping async chunks, type artifact fields, default entry types, and empty shared arrays, and normalizes static `getPublicPath` expressions into `publicPath`. Switch to `'all'` or `'none'`, or set `includeShared: true`, as needed.
+
+For `sid`-pinned GET completion and single-route responses, `createDiscoveryHandler` automatically emits long-lived immutable cache headers (defaulting to `private` when `getConsumerContext` is provided to prevent cross-tenant CDN leakage; override via `immutableCacheControl`).
 
 ### Pinning Child Snapshots
 
@@ -217,18 +236,12 @@ export default defineConfig({
 ```
 
 ```ts title="src/discovery.ts"
-import { createDeploymentClient } from '@module-federation/sdk';
+import { createHttpDeploymentClient } from '@module-federation/sdk';
 import type { DiscoveryContext } from '@modern-js/runtime/mf';
 
-const client = createDeploymentClient({
-  rootSource: 'portal',
-  async readDeployment({ source, deploymentId, signal }) {
-    const query = new URLSearchParams({ source });
-    if (deploymentId) query.set('deploymentId', deploymentId);
-    const res = await fetch(`/api/deployments/discover?${query}`, { signal });
-    if (!res.ok) throw new Error(`Discovery failed: HTTP ${res.status}`);
-    return res.json();
-  },
+const client = createHttpDeploymentClient({
+  endpoint: '/api/deployments/discover',
+  source: 'portal',
 });
 
 export default function load(ctx: DiscoveryContext) {
@@ -238,24 +251,36 @@ export default function load(ctx: DiscoveryContext) {
 export const lifecycle = client.lifecycle;
 ```
 
-See the full walkthrough — including zero-edit nested sub-apps, `useDiscovery()`, streaming SSR hydration, Service Apps, and large-scale payload optimization — in [Modern.js Dynamic Application Discovery & Multi-Layer Routing](https://modernjs.dev/guides/advanced-features/module-federation/discovery.html).
+(When your host reads snapshots in-process without HTTP, use `createDeploymentClient({ rootSource, readDeployment })` directly.)
+
+See the full walkthrough — including zero-edit nested sub-apps, 3-stage progressive discovery, `useDiscovery()`, streaming SSR hydration, Service Apps, and large-scale payload optimization — in [Modern.js Dynamic Application Discovery & Multi-Layer Routing](https://modernjs.dev/guides/advanced-features/module-federation/discovery.html).
 
 ### Integrating with Other Frameworks
 
-If you are integrating the Deployment SDK into React Router, Next.js, Nuxt, or a custom micro-frontend shell, use [Modern.js's built-in integration](https://modernjs.dev/guides/advanced-features/module-federation/discovery.html) as a reference implementation. Any framework runtime only needs four pieces around `createDeploymentClient`:
+If you are integrating the Deployment SDK into React Router, Next.js, Nuxt, or a custom micro-frontend shell, use [Modern.js's built-in integration](https://modernjs.dev/guides/advanced-features/module-federation/discovery.html) as a reference implementation. Any framework runtime only needs four pieces around `createHttpDeploymentClient` / `createDeploymentClient`:
 
-1. **Transactional recursive discovery on navigation**: On initial render and route transitions, allocate a unique `transactionId` and call `client.getApplications(ctx)` starting at the root (`consumer: null`, `mountId: 'root'`). Whenever a matched route declares `discoverChildren: true`, advance `basename` and `mountId` and continue recursively.
-2. **Register snapshots & inject routes**: Merge all discovered `moduleInfo` entries via `helpers.global.addGlobalSnapshot(...)`, register remotes on the active MF instance via `registerRemotes(...)`, and merge `routes` into the router tree (preserving exact static routes ahead of dynamic routes, and local `*` fallbacks last).
+1. **Transactional recursive discovery on navigation**: On initial render and route transitions, allocate a unique `transactionId` and call `client.getApplications(ctx)` (forwarding `phase`, `sid`, and `priority`) starting at the root (`consumer: null`, `mountId: 'root'`). Whenever a matched route declares `discoverChildren: true`, advance `basename` and `mountId` and continue recursively.
+2. **Register snapshots & inject routes**: Merge discovered `moduleInfo` entries via `helpers.global.addGlobalSnapshot(...)`, lazily register active remotes via `registerRemotes(...)`, and merge `routes` into the router tree (preserving exact static routes ahead of dynamic routes, and local `*` fallbacks last).
 3. **Atomic commit / discard (Staging)**: Call `client.lifecycle.onCommit(transactionId)` only after the entire discovery chain succeeds and routes are updated. On cancellation, timeout, or `409` expiration, call `client.lifecycle.onDiscard(transactionId)` so partially fetched state never leaks into the active page.
 4. **SSR dehydration & browser hydration**: For SSR hosts, serialize `client.lifecycle.dehydrate()` into the HTML response and restore it on the client via `client.lifecycle.hydrate(state)` before first render so client navigations inherit the exact server-accepted `sid` and mount topology.
+
+:::tip Live End-to-End Reference Project
+
+Explore [2heal1/app-federation-demo](https://github.com/2heal1/app-federation-demo) for a complete deployed setup combining a Cloudflare Workers + KV control plane (`computeDeploymentSnapshot`), an interactive release console, a zero-static-remote Streaming SSR host on Vercel, and multi-layer nested remote apps.
+
+:::
 
 ## API
 
 | Export | Environment | Purpose |
 | :--- | :--- | :--- |
 | `resolveManifest(url, options?)` | Server / Universal | Fetches and validates a single `mf-manifest.json`, inferring `publicPath: 'auto'` into a `ProviderModuleInfo` |
-| `computeDeploymentSnapshot(config, options?)` | Server / Build | Compiles a `DeploymentConfig` (static deps, overrides, `fixedChildren`) into a normalized `DeploymentSnapshot` |
+| `computeDeploymentSnapshot(config, options?)` | Server / Build | Compiles a `DeploymentConfig` (static deps, overrides, `fixedChildren`, and skeleton `title`/`meta`) into a normalized `DeploymentSnapshot` |
+| `projectDeploymentSnapshot(snapshot, options)` | Server / Universal | Projects a snapshot by `phase` (`initial`/`completion`/`route`/`eager`) and `assetsMode` into lightweight skeletons and slim `moduleInfo` |
+| `projectGlobalModuleInfo` / `projectModuleInfoEntry` | Server / Universal | Projects `GlobalModuleInfo` or single module entries (strips `async`, normalizes static `publicPath`, preserves transitive remotes and Service App fields) |
+| `matchDeploymentRoute` / `toRouteSkeleton` / `extractStaticPublicPath` | Server / Universal | Pure helpers for route matching, skeleton projection, and static `publicPath` extraction |
 | `createMemoryDeploymentStore()` | Server / Tests | Reference in-memory `DeploymentStore` (`save` / `read` / `activate` / `list`); swap with DB/Redis in production |
-| `createDiscoveryHandler(options)` | BFF / Edge / Node | Standard Web `Request -> Response` handler that maps expired snapshots to HTTP `409` |
-| `createDeploymentClient(options)` | Browser & SSR | Stateful runtime client exposing `getApplications(ctx)` and `lifecycle` (`onCommit` / `onDiscard` / `dehydrate` / `hydrate`) |
+| `createDiscoveryHandler(options)` | BFF / Edge / Node | Standard Web `Request -> Response` handler supporting `phase`, `projection`, immutable CDN caching, and HTTP `409` |
+| `createHttpDeploymentClient(options)` | Browser & SSR | Stateful HTTP discovery client forwarding `phase`, `sid`, `priority` (`fetch` priority/signal), and mapping HTTP `409` |
+| `createDeploymentClient(options)` | Browser & SSR | Stateful runtime client over custom `readDeployment`, exposing `getApplications(ctx)` and `lifecycle` (`onCommit` / `onDiscard` / `dehydrate` / `hydrate`) |
 | `DeploymentSnapshotExpiredError` / `SNAPSHOT_EXPIRED_CODE` | Universal | Typed expiration error and framework-neutral code `'MF_DEPLOYMENT_SNAPSHOT_EXPIRED'` |
