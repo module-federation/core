@@ -1,5 +1,6 @@
 ---
 '@module-federation/bridge-react': minor
+'@module-federation/enhanced': patch
 '@module-federation/manifest': minor
 '@module-federation/sdk': minor
 ---

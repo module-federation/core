@@ -3,6 +3,7 @@ import type { receiveBridgeService } from '../service/browser';
 import {
   getBridgeService,
   getBridgeServiceIngress,
+  getDirectBridgeServiceUrl,
   type BrowserServiceRequest,
 } from '../service/config';
 import React, { forwardRef, useEffect, useRef, useState } from 'react';
@@ -127,6 +128,20 @@ export const RemoteAppWrapper = forwardRef<
       if (!moduleName || !instance || !instance.options?.remotes)
         return undefined;
       const binding = getBridgeService(instance, moduleName);
+      if (binding.direct) {
+        const directUrl =
+          getDirectBridgeServiceUrl(instance, moduleName) ||
+          (binding.moduleName !== moduleName
+            ? getDirectBridgeServiceUrl(instance, binding.moduleName)
+            : undefined);
+        if (!directUrl) return undefined;
+        return {
+          moduleName: binding.moduleName,
+          url: directUrl,
+          direct: true,
+          timeoutMs: binding.timeoutMs,
+        };
+      }
       const ingressUrl = getBridgeServiceIngress(instance, binding.moduleName);
       if (!ingressUrl) return undefined;
       return {

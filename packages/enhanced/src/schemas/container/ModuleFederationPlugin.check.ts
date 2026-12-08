@@ -511,6 +511,7 @@ const t = {
               disableAssetsAnalyze: { type: 'boolean' },
               fileName: { type: 'string' },
               additionalData: { instanceof: 'Function' },
+              collectBridgeMetadata: { type: 'boolean' },
             },
             additionalProperties: !1,
           },
@@ -5156,6 +5157,8 @@ function D(
                                                               t &&
                                                             'fileName' !== t &&
                                                             'additionalData' !==
+                                                              t &&
+                                                            'collectBridgeMetadata' !==
                                                               t
                                                           ) {
                                                             const e = {
@@ -5236,7 +5239,7 @@ function D(
                                                                 }
                                                                 N = t === c;
                                                               } else N = !0;
-                                                              if (N)
+                                                              if (N) {
                                                                 if (
                                                                   void 0 !==
                                                                   e.additionalData
@@ -5263,6 +5266,36 @@ function D(
                                                                   }
                                                                   N = t === c;
                                                                 } else N = !0;
+                                                                if (N)
+                                                                  if (
+                                                                    void 0 !==
+                                                                    e.collectBridgeMetadata
+                                                                  ) {
+                                                                    const t = c;
+                                                                    if (
+                                                                      'boolean' !=
+                                                                      typeof e.collectBridgeMetadata
+                                                                    ) {
+                                                                      const e =
+                                                                        {
+                                                                          params:
+                                                                            {
+                                                                              type: 'boolean',
+                                                                            },
+                                                                        };
+                                                                      (null ===
+                                                                      u
+                                                                        ? (u = [
+                                                                            e,
+                                                                          ])
+                                                                        : u.push(
+                                                                            e,
+                                                                          ),
+                                                                        c++);
+                                                                    }
+                                                                    N = t === c;
+                                                                  } else N = !0;
+                                                              }
                                                             }
                                                           }
                                                         }
@@ -5400,11 +5433,11 @@ function D(
                                                                           ),
                                                                         c++);
                                                                     }
-                                                                    var U =
+                                                                    var M =
                                                                       e === c;
                                                                   }
                                                                   if (
-                                                                    U &&
+                                                                    M &&
                                                                     e > 1
                                                                   ) {
                                                                     let e =
@@ -5435,7 +5468,7 @@ function D(
                                                                           ),
                                                                         c++);
                                                                     }
-                                                                    U = r === c;
+                                                                    M = r === c;
                                                                   }
                                                                 }
                                                               else {

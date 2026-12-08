@@ -125,6 +125,39 @@ function evaluateCorsRequest(
   };
 }
 
+function withCorsHeaders(
+  response: Response,
+  corsHeaders: Record<string, string>,
+): Response {
+  const entries = Object.entries(corsHeaders);
+  if (!entries.length) return response;
+  const headers = new Headers(response.headers);
+  for (const [key, value] of entries) {
+    if (key.toLowerCase() === 'vary') {
+      const existing = headers.get('vary');
+      if (!existing) {
+        headers.set('vary', value);
+      } else {
+        const tokens = existing
+          .split(',')
+          .map((item) => item.trim().toLowerCase());
+        if (!tokens.includes('*') && !tokens.includes(value.toLowerCase())) {
+          headers.set('vary', `${existing}, ${value}`);
+        }
+      }
+      continue;
+    }
+    if (!headers.has(key)) {
+      headers.set(key, value);
+    }
+  }
+  return new Response(response.body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers,
+  });
+}
+
 /** Server-local ownership supplied by the HTTP application, never by the body. */
 export interface BridgeServiceRequestContext {
   work?: BridgeSSRRequest['work'];
@@ -176,7 +209,7 @@ export function createBridgeServiceHandlerForPlatform(
       }
       const corsHeaders = cors.headers;
       const denied = await options.authorize?.(request);
-      if (denied) return denied;
+      if (denied) return withCorsHeaders(denied, corsHeaders);
       request.signal.throwIfAborted();
       if (request.method !== 'POST')
         return new Response('Method not allowed', {
@@ -250,7 +283,7 @@ export function createBridgeServiceHandlerForPlatform(
         { ...input.request, signal: request.signal, work: context.work },
         request,
       );
-      if (invalid) return invalid;
+      if (invalid) return withCorsHeaders(invalid, corsHeaders);
       request.signal.throwIfAborted();
       const buildVersion =
         typeof options.buildVersion === 'function'

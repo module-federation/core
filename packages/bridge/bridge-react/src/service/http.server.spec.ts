@@ -666,6 +666,87 @@ describe('Pure static CSR direct mode & Producer CORS', () => {
     expect((await collect(result.messages)).at(-1)).toEqual({ type: 'done' });
   });
 
+  it('merges CORS headers onto custom responses returned by authorize and validate while preserving callback headers', async () => {
+    const f = fixture();
+    const { signal: _signal, ...reqInfo } = input();
+    const validBody = JSON.stringify({
+      protocol: BRIDGE_PRODUCER_PROTOCOL,
+      buildVersion: 'build-1',
+      request: reqInfo,
+    });
+
+    const authDeniedHandler = createBridgeServiceHandler({
+      buildVersion: 'build-1',
+      cors: ['https://static-csr.test'],
+      authorize() {
+        return new Response('Login required', {
+          status: 401,
+          headers: {
+            'www-authenticate': 'Bearer realm="mf"',
+            vary: 'Authorization',
+          },
+        });
+      },
+      render: f.render,
+    });
+
+    const authRes = await authDeniedHandler(
+      new Request('https://service.test/render', {
+        method: 'POST',
+        headers: {
+          origin: 'https://static-csr.test',
+          'content-type': 'application/json',
+        },
+        body: validBody,
+      }),
+    );
+    expect(authRes.status).toBe(401);
+    expect(await authRes.text()).toBe('Login required');
+    expect(authRes.headers.get('access-control-allow-origin')).toBe(
+      'https://static-csr.test',
+    );
+    expect(authRes.headers.get('access-control-expose-headers')).toBe(
+      'x-mf-bridge-cache',
+    );
+    expect(authRes.headers.get('www-authenticate')).toBe('Bearer realm="mf"');
+    expect(authRes.headers.get('vary')).toBe('Authorization, Origin');
+
+    const validateRejectedHandler = createBridgeServiceHandler({
+      buildVersion: 'build-1',
+      cors: ['https://static-csr.test'],
+      validate() {
+        return new Response('Stale tenant state', {
+          status: 409,
+          headers: {
+            'x-custom-reason': 'tenant-mismatch',
+            'access-control-allow-origin': 'https://override.test',
+          },
+        });
+      },
+      render: f.render,
+    });
+
+    const validateRes = await validateRejectedHandler(
+      new Request('https://service.test/render', {
+        method: 'POST',
+        headers: {
+          origin: 'https://static-csr.test',
+          'content-type': 'application/json',
+        },
+        body: validBody,
+      }),
+    );
+    expect(validateRes.status).toBe(409);
+    expect(await validateRes.text()).toBe('Stale tenant state');
+    expect(validateRes.headers.get('x-custom-reason')).toBe('tenant-mismatch');
+    // Callback's explicit Access-Control-Allow-Origin is preserved while missing CORS headers are merged
+    expect(validateRes.headers.get('access-control-allow-origin')).toBe(
+      'https://override.test',
+    );
+    expect(validateRes.headers.get('vary')).toBe('Origin');
+    expect(f.render).not.toHaveBeenCalled();
+  });
+
   it('enforces same-origin ingress by default in browser receiveBridgeService and allows cross-origin Producer when direct: true', async () => {
     const { JSDOM } = await import('jsdom');
     const { receiveBridgeService } = await import('./browser');
@@ -738,5 +819,52 @@ describe('Pure static CSR direct mode & Producer CORS', () => {
       globalThis.fetch = prevFetch;
       dom.window.close();
     }
+  });
+
+  it('resolves direct Producer URLs from loaded runtime snapshots for browser fallback mounts', async () => {
+    const { default: bridgeServicePlugin } = await import('./runtime-plugin');
+    const { getBridgeService, getDirectBridgeServiceUrl } =
+      await import('./config');
+    const remoteInfo = {
+      name: 'weather',
+      entry: 'https://producer.test/mf-manifest.json',
+    };
+    const instance = {
+      options: {
+        remotes: [
+          { name: 'weather', alias: 'forecast', entry: remoteInfo.entry },
+        ],
+      },
+      remoteHandler: {
+        idToRemoteMap: {
+          'forecast/App': { name: 'weather', expose: './App' },
+        },
+      },
+      moduleCache: new Map([['weather', { remoteInfo }]]),
+      snapshotHandler: {
+        getGlobalRemoteInfo: () => ({
+          remoteSnapshot: {
+            serviceBaseUrl: 'https://producer.test/_modern/mf/service/',
+            modules: [
+              {
+                moduleName: 'App',
+                modulePath: './App',
+                render: 'bridge',
+                servicePath: 'App',
+              },
+            ],
+          },
+        }),
+      },
+    } as any;
+
+    bridgeServicePlugin({ direct: true }).apply!(instance);
+
+    const binding = getBridgeService(instance, 'forecast/App');
+    expect(binding.direct).toBe(true);
+    expect(binding.moduleName).toBe('forecast/App');
+    expect(getDirectBridgeServiceUrl(instance, 'forecast/App')).toBe(
+      'https://producer.test/_modern/mf/service/App',
+    );
   });
 });

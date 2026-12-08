@@ -1,4 +1,5 @@
 import type { ModuleFederation } from '@module-federation/enhanced/runtime';
+import { getServiceUrl } from '@module-federation/sdk';
 import type { BridgeSSRRequest } from '../types';
 
 export interface BridgeServiceFetchContext {
@@ -101,6 +102,60 @@ export function getBridgeServiceIngress(
 ) {
   const path = (instance as ServiceRuntime)[ingress];
   return path && `${path}${encodeURIComponent(id)}`;
+}
+export function getDirectBridgeServiceUrl(
+  instance: ModuleFederation,
+  id: string,
+  snapshot?: unknown,
+  expose?: string,
+): string | undefined {
+  let resolvedSnapshot: unknown = snapshot;
+  let resolvedExpose = expose;
+  if (!resolvedSnapshot || !resolvedExpose) {
+    const entry = instance.remoteHandler?.idToRemoteMap?.[id];
+    const module = entry?.name
+      ? instance.moduleCache?.get(entry.name)
+      : undefined;
+    if (module && instance.snapshotHandler?.getGlobalRemoteInfo) {
+      const { remoteSnapshot } = instance.snapshotHandler.getGlobalRemoteInfo(
+        module.remoteInfo,
+      );
+      resolvedSnapshot ||= remoteSnapshot;
+      resolvedExpose ||= entry.expose;
+    }
+  }
+  const candidate = resolvedSnapshot as
+    | {
+        serviceBaseUrl?: string;
+        modules?: Array<{
+          moduleName?: string;
+          modulePath?: string;
+          servicePath?: string;
+        }>;
+      }
+    | undefined;
+  if (
+    !candidate ||
+    !Array.isArray(candidate.modules) ||
+    !candidate.serviceBaseUrl ||
+    !resolvedExpose
+  ) {
+    return undefined;
+  }
+  const normalizedExpose = resolvedExpose.replace(/^\.\//, '');
+  const metadata = candidate.modules.find(
+    (item) =>
+      item.modulePath === resolvedExpose ||
+      item.moduleName === normalizedExpose,
+  );
+  if (
+    !metadata ||
+    !Object.prototype.hasOwnProperty.call(metadata, 'servicePath') ||
+    typeof metadata.servicePath !== 'string'
+  ) {
+    return undefined;
+  }
+  return getServiceUrl(candidate.serviceBaseUrl, metadata.servicePath);
 }
 export function getBridgeService(instance: ModuleFederation, id: string) {
   // Callers resolve policy only after identifying the current Service expose.
