@@ -254,20 +254,7 @@ function getResourceUrl(
       return `${module.ssrPublicPath}${sourceUrl}`;
     }
 
-    if (module.publicPath === 'auto') {
-      const fallbackBase = inferFallbackBase(module);
-      if (fallbackBase) {
-        return `${inferAutoPublicPath(fallbackBase)}${sourceUrl}`;
-      }
-      console.warn(
-        'Cannot get resource URL. If in debug mode, please ignore.',
-        module,
-        sourceUrl,
-      );
-      return '';
-    }
-
-    if (module.publicPath === '') {
+    if (module.publicPath === 'auto' || module.publicPath === '') {
       const fallbackBase = inferFallbackBase(module);
       if (fallbackBase) {
         return `${inferAutoPublicPath(fallbackBase)}${sourceUrl}`;

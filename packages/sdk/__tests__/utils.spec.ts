@@ -134,7 +134,7 @@ describe('getResourceUrl', () => {
     ).toBe('https://internal.example.com/app/ssr/chunks/page.js');
   });
 
-  test('should handle publicPath auto and empty string without producing broken autochunk.js URLs while preserving legacy empty publicPath', () => {
+  test('should infer publicPath for auto/empty when absolute base exists while preserving legacy fallback without base', () => {
     mockedEnv.isBrowserEnvValue = true;
     // publicPath: 'auto' + absolute remoteEntry -> infer prefix
     expect(
@@ -147,13 +147,13 @@ describe('getResourceUrl', () => {
       ),
     ).toBe('https://cdn.example.com/app/v1/chunk.js');
 
-    // publicPath: 'auto' without absolute remoteEntry/version -> warn and return '' (never 'autochunk.js')
-    const consoleWarnSpy = jest.spyOn(console, 'warn').mockImplementation();
+    // Legacy compatibility (e.g. @module-federation/node flush-chunks.ts checks getResourceUrl(metaData, '') !== 'auto')
+    expect(getResourceUrl({ publicPath: 'auto' } as ModuleInfo, '')).toBe(
+      'auto',
+    );
     expect(
       getResourceUrl({ publicPath: 'auto' } as ModuleInfo, 'chunk.js'),
-    ).toBe('');
-    expect(consoleWarnSpy).toHaveBeenCalled();
-    consoleWarnSpy.mockRestore();
+    ).toBe('autochunk.js');
 
     // Legacy explicit publicPath: '' without absolute remoteEntry/version -> unchanged relative concatenation
     expect(getResourceUrl({ publicPath: '' } as ModuleInfo, 'chunk.js')).toBe(
