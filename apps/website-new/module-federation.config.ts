@@ -62,6 +62,7 @@ const exposes = {
   [`./bridge-framework-adapter-lifecycle-${LANGUAGE}`]: `./docs/${LANGUAGE}/guide/bridge/react/framework-adapter/lifecycle-and-routing.mdx`,
   [`./bridge-framework-adapter-ssr-${LANGUAGE}`]: `./docs/${LANGUAGE}/guide/bridge/react/framework-adapter/ssr.mdx`,
   [`./bridge-framework-adapter-service-app-${LANGUAGE}`]: `./docs/${LANGUAGE}/guide/bridge/react/framework-adapter/service-app.mdx`,
+  [`./bridge-framework-adapter-rsc-service-app-${LANGUAGE}`]: `./docs/${LANGUAGE}/guide/bridge/react/framework-adapter/rsc-service-app.mdx`,
   [`./bridge-vue-${LANGUAGE}`]: `./docs/${LANGUAGE}/guide/bridge/vue.mdx`,
 
   // plugin
@@ -71,8 +72,9 @@ const exposes = {
 
   // blog
   [`./error-load-remote-${LANGUAGE}`]: `./docs/${LANGUAGE}/blog/error-load-remote.mdx`,
-
   [`./node-${LANGUAGE}`]: `./docs/${LANGUAGE}/blog/node.mdx`,
+  [`./blog-app-level-streaming-ssr-${LANGUAGE}`]: `./docs/${LANGUAGE}/blog/app-level-streaming-ssr.mdx`,
+  [`./blog-dynamic-app-discovery-${LANGUAGE}`]: `./docs/${LANGUAGE}/blog/dynamic-app-discovery.mdx`,
   // ai-skills
   // [`./ai-skills-${LANGUAGE}`]: `./docs/${LANGUAGE}/guide/ai-skills/index.mdx`,
 

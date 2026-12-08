@@ -1,0 +1,101 @@
+import ThemeDiagram from '@components/ThemeDiagram';
+
+# 接入 RSC Service App
+
+本章介绍元框架如何基于 `@module-federation/bridge-react/rsc-server` 与 `@module-federation/bridge-react/rsc-client` 接入 React Server Components（RSC）远程 Service App，使 RSC 生产者与任意类型的宿主（包括 RSC 宿主与经典非 RSC 宿主）通过单条流式协议协作。
+
+:::tip 开箱即用参考实现
+
+Modern.js 已完整内置本章全部编译期双端生成、RSC 共享依赖边界与 Node / Edge Worker 托管能力，详见 [Modern.js RSC Service App 指南](https://modernjs.dev/zh/guides/advanced-features/module-federation/service-app/rsc.html)。
+
+:::
+
+## 多路复用流与纯 Flight 刷新
+
+与普通 Service App 相比，RSC Service App 的核心挑战在于**避免首屏重复请求**与**客户端更新不丢失本地状态**。React Bridge 将 `module-federation/bridge-ssr/producer/v1` NDJSON 协议扩展为两种消费模式：
+
+<ThemeDiagram
+  light="/guide/bridge/rsc-service-flow-zh-light.svg"
+  dark="/guide/bridge/rsc-service-flow-zh-dark.svg"
+  alt="RSC Service App 首屏 html+flight 多路复用流与后续纯 flight 刷新协议"
+/>
+
+- **首屏单连接多路复用（`acceptMode: 'html+flight'`）**：生产者对同一条 Flight 字节流执行 `flightStream.tee()`，一条分支用于服务端渲染首屏 HTML，另一条分支编码为 `flight` 帧随同一条 NDJSON 流发往宿主。浏览器端直接从宿主 HTML 内联的引导数据同步水合首屏外壳，内部 `<Suspense>` 边界继续流式到达，**零二次网络请求**。
+- **Props 更新与 CSR 挂载（`acceptMode: 'flight'`）**：已挂载实例的业务 Props 发生变化（或纯 CSR 宿主发起挂载）时，客户端经同源网关请求 `acceptMode: 'flight'`。生产者跳过 `decodeRscStream` 与 `renderHtmlStream`，直接输出纯 Flight 帧，客户端通过 `React.startTransition` 替换树并保留已有 Client Component 的本地状态。
+
+## 服务端工厂接入
+
+在生产者服务端构建中从 `@module-federation/bridge-react/rsc-server`（纯 WinterTC，零 `node:*` 与 `Buffer`，Node 与 Edge Worker 通用）导入 `createBridgeRscServerComponent`，绑定框架的 RSC 渲染、解码与 HTML 流式渲染回调：
+
+```ts title="framework/rsc/server-entry.ts"
+import { createBridgeRscServerComponent } from '@module-federation/bridge-react/rsc-server';
+import { renderToReadableStream } from 'react-dom/server.edge';
+
+export default createBridgeRscServerComponent({
+  isService: true,
+  // 1. 将生产者的 Server Component 渲染为 Web ReadableStream<Uint8Array> Flight 流
+  renderRscStream(info) {
+    return renderProducerRscToFlightStream(info);
+  },
+  // 2. 解码 Flight 流供服务端 HTML SSR 使用（acceptMode === 'flight' 时自动跳过）
+  decodeRscStream(stream, info) {
+    return createFromReadableStream(stream, { ssrManifest });
+  },
+  // 3. 将解码后的 RSC Shell 渲染为 HTML 流（acceptMode === 'flight' 时自动跳过）
+  async renderHtmlStream(element, info) {
+    const controller = new AbortController();
+    const stream = await renderToReadableStream(element, {
+      identifierPrefix: info.identifierPrefix,
+      nonce: info.nonce,
+      signal: controller.signal,
+    });
+    return { stream, abort: (reason) => controller.abort(reason) };
+  },
+  stylesheets: (info) => collectProducerCss(info),
+});
+```
+
+- **构建期自动识别**：`@module-federation/manifest` 内置识别 `createBridgeRscServerComponent` 与 `createBridgeRscClientComponent`，自动在 `mf-manifest.json` 对应 expose 上写入 `render: 'bridge'`，并保留 `isService: true` 供框架插件注入 `servicePath`。
+- **复用现有 Service Handler 与缓存**：产出结果完全兼容 `createBridgeServiceHandler`（`/service-node` 与 `/service-edge`）、结果缓存（`cache`）与 `AbortSignal` 取消传播。
+
+## 浏览器端工厂接入
+
+元框架在编译期为每个 RSC Service expose 生成**零服务端代码**的浏览器端入口（只做 `import type`，绝不引入 Server Component 实现或服务端密钥），使用 `@module-federation/bridge-react/rsc-client` 的 `createBridgeRscClientComponent`：
+
+```ts title="framework/rsc/client-entry.ts"
+import { createRoot, hydrateRoot } from 'react-dom/client';
+import { createFromReadableStream } from 'react-server-dom-rspack/client.browser';
+import { createBridgeRscClientComponent } from '@module-federation/bridge-react/rsc-client';
+
+export default createBridgeRscClientComponent({
+  isService: true,
+  decodeRscStream: (stream) => createFromReadableStream(stream),
+  hydrateRoot,
+  createRoot,
+  // 可选：自定义纯 Flight 拉取器；默认走宿主注册的同源 ingressPath（acceptMode: 'flight'）
+});
+```
+
+### 运行时水合与更新行为
+
+- **首屏同步水合**：收到内联 Flight 引导数据后等待首屏壳就绪即调用 `hydrateRoot`，同时保持内部 `<Suspense>` 异步边界继续流式填充。
+- **状态保留刷新**：父组件更新业务 Props 时，自动通过同源网关请求 `acceptMode: 'flight'`，以 `React.startTransition` 更新内容并保留本地 Client Component 状态；快速连续更新时会自动取消尚未移交给 React 的旧在途请求。
+- **共享依赖要求**：客户端需将 `react`、`react-dom` 与 `react-dom/client`（或 `'react-dom/'`）配为单例共享，避免生产者客户端壳重复打包一份 `react-dom/client`；不要将 `react-server-dom-rspack` 放入 MF `shared`。
+
+## 协议扩展与帧安全边界
+
+RSC Service App 在 `module-federation/bridge-ssr/producer/v1` 上新增以下元数据与帧约定：
+
+| 字段 / 帧类型 | 取值 | 说明 |
+| :--- | :--- | :--- |
+| `meta.mode` | `'ssr' \| 'rsc'` | 区分经典 SSR Service App 与 RSC Service App |
+| `meta.hydration` | `'progressive' \| 'complete' \| 'flight'` | RSC 模式使用 `'flight'`，由 `/rsc-client` 消费内联 Flight 流完成水合 |
+| 请求 `acceptMode` | `'html+flight' \| 'flight'` | 首屏 SSR 请求传 `'html+flight'`；浏览器刷新与 CSR 挂载传 `'flight'` |
+| `flight` 帧 | `{ type: 'flight', encoding: 'utf8' \| 'base64', data }` | 承载 Flight 字节流，支持纯 UTF-8 与二进制 payload（自动保留 UTF-8 BOM） |
+
+- **帧体积与队列预算**：单个序列化后的 Flight 帧受 `maxFrameBytes` 限制（默认 2 MiB，与 HTML 帧一致；长载荷会自动按安全 UTF-8 / base64 边界分片），待发送/待消费队列受 `maxBufferedBytes` 限制（默认 4 MiB），遵循与普通 Service App 一致的流式背压与超时保护。
+
+## 完整示例工程
+
+- [Edge RSC Service App 示例（`2heal1/mf-rsc-service-demo`）](https://github.com/2heal1/mf-rsc-service-demo)：部署在 Cloudflare Workers 上的完整参考工程，涵盖纯 Edge Worker RSC 生产者、RSC 流式宿主与经典非 RSC 混合宿主。
+- [MCP Apps × RSC Service App 示例（`2heal1/mf-mcp-apps-rsc-demo`）](https://github.com/2heal1/mf-mcp-apps-rsc-demo)：在豆包桌面端、ChatGPT、Claude Desktop 及浏览器 `origin: null` 沙箱 iframe 中，通过自定义 `fetchFlight` 流式加载远程 RSC Service App 并保留客户端状态的端到端示例。

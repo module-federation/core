@@ -1,0 +1,61 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="980" height="356" viewBox="0 0 980 356" fill="none">
+  <rect x="0.5" y="0.5" width="979" height="355" rx="12" fill="#141417" stroke="#27272a" />
+  
+    <!-- Browser Window -->
+    <path d="M24.5 62.9 L236.6 62.6 L237.1 292.9 L24.3 292.5" fill="#1c1c21" stroke="none" /><path d="M22.8 61.5 C68.0 62.2, 112.4 63.0, 237.6 61.3 M24.2 62.0 C78.7 61.6, 135.0 61.1, 238.3 62.1 M239.2 62.7 C238.2 141.5, 236.9 222.9, 237.8 293.6 M237.4 62.0 C239.0 153.4, 238.7 245.1, 238.6 294.0 M237.7 293.7 C159.2 294.0, 81.9 293.7, 23.8 294.2 M237.7 293.6 C177.1 294.9, 115.3 295.1, 24.1 294.2 M22.9 295.2 C23.8 243.1, 22.7 189.3, 23.8 62.8 M23.9 293.8 C23.7 238.6, 24.5 183.2, 23.7 62.6" fill="none" stroke="#d4d4d8" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+  <path d="M23.6 93.2 C68.3 91.6, 114.2 92.0, 238.9 90.8 M24.0 92.4 C100.0 90.6, 175.3 91.0, 237.5 92.6" fill="none" stroke="#52525b" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" />
+  <circle cx="40" cy="77" r="3.8" fill="#ff8787" />
+  <circle cx="53" cy="77" r="3.8" fill="#ffd43b" />
+  <circle cx="66" cy="77" r="3.8" fill="#69db7c" />
+  <rect x="82" y="69" width="142" height="16" rx="4" fill="#18181c" stroke="#3f3f46" />
+  <text x="90" y="80.5" fill="#71717a" font-family="'SF Mono', 'JetBrains Mono', ui-monospace, Menlo, monospace" font-size="10">portal.example.com</text>
+    <rect x="40" y="106" width="182" height="32" rx="4" fill="#27272a" />
+    <text x="131" y="126" text-anchor="middle" fill="#a1a1aa" font-family="'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif" font-size="11.5" font-weight="600">Host Shell (SSR / CSR)</text>
+
+    <path d="M40.3 149.5 L223.5 147.5 L220.7 205.4 L40.8 206.9" fill="#132a1c" stroke="none" /><path d="M40.9 148.5 C78.8 148.1, 118.3 147.7, 223.2 147.7 M39.6 148.0 C105.6 148.7, 169.3 148.9, 221.5 148.7 M222.8 149.2 C221.9 168.5, 223.4 187.1, 221.0 206.7 M222.7 148.5 C222.8 162.6, 222.9 177.4, 221.6 206.1 M220.6 205.0 C183.7 206.8, 145.0 208.2, 39.0 206.7 M221.9 205.5 C156.2 206.3, 90.0 206.0, 39.7 206.4 M38.9 205.7 C38.3 183.8, 40.9 163.7, 39.8 147.5 M39.2 206.0 C40.3 191.7, 39.6 176.7, 40.5 147.5" fill="none" stroke="#51cf66" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
+    <text x="131" y="181" text-anchor="middle" fill="#8ce99a" font-family="'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif" font-size="12.5" font-weight="700">Stock Service App</text>
+
+    <path d="M38.8 217.1 L222.2 216.0 L221.3 275.0 L40.8 275.2" fill="#132742" stroke="none" /><path d="M40.6 214.9 C80.1 215.4, 119.5 215.4, 220.8 215.4 M40.6 216.3 C90.1 216.9, 139.8 216.6, 221.3 215.9 M220.9 215.7 C222.9 230.1, 221.7 247.1, 221.0 274.9 M222.5 216.4 C221.2 231.0, 221.9 246.4, 222.0 276.1 M221.3 277.2 C168.8 276.1, 114.0 276.2, 41.5 275.5 M222.0 276.0 C182.1 275.5, 140.9 276.4, 39.6 275.7 M40.1 274.6 C39.5 259.7, 39.8 242.3, 40.1 215.0 M40.1 276.3 C39.6 254.3, 40.7 234.1, 39.3 216.6" fill="none" stroke="#4dabf7" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
+    <text x="131" y="250" text-anchor="middle" fill="#74c0fc" font-family="'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif" font-size="12.5" font-weight="700">Catalog RSC App</text>
+
+    <!-- Stream arrow -->
+    <path d="M335.3 176.9 C316.5 176.6, 296.4 176.3, 246.1 178.2 M335.4 177.5 C301.4 177.8, 265.0 179.0, 245.8 177.9" fill="none" stroke="#4dabf7" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" /><path d="M254.8 173.9 C252.4 175.7, 250.6 176.2, 245.7 178.0 M254.5 174.2 C251.6 175.5, 249.8 176.1, 245.9 178.2" fill="none" stroke="#4dabf7" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" /><path d="M254.7 181.3 C252.4 180.3, 250.8 179.8, 246.2 178.6 M254.0 181.7 C252.4 180.8, 250.9 180.1, 245.9 178.2" fill="none" stroke="#4dabf7" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" />
+    <text x="291" y="166" text-anchor="middle" fill="#74c0fc" font-family="'SF Mono', 'JetBrains Mono', ui-monospace, Menlo, monospace" font-size="10.5" font-weight="600">Stream</text>
+
+    <!-- Gateway Hub -->
+    <path d="M343.8 107.3 L536.2 106.7 L535.0 249.5 L344.7 248.8" fill="#18181c" stroke="none" /><path d="M343.8 106.8 C384.9 108.0, 430.0 107.2, 536.5 106.8 M343.9 107.3 C398.7 107.8, 452.2 108.2, 535.3 107.8 M536.2 108.4 C537.7 143.5, 537.1 178.5, 534.8 249.2 M536.7 107.9 C537.0 149.7, 535.9 191.4, 535.5 248.0 M536.8 247.6 C465.8 248.4, 394.8 247.5, 345.2 247.1 M535.3 248.1 C471.5 246.9, 409.2 247.5, 344.4 248.4 M343.3 247.6 C343.7 211.0, 343.4 172.5, 345.3 108.7 M343.9 248.7 C343.7 201.3, 343.3 154.2, 344.5 108.6" fill="none" stroke="#4dabf7" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+    <text x="440" y="142" text-anchor="middle" fill="#74c0fc" font-family="'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif" font-size="14" font-weight="700">Host / Gateway</text>
+    <path d="M362.3 155.5 C398.3 157.6, 433.3 157.0, 517.2 157.1 M361.6 155.8 C413.8 155.4, 465.4 155.7, 517.7 156.1" fill="none" stroke="#3f3f46" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+    <text x="440" y="182" text-anchor="middle" fill="#f4f4f5" font-family="'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif" font-size="12">SSR: merge stream</text>
+    <text x="440" y="206" text-anchor="middle" fill="#f4f4f5" font-family="'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif" font-size="12">CSR: proxy stream</text>
+    <rect x="378" y="218" width="124" height="22" rx="11" fill="#1c1c21" stroke="#3f3f46" stroke-width="1.2" />
+  <text x="440" y="232.8" text-anchor="middle" fill="#a1a1aa" font-family="'SF Mono', 'JetBrains Mono', monospace" font-size="10.8" font-weight="600">+ serviceHeaders</text>
+
+    <!-- 3 Orthogonal Branches -->
+    <path d="M536.3 147.6 C545.8 148.1, 554.6 149.0, 574.2 149.2 M536.2 148.5 C550.5 147.9, 564.8 147.6, 573.4 147.8" fill="none" stroke="#d4d4d8" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+    <path d="M572.7 149.0 C574.4 130.4, 572.1 111.8, 575.3 66.8 M574.2 148.6 C574.8 131.5, 574.8 115.2, 573.3 67.7" fill="none" stroke="#d4d4d8" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+    <path d="M574.7 67.8 C602.5 68.2, 632.2 65.9, 704.3 68.1 M573.6 68.0 C612.2 66.4, 651.8 67.6, 704.4 68.3" fill="none" stroke="#d4d4d8" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" /><path d="M696.1 71.3 C697.9 71.4, 699.3 70.0, 703.4 67.8 M695.8 71.5 C698.7 70.1, 701.6 68.9, 704.3 68.0" fill="none" stroke="#d4d4d8" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" /><path d="M696.3 64.0 C697.9 65.6, 699.2 65.4, 704.1 68.5 M695.7 64.6 C697.5 65.3, 699.6 65.7, 704.3 68.0" fill="none" stroke="#d4d4d8" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
+    <text x="639" y="57" text-anchor="middle" fill="#a1a1aa" font-family="'SF Mono', 'JetBrains Mono', ui-monospace, Menlo, monospace" font-size="10.5">/</text>
+
+    <path d="M536.4 178.1 C575.1 179.3, 614.6 177.8, 703.0 176.6 M536.4 178.0 C587.0 178.5, 636.0 178.0, 704.3 177.6" fill="none" stroke="#51cf66" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="6 4" /><path d="M695.2 182.1 C698.3 181.1, 700.2 179.4, 704.6 177.4 M695.5 181.5 C697.3 180.9, 699.1 179.8, 704.2 178.3" fill="none" stroke="#51cf66" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" /><path d="M695.4 174.7 C698.3 175.4, 700.0 176.2, 704.1 178.1 M696.0 174.0 C698.3 175.0, 700.3 176.4, 704.2 178.3" fill="none" stroke="#51cf66" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" />
+    <text x="636" y="167" text-anchor="middle" fill="#8ce99a" font-family="'SF Mono', 'JetBrains Mono', ui-monospace, Menlo, monospace" font-size="10">/service/stock</text>
+
+    <path d="M534.7 207.7 C543.7 208.0, 553.7 207.7, 574.4 208.4 M536.1 207.5 C546.4 208.4, 555.9 208.1, 574.1 208.4" fill="none" stroke="#4dabf7" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="6 4" />
+    <path d="M574.0 209.1 C572.1 226.9, 573.7 243.8, 572.6 288.9 M574.1 207.6 C574.5 231.5, 573.8 256.1, 574.0 288.3" fill="none" stroke="#4dabf7" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="6 4" />
+    <path d="M573.7 288.2 C605.5 288.8, 635.4 288.1, 703.9 289.1 M573.8 288.2 C622.6 288.4, 669.7 287.7, 704.0 288.1" fill="none" stroke="#4dabf7" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="6 4" /><path d="M695.7 291.5 C697.4 291.0, 699.7 290.2, 704.5 288.3 M695.9 291.6 C697.5 291.0, 699.9 290.1, 704.1 287.9" fill="none" stroke="#4dabf7" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" /><path d="M695.8 284.2 C697.4 285.3, 699.5 285.8, 704.0 287.7 M695.8 284.1 C698.5 285.4, 701.1 286.5, 704.1 288.0" fill="none" stroke="#4dabf7" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" />
+    <text x="640" y="277" text-anchor="middle" fill="#74c0fc" font-family="'SF Mono', 'JetBrains Mono', ui-monospace, Menlo, monospace" font-size="10">/service/catalog</text>
+
+    <!-- 3 Right Service Nodes -->
+    <path d="M713.3 33.4 L956.5 33.3 L956.0 102.6 L712.1 105.2" fill="#18181c" stroke="none" /><path d="M712.3 33.3 C766.5 30.6, 822.6 31.7, 955.1 32.0 M712.4 32.4 C776.8 32.2, 843.0 33.3, 956.2 31.7 M955.8 32.4 C955.9 58.5, 957.7 86.2, 956.7 104.4 M955.8 32.2 C956.4 56.2, 956.4 79.5, 955.4 104.2 M957.0 105.2 C898.6 104.7, 843.4 104.7, 711.6 103.1 M956.0 103.5 C867.6 102.8, 780.1 102.7, 712.2 104.4 M711.5 103.8 C712.1 77.7, 712.0 50.4, 713.2 31.6 M711.4 104.0 C712.2 89.1, 711.9 74.6, 711.5 32.6" fill="none" stroke="#d4d4d8" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
+    <text x="730" y="62" fill="#f4f4f5" font-family="'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif" font-size="13.5" font-weight="700">Host Application</text>
+    <text x="730" y="84" fill="#71717a" font-family="'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif" font-size="11.5">Keep existing CSR or SSR</text>
+
+    <path d="M713.0 140.9 L955.8 141.5 L955.0 214.7 L711.8 214.8" fill="#132a1c" stroke="none" /><path d="M710.9 142.2 C769.8 143.0, 825.1 143.1, 955.8 142.7 M711.4 142.6 C760.7 141.7, 810.1 141.1, 956.3 142.0 M956.9 141.1 C955.3 158.7, 954.7 172.8, 957.1 215.0 M955.6 141.5 C956.6 166.7, 956.3 189.6, 955.3 214.0 M955.4 214.4 C896.7 213.1, 838.0 212.3, 713.0 215.0 M956.6 213.8 C878.8 215.5, 800.9 215.3, 712.6 214.3 M712.7 215.0 C711.3 190.9, 713.3 170.5, 711.8 141.0 M712.7 213.6 C712.8 186.4, 712.2 158.1, 711.7 141.7" fill="none" stroke="#51cf66" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+    <text x="730" y="172" fill="#8ce99a" font-family="'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif" font-size="13.5" font-weight="700">Stock Service App</text>
+    <text x="730" y="194" fill="#a1a1aa" font-family="'SF Mono', 'JetBrains Mono', ui-monospace, Menlo, monospace" font-size="10.5">Node / Worker · private DB</text>
+
+    <path d="M712.6 251.7 L955.1 252.9 L957.2 323.7 L711.4 324.3" fill="#132742" stroke="none" /><path d="M712.2 251.1 C770.6 252.8, 830.2 252.0, 956.6 250.8 M711.7 251.6 C793.5 252.2, 874.8 252.5, 956.3 252.3 M955.0 252.9 C954.8 270.2, 954.9 288.2, 957.5 322.6 M955.3 252.3 C956.7 277.1, 956.2 301.3, 956.7 323.8 M956.4 323.6 C894.9 323.8, 832.6 324.8, 711.8 324.3 M955.9 324.1 C890.0 324.7, 822.9 324.3, 711.8 324.2 M710.8 323.0 C713.6 307.3, 711.5 290.6, 710.5 250.5 M712.4 324.7 C711.9 296.6, 712.6 270.4, 711.9 252.4" fill="none" stroke="#4dabf7" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+    <text x="730" y="282" fill="#74c0fc" font-family="'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif" font-size="13.5" font-weight="700">Catalog RSC Service</text>
+    <text x="730" y="304" fill="#a1a1aa" font-family="'SF Mono', 'JetBrains Mono', ui-monospace, Menlo, monospace" font-size="10.5">html+flight · 0 server leak</text>
+  
+</svg>

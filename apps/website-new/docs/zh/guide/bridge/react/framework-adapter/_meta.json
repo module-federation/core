@@ -18,5 +18,10 @@
     "type": "file",
     "name": "service-app",
     "label": "接入 Service App"
+  },
+  {
+    "type": "file",
+    "name": "rsc-service-app",
+    "label": "接入 RSC Service App"
   }
 ]

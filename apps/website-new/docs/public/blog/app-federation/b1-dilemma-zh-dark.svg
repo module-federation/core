@@ -1,0 +1,49 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="980" height="306" viewBox="0 0 980 306" fill="none">
+  <rect x="0.5" y="0.5" width="979" height="305" rx="12" fill="#141417" stroke="#27272a" />
+  
+    <!-- Left: Client-Only Waterfall -->
+    <path d="M22.6 21.7 L476.3 20.8 L475.7 283.2 L23.8 285.0" fill="#1c1c21" stroke="none" /><path d="M23.3 21.7 C118.4 20.9, 213.8 21.3, 476.6 21.6 M24.4 21.7 C132.8 23.0, 242.0 22.8, 476.2 22.3 M474.8 22.7 C475.7 90.8, 476.2 159.7, 475.5 284.4 M475.9 22.6 C475.4 105.3, 474.7 187.3, 476.0 284.5 M475.8 283.9 C352.8 284.2, 229.5 284.9, 23.7 284.7 M476.1 283.7 C344.9 284.1, 213.1 283.9, 24.2 283.9 M24.6 283.3 C22.1 213.0, 23.6 142.4, 24.1 21.4 M24.4 283.6 C24.1 199.2, 24.4 113.9, 24.1 22.1" fill="none" stroke="#52525b" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+    <text x="44" y="52" fill="#f4f4f5" font-family="'Inter', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif" font-size="14.5" font-weight="700">纯客户端挂载</text>
+    <rect x="334" y="34" width="122" height="22" rx="11" fill="#2b2110" stroke="#e67700" stroke-width="1.2" />
+  <text x="395" y="48.8" text-anchor="middle" fill="#ffd43b" font-family="'SF Mono', 'JetBrains Mono', monospace" font-size="10.8" font-weight="600">串行瀑布流</text>
+
+    <rect x="44" y="76" width="112" height="26" rx="5" fill="#3f3f46" />
+    <text x="100" y="93" text-anchor="middle" fill="#f4f4f5" font-family="'SF Mono', 'JetBrains Mono', ui-monospace, Menlo, monospace" font-size="10.5">1. host.js</text>
+
+    <rect x="148" y="114" width="116" height="26" rx="5" fill="#5c4412" stroke="#e67700" />
+    <text x="206" y="131" text-anchor="middle" fill="#ffd43b" font-family="'SF Mono', 'JetBrains Mono', ui-monospace, Menlo, monospace" font-size="10.5">2. manifest</text>
+
+    <rect x="252" y="152" width="112" height="26" rx="5" fill="#5c4412" stroke="#e67700" />
+    <text x="308" y="169" text-anchor="middle" fill="#ffd43b" font-family="'SF Mono', 'JetBrains Mono', ui-monospace, Menlo, monospace" font-size="10.5">3. remote.js</text>
+
+    <rect x="352" y="190" width="104" height="26" rx="5" fill="#5c2026" stroke="#e03131" />
+    <text x="404" y="207" text-anchor="middle" fill="#ffa8a8" font-family="'SF Mono', 'JetBrains Mono', ui-monospace, Menlo, monospace" font-size="10.5">4. fetch API</text>
+
+    <path d="M44.4 237.6 C134.8 238.1, 225.5 238.2, 451.2 237.8 M43.7 238.3 C196.4 238.0, 348.3 238.0, 451.7 238.2" fill="none" stroke="#52525b" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" />
+    <text x="248" y="262" text-anchor="middle" fill="#71717a" font-family="'Inter', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif" font-size="12">独立发版 ✓   首屏长期白屏 ✗</text>
+
+    <!-- Right: In-Process SSR Coupling -->
+    <path d="M504.9 22.2 L957.1 21.6 L956.1 285.2 L505.3 282.8" fill="#1c1c21" stroke="none" /><path d="M503.5 22.7 C605.8 22.3, 706.7 22.1, 955.7 22.4 M503.8 22.1 C677.4 21.5, 850.8 22.1, 956.2 22.1 M956.9 21.4 C956.6 93.9, 956.9 165.6, 955.7 283.8 M956.0 21.6 C957.0 107.9, 956.8 192.3, 955.5 284.2 M956.3 283.5 C805.3 285.3, 655.3 285.2, 504.6 283.3 M956.1 284.1 C794.4 284.9, 633.3 284.7, 503.8 284.1 M503.8 284.7 C504.0 192.7, 504.9 101.4, 504.4 21.1 M504.6 283.6 C502.4 185.4, 502.9 85.4, 503.4 22.0" fill="none" stroke="#52525b" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+    <text x="524" y="52" fill="#f4f4f5" font-family="'Inter', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif" font-size="14.5" font-weight="700">传统同进程 SSR</text>
+    <rect x="808" y="34" width="128" height="22" rx="11" fill="#2c1518" stroke="#e03131" stroke-width="1.2" />
+  <text x="872" y="48.8" text-anchor="middle" fill="#ffa8a8" font-family="'SF Mono', 'JetBrains Mono', monospace" font-size="10.8" font-weight="600">运行边界耦合</text>
+
+    <path d="M532.7 75.6 L927.4 76.2 L927.1 218.2 L530.6 219.0" fill="#2c1518" stroke="none" /><path d="M532.7 76.8 C621.1 77.5, 712.7 76.9, 927.6 76.2 M531.9 75.9 C614.5 76.5, 697.3 76.5, 928.2 75.8 M927.0 75.9 C928.7 124.9, 927.3 175.4, 927.8 219.1 M927.7 75.8 C928.3 111.2, 928.4 146.2, 927.5 217.4 M927.6 218.2 C811.9 218.0, 696.6 218.0, 532.8 218.0 M928.4 218.3 C823.6 219.2, 719.0 219.1, 532.1 217.9 M532.1 219.1 C531.7 174.8, 532.2 133.5, 533.3 75.1 M531.9 218.2 C531.8 178.8, 531.4 139.9, 532.0 76.5" fill="none" stroke="#ff6b6b" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="7 5" />
+    <text x="548" y="100" fill="#ffa8a8" font-family="'SF Mono', 'JetBrains Mono', ui-monospace, Menlo, monospace" font-size="11" font-weight="600">Single Host Node.js Process</text>
+
+    <path d="M548.8 117.1 L658.8 116.9 L659.8 197.0 L547.3 198.1" fill="#18181c" stroke="none" /><path d="M549.2 115.9 C573.0 115.7, 597.5 116.2, 661.0 114.9 M547.5 115.7 C573.0 115.3, 600.0 114.9, 660.7 116.6 M660.4 117.4 C661.7 135.4, 659.1 156.5, 658.7 198.6 M660.2 115.7 C660.1 139.5, 659.7 164.9, 659.6 198.5 M660.2 198.1 C625.3 198.8, 592.6 199.0, 547.7 198.7 M660.8 198.6 C637.2 197.6, 612.6 199.1, 547.4 198.1 M549.5 198.1 C546.5 165.2, 547.9 132.5, 548.0 116.4 M548.7 198.6 C547.3 179.1, 548.8 162.0, 548.4 116.0" fill="none" stroke="#d4d4d8" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" />
+    <text x="604" y="152" text-anchor="middle" fill="#f4f4f5" font-family="'Inter', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif" font-size="12.5" font-weight="600">Host A</text>
+    <rect x="568" y="166" width="72" height="8" rx="4" fill="#3f3f46" />
+
+    <path d="M675.2 115.4 L786.5 114.8 L785.7 198.9 L673.5 197.9" fill="#18181c" stroke="none" /><path d="M675.3 114.5 C701.0 114.9, 725.9 115.4, 787.1 116.5 M673.4 116.8 C703.9 115.8, 733.5 116.7, 786.8 116.6 M785.9 115.0 C785.0 139.3, 787.0 163.3, 786.6 196.4 M786.6 116.5 C785.5 134.4, 785.8 152.7, 786.2 197.5 M786.6 197.9 C749.4 197.4, 712.7 198.0, 673.5 198.8 M786.7 198.0 C744.7 197.5, 703.9 197.8, 673.5 197.2 M672.7 197.9 C672.5 168.0, 673.8 140.3, 675.5 116.6 M673.3 197.4 C674.4 176.6, 673.0 155.0, 673.4 115.6" fill="none" stroke="#ff6b6b" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" />
+    <text x="730" y="152" text-anchor="middle" fill="#ffa8a8" font-family="'Inter', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif" font-size="12.5" font-weight="600">App B</text>
+    <text x="730" y="173" text-anchor="middle" fill="#71717a" font-family="'SF Mono', 'JetBrains Mono', ui-monospace, Menlo, monospace" font-size="10">server bundle</text>
+
+    <path d="M798.5 116.9 L911.1 115.9 L911.5 197.7 L799.8 197.6" fill="#18181c" stroke="none" /><path d="M801.4 116.2 C825.8 115.9, 851.2 116.5, 913.1 115.0 M799.3 116.3 C833.2 116.6, 865.3 115.6, 911.3 116.5 M911.4 115.8 C912.3 143.2, 912.7 170.0, 911.4 197.4 M911.5 115.7 C912.5 144.2, 911.8 173.3, 911.3 198.0 M913.1 197.7 C873.5 199.1, 832.8 197.1, 799.4 198.8 M912.6 197.4 C876.1 198.7, 840.1 197.8, 799.6 197.9 M799.0 197.7 C798.4 170.7, 799.8 144.9, 799.9 116.8 M799.5 197.7 C800.9 172.6, 799.8 147.9, 800.0 116.7" fill="none" stroke="#ff6b6b" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" />
+    <text x="856" y="152" text-anchor="middle" fill="#ffa8a8" font-family="'Inter', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif" font-size="12.5" font-weight="600">App C</text>
+    <text x="856" y="173" text-anchor="middle" fill="#71717a" font-family="'SF Mono', 'JetBrains Mono', ui-monospace, Menlo, monospace" font-size="10">DB &amp; secrets</text>
+
+    <path d="M524.3 238.2 C621.9 237.2, 720.0 236.4, 931.5 237.3 M524.1 238.3 C672.7 238.6, 821.1 238.8, 932.3 237.8" fill="none" stroke="#52525b" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" />
+    <text x="730" y="262" text-anchor="middle" fill="#71717a" font-family="'Inter', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif" font-size="12">首屏直出 ✓   内存/发版耦合 · 老 CSR 宿主不可用 ✗</text>
+  
+</svg>

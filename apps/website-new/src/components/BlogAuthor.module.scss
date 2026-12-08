@@ -1,0 +1,59 @@
+.metaBar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin: 14px 0 28px;
+  padding-bottom: 18px;
+  border-bottom: 1px solid var(--rp-c-divider-light, rgba(128, 128, 128, 0.2));
+  font-size: 14px;
+  line-height: 1.4;
+}
+
+.authorList {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 14px;
+}
+
+.authorLink {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  color: var(--rp-c-text-1);
+  text-decoration: none !important;
+  font-weight: 500;
+  transition: opacity 0.15s ease;
+
+  &:hover {
+    opacity: 0.8;
+  }
+
+  // Prevent medium-zoom from binding onto tiny author avatar
+  img {
+    pointer-events: none;
+  }
+}
+
+.avatar {
+  width: 30px;
+  height: 30px;
+  border-radius: 9999px;
+  object-fit: cover;
+  border: 1px solid var(--rp-c-divider-light, rgba(128, 128, 128, 0.25));
+  margin: 0 !important;
+}
+
+.authorName {
+  color: var(--rp-c-text-1);
+}
+
+.dot {
+  color: var(--rp-c-text-3, #71717a);
+  user-select: none;
+}
+
+.date {
+  color: var(--rp-c-text-2);
+}
