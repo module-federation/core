@@ -5,6 +5,7 @@ import type { VirtualModuleManager } from '../utils';
 import {
   ASYNC_REQUIRE,
   EXPO_GET_DEV_SERVER_REGEX,
+  EXPO_VIRTUAL_ENV,
   GET_DEV_SERVER_REGEX,
   HMR_CLIENT_REGEX,
   INIT_HOST,
@@ -41,6 +42,8 @@ interface CreateResolveRequestOptions {
     remoteModuleRegistry: string;
     projectDir: string;
     tmpDir: string;
+    expoVirtualEnv: string;
+    snapshotExpoDevEnv: boolean;
   };
   options: ModuleFederationConfigNormalized;
   vmManager: Pick<VirtualModuleManager, 'registerVirtualModule'>;
@@ -118,6 +121,16 @@ export function createResolveRequest({
     // module: async-require
     if (moduleName === ASYNC_REQUIRE) {
       return { type: 'sourceFile', filePath: paths.asyncRequire };
+    }
+
+    // Expo's development virtual env normally reads process.env at runtime.
+    // In one-shot MF commands, serve a snapshot owned by this host/remote build
+    // so shell-only values are present without mutating a shared realm env.
+    if (paths.snapshotExpoDevEnv && moduleName === EXPO_VIRTUAL_ENV) {
+      vmManager.registerVirtualModule(paths.expoVirtualEnv, () =>
+        require('../commands/utils/expo').getExpoDevEnvModuleCode(),
+      );
+      return { type: 'sourceFile', filePath: paths.expoVirtualEnv };
     }
 
     // shared modules handling in init-host.js

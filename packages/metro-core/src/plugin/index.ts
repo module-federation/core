@@ -30,6 +30,8 @@ import { createResolveRequest } from './resolver';
 import { createRewriteRequest } from './rewrite-request';
 import { getModuleFederationSerializer } from './serializer';
 import { validateOptions } from './validate-options';
+import { getExpoDevEnvModuleCode } from '../commands/utils/expo';
+import { getActiveBundleDev } from '../commands/utils/bundle-context';
 
 declare global {
   // eslint-disable-next-line no-var
@@ -91,6 +93,26 @@ function augmentConfig(
   const { flags } = normalizeExtraOptions(extraOptions);
 
   const vmManager = new VirtualModuleManager(config);
+  const activeBundleDev = getActiveBundleDev();
+  const cliDevValue = process.argv.includes('--dev')
+    ? process.argv[process.argv.indexOf('--dev') + 1]
+    : undefined;
+  const isDevBundle =
+    activeBundleDev ??
+    (cliDevValue !== undefined
+      ? cliDevValue !== 'false'
+      : process.argv[2] === 'start');
+  const shouldSnapshotExpoDevEnv =
+    isUsingMFBundleCommand() &&
+    isDevBundle &&
+    process.env.EXPO_NO_CLIENT_ENV_VARS !== '1' &&
+    Object.keys(process.env).some((name) => name.startsWith('EXPO_PUBLIC_'));
+  if (shouldSnapshotExpoDevEnv) {
+    vmManager.registerVirtualModule(
+      path.join(tmpDirPath, 'expo-virtual-env.js'),
+      () => getExpoDevEnvModuleCode(),
+    );
+  }
 
   // original host entrypoint, usually <projectRoot>/index.js
   const { originalEntryFilename, originalEntryPath } = getOriginalEntry(
@@ -206,6 +228,8 @@ function augmentConfig(
           remoteEntry: remoteEntryPath,
           projectDir: config.projectRoot,
           tmpDir: tmpDirPath,
+          expoVirtualEnv: path.join(tmpDirPath, 'expo-virtual-env.js'),
+          snapshotExpoDevEnv: shouldSnapshotExpoDevEnv,
         },
         hacks: {
           patchHMRClient: flags.unstable_patchHMRClient,

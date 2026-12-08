@@ -6,6 +6,8 @@ import type { CustomResolver, Resolution } from 'metro-resolver';
 import MetroResolver from 'metro-resolver';
 import { afterAll, afterEach, describe, expect, it } from '@rstest/core';
 import {
+  getExpoDevEnvModuleCode,
+  getExpoPublicEnvSnapshot,
   getExpoBundleOptions,
   loadExpoEnv,
   withExpoCliDefaults,
@@ -177,6 +179,7 @@ describe('Expo CLI defaults for the bundle commands', () => {
     delete process.env.EXPO_PUBLIC_NODE_ENV;
     delete process.env.EXPO_PUBLIC_FIXTURE;
     delete process.env.EXPO_PUBLIC_KEPT;
+    delete process.env.EXPO_PUBLIC_REVIEW_SHELL_ONLY;
     delete process.env.__EXPO_ENV_LOADED;
     delete process.env.EXPO_NO_CACHE_VARY;
   });
@@ -413,17 +416,42 @@ describe('Expo CLI defaults for the bundle commands', () => {
       expect(getPolyfills(expoProject, [])).toEqual([streamsPolyfill]);
     });
 
-    it('is left out when the transformer would add imports to it', () => {
+    it('includes the streams polyfill for Expo 53.0.0 and 53.0.1 too', () => {
+      // The generated Federation transformer rewrites the helper require that
+      // older @expo/metro-config injects into this script.
       expect(getPolyfills(legacyProject, [])).toEqual([
         path.join(legacyStore.expoDir, 'virtual/streams.js'),
       ]);
-      expect(getPolyfills(firstLegacyProject, [])).toEqual([]);
+      expect(getPolyfills(firstLegacyProject, [])).toEqual([
+        path.join(firstLegacyStore.expoDir, 'virtual/streams.js'),
+      ]);
     });
 
     it('is left out of an app without expo', () => {
       const config = createConfig(bareProject);
 
       expect(withExpoStreamsPolyfill(config, bareProject)).toBe(config);
+    });
+  });
+
+  describe('development environment snapshot', () => {
+    it('sorts and snapshots only public Expo variables', () => {
+      const env = {
+        EXPO_PUBLIC_ZEBRA: 'z',
+        EXPO_PUBLIC_ALPHA: 'a',
+        NODE_ENV: 'development',
+        EXPO_PRIVATE: 'secret',
+        EXPO_PUBLIC_EMPTY: '',
+      } as NodeJS.ProcessEnv;
+
+      expect(getExpoPublicEnvSnapshot(env)).toEqual({
+        EXPO_PUBLIC_ALPHA: 'a',
+        EXPO_PUBLIC_EMPTY: '',
+        EXPO_PUBLIC_ZEBRA: 'z',
+      });
+      expect(getExpoDevEnvModuleCode(env)).toBe(
+        'module.exports = { env: {"EXPO_PUBLIC_ALPHA":"a","EXPO_PUBLIC_EMPTY":"","EXPO_PUBLIC_ZEBRA":"z"} };',
+      );
     });
   });
 

@@ -29,20 +29,20 @@ export function getModuleFederationSerializer(
     const syncRemoteModules = collectSyncRemoteModules(graph, mfConfig.remotes);
     const syncSharedModules = collectSyncSharedModules(graph, mfConfig.shared);
 
-    let code: string;
+    let serializedPreModules: Module[];
+    let serializedOptions: SerializerOptions = options;
 
     // main entrypoints always have runModule set to true
     if (options.runModule === true) {
-      const finalPreModules = [
+      serializedPreModules = [
         getEarlyShared(syncSharedModules),
         getEarlyRemotes(syncRemoteModules),
         ...preModules,
       ];
-      code = getBundleCode(entryPoint, finalPreModules, graph, options);
     } else if (!isProjectSource(entryPoint, options.projectRoot)) {
       // skip non-project source like node_modules
       // this includes handling of shared modules!
-      code = getBundleCode(entryPoint, preModules, graph, options);
+      serializedPreModules = [...preModules];
     } else {
       const bundlePath = getBundlePath(
         entryPoint,
@@ -50,20 +50,26 @@ export function getModuleFederationSerializer(
         mfConfig.exposes,
         isUsingMFBundleCommand,
       );
-      const finalPreModules = [
+      serializedPreModules = [
         getSyncShared(syncSharedModules, bundlePath, mfConfig.name),
         getSyncRemotes(syncRemoteModules, bundlePath, mfConfig.name),
       ];
 
       // include the original preModules if not in modulesOnly mode
       if (options.modulesOnly === false) {
-        finalPreModules.push(...preModules);
+        serializedPreModules.push(...preModules);
       }
 
       // prevent resetting preModules in metro/src/DeltaBundler/Serializers/baseJSBundle.js
-      const finalOptions = { ...options, modulesOnly: false };
-      code = getBundleCode(entryPoint, finalPreModules, graph, finalOptions);
+      serializedOptions = { ...options, modulesOnly: false };
     }
+
+    const code = getBundleCode(
+      entryPoint,
+      serializedPreModules,
+      graph,
+      serializedOptions,
+    );
 
     // Compute SHA-256 for matching manifest entries and regenerate manifest
     if (manifestPath) {

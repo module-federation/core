@@ -31,12 +31,6 @@ const EXCLUDED_ORIGIN_DEPENDENCIES: Record<string, true> = {
 /** Matches the module that requires `../../App` from inside `expo`. */
 const EXPO_APP_ENTRY_RE = /[/\\]node_modules[/\\]expo[/\\]AppEntry\.js$/;
 
-/**
- * The first `@expo/metro-config` that transforms a polyfill without adding
- * imports to it (expo 53.0.2).
- */
-const MIN_METRO_CONFIG_FOR_POLYFILLS = [0, 20, 10];
-
 interface PackageJson {
   version?: string;
   dependencies?: Record<string, string>;
@@ -276,6 +270,32 @@ function hashPublicEnv() {
 }
 
 /**
+ * Returns the deterministic `EXPO_PUBLIC_*` snapshot for one bundle command.
+ * Federation serves this as the development `expo/virtual/env` module so a
+ * host and each remote keep the values of their own build process instead of
+ * sharing a mutable realm-global environment script.
+ */
+export function getExpoPublicEnvSnapshot(
+  env: NodeJS.ProcessEnv = process.env,
+): Record<string, string> {
+  const publicEnv: Record<string, string> = {};
+  for (const name of Object.keys(env).sort()) {
+    if (name.startsWith('EXPO_PUBLIC_') && env[name] !== undefined) {
+      publicEnv[name] = env[name] as string;
+    }
+  }
+  return publicEnv;
+}
+
+export function getExpoDevEnvModuleCode(
+  env: NodeJS.ProcessEnv = process.env,
+): string {
+  return `module.exports = { env: ${JSON.stringify(
+    getExpoPublicEnvSnapshot(env),
+  )} };`;
+}
+
+/**
  * Keeps a transform that inlined an `EXPO_PUBLIC_*` value from being reused
  * after the value changed. Metro's cache key does not include the values.
  *
@@ -345,30 +365,13 @@ export function withExpoCliDefaults(config: ConfigT, appRoot: string): ConfigT {
 }
 
 /**
- * A polyfill is a script: it runs before Metro's module system and cannot
- * import. Expo's transformer keeps the Babel runtime out of one since
- * `@expo/metro-config` 0.20.10. Before that, the default transform profile
- * makes the streams polyfill require a helper, which throws at startup.
- */
-function transformsPolyfillsWithoutImports(expoDir: string) {
-  const metroConfigDir = resolvePackageDir('@expo/metro-config', expoDir);
-  const version = metroConfigDir && readPackageJson(metroConfigDir)?.version;
-  if (!version) {
-    return false;
-  }
-  const parts = version.split('.').map((part) => Number.parseInt(part, 10));
-  for (const [index, minimum] of MIN_METRO_CONFIG_FOR_POLYFILLS.entries()) {
-    if (parts[index] !== minimum) {
-      return parts[index] > minimum;
-    }
-  }
-  return true;
-}
-
-/**
  * Adds Expo's streams polyfill to the bundle of a host, like Expo CLI does on
  * native platforms: Expo's global `fetch` reads responses with
  * `ReadableStream`. Remotes run on the globals of their host.
+ *
+ * The Federation transformer normalizes the one Babel runtime helper that
+ * older `@expo/metro-config` versions inject into this script, so Expo 53.0.0
+ * and 53.0.1 receive the same working polyfill as newer Expo releases.
  */
 export function withExpoStreamsPolyfill(
   config: ConfigT,
@@ -376,11 +379,7 @@ export function withExpoStreamsPolyfill(
 ): ConfigT {
   const expoDir = resolveExpoDir(appRoot);
   const streamsPolyfill = expoDir && path.join(expoDir, 'virtual/streams.js');
-  if (
-    !streamsPolyfill ||
-    !fs.existsSync(streamsPolyfill) ||
-    !transformsPolyfillsWithoutImports(expoDir)
-  ) {
+  if (!streamsPolyfill || !fs.existsSync(streamsPolyfill)) {
     return config;
   }
 

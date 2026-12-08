@@ -11,6 +11,7 @@ import {
   loadExpoEnv,
   withExpoStreamsPolyfill,
 } from '../utils/expo';
+import { setActiveBundleDev } from '../utils/bundle-context';
 import { getCommunityCliPlugin } from '../utils/get-community-plugin';
 import loadMetroConfig from '../utils/load-metro-config';
 import { saveBundleAndMap } from '../utils/save-bundle-and-map';
@@ -36,6 +37,7 @@ async function bundleFederatedHost(
   args: BundleFederatedHostArgs,
 ): Promise<void> {
   const logger = cfg.logger ?? console;
+  setActiveBundleDev(args.dev);
 
   // expose original entrypoint
   // TODO: pass this without globals

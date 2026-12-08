@@ -46,6 +46,8 @@ function createPaths(projectDir: string, tmpDir: string) {
     remoteModuleRegistry: path.join(tmpDir, 'remote-module-registry.js'),
     projectDir,
     tmpDir,
+    expoVirtualEnv: path.join(tmpDir, 'expo-virtual-env.js'),
+    snapshotExpoDevEnv: false,
   };
 }
 
@@ -131,6 +133,37 @@ function createBaseConfig(): ModuleFederationConfigNormalized {
 }
 
 describe('createResolveRequest', () => {
+  it('serves a build-scoped Expo development env snapshot', () => {
+    const projectDir = '/project';
+    const tmpDir = path.join(projectDir, 'node_modules', '.mf-metro');
+    const vmManager: Pick<VirtualModuleManager, 'registerVirtualModule'> = {
+      registerVirtualModule: rs.fn(),
+    };
+    const resolveRequest = createResolveRequest({
+      isRemote: false,
+      hacks: { patchHMRClient: false, patchInitializeCore: false },
+      options: createBaseConfig(),
+      paths: {
+        ...createPaths(projectDir, tmpDir),
+        snapshotExpoDevEnv: true,
+      },
+      vmManager,
+    });
+    const context = createResolverContext(
+      path.join(projectDir, 'index.js'),
+      rs.fn(),
+    );
+
+    expect(resolveRequest(context, 'expo/virtual/env', 'ios')).toEqual({
+      type: 'sourceFile',
+      filePath: path.join(tmpDir, 'expo-virtual-env.js'),
+    });
+    expect(vmManager.registerVirtualModule).toHaveBeenCalledWith(
+      path.join(tmpDir, 'expo-virtual-env.js'),
+      expect.any(Function),
+    );
+  });
+
   it.each([
     {
       sharedName: 'networking',
