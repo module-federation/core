@@ -1,12 +1,14 @@
-import type { GlobalModuleInfo } from '../types';
 import { childSourceKey } from './computeSnapshot';
+import { projectDeploymentSnapshot } from './projectSnapshot';
 import type {
   DeploymentChildSource,
   DeploymentClient,
   DeploymentClientOptions,
+  DeploymentClientResult,
   DeploymentDiscoveryContext,
   DeploymentSnapshot,
   DeploymentStore,
+  HttpDeploymentClientOptions,
 } from './types';
 
 export const SNAPSHOT_EXPIRED_CODE = 'MF_DEPLOYMENT_SNAPSHOT_EXPIRED';
@@ -55,12 +57,29 @@ interface SerializedClientState {
 export function createDeploymentClient(
   options: DeploymentClientOptions,
 ): DeploymentClient {
-  const { rootSource, rootDeploymentId, readDeployment } = options;
+  const { rootSource, rootDeploymentId, readDeployment, projection } = options;
 
   const acceptedSids = new Map<string, string>();
   const committedMounts = new Map<string, MountSourceRecord>();
   const stagedMounts = new Map<string, Map<string, MountSourceRecord>>();
   const stagedSids = new Map<string, Map<string, string>>();
+
+  const formatResult = (
+    snapshot: DeploymentSnapshot,
+    ctx: DeploymentDiscoveryContext,
+  ): DeploymentClientResult => {
+    const phase = ctx.phase ?? 'eager';
+    return projectDeploymentSnapshot(snapshot, {
+      phase,
+      pathname: ctx.pathname,
+      basename: ctx.basename,
+      ...(projection === false
+        ? { projectModuleInfo: false }
+        : projection
+          ? { ...projection, projectModuleInfo: true }
+          : {}),
+    });
+  };
 
   const getMountRecord = (
     mountId: string,
@@ -116,8 +135,9 @@ export function createDeploymentClient(
     source: string,
     receivedSid: string | undefined,
     transactionId?: string,
+    requestedSid?: string,
   ) => {
-    const expectedSid = getAcceptedSid(source, transactionId);
+    const expectedSid = requestedSid ?? getAcceptedSid(source, transactionId);
     if (
       expectedSid !== undefined &&
       receivedSid !== undefined &&
@@ -136,10 +156,7 @@ export function createDeploymentClient(
 
   const getApplications = async (
     ctx: DeploymentDiscoveryContext,
-  ): Promise<{
-    routes: DeploymentSnapshot['routes'];
-    moduleInfo: GlobalModuleInfo;
-  }> => {
+  ): Promise<DeploymentClientResult> => {
     ctx.signal?.throwIfAborted();
 
     if (!ctx.consumer) {
@@ -157,7 +174,7 @@ export function createDeploymentClient(
         }
         throw new Error(`Unknown root deployment source "${rootSource}".`);
       }
-      assertSameSourceSid(rootSource, snapshot.sid, ctx.transactionId);
+      assertSameSourceSid(rootSource, snapshot.sid, ctx.transactionId, ctx.sid);
       stageMountRecord(
         ctx.mountId,
         {
@@ -170,10 +187,7 @@ export function createDeploymentClient(
         snapshot.sid,
         ctx.transactionId,
       );
-      return {
-        routes: snapshot.routes,
-        moduleInfo: snapshot.moduleInfo,
-      };
+      return formatResult(snapshot, ctx);
     }
 
     const parentRecord = ctx.parentMountId
@@ -212,10 +226,7 @@ export function createDeploymentClient(
         undefined,
         ctx.transactionId,
       );
-      return {
-        routes: embeddedFixed.routes,
-        moduleInfo: embeddedFixed.moduleInfo,
-      };
+      return formatResult(embeddedFixed, ctx);
     }
 
     // Serve full-delivery pre-bundled child snapshots without extra network calls,
@@ -254,6 +265,7 @@ export function createDeploymentClient(
       childSource.source,
       childSnapshot.sid,
       ctx.transactionId,
+      ctx.sid,
     );
 
     stageMountRecord(
@@ -269,10 +281,7 @@ export function createDeploymentClient(
       ctx.transactionId,
     );
 
-    return {
-      routes: childSnapshot.routes,
-      moduleInfo: childSnapshot.moduleInfo,
-    };
+    return formatResult(childSnapshot, ctx);
   };
 
   const lifecycle = {
@@ -325,6 +334,222 @@ export function createDeploymentClient(
   return {
     getApplications,
     lifecycle,
+  };
+}
+
+interface SerializedHttpClientState {
+  version: 1;
+  acceptedSids: Record<string, string>;
+}
+
+/**
+ * Browser / Edge HTTP client paired with `createDiscoveryHandler`.
+ * Sends GET requests for root discovery (enabling immutable CDN edge caching on
+ * `sid`-bound `completion` and `route` phases), forwards `ctx.priority` to
+ * `fetch(..., { priority })`, and maps HTTP 409 `SNAPSHOT_EXPIRED_CODE` to
+ * `DeploymentSnapshotExpiredError`.
+ */
+export function createHttpDeploymentClient(
+  options: HttpDeploymentClientOptions,
+): DeploymentClient {
+  const {
+    endpoint,
+    source,
+    deploymentId,
+    fetch: customFetch,
+    headers,
+    assetsMode,
+    includeShared,
+  } = options;
+
+  const acceptedSids = new Map<string, string>();
+  const stagedSids = new Map<string, Map<string, string>>();
+
+  const sidBucketKey = (ctx: DeploymentDiscoveryContext) =>
+    ctx.mountId || 'root';
+
+  const getExpectedSid = (
+    bucket: string,
+    transactionId?: string,
+    explicitSid?: string,
+  ): string | undefined => {
+    if (explicitSid !== undefined) return explicitSid;
+    const committed = acceptedSids.get(bucket);
+    if (committed !== undefined) return committed;
+    if (transactionId) {
+      return stagedSids.get(transactionId)?.get(bucket);
+    }
+    return undefined;
+  };
+
+  const recordSid = (
+    bucket: string,
+    sid: string | undefined,
+    transactionId?: string,
+  ) => {
+    if (sid === undefined) return;
+    if (!transactionId) {
+      acceptedSids.set(bucket, sid);
+      return;
+    }
+    let tx = stagedSids.get(transactionId);
+    if (!tx) {
+      tx = new Map();
+      stagedSids.set(transactionId, tx);
+    }
+    tx.set(bucket, sid);
+  };
+
+  const getApplications = async (
+    ctx: DeploymentDiscoveryContext,
+  ): Promise<DeploymentClientResult> => {
+    ctx.signal?.throwIfAborted();
+    const fetchImpl = customFetch ?? globalThis.fetch;
+    if (typeof fetchImpl !== 'function') {
+      throw new Error(
+        'createHttpDeploymentClient requires a global or custom fetch implementation.',
+      );
+    }
+
+    const bucket = sidBucketKey(ctx);
+    const expectedSid = getExpectedSid(bucket, ctx.transactionId, ctx.sid);
+    const baseOrigin =
+      typeof window !== 'undefined' && window.location?.origin
+        ? window.location.origin
+        : 'http://localhost';
+    const isAbsoluteEndpoint = /^https?:\/\//i.test(endpoint);
+    const url = new URL(endpoint, baseOrigin);
+
+    if (source) url.searchParams.set('source', source);
+    if (deploymentId) url.searchParams.set('deploymentId', deploymentId);
+    if (ctx.phase) url.searchParams.set('phase', ctx.phase);
+    if (expectedSid) url.searchParams.set('sid', expectedSid);
+    if (ctx.phase !== 'completion') {
+      url.searchParams.set('pathname', ctx.pathname || '/');
+      if (ctx.basename && ctx.basename !== '/') {
+        url.searchParams.set('basename', ctx.basename);
+      }
+    }
+    if (assetsMode) url.searchParams.set('assetsMode', assetsMode);
+    if (includeShared !== undefined) {
+      url.searchParams.set('includeShared', String(includeShared));
+    }
+
+    const requestUrl = isAbsoluteEndpoint
+      ? url.toString()
+      : `${url.pathname}${url.search}${url.hash}`;
+
+    const requestInit: RequestInit & { priority?: string } = {
+      method: ctx.consumer ? 'POST' : 'GET',
+      headers: {
+        ...(ctx.consumer ? { 'content-type': 'application/json' } : {}),
+        ...(headers || {}),
+      },
+      ...(ctx.signal ? { signal: ctx.signal } : {}),
+      ...(ctx.priority ? { priority: ctx.priority } : {}),
+      ...(ctx.consumer
+        ? {
+            body: JSON.stringify({
+              consumer: ctx.consumer,
+              pathname: ctx.pathname,
+              search: ctx.search,
+              basename: ctx.basename,
+              mountId: ctx.mountId,
+              parentMountId: ctx.parentMountId,
+              phase: ctx.phase,
+              sid: expectedSid,
+              ...(source ? { source } : {}),
+              ...(deploymentId ? { deploymentId } : {}),
+              ...(assetsMode ? { assetsMode } : {}),
+              ...(includeShared !== undefined ? { includeShared } : {}),
+            }),
+          }
+        : {}),
+    };
+
+    const response = await fetchImpl(requestUrl, requestInit);
+    const payload = (await response.json().catch(() => ({}))) as Record<
+      string,
+      unknown
+    >;
+
+    if (response.status === 409 || payload?.code === SNAPSHOT_EXPIRED_CODE) {
+      throw new DeploymentSnapshotExpiredError(
+        typeof payload?.error === 'string'
+          ? payload.error
+          : 'Deployment snapshot has expired.',
+        {
+          source: typeof payload?.source === 'string' ? payload.source : source,
+          expectedSid:
+            typeof payload?.expectedSid === 'string'
+              ? payload.expectedSid
+              : expectedSid,
+          receivedSid:
+            typeof payload?.receivedSid === 'string'
+              ? payload.receivedSid
+              : undefined,
+        },
+      );
+    }
+
+    if (!response.ok) {
+      throw new Error(
+        typeof payload?.error === 'string'
+          ? payload.error
+          : `Discovery endpoint failed with HTTP ${response.status}`,
+      );
+    }
+
+    const result = payload as unknown as DeploymentClientResult;
+    if (
+      expectedSid !== undefined &&
+      result.sid !== undefined &&
+      expectedSid !== result.sid
+    ) {
+      throw new DeploymentSnapshotExpiredError(
+        `Deployment mount "${bucket}" changed from sid "${expectedSid}" to "${result.sid}".`,
+        {
+          source,
+          expectedSid,
+          receivedSid: result.sid,
+        },
+      );
+    }
+
+    recordSid(bucket, result.sid, ctx.transactionId);
+    return result;
+  };
+
+  return {
+    getApplications,
+    lifecycle: {
+      onCommit(transactionId: string) {
+        const tx = stagedSids.get(transactionId);
+        if (tx) {
+          for (const [bucket, sid] of tx) {
+            acceptedSids.set(bucket, sid);
+          }
+          stagedSids.delete(transactionId);
+        }
+      },
+      onDiscard(transactionId: string) {
+        stagedSids.delete(transactionId);
+      },
+      dehydrate(): SerializedHttpClientState {
+        return {
+          version: 1,
+          acceptedSids: Object.fromEntries(acceptedSids.entries()),
+        };
+      },
+      hydrate(raw: unknown) {
+        if (!raw || typeof raw !== 'object') return;
+        const state = raw as SerializedHttpClientState;
+        if (state.version !== 1 || !state.acceptedSids) return;
+        for (const [bucket, sid] of Object.entries(state.acceptedSids)) {
+          if (typeof sid === 'string') acceptedSids.set(bucket, sid);
+        }
+      },
+    },
   };
 }
 

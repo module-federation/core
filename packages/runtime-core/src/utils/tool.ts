@@ -96,7 +96,7 @@ export function getRemoteEntryInfoFromSnapshot(snapshot: ModuleInfo): {
     return 'remoteEntry' in snapshot
       ? {
           url: snapshot.remoteEntry,
-          type: snapshot.remoteEntryType,
+          type: snapshot.remoteEntryType || defaultRemoteEntryInfo.type,
           globalName: snapshot.globalName,
         }
       : defaultRemoteEntryInfo;

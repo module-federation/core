@@ -188,8 +188,9 @@ export class SnapshotHandler {
     // This ensures the snapshot's integrity and helps the chrome plugin correctly identify all producer modules, ensuring that proxyable producer modules will not be missing.
     if (
       hostSnapshot &&
-      'remotesInfo' in hostSnapshot &&
-      !getInfoWithoutType(hostSnapshot.remotesInfo, moduleInfo.name).value
+      (!('remotesInfo' in hostSnapshot) ||
+        !hostSnapshot.remotesInfo ||
+        !getInfoWithoutType(hostSnapshot.remotesInfo, moduleInfo.name).value)
     ) {
       if ('version' in moduleInfo || 'entry' in moduleInfo) {
         hostSnapshot.remotesInfo = {

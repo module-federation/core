@@ -1,4 +1,63 @@
-import type { GlobalModuleInfo, Manifest, ProviderModuleInfo } from '../types';
+import type {
+  GlobalModuleInfo,
+  Manifest,
+  ProviderModuleInfo,
+  SlimGlobalModuleInfo,
+} from '../types';
+
+export type DiscoveryPhase = 'initial' | 'completion' | 'route' | 'eager';
+
+export type DiscoveryPriority = 'high' | 'low' | 'auto';
+
+export type SnapshotAssetsMode = 'sync' | 'all' | 'none';
+
+export interface ProjectModuleInfoOptions {
+  /**
+   * Controls which expose assets are preserved in projected `moduleInfo`.
+   * - `'sync'` (default): keep only `assets.js.sync` and `assets.css.sync` (omits `async`).
+   * - `'all'`: keep both `sync` and `async` assets.
+   * - `'none'`: omit `assets` completely while keeping protocol fields (`render`, `servicePath`).
+   * @default 'sync'
+   */
+  assetsMode?: SnapshotAssetsMode;
+  /**
+   * Whether to keep non-empty `shared` entries for shared-preload deduplication.
+   * Empty `shared: []` arrays are always stripped.
+   * @default false
+   */
+  includeShared?: boolean;
+  /**
+   * Optional allowlist of expose names or paths to retain inside `modules`.
+   */
+  exposes?: readonly string[];
+  /**
+   * Omit `"remoteEntryType": "global"` because runtime-core defaults missing `remoteEntryType` to `'global'`.
+   * @default true
+   */
+  omitDefaultRemoteEntryType?: boolean;
+  /**
+   * Prefer static string `publicPath` over `getPublicPath` expressions that require `new Function`.
+   * @default true
+   */
+  preferStaticPublicPath?: boolean;
+}
+
+export interface ProjectGlobalModuleInfoOptions extends ProjectModuleInfoOptions {
+  /** Optional allowlist of top-level keys to keep (along with their transitive `remotesInfo` closure). */
+  keys?: readonly string[];
+  /** Include transitive dependencies referenced by `remotesInfo` when `keys` is specified. @default true */
+  includeTransitiveRemotes?: boolean;
+  /** Optional consumer entry key whose `remotesInfo` should be scoped to retained modules. */
+  consumerKey?: string;
+}
+
+export interface DeploymentRouteSkeleton {
+  route: string;
+  title?: string;
+  meta?: Record<string, unknown>;
+  discoverChildren?: boolean;
+  props?: Record<string, unknown>;
+}
 
 export type DeploymentChildrenConfig =
   | false
@@ -13,6 +72,10 @@ export interface DeploymentApplicationConfig {
   expose: string;
   children?: DeploymentChildrenConfig;
   props?: Record<string, unknown>;
+  /** Optional display title preserved on lightweight route skeletons. */
+  title?: string;
+  /** Optional custom display metadata preserved on lightweight route skeletons. */
+  meta?: Record<string, unknown>;
   /**
    * Optional rendering protocol hint for legacy producers whose manifest does
    * not emit `exposes[i].render` metadata (e.g. older Bridge/Vmok builds).
@@ -29,7 +92,7 @@ export interface DeploymentConfig {
   sid?: string;
 }
 
-export interface DeploymentRemoteRoute {
+export interface DeploymentRemoteRoute extends DeploymentRouteSkeleton {
   route: string;
   moduleName: string;
   expose: string;
@@ -39,6 +102,10 @@ export interface DeploymentRemoteRoute {
   /** Optional rendering protocol hint for legacy producers lacking manifest render metadata. */
   render?: 'bridge' | 'component';
 }
+
+export type DeploymentDiscoveredRoute =
+  | DeploymentRemoteRoute
+  | DeploymentRouteSkeleton;
 
 export interface DeploymentChildSource {
   source: string;
@@ -151,12 +218,41 @@ export interface DeploymentDiscoveryContext {
   parentMountId?: string;
   transactionId?: string;
   signal?: AbortSignal;
+  /** Discovery phase requested by the caller (`'initial' | 'completion' | 'route' | 'eager'`). */
+  phase?: DiscoveryPhase;
+  /** Expected snapshot consistency ID bound on initial load. */
+  sid?: string;
+  /** Suggested fetch priority (`'low'` for idle completion, `'high'` for urgent navigation). */
+  priority?: DiscoveryPriority;
 }
 
 export interface DeploymentClientOptions {
   rootSource: string;
   rootDeploymentId?: string;
   readDeployment: DeploymentStore['read'];
+  /**
+   * Slim snapshot projection applied to returned `moduleInfo`.
+   * Defaults to `{ assetsMode: 'sync', includeShared: false }` for progressive
+   * phases (`'initial'`, `'completion'`, `'route'`). Pass `false` to disable.
+   */
+  projection?: ProjectModuleInfoOptions | false;
+}
+
+export interface HttpDeploymentClientOptions {
+  /** Base discovery endpoint URL handled by `createDiscoveryHandler` or compatible server. */
+  endpoint: string;
+  /** Optional deployment source identifier forwarded as query param. */
+  source?: string;
+  /** Optional pinned deploymentId forwarded as query param. */
+  deploymentId?: string;
+  /** Custom fetch implementation (defaults to global `fetch`). */
+  fetch?: typeof fetch;
+  /** Optional extra headers merged into every discovery request. */
+  headers?: Record<string, string>;
+  /** Optional snapshot assets projection override forwarded to the endpoint. */
+  assetsMode?: SnapshotAssetsMode;
+  /** Optional includeShared projection override forwarded to the endpoint. */
+  includeShared?: boolean;
 }
 
 export interface DeploymentClientLifecycle {
@@ -166,10 +262,17 @@ export interface DeploymentClientLifecycle {
   hydrate(state: unknown): void;
 }
 
+export interface DeploymentClientResult {
+  routes: DeploymentDiscoveredRoute[];
+  moduleInfo: SlimGlobalModuleInfo;
+  sid?: string;
+  phase?: DiscoveryPhase;
+  hasCompletion?: boolean;
+}
+
 export interface DeploymentClient {
-  getApplications(ctx: DeploymentDiscoveryContext): Promise<{
-    routes: DeploymentRemoteRoute[];
-    moduleInfo: GlobalModuleInfo;
-  }>;
+  getApplications(
+    ctx: DeploymentDiscoveryContext,
+  ): Promise<DeploymentClientResult>;
   readonly lifecycle: DeploymentClientLifecycle;
 }

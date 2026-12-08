@@ -9,6 +9,7 @@ import {
 import { getFMId } from './utils/tool';
 import {
   GlobalModuleInfo,
+  SlimGlobalModuleInfo,
   ModuleInfo,
   isDebugMode,
   composeKeyWithSeparator,
@@ -261,19 +262,20 @@ export const getGlobalSnapshotInfoByModuleInfo = (
 
 export const setGlobalSnapshotInfoByModuleInfo = (
   remoteInfo: Remote,
-  moduleDetailInfo: GlobalModuleInfo[string],
+  moduleDetailInfo: GlobalModuleInfo[string] | SlimGlobalModuleInfo[string],
 ): GlobalModuleInfo => {
   const moduleKey = getFMId(remoteInfo);
-  nativeGlobal.__FEDERATION__.moduleInfo[moduleKey] = moduleDetailInfo;
+  nativeGlobal.__FEDERATION__.moduleInfo[moduleKey] =
+    moduleDetailInfo as GlobalModuleInfo[string];
   return nativeGlobal.__FEDERATION__.moduleInfo;
 };
 
 export const addGlobalSnapshot = (
-  moduleInfos: GlobalModuleInfo,
+  moduleInfos: GlobalModuleInfo | SlimGlobalModuleInfo,
 ): (() => void) => {
   nativeGlobal.__FEDERATION__.moduleInfo = {
     ...nativeGlobal.__FEDERATION__.moduleInfo,
-    ...moduleInfos,
+    ...(moduleInfos as GlobalModuleInfo),
   };
   return () => {
     const keys = Object.keys(moduleInfos);
