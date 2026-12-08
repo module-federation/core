@@ -43,6 +43,9 @@ export default defineConfig({
       bridge: {
         enableBridgeRouter: true,
       },
+      manifest: {
+        collectBridgeMetadata: true,
+      },
     }),
   ],
 });
