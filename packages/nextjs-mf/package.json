@@ -1,6 +1,6 @@
 {
   "name": "@module-federation/nextjs-mf",
-  "version": "8.9.3",
+  "version": "8.9.4",
   "license": "MIT",
   "main": "dist/src/index.js",
   "module": "dist/src/index.mjs",
