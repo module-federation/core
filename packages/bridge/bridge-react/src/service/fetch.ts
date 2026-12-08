@@ -8,12 +8,12 @@ import {
   BRIDGE_PRODUCER_PROTOCOL,
   CONTENT_TYPE,
   BUFFER_HEADER,
+  createBridgeMessageSequenceValidator,
   error,
   deferred,
   limits,
   frames,
-  validateStylesheets,
-  validateServiceClient,
+  validateServiceMeta,
   validateServiceRequest,
   type Meta,
 } from './protocol';
@@ -142,30 +142,22 @@ export async function fetchBridgeService(
         throw new Error('Bridge service did not return an NDJSON stream.');
       }
       reader = response.body.getReader();
+      const encoder = new TextEncoder();
       let meta: Meta | undefined;
-      let data = false;
-      let ready = false;
-      let htmlReceived = false;
-      let done = false;
+      let sequence:
+        | ReturnType<typeof createBridgeMessageSequenceValidator>
+        | undefined;
       for await (const frame of frames(reader, bound.frame)) {
-        if (done) throw new Error('Bridge service frame after done.');
         if (!meta) {
-          if (
-            frame.type !== 'meta' ||
-            frame.protocol !== BRIDGE_PRODUCER_PROTOCOL ||
-            (frame.mode !== undefined &&
-              frame.mode !== 'ssr' &&
-              frame.mode !== 'rsc') ||
-            typeof frame.buildVersion !== 'string' ||
-            !frame.buildVersion ||
-            frame.identifierPrefix !== info.identifierPrefix ||
-            !['progressive', 'complete', 'flight'].includes(frame.hydration) ||
-            (frame.hydration === 'flight' && frame.mode !== 'rsc')
-          )
-            throw new Error('Bridge service metadata/buildVersion mismatch.');
-          validateStylesheets(frame.stylesheets);
-          validateServiceClient(frame.client);
+          validateServiceMeta(frame, info.identifierPrefix);
           meta = frame;
+          sequence = createBridgeMessageSequenceValidator({
+            mode: meta.mode,
+            hydration: meta.hydration,
+            buildVersion: meta.buildVersion,
+            clientName: meta.client?.name,
+            label: 'service',
+          });
           initial.resolve({
             protocol: BRIDGE_PRODUCER_PROTOCOL,
             ...(meta.mode ? { mode: meta.mode } : {}),
@@ -175,94 +167,18 @@ export async function fetchBridgeService(
             messages: messages.stream,
             abort,
           });
-        } else if (frame.type === 'client') {
-          validateServiceClient(frame.client);
-          if (
-            !frame.client ||
-            frame.client.name !== meta.client?.name ||
-            frame.client.snapshot.buildVersion !== meta.buildVersion
-          )
-            throw new Error('Invalid Bridge service client update.');
+          continue;
+        }
+        const validated = sequence!.accept(frame);
+        if (validated.type !== 'done') {
           messages.push(
-            frame,
-            new TextEncoder().encode(JSON.stringify(frame)).byteLength,
+            validated,
+            encoder.encode(JSON.stringify(validated)).byteLength,
           );
-        } else if (frame.type === 'html') {
-          if (
-            meta.hydration === 'flight' ||
-            data ||
-            typeof frame.html !== 'string' ||
-            !frame.html
-          )
-            throw new Error('Invalid Bridge service HTML frame.');
-          htmlReceived = true;
-          messages.push(
-            frame,
-            new TextEncoder().encode(JSON.stringify(frame)).byteLength,
-          );
-        } else if (frame.type === 'ready') {
-          if (
-            meta.hydration !== 'progressive' ||
-            !htmlReceived ||
-            ready ||
-            !Object.hasOwn(frame, 'snapshot')
-          )
-            throw new Error('Unexpected Bridge service readiness.');
-          ready = true;
-          messages.push(
-            frame,
-            new TextEncoder().encode(JSON.stringify(frame)).byteLength,
-          );
-        } else if (frame.type === 'update') {
-          if (
-            meta.hydration !== 'progressive' ||
-            !ready ||
-            !Object.hasOwn(frame, 'value')
-          )
-            throw new Error('Unexpected Bridge service update.');
-          messages.push(
-            frame,
-            new TextEncoder().encode(JSON.stringify(frame)).byteLength,
-          );
-        } else if (frame.type === 'data') {
-          if (
-            meta.hydration !== 'complete' ||
-            data ||
-            !Object.hasOwn(frame, 'snapshot')
-          )
-            throw new Error('Unexpected Bridge service snapshot.');
-          data = true;
-          messages.push(
-            frame,
-            new TextEncoder().encode(JSON.stringify(frame)).byteLength,
-          );
-        } else if (frame.type === 'flight') {
-          if (
-            meta.mode !== 'rsc' ||
-            typeof frame.data !== 'string' ||
-            (frame.encoding !== undefined &&
-              frame.encoding !== 'utf8' &&
-              frame.encoding !== 'base64')
-          )
-            throw new Error('Invalid Bridge service flight frame.');
-          messages.push(
-            frame,
-            new TextEncoder().encode(JSON.stringify(frame)).byteLength,
-          );
-        } else if (frame.type === 'done') {
-          if (
-            meta.hydration !== 'flight' &&
-            (meta.hydration === 'complete' ? !data : !ready)
-          )
-            throw new Error('Bridge service ended without hydration data.');
-          done = true;
-        } else if (frame.type === 'error') {
-          throw new Error(
-            `Bridge service render failed: ${String(frame.message)}`,
-          );
-        } else throw new Error('Unexpected Bridge service frame.');
+        }
       }
-      if (!done) throw new Error('Truncated Bridge service response.');
+      if (!sequence) throw new Error('Truncated Bridge service response.');
+      sequence.finish();
       cleanup();
       messages.push({ type: 'done' }, 15);
       messages.close();

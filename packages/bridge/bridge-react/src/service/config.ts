@@ -1,4 +1,5 @@
 import type { ModuleFederation } from '@module-federation/enhanced/runtime';
+import { getServiceUrl } from '@module-federation/sdk';
 import type { BridgeSSRRequest } from '../types';
 
 export interface BridgeServiceFetchContext {
@@ -21,6 +22,12 @@ export type BridgeServiceFetchResolver = (
 /** Request policy is private Host configuration, separate from public discovery. */
 export interface BridgeServicePolicy {
   timeoutMs?: number;
+  /**
+   * Allow pure-CSR browsers (without a Host server / BFF ingress) to send
+   * Service requests directly to the Producer's `serviceBaseUrl + servicePath`
+   * over CORS. Defaults to `false` (recommended same-origin server ingress).
+   */
+  direct?: boolean;
   /** Business request headers allowed to reach application loaders. */
   forwardHeaders?: string[];
   /** Service-to-service authentication, separate from business request headers. */
@@ -41,11 +48,13 @@ export interface BridgeServicePluginOptions {
 }
 export type BrowserBridgeServices = Record<
   string,
-  Pick<BridgeServicePolicy, 'timeoutMs'>
+  Pick<BridgeServicePolicy, 'timeoutMs' | 'direct'>
 >;
 export interface BrowserBridgeServiceOptions {
-  /** A same-origin path prefix. The resolved module ID is appended as one segment. */
-  ingressPath: string;
+  /** A same-origin path prefix. The resolved module ID is appended as one segment. Optional when `direct: true` is used. */
+  ingressPath?: string | false;
+  /** Default all browser Service requests to direct cross-origin Producer endpoints (requires Producer CORS). @default false */
+  direct?: boolean;
   services?: BrowserBridgeServices;
 }
 // ESM and CJS runtime plugins can coexist in one bundler compilation. Bind
@@ -94,6 +103,60 @@ export function getBridgeServiceIngress(
   const path = (instance as ServiceRuntime)[ingress];
   return path && `${path}${encodeURIComponent(id)}`;
 }
+export function getDirectBridgeServiceUrl(
+  instance: ModuleFederation,
+  id: string,
+  snapshot?: unknown,
+  expose?: string,
+): string | undefined {
+  let resolvedSnapshot: unknown = snapshot;
+  let resolvedExpose = expose;
+  if (!resolvedSnapshot || !resolvedExpose) {
+    const entry = instance.remoteHandler?.idToRemoteMap?.[id];
+    const module = entry?.name
+      ? instance.moduleCache?.get(entry.name)
+      : undefined;
+    if (module && instance.snapshotHandler?.getGlobalRemoteInfo) {
+      const { remoteSnapshot } = instance.snapshotHandler.getGlobalRemoteInfo(
+        module.remoteInfo,
+      );
+      resolvedSnapshot ||= remoteSnapshot;
+      resolvedExpose ||= entry.expose;
+    }
+  }
+  const candidate = resolvedSnapshot as
+    | {
+        serviceBaseUrl?: string;
+        modules?: Array<{
+          moduleName?: string;
+          modulePath?: string;
+          servicePath?: string;
+        }>;
+      }
+    | undefined;
+  if (
+    !candidate ||
+    !Array.isArray(candidate.modules) ||
+    !candidate.serviceBaseUrl ||
+    !resolvedExpose
+  ) {
+    return undefined;
+  }
+  const normalizedExpose = resolvedExpose.replace(/^\.\//, '');
+  const metadata = candidate.modules.find(
+    (item) =>
+      item.modulePath === resolvedExpose ||
+      item.moduleName === normalizedExpose,
+  );
+  if (
+    !metadata ||
+    !Object.prototype.hasOwnProperty.call(metadata, 'servicePath') ||
+    typeof metadata.servicePath !== 'string'
+  ) {
+    return undefined;
+  }
+  return getServiceUrl(candidate.serviceBaseUrl, metadata.servicePath);
+}
 export function getBridgeService(instance: ModuleFederation, id: string) {
   // Callers resolve policy only after identifying the current Service expose.
   // Registering a nested container must not require its private server context.
@@ -141,6 +204,8 @@ export function getBridgeService(instance: ModuleFederation, id: string) {
 export interface BrowserServiceRequest {
   moduleName: string;
   url: string;
+  /** Set when `direct: true` authorizes cross-origin requests directly to the Producer's `serviceBaseUrl` origin. */
+  direct?: boolean;
   buildVersion?: string;
   timeoutMs?: number;
 }

@@ -1,4 +1,5 @@
 import { Parser } from 'htmlparser2';
+import { readNdjsonLines } from '../service/protocol';
 import { utf8ByteLength } from './utf8';
 
 const VOID_ELEMENTS = new Set([
@@ -195,33 +196,11 @@ export async function* readFrames(
   maxFrameBytes = 3 * 1024 * 1024,
 ): AsyncGenerator<unknown> {
   const reader = stream.getReader();
-  const decoder = new TextDecoder('utf-8', { fatal: true });
-  let buffer = '';
-  let bufferBytes = 0;
-  let searchFrom = 0;
   try {
-    while (true) {
-      const next = await reader.read();
-      if (next.done) break;
-      const text = decoder.decode(next.value, { stream: true });
-      buffer += text;
-      bufferBytes += utf8ByteLength(text);
-      let index: number;
-      while ((index = buffer.indexOf('\n', searchFrom)) >= 0) {
-        const line = buffer.slice(0, index);
-        buffer = buffer.slice(index + 1);
-        const bytes = utf8ByteLength(line);
-        bufferBytes -= bytes + 1;
-        searchFrom = 0;
-        if (bytes > maxFrameBytes) throw Error('Protocol frame exceeds limit');
-        if (line) yield JSON.parse(line);
-      }
-      searchFrom = buffer.length;
-      if (bufferBytes > maxFrameBytes)
-        throw Error('Protocol frame exceeds limit');
-    }
-    buffer += decoder.decode();
-    if (buffer.trim()) throw Error('Truncated protocol frame');
+    yield* readNdjsonLines(reader, maxFrameBytes, {
+      allowEmptyLines: true,
+      requireObject: false,
+    });
   } finally {
     await reader.cancel().catch(() => {});
     reader.releaseLock();

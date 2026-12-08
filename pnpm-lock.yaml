@@ -3541,9 +3541,6 @@ importers:
 
   packages/manifest:
     dependencies:
-      '@babel/parser':
-        specifier: 7.29.9
-        version: 7.29.9
       '@module-federation/dts-plugin':
         specifier: workspace:*
         version: link:../dts-plugin
@@ -3553,10 +3550,10 @@ importers:
       '@module-federation/sdk':
         specifier: workspace:*
         version: link:../sdk
+      acorn:
+        specifier: 8.15.0
+        version: 8.15.0
     devDependencies:
-      '@babel/types':
-        specifier: 7.29.8
-        version: 7.29.8
       '@module-federation/enhanced-legacy':
         specifier: npm:@module-federation/enhanced@2.9.3
         version: '@module-federation/enhanced@2.9.3(@rspack/core@https://pkg.pr.new/web-infra-dev/rspack/@rspack/core@de68d66cfdd4a4e2d473140ded9ab19bdce76fc6(@module-federation/runtime-tools@packages+runtime-tools)(@swc/helpers@0.5.23))(typescript@7.0.2)(vue-tsc@2.2.12(typescript@7.0.2))(webpack@5.104.1(@swc/core@1.7.26(@swc/helpers@0.5.13))(esbuild@0.28.1)(webpack-cli@5.1.4))'

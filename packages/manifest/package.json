@@ -27,10 +27,10 @@
   "module": "./dist/index.mjs",
   "types": "./dist/index.d.ts",
   "dependencies": {
-    "@babel/parser": "7.29.9",
     "@module-federation/dts-plugin": "workspace:*",
     "@module-federation/managers": "workspace:*",
-    "@module-federation/sdk": "workspace:*"
+    "@module-federation/sdk": "workspace:*",
+    "acorn": "8.15.0"
   },
   "exports": {
     ".": {
@@ -52,7 +52,6 @@
     }
   },
   "devDependencies": {
-    "@babel/types": "7.29.8",
     "@module-federation/enhanced-legacy": "npm:@module-federation/enhanced@2.9.3",
     "@module-federation/manifest-legacy": "npm:@module-federation/manifest@2.8.2",
     "@module-federation/runtime-tools": "workspace:*",
