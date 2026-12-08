@@ -12,19 +12,34 @@ import { channel } from './message-channel.server';
 import type { BridgeServerPlatform } from './platform';
 import { edgePlatform } from './platform.edge';
 
-import { BRIDGE_PRODUCER_PROTOCOL } from '../service/protocol';
+import {
+  BRIDGE_PRODUCER_PROTOCOL,
+  assertSerializedMessageField,
+  type BridgeServiceClient,
+} from '../service/protocol';
 export { BRIDGE_PRODUCER_PROTOCOL } from '../service/protocol';
+
+export interface BridgeSSRFlightOnlyInput {
+  client?: BridgeServiceClient;
+  mode: 'rsc';
+  stylesheets?: string[];
+  stream?: undefined;
+  snapshot?: undefined;
+  hydration?: undefined;
+  flight: ReadableStream<Uint8Array>;
+  abort(reason?: unknown): void;
+}
 
 export interface NormalizeBridgeSSROptions {
   maxFrameBytes?: number;
   maxBufferedBytes?: number;
-  hydrationMode?: 'progressive' | 'complete';
+  hydrationMode?: 'progressive' | 'complete' | 'flight';
 }
 
 /** Build a platform-specialized normalizeBridgeSSR (native Buffer on Node, Web APIs on Edge). */
 export function createNormalizeBridgeSSR(platform: BridgeServerPlatform) {
   return async function normalizeBridgeSSR(
-    result: BridgeSSRResult | BridgeSSRMessageResult,
+    result: BridgeSSRResult | BridgeSSRFlightOnlyInput | BridgeSSRMessageResult,
     info: BridgeSSRRequest,
     options: NormalizeBridgeSSROptions = {},
   ): Promise<BridgeSSRMessageResult> {
@@ -47,9 +62,12 @@ export function createNormalizeBridgeSSR(platform: BridgeServerPlatform) {
     for (const snapshot of new Set([raw.snapshot, raw.hydration?.snapshot])) {
       if (snapshot) info.work?.track(snapshot);
     }
+    const flightOnly = options.hydrationMode === 'flight' || !raw.stream;
     const hydration =
-      options.hydrationMode === 'complete' ? undefined : raw.hydration;
-    const snapshot = hydration ? undefined : raw.snapshot;
+      flightOnly || options.hydrationMode === 'complete'
+        ? undefined
+        : raw.hydration;
+    const snapshot = flightOnly || hydration ? undefined : raw.snapshot;
     let rejectInterrupted!: (reason: unknown) => void;
     const interrupted = new Promise<never>((_, reject) => {
       rejectInterrupted = reject;
@@ -76,7 +94,7 @@ export function createNormalizeBridgeSSR(platform: BridgeServerPlatform) {
         // Framework abort failure must not prevent stream cleanup.
       } finally {
         if (htmlReader) void htmlReader.cancel(failure).catch(() => {});
-        else void raw.stream.cancel(failure).catch(() => {});
+        else void raw.stream?.cancel(failure).catch(() => {});
         if (updatesReader) void updatesReader.cancel(failure).catch(() => {});
         else void raw.hydration?.updates.cancel(failure).catch(() => {});
         if (flightReader) void flightReader.cancel(failure).catch(() => {});
@@ -99,7 +117,14 @@ export function createNormalizeBridgeSSR(platform: BridgeServerPlatform) {
     const wait = <T>(promise: Promise<T>) =>
       Promise.race([info.work?.track(promise) ?? promise, interrupted]);
     if (stopped) await interrupted;
-    if (!hydration && !snapshot) {
+    if (flightOnly && !raw.flight) {
+      const failure = Error(
+        'Flight-only Bridge hydration requires a flight stream',
+      );
+      abort(failure);
+      throw failure;
+    }
+    if (!flightOnly && !hydration && !snapshot) {
       const failure = Error(
         'Complete Bridge hydration requires a final snapshot',
       );
@@ -111,10 +136,14 @@ export function createNormalizeBridgeSSR(platform: BridgeServerPlatform) {
       abort(failure);
       throw failure;
     }
-    const send = (message: BridgeSSRMessage) => {
+    const send = (message: BridgeSSRMessage, precomputedBytes?: number) => {
       if (stopped) throw Error('Bridge producer is closed');
       if (message.type === 'done') {
         output.push(message, 15);
+        return;
+      }
+      if (message.type === 'flight' && precomputedBytes !== undefined) {
+        output.push(message, precomputedBytes);
         return;
       }
       const text = JSON.stringify(message);
@@ -124,17 +153,12 @@ export function createNormalizeBridgeSSR(platform: BridgeServerPlatform) {
         message.type === 'html' || message.type === 'flight'
           ? message
           : (JSON.parse(text) as BridgeSSRMessage);
-      const required =
-        message.type === 'ready' || message.type === 'data'
-          ? 'snapshot'
-          : message.type === 'update'
-            ? 'value'
-            : undefined;
-      if (required && !Object.hasOwn(serialized, required))
-        throw Error(`Bridge producer ${message.type} lost its ${required}`);
+      assertSerializedMessageField(message.type, serialized, 'producer');
       output.push(serialized, platform.utf8ByteLength(text));
     };
-    const mode = raw.mode || (raw.flight ? 'rsc' : undefined);
+    const mode = flightOnly
+      ? 'rsc'
+      : raw.mode || (raw.flight ? 'rsc' : undefined);
     async function produce() {
       let updatesTask: Promise<void> | undefined;
       let readyTask: Promise<void> | undefined;
@@ -144,7 +168,10 @@ export function createNormalizeBridgeSSR(platform: BridgeServerPlatform) {
       // pre-shell Flight frames under `maxBufferedBytes` until `{ type: 'ready' }`
       // has been emitted so first-screen HTML pixels always stream before Flight.
       let flightReleased = !hydration;
-      const pendingFlight: Extract<BridgeSSRMessage, { type: 'flight' }>[] = [];
+      const pendingFlight: Array<{
+        frame: Extract<BridgeSSRMessage, { type: 'flight' }>;
+        wireBytes: number;
+      }> = [];
       let pendingFlightBytes = 0;
       const flushPendingFlight = () => {
         if (flightReleased) return;
@@ -152,8 +179,8 @@ export function createNormalizeBridgeSSR(platform: BridgeServerPlatform) {
         if (!pendingFlight.length) return;
         const queued = pendingFlight.splice(0, pendingFlight.length);
         pendingFlightBytes = 0;
-        for (const frame of queued) {
-          send(frame);
+        for (const { frame, wireBytes } of queued) {
+          send(frame, wireBytes);
         }
       };
       const startFlight = () => {
@@ -170,7 +197,7 @@ export function createNormalizeBridgeSSR(platform: BridgeServerPlatform) {
               maxFrameBytes,
             )) {
               if (flightReleased) {
-                send(frame);
+                send(frame, wireBytes);
               } else {
                 if (pendingFlightBytes + wireBytes > maxBufferedBytes) {
                   throw Error(
@@ -178,7 +205,7 @@ export function createNormalizeBridgeSSR(platform: BridgeServerPlatform) {
                   );
                 }
                 pendingFlightBytes += wireBytes;
-                pendingFlight.push(frame);
+                pendingFlight.push({ frame, wireBytes });
               }
             }
           }
@@ -200,6 +227,16 @@ export function createNormalizeBridgeSSR(platform: BridgeServerPlatform) {
         void updatesTask.catch(abort);
       };
       try {
+        if (flightOnly) {
+          startFlight();
+          await flightTask;
+          send({ type: 'done' });
+          stopped = true;
+          cleanup();
+          output.close();
+          return;
+        }
+        const htmlStream = raw.stream!;
         const decoder = new TextDecoder('utf-8');
         const isolate = createReactStreamScriptIsolator(
           info.identifierPrefix,
@@ -239,7 +276,7 @@ export function createNormalizeBridgeSSR(platform: BridgeServerPlatform) {
           emitFrame,
           platform.utf8ByteLength,
         );
-        htmlReader = raw.stream.getReader();
+        htmlReader = htmlStream.getReader();
         startFlight();
         if (!hydration) startUpdates(false);
         while (true) {
@@ -278,7 +315,7 @@ export function createNormalizeBridgeSSR(platform: BridgeServerPlatform) {
       ...(mode ? { mode } : {}),
       stylesheets: raw.stylesheets,
       client: raw.client,
-      hydration: hydration ? 'progressive' : 'complete',
+      hydration: flightOnly ? 'flight' : hydration ? 'progressive' : 'complete',
       messages: output.stream,
       abort,
     };

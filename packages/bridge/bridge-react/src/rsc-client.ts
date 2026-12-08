@@ -173,7 +173,11 @@ async function defaultFetchFlight(
   const baseHref =
     typeof location !== 'undefined' ? location.href : 'http://localhost/';
   const endpoint = new URL(service.url, baseHref);
-  if (typeof location !== 'undefined' && endpoint.origin !== location.origin) {
+  if (
+    !service.direct &&
+    typeof location !== 'undefined' &&
+    endpoint.origin !== location.origin
+  ) {
     throw new Error('Browser Service ingress must be same-origin.');
   }
   const routing = info[BRIDGE_ROUTING];

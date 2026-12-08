@@ -49,6 +49,7 @@ describe('Bridge built module metadata', () => {
     'const createBridgeComponent = (options) => options; const make = createBridgeComponent; export default make({ rootComponent: App });',
     "import { createBridgeComponent as make } from '@framework/mf'; const bridge = make; export default bridge({ rootComponent: App });",
     "import * as framework from '@framework/mf'; export default framework['createBridgeComponent']({ rootComponent: App });",
+    "import { createBridgeRscServerComponent } from '@module-federation/bridge-react/rsc-server'; const Comp: any = () => <section />; export default createBridgeRscServerComponent({ renderRscStream: Comp } as any);",
   ])(
     'identifies provider bindings without executing source: %s',
     async (code) => {

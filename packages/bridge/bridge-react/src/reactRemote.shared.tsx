@@ -289,24 +289,35 @@ function createConsumer<P extends object>(
                 !new URLSearchParams(location.search).get('csr')
               ) {
                 const snapshot = match?.remoteSnapshot;
-                getServiceUrl(
+                const directUrl = getServiceUrl(
                   snapshot && 'serviceBaseUrl' in snapshot
                     ? snapshot.serviceBaseUrl
                     : undefined,
                   metadata.servicePath!,
                 );
                 const binding = getBridgeService(instance, id);
-                const ingressUrl = getBridgeServiceIngress(
-                  instance,
-                  binding.moduleName,
-                );
-                if (!ingressUrl)
-                  throw Error(`Service '${id}' requires an ingress binding.`);
-                service = {
-                  moduleName: binding.moduleName,
-                  url: ingressUrl,
-                  timeoutMs: binding.timeoutMs,
-                };
+                if (binding.direct) {
+                  service = {
+                    moduleName: binding.moduleName,
+                    url: directUrl,
+                    direct: true,
+                    timeoutMs: binding.timeoutMs,
+                  };
+                } else {
+                  const ingressUrl = getBridgeServiceIngress(
+                    instance,
+                    binding.moduleName,
+                  );
+                  if (!ingressUrl)
+                    throw Error(
+                      `Service '${id}' requires an ingress binding (or opt into 'direct: true' for pure static CSR hosts with Producer CORS).`,
+                    );
+                  service = {
+                    moduleName: binding.moduleName,
+                    url: ingressUrl,
+                    timeoutMs: binding.timeoutMs,
+                  };
+                }
               }
               if (options.exportName && options.exportName !== 'default')
                 throw new Error(

@@ -2,7 +2,6 @@ import * as React from 'react';
 import type { BridgeOperationContext } from '@module-federation/bridge-shared';
 import type {
   BridgeProvider,
-  BridgeSSRMessage,
   BridgeSSRMessageResult,
   BridgeSSRRequest,
 } from './types';
@@ -12,9 +11,6 @@ import {
   RscShell,
   type RscPayload,
 } from './provider/rsc-shell';
-import { BRIDGE_PRODUCER_PROTOCOL } from './service/protocol';
-import { encodeFlightFrames } from './ssr-stream/flight-encoding';
-import { channel } from './ssr-stream/message-channel.server';
 import { normalizeBridgeSSR } from './ssr-stream/producer.server';
 
 export { BRIDGE_RSC_SNAPSHOT_PROTOCOL, RscShell } from './provider/rsc-shell';
@@ -139,107 +135,6 @@ function createAbortableBranch(source: ReadableStream<Uint8Array>): {
   };
 }
 
-function createFlightOnlyResult(
-  flightStream: ReadableStream<Uint8Array>,
-  info: BridgeSSRRequest,
-  options: {
-    stylesheets?: string[];
-    maxFrameBytes?: number;
-    maxBufferedBytes?: number;
-  },
-): BridgeSSRMessageResult {
-  const maxFrameBytes = options.maxFrameBytes ?? 2 * 1024 * 1024;
-  const maxBufferedBytes = options.maxBufferedBytes ?? 4 * 1024 * 1024;
-  if (
-    ![maxFrameBytes, maxBufferedBytes].every(
-      (value) => Number.isSafeInteger(value) && value > 0,
-    )
-  ) {
-    throw new Error('Bridge producer byte limits must be positive integers');
-  }
-
-  let rejectInterrupted!: (reason: unknown) => void;
-  const interrupted = new Promise<never>((_, reject) => {
-    rejectInterrupted = reject;
-  });
-  void interrupted.catch(() => {});
-
-  let flightReader: ReadableStreamDefaultReader<Uint8Array> | undefined;
-  let started = false;
-  let stopped = false;
-  let aborted = false;
-
-  const cleanup = () => info.signal.removeEventListener('abort', onAbort);
-  const abort = (
-    reason: unknown = new Error('Bridge RSC producer cancelled'),
-  ) => {
-    if (aborted) return;
-    aborted = true;
-    stopped = true;
-    cleanup();
-    const failure =
-      reason instanceof Error ? reason : new Error(String(reason));
-    rejectInterrupted(failure);
-    output.fail(failure);
-    if (flightReader) void flightReader.cancel(failure).catch(() => {});
-    else void flightStream.cancel(failure).catch(() => {});
-  };
-  const onAbort = () => abort(info.signal.reason);
-
-  const output = channel<BridgeSSRMessage>(
-    { bytes: 0, limit: maxBufferedBytes },
-    abort,
-    () => {
-      if (started || stopped) return;
-      started = true;
-      const task = produce();
-      info.work?.track(task);
-    },
-  );
-
-  info.signal.addEventListener('abort', onAbort, { once: true });
-  if (info.signal.aborted) onAbort();
-
-  const wait = <T>(promise: Promise<T>) =>
-    Promise.race([info.work?.track(promise) ?? promise, interrupted]);
-
-  async function produce() {
-    try {
-      flightReader = flightStream.getReader();
-      while (true) {
-        const next = await wait(flightReader.read());
-        if (next.done) break;
-        if (!next.value || next.value.byteLength === 0) continue;
-        for (const { frame, wireBytes } of encodeFlightFrames(
-          next.value,
-          maxFrameBytes,
-        )) {
-          if (stopped) throw new Error('Bridge producer is closed');
-          output.push(frame, wireBytes);
-        }
-      }
-      if (stopped) throw new Error('Bridge producer is closed');
-      output.push({ type: 'done' }, 15);
-      stopped = true;
-      cleanup();
-      output.close();
-    } catch (reason) {
-      abort(reason);
-    } finally {
-      flightReader?.releaseLock();
-    }
-  }
-
-  return {
-    protocol: BRIDGE_PRODUCER_PROTOCOL,
-    mode: 'rsc',
-    hydration: 'flight',
-    stylesheets: options.stylesheets,
-    messages: output.stream,
-    abort,
-  };
-}
-
 /**
  * Pure WinterTC (zero node:*, zero Buffer) Bridge RSC Server Provider.
  *
@@ -291,11 +186,22 @@ export function createBridgeRscServerComponent<T = Record<string, unknown>>(
           instance?.bridgeHook?.lifecycle?.afterBridgeRender?.emit(info, {
             context: operationContext,
           });
-          return createFlightOnlyResult(flightStream, info, {
-            stylesheets,
-            maxFrameBytes: params.maxFrameBytes,
-            maxBufferedBytes: params.maxBufferedBytes,
-          });
+          return normalizeBridgeSSR(
+            {
+              mode: 'rsc',
+              stylesheets,
+              flight: flightStream,
+              abort(reason) {
+                void flightStream.cancel(reason).catch(() => {});
+              },
+            },
+            info,
+            {
+              hydrationMode: 'flight',
+              maxFrameBytes: params.maxFrameBytes,
+              maxBufferedBytes: params.maxBufferedBytes,
+            },
+          );
         }
 
         const [rawHtmlFlightStream, wireFlightStream] = flightStream.tee();

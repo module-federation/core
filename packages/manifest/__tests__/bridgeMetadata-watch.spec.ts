@@ -47,11 +47,14 @@ describe.each(['webpack', 'rspack', 'rspack-native'] as const)(
               '-e',
               `
           import {createRequire} from 'node:module';
+          import path from 'node:path';
           const require = createRequire(${JSON.stringify(__filename)});
           const fs = require('node:fs');
-          const {StatsPlugin} = require('../dist/index.js');
+          const manifestEntry = require.resolve('../dist/index.js');
+          const {StatsPlugin} = require(manifestEntry);
           const build = ${bundler === 'webpack' ? "require('webpack')" : "(await import(require.resolve('@rspack/core'))).rspack"};
           const options = {name: 'watch_remote', exposes: {'./App': './entry.js'}, manifest: {
+            collectBridgeMetadata: true,
             additionalData({stats}) {
               stats.metaData.serviceBaseUrl = 'https://renderer.example.test/base/';
               for (const item of stats.exposes) {
@@ -108,8 +111,17 @@ describe.each(['webpack', 'rspack', 'rspack-native'] as const)(
           ${
             bundler === 'webpack'
               ? `
-          const parser = require('@babel/parser');
-          parser.parse = () => {throw new Error('Cached parser metadata was lost');};
+          let acornPath;
+          try { acornPath = require.resolve('acorn', {paths: [path.dirname(manifestEntry)]}); }
+          catch { acornPath = require.resolve('acorn', {paths: [path.dirname(require.resolve('webpack'))]}); }
+          const parser = require(acornPath);
+          const origParse = parser.parse;
+          parser.parse = (...args) => {
+            if ((new Error().stack || '').includes('bridgeMetadata')) {
+              throw new Error('Cached parser metadata was lost');
+            }
+            return origParse(...args);
+          };
           const cachedCompiler = build(config);
           let rebuiltEntry = false;
           let foundEntry = false;

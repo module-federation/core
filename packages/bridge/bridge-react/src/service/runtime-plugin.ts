@@ -69,8 +69,20 @@ export default function bridgeServicePlugin(
       return { factory: () => module };
     },
     apply(instance) {
-      registerBridgeServices(instance, options.services || {});
-      registerBridgeServiceIngress(instance, options.ingressPath);
+      const configuredServices = options.services || {};
+      const mergedServices = options.direct
+        ? {
+            ...configuredServices,
+            '*': {
+              direct: true,
+              ...configuredServices['*'],
+            },
+          }
+        : configuredServices;
+      registerBridgeServices(instance, mergedServices);
+      if (typeof options.ingressPath === 'string' && options.ingressPath) {
+        registerBridgeServiceIngress(instance, options.ingressPath);
+      }
     },
   };
 }

@@ -1089,6 +1089,11 @@ export default {
                 'Function that provides additional data to the manifest',
               instanceof: 'Function',
             },
+            collectBridgeMetadata: {
+              description:
+                'Enable static Bridge metadata collection during manifest generation',
+              type: 'boolean',
+            },
           },
           additionalProperties: false,
         },

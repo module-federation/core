@@ -138,13 +138,22 @@ describe.each(['webpack', 'rspack', 'rspack-native'] as const)(
             '-e',
             `
         import {createRequire} from 'node:module';
+        import path from 'node:path';
         const require = createRequire(${JSON.stringify(__filename)});
-        const {StatsPlugin} = require('../dist/index.js');
+        const manifestEntry = require.resolve('../dist/index.js');
+        const {StatsPlugin} = require(manifestEntry);
         const build = ${bundler === 'webpack' ? "require('webpack')" : "(await import(require.resolve('@rspack/core'))).rspack"};
-        const parser = require('@babel/parser');
+        let acornPath;
+        try { acornPath = require.resolve('acorn', {paths: [path.dirname(manifestEntry)]}); }
+        catch { acornPath = require.resolve('acorn', {paths: [path.dirname(require.resolve('webpack'))]}); }
+        const parser = require(acornPath);
         const originalParse = parser.parse;
         let parseCalls = 0;
-        parser.parse = (...args) => { parseCalls++; return originalParse(...args); };
+        const countStack = () => {
+          const stack = new Error().stack || '';
+          if (stack.includes('bridgeMetadata')) parseCalls++;
+        };
+        parser.parse = (...args) => { countStack(); return originalParse(...args); };
         const config = {
           mode: 'production',
           context: ${JSON.stringify(directory)},
@@ -175,6 +184,7 @@ describe.each(['webpack', 'rspack', 'rspack-native'] as const)(
             new build.NormalModuleReplacementPlugin(/bridge-target\\.js$/, ${JSON.stringify(path.join(directory, 'card.js'))}),
             new ${bundler === 'rspack' ? 'build.container.ModuleFederationPluginV1' : 'build.container.ModuleFederationPlugin'}({name: 'metadata_remote', filename: 'remoteEntry.js', exposes: ${JSON.stringify(exposes)}, remotes: ${JSON.stringify(remotes)}, ${bundler === 'rspack-native' ? "implementation: require.resolve('../../runtime-tools'), manifest: true," : ''}}),
             new StatsPlugin({name: 'metadata_remote', exposes: ${JSON.stringify(exposes)}, remotes: ${JSON.stringify(remotes)}, manifest: {
+              collectBridgeMetadata: true,
               additionalData({stats}) {
                 const services = stats.exposes.filter(item => item.isService);
                 if (services.length !== 1 || services[0].name !== 'Service') throw new Error('Framework callback did not receive analyzed Service metadata');
@@ -190,10 +200,27 @@ describe.each(['webpack', 'rspack', 'rspack-native'] as const)(
           else resolve();
         }));
         await new Promise(resolve => compiler.close(resolve));
+        const activeParseCalls = parseCalls;
+        // Default (collectBridgeMetadata omitted / false) must skip Bridge AST analysis entirely.
+        const defaultOffConfig = {
+          ...config,
+          output: {...config.output, path: ${JSON.stringify(path.join(directory, 'default-off-dist'))}},
+          plugins: [...config.plugins.slice(0, -1), new StatsPlugin({name: 'metadata_remote', exposes: ${JSON.stringify(exposes)}, remotes: ${JSON.stringify(remotes)}}, {pluginVersion: 'test', bundler: ${JSON.stringify(bundler === 'webpack' ? 'webpack' : 'rspack')}})],
+        };
+        const defaultOffCompiler = build(defaultOffConfig);
+        await new Promise((resolve, reject) => defaultOffCompiler.run((error, stats) => {
+          if (error || stats?.hasErrors()) reject(error || new Error(stats.toString({all: false, errors: true})));
+          else resolve();
+        }));
+        await new Promise(resolve => defaultOffCompiler.close(resolve));
+        if (parseCalls !== activeParseCalls) throw new Error('Default-off manifest still invoked Bridge AST parser');
+        const defaultOffManifest = JSON.parse(require('node:fs').readFileSync(${JSON.stringify(path.join(directory, 'default-off-dist/mf-manifest.json'))}, 'utf8'));
+        if (defaultOffManifest.exposes.some(item => item.render || item.servicePath)) throw new Error('Default-off manifest modified expose rendering metadata');
+
         const unboundConfig = {
           ...config,
           output: {...config.output, path: ${JSON.stringify(path.join(directory, 'unbound-dist'))}},
-          plugins: [...config.plugins.slice(0, -1), new StatsPlugin({name: 'metadata_remote', exposes: ${JSON.stringify(exposes)}, remotes: ${JSON.stringify(remotes)}}, {pluginVersion: 'test', bundler: ${JSON.stringify(bundler === 'webpack' ? 'webpack' : 'rspack')}})],
+          plugins: [...config.plugins.slice(0, -1), new StatsPlugin({name: 'metadata_remote', exposes: ${JSON.stringify(exposes)}, remotes: ${JSON.stringify(remotes)}, manifest: {collectBridgeMetadata: true}}, {pluginVersion: 'test', bundler: ${JSON.stringify(bundler === 'webpack' ? 'webpack' : 'rspack')}})],
         };
         const unboundCompiler = build(unboundConfig);
         const diagnostic = await new Promise(resolve => unboundCompiler.run((error, stats) => {

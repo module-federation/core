@@ -1,12 +1,45 @@
-import { parse } from '@babel/parser';
-import type * as t from '@babel/types';
+import { createRequire } from 'node:module';
+import path from 'node:path';
 import type { Compilation, Module, Dependency } from 'webpack';
 import type NormalModuleFactory from 'webpack/lib/NormalModuleFactory';
 import type JavascriptParser from 'webpack/lib/javascript/JavascriptParser';
 import type { Stats, moduleFederationPlugin } from '@module-federation/sdk';
 
+type EstreeNode = {
+  type: string;
+  start?: number;
+  end?: number;
+  [key: string]: any;
+};
+
+type AcornModule = {
+  parse: (
+    input: string,
+    options: { ecmaVersion: 'latest'; sourceType: 'module' },
+  ) => EstreeNode;
+};
+
+let cachedAcornModule: AcornModule | undefined;
+
+function getAcorn(): AcornModule {
+  if (cachedAcornModule) return cachedAcornModule;
+  const req = createRequire(
+    typeof __filename === 'string'
+      ? __filename
+      : path.join(process.cwd(), 'package.json'),
+  );
+  try {
+    cachedAcornModule = req('acorn') as AcornModule;
+  } catch {
+    cachedAcornModule = req(
+      req.resolve('acorn', { paths: [path.dirname(req.resolve('webpack'))] }),
+    ) as AcornModule;
+  }
+  return cachedAcornModule;
+}
+
 type Reference = { source: string; imported: string };
-type Expression = t.Node | Reference;
+type Expression = EstreeNode | Reference;
 const bridgeFactories = new Set([
   'createBridgeComponent',
   'createModernBridgeComponent',
@@ -15,60 +48,158 @@ const bridgeFactories = new Set([
 ]);
 type ModuleInfo = {
   imports: Map<string, Reference>;
-  locals: Map<string, t.Node>;
+  locals: Map<string, EstreeNode>;
   exports: Map<string, Expression>;
 };
 
-// Webpack's parser uses ESTree literals/properties, while the Rspack fallback
-// uses Babel nodes. Normalize only the syntax inspected by this convention.
-function unwrap(node: t.Node): t.Node {
-  if ((node.type as string) === 'Literal') {
-    const value = (node as unknown as { value: unknown }).value;
-    if (typeof value === 'string' || typeof value === 'boolean') {
-      return {
-        ...node,
-        type: typeof value === 'string' ? 'StringLiteral' : 'BooleanLiteral',
-      } as t.Node;
+type SwcTransformSync = (
+  source: string,
+  options?: Record<string, unknown>,
+) => { code: string };
+
+let cachedFallbackSwcTransform: SwcTransformSync | null | undefined;
+
+function resolveRspackSwcTransformSync(
+  compilation?: Compilation,
+): SwcTransformSync | undefined {
+  const fromCompiler = (
+    compilation?.compiler?.webpack as
+      | {
+          experiments?: {
+            swc?: { transformSync?: SwcTransformSync };
+          };
+        }
+      | undefined
+  )?.experiments?.swc?.transformSync;
+  if (typeof fromCompiler === 'function') {
+    return fromCompiler;
+  }
+  if (cachedFallbackSwcTransform !== undefined) {
+    return cachedFallbackSwcTransform ?? undefined;
+  }
+  const req = createRequire(
+    typeof __filename === 'string'
+      ? __filename
+      : path.join(process.cwd(), 'package.json'),
+  );
+  try {
+    const rspack = req('@rspack/core') as {
+      experiments?: { swc?: { transformSync?: SwcTransformSync } };
+    };
+    if (typeof rspack?.experiments?.swc?.transformSync === 'function') {
+      cachedFallbackSwcTransform = rspack.experiments.swc.transformSync.bind(
+        rspack.experiments.swc,
+      );
+      return cachedFallbackSwcTransform;
     }
+  } catch {
+    // CommonJS VM contexts (e.g. Jest without experimental-vm-modules) cannot
+    // `require()` ESM `@rspack/core`, so resolve its CJS `@rspack/binding` directly.
   }
-  if ((node.type as string) === 'Property') {
-    return { ...node, type: 'ObjectProperty' } as t.Node;
+  try {
+    const rspackDir = path.dirname(req.resolve('@rspack/core/package.json'));
+    const bindingMod = req(
+      req.resolve('@rspack/binding', { paths: [rspackDir] }),
+    ) as {
+      default?: {
+        transformSync?: (source: string, options: string) => { code: string };
+      };
+      transformSync?: (source: string, options: string) => { code: string };
+    };
+    const rawTransform =
+      bindingMod?.transformSync ?? bindingMod?.default?.transformSync;
+    cachedFallbackSwcTransform =
+      typeof rawTransform === 'function'
+        ? (source, options) =>
+            rawTransform(source, JSON.stringify(options ?? {}))
+        : null;
+  } catch {
+    cachedFallbackSwcTransform = null;
   }
-  if (
-    node.type === 'TSAsExpression' ||
-    node.type === 'TSSatisfiesExpression' ||
-    node.type === 'TSNonNullExpression' ||
-    node.type === 'ParenthesizedExpression'
-  ) {
-    return unwrap(node.expression);
-  }
-  return node;
+  return cachedFallbackSwcTransform ?? undefined;
 }
 
-function collectModule(program: t.Program): ModuleInfo {
+function parseEstreeProgram(
+  code: string,
+  compilation?: Compilation,
+): EstreeNode | undefined {
+  if (!code.includes('export')) {
+    return undefined;
+  }
+  const acorn = getAcorn();
+  try {
+    return acorn.parse(code, {
+      ecmaVersion: 'latest',
+      sourceType: 'module',
+    });
+  } catch (syntaxError) {
+    // Built modules in Rspack and Webpack are normally already transformed to JS
+    // by loaders. Fall back to Rspack's built-in Rust SWC transform only when raw
+    // TypeScript / JSX / decorator syntax reaches this reader directly.
+    const transformSync = resolveRspackSwcTransformSync(compilation);
+    if (!transformSync) {
+      throw syntaxError;
+    }
+    const transformed = transformSync(code, {
+      jsc: {
+        parser: {
+          syntax: 'typescript',
+          tsx: true,
+          decorators: true,
+        },
+        target: 'esnext',
+      },
+    });
+    return acorn.parse(transformed.code, {
+      ecmaVersion: 'latest',
+      sourceType: 'module',
+    });
+  }
+}
+
+function unwrap(node: EstreeNode): EstreeNode {
+  let current = node;
+  while (current.type === 'ParenthesizedExpression' && current.expression) {
+    current = current.expression;
+  }
+  return current;
+}
+
+function readIdentifierOrStringLiteral(
+  node: EstreeNode | undefined,
+): string | undefined {
+  if (!node) return undefined;
+  if (node.type === 'Identifier') return node.name;
+  if (node.type === 'Literal' && typeof node.value === 'string') {
+    return node.value;
+  }
+  return undefined;
+}
+
+function collectModule(program: EstreeNode): ModuleInfo {
   const info: ModuleInfo = {
     imports: new Map(),
     locals: new Map(),
     exports: new Map(),
   };
-  const collect = (node: t.Node) => {
+  const collect = (node: EstreeNode) => {
     if (node.type !== 'VariableDeclaration') return;
     for (const item of node.declarations) {
-      if (item.id.type === 'Identifier' && item.init) {
+      if (item.id?.type === 'Identifier' && item.init) {
         info.locals.set(item.id.name, item.init);
       }
     }
   };
-  for (const statement of program.body) {
+  for (const statement of program.body || []) {
     collect(statement);
     if (statement.type === 'ImportDeclaration') {
       if (statement.importKind === 'type') continue;
       for (const specifier of statement.specifiers) {
+        if (specifier.importKind === 'type') continue;
         const imported =
           specifier.type === 'ImportSpecifier'
-            ? specifier.imported.type === 'Identifier'
-              ? specifier.imported.name
-              : specifier.imported.value
+            ? readIdentifierOrStringLiteral(specifier.imported) ||
+              specifier.local.name
             : specifier.type === 'ImportNamespaceSpecifier'
               ? '*'
               : 'default';
@@ -87,19 +218,22 @@ function collectModule(program: t.Program): ModuleInfo {
         collect(statement.declaration);
         if (statement.declaration.type === 'VariableDeclaration') {
           for (const item of statement.declaration.declarations) {
-            if (item.id.type === 'Identifier' && item.init) {
+            if (item.id?.type === 'Identifier' && item.init) {
               info.exports.set(item.id.name, item.init);
             }
           }
         }
       }
-      for (const specifier of statement.specifiers) {
-        if (specifier.type !== 'ExportSpecifier') continue;
-        const exported =
-          specifier.exported.type === 'Identifier'
-            ? specifier.exported.name
-            : specifier.exported.value;
-        const imported = specifier.local.name;
+      for (const specifier of statement.specifiers || []) {
+        if (
+          specifier.type !== 'ExportSpecifier' ||
+          specifier.exportKind === 'type'
+        ) {
+          continue;
+        }
+        const exported = readIdentifierOrStringLiteral(specifier.exported);
+        const imported = readIdentifierOrStringLiteral(specifier.local);
+        if (!exported || !imported) continue;
         info.exports.set(
           exported,
           statement.source
@@ -124,13 +258,13 @@ type BridgeBuildInfo = Module['buildInfo'] & {
 };
 
 /** Retain compact export descriptions, never the complete parser AST. */
-function describeExports(program: t.Program): ModuleExports {
+function describeExports(program: EstreeNode): ModuleExports {
   const info = collectModule(program);
   const local = (
-    node: t.Node,
+    node: EstreeNode,
     info: ModuleInfo,
     seen = new Set<string>(),
-  ): t.Node => {
+  ): EstreeNode => {
     const value = unwrap(node);
     if (value.type !== 'Identifier' || seen.has(value.name)) return value;
     const declaration = info.locals.get(value.name);
@@ -139,7 +273,7 @@ function describeExports(program: t.Program): ModuleExports {
     return local(declaration, info, seen);
   };
   const isFactory = (
-    node: t.Node,
+    node: EstreeNode,
     info: ModuleInfo,
     seen = new Set<string>(),
   ): boolean => {
@@ -156,15 +290,15 @@ function describeExports(program: t.Program): ModuleExports {
       return Boolean(declaration && isFactory(declaration, info, seen));
     }
     if (value.type === 'MemberExpression') {
+      const prop = unwrap(value.property);
       return (
         (!value.computed &&
-          value.property.type === 'Identifier' &&
-          bridgeFactories.has(value.property.name)) ||
+          prop.type === 'Identifier' &&
+          bridgeFactories.has(prop.name)) ||
         (value.computed &&
-          unwrap(value.property).type === 'StringLiteral' &&
-          bridgeFactories.has(
-            (unwrap(value.property) as t.StringLiteral).value,
-          ))
+          prop.type === 'Literal' &&
+          typeof prop.value === 'string' &&
+          bridgeFactories.has(prop.value))
       );
     }
     return false;
@@ -187,7 +321,11 @@ function describeExports(program: t.Program): ModuleExports {
       if (binding?.imported === '*') {
         if (!value.computed && property.type === 'Identifier')
           return { source: binding.source, imported: property.name };
-        if (value.computed && property.type === 'StringLiteral')
+        if (
+          value.computed &&
+          property.type === 'Literal' &&
+          typeof property.value === 'string'
+        )
           return { source: binding.source, imported: property.value };
       }
     }
@@ -195,7 +333,8 @@ function describeExports(program: t.Program): ModuleExports {
     if (!isFactory(value.callee, info)) {
       if (
         value.arguments.some(
-          (arg) => arg.type === 'CallExpression' && isFactory(arg.callee, info),
+          (arg: EstreeNode) =>
+            arg.type === 'CallExpression' && isFactory(arg.callee, info),
         )
       ) {
         throw new Error(
@@ -222,17 +361,12 @@ function describeExports(program: t.Program): ModuleExports {
           'Bridge provider options cannot contain spreads or computed keys.',
         );
       }
-      if (property.type !== 'ObjectProperty') continue;
+      if (property.type !== 'Property') continue;
       const key = unwrap(property.key);
-      const name =
-        key.type === 'Identifier'
-          ? key.name
-          : key.type === 'StringLiteral'
-            ? key.value
-            : undefined;
+      const name = readIdentifierOrStringLiteral(key);
       if (name !== 'isService') continue;
       const flag = local(property.value, info);
-      if (flag.type !== 'BooleanLiteral') {
+      if (flag.type !== 'Literal' || typeof flag.value !== 'boolean') {
         throw new Error('Bridge isService must be a statically known boolean.');
       }
       isService = flag.value;
@@ -273,14 +407,15 @@ export function createBridgeMetadataReader(compilation: Compilation) {
       if (!exports) {
         const source =
           module.type.startsWith('javascript') && module.originalSource();
-        exports = source
-          ? describeExports(
-              parse(source.source().toString(), {
-                sourceType: 'unambiguous',
-                plugins: ['typescript', 'jsx', 'decorators-legacy'],
-              }).program,
-            )
-          : {};
+        if (source) {
+          const program = parseEstreeProgram(
+            source.source().toString(),
+            compilation,
+          );
+          exports = program ? describeExports(program) : {};
+        } else {
+          exports = {};
+        }
       }
       descriptions.set(module, exports);
     }
@@ -313,6 +448,16 @@ export function createBridgeMetadataReader(compilation: Compilation) {
   return inspect;
 }
 
+export function isBridgeMetadataEnabled(
+  options: moduleFederationPlugin.ModuleFederationPluginOptions,
+): boolean {
+  return (
+    typeof options.manifest === 'object' &&
+    options.manifest !== null &&
+    options.manifest.collectBridgeMetadata === true
+  );
+}
+
 /** Collect before module concatenation, then let StatsPlugin emit the metadata. */
 export function collectBridgeMetadata(
   compilation: Compilation,
@@ -321,7 +466,7 @@ export function collectBridgeMetadata(
 ): BridgeMetadata {
   const metadata: BridgeMetadata = new Map();
   if (
-    options.manifest === false ||
+    !isBridgeMetadataEnabled(options) ||
     !options.exposes ||
     Array.isArray(options.exposes)
   )
@@ -338,8 +483,9 @@ export function collectBridgeMetadata(
     names.push(name);
     exposedRequests.set(requests[0], names);
   }
-  // Rspack parses in Rust and does not expose JavascriptParser hooks. For it,
-  // the reader parses only reachable built module sources, once per compilation.
+  // Webpack parses in JS with acorn and exposes JavascriptParser hooks (0 extra
+  // parses + persistent filesystem cache). Skip node_modules to keep large builds
+  // fast. Rspack parses in Rust and analyzes only reachable built expose modules.
   for (const type of [
     'javascript/auto',
     'javascript/esm',
@@ -350,7 +496,11 @@ export function collectBridgeMetadata(
       .tap('FederationBridgeMetadata', (parser) => {
         const jsParser = parser as JavascriptParser;
         jsParser.hooks.program.tap('FederationBridgeMetadata', (program) => {
-          const described = describeExports(program as unknown as t.Program);
+          const resource = (
+            jsParser.state?.module as { resource?: string } | undefined
+          )?.resource;
+          if (resource && /[\\/]node_modules[\\/]/.test(resource)) return;
+          const described = describeExports(program as unknown as EstreeNode);
           (
             jsParser.state.module.buildInfo as BridgeBuildInfo
           ).federationBridgeExports = Object.keys(described).length

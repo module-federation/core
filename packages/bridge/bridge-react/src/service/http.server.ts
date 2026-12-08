@@ -19,11 +19,13 @@ import {
   CONTENT_TYPE,
   DEFAULT_BUFFER_BYTES,
   BUFFER_HEADER,
+  assertSerializedMessageField,
+  createBridgeMessageSequenceValidator,
   error,
   deferred,
   limits,
+  requiredSerializedMessageField,
   validateStylesheets,
-  validateServiceClient,
   validateServiceRequest,
   type Frame,
 } from './protocol';
@@ -31,10 +33,19 @@ import { getHttpErrorStatus } from '../ssr-stream/protocol';
 
 export type { BridgeServiceCacheOptions } from './cache.server';
 
+export type BridgeServiceCorsOptions = boolean | string | string[];
+
 export interface BridgeServiceHandlerOptions {
   buildVersion: string | ((requested: string) => string | Promise<string>);
   onError?: (error: Error) => void;
   authorize?: (request: Request) => void | Response | Promise<void | Response>;
+  /**
+   * Optional CORS policy for pure static CSR hosts using `direct: true`:
+   * - `true`: allow any origin (`Access-Control-Allow-Origin: *`)
+   * - `string` or `string[]`: allow only the listed HTTP(S) origins (`Vary: Origin`)
+   * Disabled (`false` / `undefined`) by default; same-origin server ingress is recommended when a Host server exists.
+   */
+  cors?: BridgeServiceCorsOptions;
   /** Validate deployment-specific module and page constraints before cache lookup. */
   validate?: (
     info: BridgeSSRRequest,
@@ -49,6 +60,102 @@ export interface BridgeServiceHandlerOptions {
   cache?: BridgeServiceCacheOptions;
   maxFrameBytes?: number;
   maxBufferedBytes?: number;
+}
+
+function normalizeCorsAllowlist(
+  cors: BridgeServiceCorsOptions | undefined,
+): '*' | Set<string> | undefined {
+  if (!cors) return undefined;
+  if (cors === true) return '*';
+  const rawList = Array.isArray(cors) ? cors : [cors];
+  if (!rawList.length) return undefined;
+  const origins = new Set<string>();
+  for (const entry of rawList) {
+    if (entry === '*') return '*';
+    let parsed: URL;
+    try {
+      parsed = new URL(entry);
+    } catch {
+      throw new Error(`Invalid Bridge service CORS origin '${entry}'.`);
+    }
+    if (
+      !['http:', 'https:'].includes(parsed.protocol) ||
+      parsed.origin !== entry
+    ) {
+      throw new Error(
+        `Bridge service CORS origin '${entry}' must be an HTTP(S) origin without a path.`,
+      );
+    }
+    origins.add(parsed.origin);
+  }
+  return origins;
+}
+
+function evaluateCorsRequest(
+  request: Request,
+  policy: '*' | Set<string> | undefined,
+):
+  | { allowed: true; headers: Record<string, string> }
+  | { allowed: false; headers: Record<string, string> } {
+  if (!policy) return { allowed: true, headers: {} };
+  if (policy === '*') {
+    return {
+      allowed: true,
+      headers: {
+        'access-control-allow-origin': '*',
+        'access-control-expose-headers': 'x-mf-bridge-cache',
+      },
+    };
+  }
+  const requestOrigin = request.headers.get('origin');
+  if (!requestOrigin) {
+    // Non-browser server-to-server requests do not send an Origin header.
+    return { allowed: true, headers: { vary: 'Origin' } };
+  }
+  if (!policy.has(requestOrigin)) {
+    return { allowed: false, headers: { vary: 'Origin' } };
+  }
+  return {
+    allowed: true,
+    headers: {
+      'access-control-allow-origin': requestOrigin,
+      'access-control-expose-headers': 'x-mf-bridge-cache',
+      vary: 'Origin',
+    },
+  };
+}
+
+function withCorsHeaders(
+  response: Response,
+  corsHeaders: Record<string, string>,
+): Response {
+  const entries = Object.entries(corsHeaders);
+  if (!entries.length) return response;
+  const headers = new Headers(response.headers);
+  for (const [key, value] of entries) {
+    if (key.toLowerCase() === 'vary') {
+      const existing = headers.get('vary');
+      if (!existing) {
+        headers.set('vary', value);
+      } else {
+        const tokens = existing
+          .split(',')
+          .map((item) => item.trim().toLowerCase());
+        if (!tokens.includes('*') && !tokens.includes(value.toLowerCase())) {
+          headers.set('vary', `${existing}, ${value}`);
+        }
+      }
+      continue;
+    }
+    if (!headers.has(key)) {
+      headers.set(key, value);
+    }
+  }
+  return new Response(response.body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers,
+  });
 }
 
 /** Server-local ownership supplied by the HTTP application, never by the body. */
@@ -69,16 +176,46 @@ export function createBridgeServiceHandlerForPlatform(
     const bound = limits(options);
     if (!options.buildVersion)
       throw new Error('Bridge service buildVersion is required.');
+    const corsPolicy = normalizeCorsAllowlist(options.cors);
     const cache = options.cache && createCache(options.cache);
     return async (
       request: Request,
       context: BridgeServiceRequestContext = {},
     ): Promise<Response> => {
+      const cors = evaluateCorsRequest(request, corsPolicy);
+      if (corsPolicy && request.method === 'OPTIONS') {
+        request.signal.throwIfAborted();
+        if (!cors.allowed) {
+          return new Response('Invalid Bridge service CORS origin', {
+            status: 403,
+            headers: cors.headers,
+          });
+        }
+        return new Response(null, {
+          status: 204,
+          headers: {
+            ...cors.headers,
+            'access-control-allow-methods': 'POST, OPTIONS',
+            'access-control-allow-headers': `content-type, accept, ${BUFFER_HEADER}`,
+            'access-control-max-age': '86400',
+          },
+        });
+      }
+      if (!cors.allowed) {
+        return new Response('Invalid Bridge service CORS origin', {
+          status: 403,
+          headers: cors.headers,
+        });
+      }
+      const corsHeaders = cors.headers;
       const denied = await options.authorize?.(request);
-      if (denied) return denied;
+      if (denied) return withCorsHeaders(denied, corsHeaders);
       request.signal.throwIfAborted();
       if (request.method !== 'POST')
-        return new Response('Method not allowed', { status: 405 });
+        return new Response('Method not allowed', {
+          status: 405,
+          headers: corsHeaders,
+        });
       const bufferHeader = request.headers.get(BUFFER_HEADER);
       const maxReplayBytes =
         bufferHeader === null ? DEFAULT_BUFFER_BYTES : Number(bufferHeader);
@@ -89,6 +226,7 @@ export function createBridgeServiceHandlerForPlatform(
       )
         return new Response('Invalid Bridge service buffer limit', {
           status: 400,
+          headers: corsHeaders,
         });
       let input: any;
       let serializedInput = '';
@@ -136,13 +274,16 @@ export function createBridgeServiceHandlerForPlatform(
         validateServiceRequest(input.request);
       } catch {
         request.signal.throwIfAborted();
-        return new Response('Invalid Bridge service request', { status: 400 });
+        return new Response('Invalid Bridge service request', {
+          status: 400,
+          headers: corsHeaders,
+        });
       }
       const invalid = await options.validate?.(
         { ...input.request, signal: request.signal, work: context.work },
         request,
       );
-      if (invalid) return invalid;
+      if (invalid) return withCorsHeaders(invalid, corsHeaders);
       request.signal.throwIfAborted();
       const buildVersion =
         typeof options.buildVersion === 'function'
@@ -162,6 +303,7 @@ export function createBridgeServiceHandlerForPlatform(
       // Larger renders retain the live transport's existing buffering behavior.
       const cached = cacheKey && cache?.get(cacheKey, maxReplayBytes);
       const responseHeaders = {
+        ...corsHeaders,
         'content-type': `${CONTENT_TYPE}; charset=utf-8`,
         // The POST body selects the representation. An intermediary's ordinary
         // URL cache cannot safely reuse it; the render cache above is independent.
@@ -227,7 +369,9 @@ export function createBridgeServiceHandlerForPlatform(
         else if (result && 'messages' in result)
           void result.messages.cancel(reason).catch(() => {});
         else if (result) {
-          void result.stream.cancel(reason).catch(() => {});
+          void (result as { stream?: ReadableStream<Uint8Array> }).stream
+            ?.cancel(reason)
+            .catch(() => {});
           void result.hydration?.updates.cancel(reason).catch(() => {});
           void result.flight?.cancel(reason).catch(() => {});
         }
@@ -246,19 +390,12 @@ export function createBridgeServiceHandlerForPlatform(
         const bytes = platform.encodeUtf8(`${text}\n`);
         if (bytes.byteLength - 1 > bound.frame)
           throw new Error('Bridge service frame exceeds limit.');
-        const requiredField =
-          frame.type === 'update'
-            ? 'value'
-            : frame.type === 'data' || frame.type === 'ready'
-              ? 'snapshot'
-              : undefined;
         // Opaque producer values may be undefined, functions, symbols, or expose
         // toJSON(). Check their actual wire representation before recording it;
         // JSON can silently omit a required field without throwing.
-        if (requiredField && !Object.hasOwn(JSON.parse(text), requiredField))
-          throw new Error(
-            `Bridge service ${frame.type} frame lost its ${requiredField} during serialization.`,
-          );
+        if (requiredSerializedMessageField(frame.type)) {
+          assertSerializedMessageField(frame.type, JSON.parse(text), 'service');
+        }
         output.push(bytes, bytes.byteLength);
         if (recording && cache) {
           recordedBytes += bytes.byteLength;
@@ -315,16 +452,20 @@ export function createBridgeServiceHandlerForPlatform(
         context.work?.track(normalizing);
         result = await Promise.race([normalizing, interrupted.promise]);
         if (ended) throw error(aborter.signal.reason);
-        const progressive = result.hydration === 'progressive';
-        const isRsc = result.mode === 'rsc';
-        const flightOnly = result.hydration === 'flight';
-        if (flightOnly && !isRsc)
-          throw Error('Flight-only hydration requires RSC mode');
+        const resolvedBuildVersion =
+          result.client?.snapshot.buildVersion || buildVersion;
+        const sequence = createBridgeMessageSequenceValidator({
+          mode: result.mode,
+          hydration: result.hydration,
+          buildVersion: resolvedBuildVersion,
+          clientName: result.client?.name,
+          label: 'producer',
+        });
         send({
           type: 'meta',
           protocol: BRIDGE_PRODUCER_PROTOCOL,
           ...(result.mode ? { mode: result.mode } : {}),
-          buildVersion: result.client?.snapshot.buildVersion || buildVersion,
+          buildVersion: resolvedBuildVersion,
           client: result.client,
           identifierPrefix: input.request.identifierPrefix,
           hydration: result.hydration,
@@ -334,76 +475,18 @@ export function createBridgeServiceHandlerForPlatform(
         const source = result;
         const pumping = (async () => {
           try {
-            let ready = false;
-            let data = false;
-            let done = false;
-            let htmlReceived = false;
             while (true) {
               const next = await Promise.race([
                 messageReader!.read(),
                 interrupted.promise,
               ]);
               if (next.done) break;
-              if (done) throw Error('Bridge producer message after done');
-              const message = next.value;
-              if (message.type === 'client') {
-                validateServiceClient(message.client);
-                if (
-                  !message.client ||
-                  message.client.name !== source.client?.name ||
-                  message.client.snapshot.buildVersion !==
-                    (source.client?.snapshot.buildVersion || buildVersion)
-                )
-                  throw Error('Invalid Bridge producer client update');
+              const message = sequence.accept(next.value);
+              if (message.type !== 'done') {
                 send(message);
-              } else if (message.type === 'html') {
-                if (
-                  flightOnly ||
-                  data ||
-                  typeof message.html !== 'string' ||
-                  !message.html
-                )
-                  throw Error('Invalid Bridge producer HTML message');
-                htmlReceived = true;
-                send(message);
-              } else if (message.type === 'ready') {
-                if (
-                  source.hydration !== 'progressive' ||
-                  !htmlReceived ||
-                  ready
-                )
-                  throw Error('Unexpected Bridge producer readiness');
-                ready = true;
-                if (progressive) send(message);
-              } else if (message.type === 'update') {
-                if (source.hydration !== 'progressive' || !ready)
-                  throw Error('Unexpected Bridge producer update');
-                if (progressive) send(message);
-              } else if (message.type === 'data') {
-                if (source.hydration !== 'complete' || data)
-                  throw Error('Unexpected Bridge producer snapshot');
-                data = true;
-                send(message);
-              } else if (message.type === 'flight') {
-                if (
-                  !isRsc ||
-                  typeof message.data !== 'string' ||
-                  (message.encoding !== undefined &&
-                    message.encoding !== 'utf8' &&
-                    message.encoding !== 'base64')
-                )
-                  throw Error('Invalid Bridge producer flight message');
-                send(message);
-              } else if (message.type === 'done') {
-                if (
-                  !flightOnly &&
-                  (source.hydration === 'progressive' ? !ready : !data)
-                )
-                  throw Error('Bridge producer ended without hydration data');
-                done = true;
-              } else throw Error('Unexpected Bridge producer message');
+              }
             }
-            if (!done) throw Error('Truncated Bridge producer messages');
+            sequence.finish();
             send({ type: 'done' });
             // Cache only a complete, successful transcript of producer-prepared messages.
             if (cache && cacheKey && recording) cache.set(cacheKey, recording);
@@ -438,9 +521,12 @@ export function createBridgeServiceHandlerForPlatform(
         if (status)
           return new Response(`Bridge service returned HTTP ${status}.`, {
             status,
-            headers: { 'cache-control': 'no-store' },
+            headers: { ...corsHeaders, 'cache-control': 'no-store' },
           });
-        return new Response('Bridge service rendering failed', { status: 500 });
+        return new Response('Bridge service rendering failed', {
+          status: 500,
+          headers: corsHeaders,
+        });
       }
     };
   };

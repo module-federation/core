@@ -346,6 +346,11 @@ export interface AdditionalDataOptions {
 export interface PluginManifestOptions {
   filePath?: string;
   disableAssetsAnalyze?: boolean;
+  /**
+   * Statically analyze exposed modules for Bridge / Service App exports (`render: 'bridge'`, `isService`).
+   * @default false
+   */
+  collectBridgeMetadata?: boolean;
   fileName?: string;
   additionalData?: (
     options: AdditionalDataOptions,

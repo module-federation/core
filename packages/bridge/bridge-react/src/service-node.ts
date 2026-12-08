@@ -5,6 +5,7 @@ export const createBridgeServiceHandler =
   createBridgeServiceHandlerForPlatform(nodePlatform);
 export type {
   BridgeServiceHandlerOptions,
+  BridgeServiceCorsOptions,
   BridgeServiceCacheOptions,
   BridgeServiceRequestContext,
 } from './service/http.server';

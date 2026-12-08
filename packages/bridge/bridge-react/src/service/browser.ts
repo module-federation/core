@@ -17,7 +17,7 @@ export function receiveBridgeService(
   options: BrowserServiceRequest,
 ) {
   const endpoint = new URL(options.url, location.href);
-  if (endpoint.origin !== location.origin)
+  if (!options.direct && endpoint.origin !== location.origin)
     throw Error('Browser Service ingress must be same-origin.');
   const rawNonce =
     request.nonce ||

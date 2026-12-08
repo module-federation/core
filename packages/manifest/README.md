@@ -61,7 +61,7 @@ would leave container IDs stale. Production version precedence is unchanged.
 
 ## Bridge rendering metadata
 
-Statically identifiable default exports created with `createBridgeComponent` publish
+When `manifest: { collectBridgeMetadata: true }` is enabled (disabled by default in Core; enabled by default in Modern.js), statically identifiable default exports created with `createBridgeComponent` publish
 `render: 'bridge'` on the corresponding expose. Application options retain the
 statically declared `isService` flag, which is available as build analysis in Stats.
 Published manifests and runtime Snapshots identify a Service App by the presence

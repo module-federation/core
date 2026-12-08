@@ -55,11 +55,18 @@ export function limits(options: {
   return { frame, buffer };
 }
 
+export interface NdjsonReadOptions {
+  allowEmptyLines?: boolean;
+  requireObject?: boolean;
+}
+
 /** Lines are bounded before decoding, including partial UTF-8 sequences. */
-export async function* frames(
+export async function* readNdjsonLines<T = unknown>(
   reader: ReadableStreamDefaultReader<Uint8Array>,
   maxBytes: number,
-): AsyncGenerator<Frame> {
+  options: NdjsonReadOptions = {},
+): AsyncGenerator<T> {
+  const decoder = new TextDecoder('utf-8', { fatal: true });
   let parts: Uint8Array[] = [];
   let size = 0;
   while (true) {
@@ -75,7 +82,14 @@ export async function* frames(
       parts.push(part);
       size += part.byteLength;
       if (newline < 0) break;
-      if (!size) throw new Error('Empty Bridge service frame.');
+      if (!size) {
+        if (options.allowEmptyLines) {
+          parts = [];
+          offset = newline + 1;
+          continue;
+        }
+        throw new Error('Empty Bridge service frame.');
+      }
       const pending = new Uint8Array(size);
       let position = 0;
       for (const bytes of parts) {
@@ -84,21 +98,222 @@ export async function* frames(
       }
       let frame: unknown;
       try {
-        frame = JSON.parse(
-          new TextDecoder('utf-8', { fatal: true }).decode(pending),
-        );
+        frame = JSON.parse(decoder.decode(pending));
       } catch {
         throw new Error('Invalid Bridge service JSON frame.');
       }
-      if (!frame || typeof frame !== 'object' || Array.isArray(frame))
+      if (
+        options.requireObject !== false &&
+        (!frame || typeof frame !== 'object' || Array.isArray(frame))
+      )
         throw new Error('Invalid Bridge service frame.');
       parts = [];
       size = 0;
-      yield frame as Frame;
+      yield frame as T;
       offset = newline + 1;
     }
   }
   if (size) throw new Error('Truncated Bridge service frame.');
+}
+
+export async function* frames(
+  reader: ReadableStreamDefaultReader<Uint8Array>,
+  maxBytes: number,
+): AsyncGenerator<Frame> {
+  yield* readNdjsonLines<Frame>(reader, maxBytes, {
+    allowEmptyLines: false,
+    requireObject: true,
+  });
+}
+
+export function requiredSerializedMessageField(
+  type: Frame['type'],
+): 'snapshot' | 'value' | undefined {
+  if (type === 'ready' || type === 'data') return 'snapshot';
+  if (type === 'update') return 'value';
+  return undefined;
+}
+
+export function assertSerializedMessageField(
+  type: Frame['type'],
+  parsed: unknown,
+  label: 'producer' | 'service',
+): void {
+  const required = requiredSerializedMessageField(type);
+  if (
+    required &&
+    (!parsed || typeof parsed !== 'object' || !Object.hasOwn(parsed, required))
+  ) {
+    throw new Error(
+      label === 'service'
+        ? `Bridge service ${type} frame lost its ${required} during serialization.`
+        : `Bridge producer ${type} lost its ${required}`,
+    );
+  }
+}
+
+export function validateServiceMeta(
+  frame: Frame,
+  expectedIdentifierPrefix: string,
+): asserts frame is Meta {
+  if (
+    frame.type !== 'meta' ||
+    frame.protocol !== BRIDGE_PRODUCER_PROTOCOL ||
+    (frame.mode !== undefined &&
+      frame.mode !== 'ssr' &&
+      frame.mode !== 'rsc') ||
+    typeof frame.buildVersion !== 'string' ||
+    !frame.buildVersion ||
+    frame.identifierPrefix !== expectedIdentifierPrefix ||
+    !['progressive', 'complete', 'flight'].includes(frame.hydration) ||
+    (frame.hydration === 'flight' && frame.mode !== 'rsc')
+  ) {
+    throw new Error('Bridge service metadata/buildVersion mismatch.');
+  }
+  validateStylesheets(frame.stylesheets);
+  validateServiceClient(frame.client);
+}
+
+export interface BridgeMessageSequenceContext {
+  mode?: 'ssr' | 'rsc';
+  hydration: HydrationMode;
+  buildVersion: string;
+  clientName?: string;
+  label?: 'producer' | 'service';
+}
+
+/** Shared state machine validating post-meta Bridge SSR / RSC frame sequences. */
+export function createBridgeMessageSequenceValidator(
+  ctx: BridgeMessageSequenceContext,
+) {
+  const isProducer = ctx.label === 'producer';
+  const tag = isProducer ? 'Bridge producer' : 'Bridge service';
+  const flightOnly = ctx.hydration === 'flight';
+  const isRsc = ctx.mode === 'rsc';
+  if (flightOnly && !isRsc) {
+    throw new Error('Flight-only hydration requires RSC mode');
+  }
+  let ready = false;
+  let data = false;
+  let htmlReceived = false;
+  let done = false;
+
+  return {
+    accept(frame: Frame): BridgeSSRMessage {
+      if (done) {
+        throw new Error(
+          isProducer
+            ? 'Bridge producer message after done'
+            : 'Bridge service frame after done.',
+        );
+      }
+      if (frame.type === 'error') {
+        if (isProducer) {
+          throw new Error('Unexpected Bridge producer message');
+        }
+        throw new Error(
+          `Bridge service render failed: ${String(frame.message)}`,
+        );
+      }
+      if (frame.type === 'client') {
+        validateServiceClient(frame.client);
+        if (
+          !frame.client ||
+          frame.client.name !== ctx.clientName ||
+          frame.client.snapshot.buildVersion !== ctx.buildVersion
+        ) {
+          throw new Error(`Invalid ${tag} client update.`);
+        }
+        return frame;
+      }
+      if (frame.type === 'html') {
+        if (
+          flightOnly ||
+          data ||
+          typeof frame.html !== 'string' ||
+          !frame.html
+        ) {
+          throw new Error(
+            isProducer
+              ? 'Invalid Bridge producer HTML message'
+              : 'Invalid Bridge service HTML frame.',
+          );
+        }
+        htmlReceived = true;
+        return frame;
+      }
+      if (frame.type === 'ready') {
+        if (
+          ctx.hydration !== 'progressive' ||
+          !htmlReceived ||
+          ready ||
+          (!isProducer && !Object.hasOwn(frame, 'snapshot'))
+        ) {
+          throw new Error(`Unexpected ${tag} readiness.`);
+        }
+        ready = true;
+        return frame;
+      }
+      if (frame.type === 'update') {
+        if (
+          ctx.hydration !== 'progressive' ||
+          !ready ||
+          (!isProducer && !Object.hasOwn(frame, 'value'))
+        ) {
+          throw new Error(`Unexpected ${tag} update.`);
+        }
+        return frame;
+      }
+      if (frame.type === 'data') {
+        if (
+          ctx.hydration !== 'complete' ||
+          data ||
+          (!isProducer && !Object.hasOwn(frame, 'snapshot'))
+        ) {
+          throw new Error(`Unexpected ${tag} snapshot.`);
+        }
+        data = true;
+        return frame;
+      }
+      if (frame.type === 'flight') {
+        if (
+          !isRsc ||
+          typeof frame.data !== 'string' ||
+          (frame.encoding !== undefined &&
+            frame.encoding !== 'utf8' &&
+            frame.encoding !== 'base64')
+        ) {
+          throw new Error(
+            isProducer
+              ? 'Invalid Bridge producer flight message'
+              : 'Invalid Bridge service flight frame.',
+          );
+        }
+        return frame;
+      }
+      if (frame.type === 'done') {
+        if (!flightOnly && (ctx.hydration === 'complete' ? !data : !ready)) {
+          throw new Error(`${tag} ended without hydration data.`);
+        }
+        done = true;
+        return frame;
+      }
+      throw new Error(
+        isProducer
+          ? 'Unexpected Bridge producer message'
+          : 'Unexpected Bridge service frame.',
+      );
+    },
+    finish() {
+      if (!done) {
+        throw new Error(
+          isProducer
+            ? 'Truncated Bridge producer messages'
+            : 'Truncated Bridge service response.',
+        );
+      }
+    },
+  };
 }
 
 export function validateStylesheets(
