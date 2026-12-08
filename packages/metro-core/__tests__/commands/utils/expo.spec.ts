@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { createContext, runInContext } from 'node:vm';
 import type { ConfigT } from 'metro-config';
 import type { CustomResolver, Resolution } from 'metro-resolver';
 import MetroResolver from 'metro-resolver';
@@ -435,6 +436,26 @@ describe('Expo CLI defaults for the bundle commands', () => {
   });
 
   describe('development environment snapshot', () => {
+    it.each([
+      ['host', 'remote'],
+      ['remote', 'host'],
+    ])('isolates snapshots loaded %s then %s in one realm', (first, second) => {
+      const publicEnv = { EXPO_PUBLIC_VALUE: 'runtime' };
+      const context = createContext({ process: { env: publicEnv } });
+      const snapshots: Record<string, string> = {};
+      for (const owner of [first, second]) {
+        const module = { exports: {} as { env: Record<string, string> } };
+        context.module = module;
+        const env = { EXPO_PUBLIC_VALUE: owner };
+        const code = getExpoDevEnvModuleCode(env);
+        env.EXPO_PUBLIC_VALUE = 'changed after generation';
+        runInContext(code, context);
+        snapshots[owner] = module.exports.env.EXPO_PUBLIC_VALUE;
+      }
+      expect(snapshots).toEqual({ host: 'host', remote: 'remote' });
+      expect(publicEnv).toEqual({ EXPO_PUBLIC_VALUE: 'runtime' });
+    });
+
     it('sorts and snapshots only public Expo variables', () => {
       const env = {
         EXPO_PUBLIC_ZEBRA: 'z',

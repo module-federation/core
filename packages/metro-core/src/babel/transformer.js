@@ -7,23 +7,9 @@ const patchScriptRuntimeAst = require(__SCRIPT_RUNTIME_PATCH_PATH__);
 
 function transform(config) {
   const options = config.options || {};
-  const enableBabelRuntime =
-    options.type === 'script' ? false : config.enableBabelRuntime;
   return Promise.resolve(
     babelTransformer.transform({
       ...config,
-      enableBabelRuntime,
-      options: {
-        ...options,
-        enableBabelRuntime,
-      },
-      caller: {
-        ...config.caller,
-        // `@expo/metro-config` 0.20.10 added `metroSourceType` to its Babel caller
-        // so `babel-preset-expo` disables @babel/runtime helpers for polyfill
-        // scripts. Older Expo 53.0.0/53.0.1 configs omit it; supply the signal.
-        metroSourceType: options.type,
-      },
       plugins: [
         [
           '@module-federation/metro/babel-plugin',
@@ -41,4 +27,13 @@ function transform(config) {
   });
 }
 
-module.exports = { ...babelTransformer, transform };
+module.exports = {
+  ...babelTransformer,
+  transform,
+  getCacheKey() {
+    return JSON.stringify([
+      babelTransformer.getCacheKey?.() ?? '',
+      patchScriptRuntimeAst.getCacheKey(),
+    ]);
+  },
+};
