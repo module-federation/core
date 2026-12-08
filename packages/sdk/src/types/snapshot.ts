@@ -20,12 +20,12 @@ interface BasicModuleInfo {
     remotes?: { [nameWithType: string]: string };
   };
   version: string;
-  buildVersion?: string;
-  remoteTypes?: string;
-  remoteTypesZip?: string;
+  buildVersion: string;
+  remoteTypes: string;
+  remoteTypesZip: string;
   remoteTypesAPI?: string;
-  remotesInfo?: Record<string, { matchedVersion: string }>;
-  shared?: Array<{
+  remotesInfo: Record<string, { matchedVersion: string }>;
+  shared: Array<{
     sharedName: string;
     layer?: string;
     shareScope?: string | string[];
@@ -33,7 +33,7 @@ interface BasicModuleInfo {
     fallbackName?: string;
     fallbackType?: RemoteEntryType;
     version?: string;
-    assets?: SnapshotModuleAssets;
+    assets: StatsAssets;
     treeShakingStatus?: TreeShakingStatus;
     secondarySharedTreeShakingEntry?: string;
     secondarySharedTreeShakingName?: string;
@@ -44,7 +44,7 @@ export interface BasicProviderModuleInfo extends BasicModuleInfo {
   /** Absolute HTTP service base copied from the selected manifest/deployment. */
   serviceBaseUrl?: string;
   remoteEntry: string;
-  remoteEntryType?: RemoteEntryType;
+  remoteEntryType: RemoteEntryType;
   // ssrRemoteEntry/ssrRemoteEntryType only appear while manifest has serveSideRemoteEntry field
   ssrRemoteEntry?: string;
   ssrRemoteEntryType?: RemoteEntryType;
@@ -53,7 +53,7 @@ export interface BasicProviderModuleInfo extends BasicModuleInfo {
     ExposeRenderMetadata & {
       moduleName: string;
       modulePath?: string;
-      assets?: SnapshotModuleAssets;
+      assets: StatsAssets;
     }
   >;
 }
@@ -78,7 +78,7 @@ export interface PureEntryProvider extends ManifestProvider {
 }
 
 interface BasicConsumerModuleInfo extends BasicModuleInfo {
-  consumerList?: Array<string>;
+  consumerList: Array<string>;
 }
 
 export interface ConsumerModuleInfoWithPublicPath
@@ -103,8 +103,7 @@ export type ConsumerModuleInfo =
 
 export type ProviderModuleInfo =
   | BasicProviderModuleInfoWithPublicPath
-  | BasicProviderModuleInfoWithGetPublicPath
-  | BasicProviderModuleInfo;
+  | BasicProviderModuleInfoWithGetPublicPath;
 
 export type ModuleInfo =
   | ConsumerModuleInfo
@@ -113,4 +112,67 @@ export type ModuleInfo =
 
 export type GlobalModuleInfo = {
   [key: string]: ModuleInfo | ManifestProvider | PureEntryProvider | undefined;
+};
+
+export interface SlimBasicModuleInfo {
+  dev?: {
+    version?: string;
+    remotes?: { [nameWithType: string]: string };
+  };
+  version?: string;
+  buildVersion?: string;
+  remoteTypes?: string;
+  remoteTypesZip?: string;
+  remoteTypesAPI?: string;
+  remotesInfo?: Record<string, { matchedVersion: string }>;
+  shared?: Array<{
+    sharedName: string;
+    layer?: string;
+    shareScope?: string | string[];
+    fallback?: string;
+    fallbackName?: string;
+    fallbackType?: RemoteEntryType;
+    version?: string;
+    assets?: SnapshotModuleAssets;
+    treeShakingStatus?: TreeShakingStatus;
+    secondarySharedTreeShakingEntry?: string;
+    secondarySharedTreeShakingName?: string;
+  }>;
+}
+
+export interface SlimProviderModuleInfo extends SlimBasicModuleInfo {
+  serviceBaseUrl?: string;
+  remoteEntry: string;
+  remoteEntryType?: RemoteEntryType;
+  ssrRemoteEntry?: string;
+  ssrRemoteEntryType?: RemoteEntryType;
+  globalName?: string;
+  publicPath?: string;
+  ssrPublicPath?: string;
+  getPublicPath?: string;
+  modules?: Array<
+    ExposeRenderMetadata & {
+      moduleName: string;
+      modulePath?: string;
+      assets?: SnapshotModuleAssets;
+    }
+  >;
+}
+
+export interface SlimConsumerModuleInfo extends SlimBasicModuleInfo {
+  consumerList?: Array<string>;
+  publicPath?: string;
+  ssrPublicPath?: string;
+  getPublicPath?: string;
+}
+
+export type SlimModuleInfo = SlimProviderModuleInfo | SlimConsumerModuleInfo;
+
+export type SlimGlobalModuleInfo = {
+  [key: string]:
+    | ModuleInfo
+    | SlimModuleInfo
+    | ManifestProvider
+    | PureEntryProvider
+    | undefined;
 };

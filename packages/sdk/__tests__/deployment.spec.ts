@@ -900,4 +900,173 @@ describe('@module-federation/sdk deployment helpers', () => {
       receivedSid: 'sid-v2',
     });
   });
+
+  it('normalizes publicPath in projectModuleInfoEntry and scopes exposes only to direct targets (not transitive remotesInfo deps)', () => {
+    // 1. publicPath normalization: 'auto' / '' / omitted with absolute remoteEntry or version
+    const fromAutoRemoteEntry = projectModuleInfoEntry({
+      version: '1.0.0',
+      globalName: 'app_auto',
+      remoteEntry: 'https://cdn.example.com/app-auto/remoteEntry.js',
+      publicPath: 'auto',
+      modules: [],
+    } as any) as any;
+    expect(fromAutoRemoteEntry.publicPath).toBe(
+      'https://cdn.example.com/app-auto/',
+    );
+
+    const fromOmittedPublicPath = projectModuleInfoEntry({
+      version: '1.0.0',
+      globalName: 'app_omitted',
+      remoteEntry: 'https://cdn.example.com/app-omitted/remoteEntry.js',
+      modules: [],
+    } as any) as any;
+    expect(fromOmittedPublicPath.publicPath).toBe(
+      'https://cdn.example.com/app-omitted/',
+    );
+
+    const unresolvableAuto = projectModuleInfoEntry({
+      version: '1.0.0',
+      globalName: 'app_rel',
+      remoteEntry: 'remoteEntry.js',
+      publicPath: 'auto',
+      modules: [],
+    } as any) as any;
+    expect(unresolvableAuto.publicPath).toBeUndefined();
+
+    // 2. Transitive dependency B must NOT have its modules stripped when exposes filters direct target A
+    const projectedGraph = projectGlobalModuleInfo(
+      {
+        portal: {
+          version: '',
+          remotesInfo: {
+            appA: { matchedVersion: '1.0.0' },
+          },
+        } as any,
+        'appA:1.0.0': {
+          version: '1.0.0',
+          globalName: 'appA',
+          remoteEntry: 'remoteEntry.js',
+          publicPath: 'https://cdn.example.com/appA/',
+          remotesInfo: {
+            remoteB: { matchedVersion: '2.0.0' },
+          },
+          modules: [
+            {
+              moduleName: 'PageA',
+              modulePath: './PageA',
+              assets: {
+                js: { sync: ['pageA.sync.js'], async: ['pageA.async.js'] },
+                css: { sync: ['pageA.sync.css'], async: [] },
+              },
+            },
+            {
+              moduleName: 'OtherPage',
+              modulePath: './OtherPage',
+              assets: {
+                js: { sync: ['other.sync.js'], async: [] },
+                css: { sync: [], async: [] },
+              },
+            },
+          ],
+        } as any,
+        'remoteB:2.0.0': {
+          version: '2.0.0',
+          globalName: 'remoteB',
+          remoteEntry: 'remoteEntry.js',
+          publicPath: 'https://cdn.example.com/remoteB/',
+          modules: [
+            {
+              moduleName: 'Widget',
+              modulePath: './Widget',
+              assets: {
+                js: { sync: ['widget.sync.js'], async: ['widget.async.js'] },
+                css: { sync: ['widget.sync.css'], async: [] },
+              },
+            },
+          ],
+        } as any,
+      },
+      {
+        keys: ['portal', 'appA:1.0.0'],
+        consumerKey: 'portal',
+        exposes: ['./PageA'],
+      },
+    );
+
+    const projA = projectedGraph['appA:1.0.0'] as any;
+    const projB = projectedGraph['remoteB:2.0.0'] as any;
+    expect(projA.modules.map((m: any) => m.moduleName)).toEqual(['PageA']);
+    expect(projB.modules).toEqual([
+      {
+        moduleName: 'Widget',
+        modulePath: './Widget',
+        assets: {
+          js: { sync: ['widget.sync.js'] },
+          css: { sync: ['widget.sync.css'] },
+        },
+      },
+    ]);
+  });
+
+  it('tightens createDiscoveryHandler Cache-Control for POST, missing query params, and getConsumerContext', async () => {
+    const store = createMemoryDeploymentStore();
+    const dep = await computeDeploymentSnapshot(
+      {
+        consumer: 'portal',
+        sid: 'sid-cache-1',
+        applications: [
+          {
+            manifestUrl: 'https://cdn.example.com/rec/v1/mf-manifest.json',
+            route: 'rec/*',
+            expose: './App',
+            children: false,
+          },
+        ],
+      },
+      { loadManifest },
+    );
+    const depId = await store.save('portal', dep);
+    await store.activate('portal', depId);
+
+    const publicHandler = createDiscoveryHandler({
+      rootSource: 'portal',
+      readDeployment: (input) => store.read(input),
+    });
+
+    // POST requests must always be no-store, even with matching sid & completion phase.
+    const postRes = await publicHandler(
+      new Request('https://portal.test/api/discovery', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ phase: 'completion', sid: 'sid-cache-1' }),
+      }),
+    );
+    expect(postRes.status).toBe(200);
+    expect(postRes.headers.get('cache-control')).toBe('no-store');
+
+    // GET route phase missing pathname query param -> no-store.
+    const missingPathnameRes = await publicHandler(
+      new Request(
+        'https://portal.test/api/discovery?phase=route&sid=sid-cache-1',
+      ),
+    );
+    expect(missingPathnameRes.status).toBe(200);
+    expect(missingPathnameRes.headers.get('cache-control')).toBe('no-store');
+
+    // Handler with getConsumerContext defaults to private immutable caching to prevent shared CDN cross-tenant leakage.
+    const tenantHandler = createDiscoveryHandler({
+      rootSource: 'portal',
+      readDeployment: (input) => store.read(input),
+      getConsumerContext: () => ({ source: 'portal' }),
+    });
+    const tenantRes = await tenantHandler(
+      new Request(
+        'https://portal.test/api/discovery?phase=completion&sid=sid-cache-1',
+      ),
+    );
+    expect(tenantRes.status).toBe(200);
+    expect(tenantRes.headers.get('cache-control')).toBe(
+      'private, max-age=31536000, immutable',
+    );
+  });
 });

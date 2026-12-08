@@ -1,7 +1,8 @@
 import { inferAutoPublicPath } from '../generateSnapshotFromManifest';
 import type {
   GlobalModuleInfo,
-  ModuleInfo,
+  SlimGlobalModuleInfo,
+  SlimModuleInfo,
   SlimStatsAssets,
   SnapshotModuleAssets,
 } from '../types';
@@ -88,9 +89,9 @@ function projectAssets(
  * `buildVersion`, `ssrRemoteEntry`, `ssrRemoteEntryType`, `ssrPublicPath`).
  */
 export function projectModuleInfoEntry(
-  entry: GlobalModuleInfo[string],
+  entry: SlimGlobalModuleInfo[string],
   options: ProjectModuleInfoOptions = {},
-): GlobalModuleInfo[string] {
+): SlimGlobalModuleInfo[string] {
   if (!entry || typeof entry !== 'object') {
     return entry;
   }
@@ -143,15 +144,27 @@ export function projectModuleInfoEntry(
     projected.dev = raw.dev;
   }
 
-  // Prefer static string publicPath over dynamic getPublicPath.
+  const fallbackAbsoluteBase =
+    typeof raw.remoteEntry === 'string' && isAbsoluteUrl(raw.remoteEntry)
+      ? raw.remoteEntry
+      : typeof raw.version === 'string' && isAbsoluteUrl(raw.version)
+        ? raw.version
+        : undefined;
+
+  // Prefer static string publicPath over dynamic getPublicPath and normalize
+  // 'auto' / '' / omitted publicPath when an absolute remoteEntry or version exists.
   if (typeof raw.publicPath === 'string') {
     if (
       preferStaticPublicPath &&
-      (raw.publicPath === 'auto' || raw.publicPath === '') &&
-      typeof raw.version === 'string' &&
-      isAbsoluteUrl(raw.version)
+      (raw.publicPath === 'auto' || raw.publicPath === '')
     ) {
-      projected.publicPath = inferAutoPublicPath(raw.version);
+      if (fallbackAbsoluteBase) {
+        projected.publicPath = inferAutoPublicPath(fallbackAbsoluteBase);
+      } else if (raw.publicPath === '') {
+        projected.publicPath = '';
+      }
+      // If raw.publicPath === 'auto' and no absolute base exists, omit publicPath
+      // so runtime never concatenates literal 'auto' + chunk path.
     } else {
       projected.publicPath = raw.publicPath;
     }
@@ -163,10 +176,20 @@ export function projectModuleInfoEntry(
       ? extractStaticPublicPath(raw.getPublicPath)
       : undefined;
     if (staticPath !== undefined) {
-      projected.publicPath = staticPath;
+      if (staticPath === 'auto' || staticPath === '') {
+        if (fallbackAbsoluteBase) {
+          projected.publicPath = inferAutoPublicPath(fallbackAbsoluteBase);
+        } else if (staticPath === '') {
+          projected.publicPath = '';
+        }
+      } else {
+        projected.publicPath = staticPath;
+      }
     } else {
       projected.getPublicPath = raw.getPublicPath;
     }
+  } else if (preferStaticPublicPath && fallbackAbsoluteBase) {
+    projected.publicPath = inferAutoPublicPath(fallbackAbsoluteBase);
   }
 
   // Preserve non-empty remotesInfo (critical for transitive / second-layer deps).
@@ -245,11 +268,11 @@ export function projectModuleInfoEntry(
     projected.modules = projectedModules;
   }
 
-  return projected as ModuleInfo;
+  return projected as SlimModuleInfo;
 }
 
 function findModuleInfoKey(
-  moduleInfo: GlobalModuleInfo,
+  moduleInfo: SlimGlobalModuleInfo,
   moduleName: string,
   version?: string,
 ): string | undefined {
@@ -269,14 +292,15 @@ function findModuleInfoKey(
  * plus their transitive `remotesInfo` dependency closure.
  */
 export function projectGlobalModuleInfo(
-  moduleInfo: GlobalModuleInfo | undefined,
+  moduleInfo: GlobalModuleInfo | SlimGlobalModuleInfo | undefined,
   options: ProjectGlobalModuleInfoOptions = {},
-): GlobalModuleInfo {
+): SlimGlobalModuleInfo {
   if (!moduleInfo || typeof moduleInfo !== 'object') {
     return {};
   }
 
   const includeTransitive = options.includeTransitiveRemotes ?? true;
+  const directKeys = new Set(options.keys ?? []);
   const selectedKeys = new Set<string>();
 
   if (options.keys && options.keys.length > 0) {
@@ -315,7 +339,7 @@ export function projectGlobalModuleInfo(
     }
   }
 
-  const result: GlobalModuleInfo = {};
+  const result: SlimGlobalModuleInfo = {};
   for (const key of selectedKeys) {
     const entry = moduleInfo[key];
     if (!entry) continue;
@@ -343,7 +367,7 @@ export function projectGlobalModuleInfo(
           ...entry,
           remotesInfo: scopedRemotesInfo,
         },
-        options,
+        { ...options, exposes: undefined },
       );
       if (
         projectedConsumer &&
@@ -354,9 +378,12 @@ export function projectGlobalModuleInfo(
       continue;
     }
 
+    const isDirectTarget = directKeys.size === 0 || directKeys.has(key);
     const projected = projectModuleInfoEntry(
       entry,
-      isConsumerRoot ? { ...options, exposes: undefined } : options,
+      isConsumerRoot || !isDirectTarget
+        ? { ...options, exposes: undefined }
+        : options,
     );
     if (projected) {
       result[key] = projected;
@@ -487,7 +514,7 @@ export function projectDeploymentSnapshot(
   const applyModuleProjection = (
     keys?: readonly string[],
     exposes?: readonly string[],
-  ): GlobalModuleInfo => {
+  ): SlimGlobalModuleInfo => {
     if (!shouldProject && !keys) {
       return snapshot.moduleInfo;
     }

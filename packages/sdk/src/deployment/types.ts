@@ -1,4 +1,9 @@
-import type { GlobalModuleInfo, Manifest, ProviderModuleInfo } from '../types';
+import type {
+  GlobalModuleInfo,
+  Manifest,
+  ProviderModuleInfo,
+  SlimGlobalModuleInfo,
+} from '../types';
 
 export type DiscoveryPhase = 'initial' | 'completion' | 'route' | 'eager';
 
@@ -259,7 +264,7 @@ export interface DeploymentClientLifecycle {
 
 export interface DeploymentClientResult {
   routes: DeploymentDiscoveredRoute[];
-  moduleInfo: GlobalModuleInfo;
+  moduleInfo: SlimGlobalModuleInfo;
   sid?: string;
   phase?: DiscoveryPhase;
   hasCompletion?: boolean;

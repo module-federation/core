@@ -133,4 +133,42 @@ describe('getResourceUrl', () => {
       ),
     ).toBe('https://internal.example.com/app/ssr/chunks/page.js');
   });
+
+  test('should handle publicPath auto and empty string without producing broken autochunk.js URLs while preserving legacy empty publicPath', () => {
+    mockedEnv.isBrowserEnvValue = true;
+    // publicPath: 'auto' + absolute remoteEntry -> infer prefix
+    expect(
+      getResourceUrl(
+        {
+          publicPath: 'auto',
+          remoteEntry: 'https://cdn.example.com/app/v1/remoteEntry.js',
+        } as ModuleInfo,
+        'chunk.js',
+      ),
+    ).toBe('https://cdn.example.com/app/v1/chunk.js');
+
+    // publicPath: 'auto' without absolute remoteEntry/version -> warn and return '' (never 'autochunk.js')
+    const consoleWarnSpy = jest.spyOn(console, 'warn').mockImplementation();
+    expect(
+      getResourceUrl({ publicPath: 'auto' } as ModuleInfo, 'chunk.js'),
+    ).toBe('');
+    expect(consoleWarnSpy).toHaveBeenCalled();
+    consoleWarnSpy.mockRestore();
+
+    // Legacy explicit publicPath: '' without absolute remoteEntry/version -> unchanged relative concatenation
+    expect(getResourceUrl({ publicPath: '' } as ModuleInfo, 'chunk.js')).toBe(
+      'chunk.js',
+    );
+
+    // publicPath: '' with absolute remoteEntry -> infer prefix
+    expect(
+      getResourceUrl(
+        {
+          publicPath: '',
+          remoteEntry: 'https://cdn.example.com/app/v2/remoteEntry.js',
+        } as ModuleInfo,
+        'chunk.js',
+      ),
+    ).toBe('https://cdn.example.com/app/v2/chunk.js');
+  });
 });

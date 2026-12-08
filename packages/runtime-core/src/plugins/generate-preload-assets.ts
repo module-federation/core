@@ -266,7 +266,7 @@ export function generatePreloadAssets(
   if (remoteSnapshot.shared && remoteSnapshot.shared.length > 0) {
     const collectSharedAssets = (
       shareInfo: Shared,
-      snapshotShared: NonNullable<ModuleInfo['shared']>[0],
+      snapshotShared: ModuleInfo['shared'][0],
     ) => {
       const { shared: registeredShared } =
         getRegisteredShare(

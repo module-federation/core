@@ -12,7 +12,10 @@ import type {
   SnapshotAssetsMode,
 } from './types';
 
-const DEFAULT_IMMUTABLE_CACHE_CONTROL = 'public, max-age=31536000, immutable';
+const DEFAULT_PUBLIC_IMMUTABLE_CACHE_CONTROL =
+  'public, max-age=31536000, immutable';
+const DEFAULT_PRIVATE_IMMUTABLE_CACHE_CONTROL =
+  'private, max-age=31536000, immutable';
 
 const VALID_PHASES = new Set<DiscoveryPhase>([
   'initial',
@@ -55,9 +58,11 @@ export interface DiscoveryHandlerOptions {
   /** Default snapshot projection applied to returned `moduleInfo`. */
   projection?: ProjectModuleInfoOptions | false;
   /**
-   * Cache-Control header used for sid-pinned `'completion'` and `'route'`
-   * responses that matched the requested `sid`.
-   * @default 'public, max-age=31536000, immutable'
+   * Cache-Control header used for GET `sid`-pinned `'completion'` and `'route'`
+   * responses whose lookup parameters are in the URL query string.
+   * Defaults to `'public, max-age=31536000, immutable'` when `getConsumerContext`
+   * is not configured, and `'private, max-age=31536000, immutable'` when
+   * `getConsumerContext` is provided to prevent shared CDN cross-tenant leakage.
    */
   immutableCacheControl?: string;
   getConsumerContext?: (request: Request) =>
@@ -85,9 +90,14 @@ export function createDiscoveryHandler(options: DiscoveryHandlerOptions) {
     readDeployment,
     defaultPhase,
     projection,
-    immutableCacheControl = DEFAULT_IMMUTABLE_CACHE_CONTROL,
+    immutableCacheControl,
     getConsumerContext,
   } = options;
+  const effectiveImmutableCacheControl =
+    immutableCacheControl ??
+    (getConsumerContext
+      ? DEFAULT_PRIVATE_IMMUTABLE_CACHE_CONTROL
+      : DEFAULT_PUBLIC_IMMUTABLE_CACHE_CONTROL);
 
   return async function handleDiscoveryRequest(
     request: Request,
@@ -193,9 +203,13 @@ export function createDiscoveryHandler(options: DiscoveryHandlerOptions) {
 
       const result = await client.getApplications(ctx);
       const isImmutableEdgeCacheable = Boolean(
+        request.method === 'GET' &&
         requestedSid &&
         result.sid === requestedSid &&
-        (phase === 'completion' || phase === 'route'),
+        (phase === 'completion' || phase === 'route') &&
+        url.searchParams.get('sid') === requestedSid &&
+        url.searchParams.get('phase') === phase &&
+        (phase !== 'route' || url.searchParams.has('pathname')),
       );
 
       return new Response(JSON.stringify(result), {
@@ -203,7 +217,7 @@ export function createDiscoveryHandler(options: DiscoveryHandlerOptions) {
         headers: {
           'content-type': 'application/json',
           'cache-control': isImmutableEdgeCacheable
-            ? immutableCacheControl
+            ? effectiveImmutableCacheControl
             : 'no-store',
         },
       });

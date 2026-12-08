@@ -1,6 +1,6 @@
 import type { ModuleInfo, StatsShared } from './types';
 
-type SnapshotShare = NonNullable<ModuleInfo['shared']>[number];
+type SnapshotShare = ModuleInfo['shared'][number];
 type Share = SnapshotShare | StatsShared;
 
 function identityWithoutScope(share: Share): string {
