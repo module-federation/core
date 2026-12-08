@@ -1029,4 +1029,179 @@ describe('@module-federation/sdk deployment helpers', () => {
       receivedSid: 'sid-v2',
     });
   });
+
+  it('preserves 3-layer mount ancestry across direct SSR dehydrate -> HTTP client hydrate when resolving a grandchild sibling skeleton', async () => {
+    const catalogUrl = 'https://cdn.example.com/catalog/v1/mf-manifest.json';
+    const itemUrl = 'https://cdn.example.com/item/v1/mf-manifest.json';
+    const offerUrl = 'https://cdn.example.com/offer/v1/mf-manifest.json';
+    const extraManifests: Record<string, Manifest> = {
+      ...manifests,
+      [catalogUrl]: makeManifest({ name: 'catalog', buildVersion: '1.0.0' }),
+      [itemUrl]: makeManifest({ name: 'item', buildVersion: '1.0.0' }),
+      [offerUrl]: makeManifest({ name: 'offer', buildVersion: '1.0.0' }),
+    };
+    const load3LayerManifest = async (url: string) => {
+      const found = extraManifests[url];
+      if (!found) throw new Error(`404 manifest: ${url}`);
+      return found;
+    };
+
+    const store = createMemoryDeploymentStore();
+    const publish3Layer = async (source: string, config: DeploymentConfig) => {
+      const snap = await computeDeploymentSnapshot(config, {
+        loadManifest: load3LayerManifest,
+        readDeployment: (input) => store.read(input),
+      });
+      const id = await store.save(source, snap);
+      await store.activate(source, id);
+      return snap;
+    };
+
+    // Layer 3 (`catalog`): `item/*` + sibling `offer/*`
+    await publish3Layer('catalog-children', {
+      consumer: 'catalog',
+      consumerManifestUrl: catalogUrl,
+      sid: 'catalog-sid-1',
+      applications: [
+        {
+          manifestUrl: itemUrl,
+          route: 'item/*',
+          expose: './App',
+          children: false,
+        },
+        {
+          manifestUrl: offerUrl,
+          route: 'offer/*',
+          expose: './App',
+          title: 'Offer',
+          children: false,
+        },
+      ],
+    });
+    // Layer 2 (`shop`): mounts `catalog/*` -> `catalog-children`
+    await publish3Layer('shop-children', {
+      consumer: 'shop',
+      consumerManifestUrl: URLS.shopV1,
+      sid: 'shop-sid-1',
+      applications: [
+        {
+          manifestUrl: catalogUrl,
+          route: 'catalog/*',
+          expose: './App',
+          children: { source: 'catalog-children' },
+        },
+      ],
+    });
+    // Layer 1 (`portal`): mounts `shop/*` -> `shop-children`
+    await publish3Layer('portal', {
+      consumer: 'portal',
+      sid: 'portal-sid-1',
+      applications: [
+        {
+          manifestUrl: URLS.shopV1,
+          route: 'shop/*',
+          expose: './App',
+          children: { source: 'shop-children' },
+        },
+      ],
+    });
+
+    // 1. Server SSR: direct `createDeploymentClient` discovers `portal -> shop -> catalog` on `/shop/catalog/item`
+    const ssrClient = createDeploymentClient({
+      rootSource: 'portal',
+      readDeployment: (input) => store.read(input),
+    });
+    const txId = 'tx-ssr-3layer';
+    await ssrClient.getApplications(
+      makeCtx({
+        pathname: '/shop/catalog/item',
+        phase: 'initial',
+        transactionId: txId,
+      }),
+    );
+    await ssrClient.getApplications(
+      makeCtx({
+        consumer: {
+          moduleName: 'shop',
+          expose: './App',
+          versionOrUrl: URLS.shopV1,
+        },
+        pathname: '/shop/catalog/item',
+        basename: '/shop',
+        mountId: 'm_shop',
+        parentMountId: 'root',
+        phase: 'initial',
+        transactionId: txId,
+      }),
+    );
+    const ssrCatalog = await ssrClient.getApplications(
+      makeCtx({
+        consumer: {
+          moduleName: 'catalog',
+          expose: './App',
+          versionOrUrl: catalogUrl,
+        },
+        pathname: '/shop/catalog/item',
+        basename: '/shop/catalog',
+        mountId: 'm_catalog',
+        parentMountId: 'm_shop',
+        phase: 'initial',
+        transactionId: txId,
+      }),
+    );
+    expect(ssrCatalog.routes).toEqual([
+      expect.objectContaining({ route: 'item/*', moduleName: 'item' }),
+      { route: 'offer/*', title: 'Offer' },
+    ]);
+    ssrClient.lifecycle.onCommit(txId);
+
+    // 2. JSON round-trip dehydration -> hydrate directly into browser `createHttpDeploymentClient`
+    //    WITHOUT re-discovering `root` or `shop` in the browser!
+    const dehydratedJson = JSON.stringify(ssrClient.lifecycle.dehydrate());
+    const handler = createDiscoveryHandler({
+      rootSource: 'portal',
+      readDeployment: (input) => store.read(input),
+    });
+    const postedBodies: Array<Record<string, unknown>> = [];
+    const httpClient = createHttpDeploymentClient({
+      endpoint: 'https://portal.test/api/discovery',
+      fetch: (async (input: RequestInfo | URL, init?: RequestInit) => {
+        if (typeof init?.body === 'string') {
+          postedBodies.push(JSON.parse(init.body) as Record<string, unknown>);
+        }
+        const url = typeof input === 'string' ? input : input.toString();
+        return handler(new Request(url, init));
+      }) as typeof fetch,
+    });
+    httpClient.lifecycle.hydrate(JSON.parse(dehydratedJson));
+
+    // 3. On-demand navigation to grandchild sibling skeleton `/shop/catalog/offer`
+    const offerRes = await httpClient.getApplications(
+      makeCtx({
+        consumer: {
+          moduleName: 'catalog',
+          expose: './App',
+          versionOrUrl: catalogUrl,
+        },
+        pathname: '/shop/catalog/offer',
+        basename: '/shop/catalog',
+        mountId: 'm_catalog',
+        parentMountId: 'm_shop',
+        phase: 'route',
+        priority: 'high',
+      }),
+    );
+
+    expect(postedBodies).toHaveLength(1);
+    expect(postedBodies[0]).toMatchObject({
+      sid: 'catalog-sid-1',
+      consumerChain: [
+        { moduleName: 'shop', expose: './App', versionOrUrl: URLS.shopV1 },
+        { moduleName: 'catalog', expose: './App', versionOrUrl: catalogUrl },
+      ],
+    });
+    expect(offerRes.routes).toEqual([
+      expect.objectContaining({ route: 'offer/*', moduleName: 'offer' }),
+    ]);
+  });
 });

@@ -267,18 +267,28 @@ export function formatDeploymentResult(
   });
 }
 
+interface HttpMountAncestry {
+  consumer: DeploymentApplicationRef;
+  parentMountId?: string;
+}
+
 interface MountSourceRecord {
   source: string;
   deploymentId?: string;
   sources: Record<string, DeploymentChildSource>;
   fixedChildren?: Record<string, DeploymentSnapshot>;
   bundledChildren?: Record<string, DeploymentSnapshot>;
+  consumer?: DeploymentApplicationRef;
+  parentMountId?: string;
+  sid?: string;
 }
 
 interface SerializedClientState {
   version: 1;
   acceptedSids: Record<string, string>;
   mounts: Record<string, MountSourceRecord>;
+  ancestry?: Record<string, HttpMountAncestry>;
+  mountSids?: Record<string, string>;
 }
 
 /**
@@ -358,6 +368,7 @@ export function createDeploymentClient(
           sources: snapshot.sources || {},
           fixedChildren: snapshot.fixedChildren,
           bundledChildren: snapshot.bundledChildren,
+          sid: snapshot.sid,
         },
         snapshot.sid,
         ctx.transactionId,
@@ -396,6 +407,7 @@ export function createDeploymentClient(
       });
     }
 
+    const effectiveSid = pinned ? undefined : childSnapshot.sid;
     stageMountRecord(
       ctx.mountId,
       {
@@ -404,8 +416,11 @@ export function createDeploymentClient(
         sources: childSnapshot.sources || {},
         fixedChildren: childSnapshot.fixedChildren,
         bundledChildren: childSnapshot.bundledChildren,
+        consumer: ctx.consumer,
+        ...(ctx.parentMountId ? { parentMountId: ctx.parentMountId } : {}),
+        ...(effectiveSid !== undefined ? { sid: effectiveSid } : {}),
       },
-      pinned ? undefined : childSnapshot.sid,
+      effectiveSid,
       ctx.transactionId,
     );
 
@@ -430,19 +445,44 @@ export function createDeploymentClient(
     dehydrate(): SerializedClientState {
       // Omit raw `fixedChildren` / `bundledChildren` snapshot payloads from SSR
       // hydration state so HTML scripts stay slim; `sources` retains exact
-      // `source` + pinned `deploymentId` pointers for lossless restoration.
+      // `source` + pinned `deploymentId` pointers, and `ancestry` / `mountSids`
+      // allow browser `createHttpDeploymentClient` to hydrate 3+ layer chains seamlessly.
       const mounts: Record<string, MountSourceRecord> = {};
+      const ancestry: Record<string, HttpMountAncestry> = {};
+      const mountSids: Record<string, string> = {};
+      const acceptedBySource = sidLedger.dehydrate();
       for (const [mountId, record] of committedMounts.entries()) {
+        const sid =
+          record.sid ??
+          (record.deploymentId ? undefined : acceptedBySource[record.source]);
         mounts[mountId] = {
           source: record.source,
           ...(record.deploymentId ? { deploymentId: record.deploymentId } : {}),
           sources: record.sources,
+          ...(record.consumer ? { consumer: record.consumer } : {}),
+          ...(record.parentMountId
+            ? { parentMountId: record.parentMountId }
+            : {}),
+          ...(sid !== undefined ? { sid } : {}),
         };
+        if (record.consumer) {
+          ancestry[mountId] = {
+            consumer: record.consumer,
+            ...(record.parentMountId
+              ? { parentMountId: record.parentMountId }
+              : {}),
+          };
+        }
+        if (sid !== undefined) {
+          mountSids[mountId] = sid;
+        }
       }
       return {
         version: 1,
-        acceptedSids: sidLedger.dehydrate(),
+        acceptedSids: acceptedBySource,
         mounts,
+        ...(Object.keys(ancestry).length > 0 ? { ancestry } : {}),
+        ...(Object.keys(mountSids).length > 0 ? { mountSids } : {}),
       };
     },
     hydrate(raw: unknown) {
@@ -466,15 +506,12 @@ export function createDeploymentClient(
   };
 }
 
-interface HttpMountAncestry {
-  consumer: DeploymentApplicationRef;
-  parentMountId?: string;
-}
-
 interface SerializedHttpClientState {
   version: 1;
   acceptedSids: Record<string, string>;
   ancestry?: Record<string, HttpMountAncestry>;
+  mountSids?: Record<string, string>;
+  mounts?: Record<string, Partial<MountSourceRecord>>;
 }
 
 /**
@@ -708,11 +745,24 @@ export function createHttpDeploymentClient(
         if (!raw || typeof raw !== 'object') return;
         const state = raw as SerializedHttpClientState;
         if (state.version !== 1) return;
-        sidLedger.hydrate(state.acceptedSids);
+        // When hydrating from SSR `createDeploymentClient.dehydrate()`, prefer
+        // mountId-bucketed `mountSids` over source-bucketed `acceptedSids`.
+        sidLedger.hydrate(state.mountSids ?? state.acceptedSids);
         if (state.ancestry && typeof state.ancestry === 'object') {
           for (const [mountId, entry] of Object.entries(state.ancestry)) {
             if (entry && typeof entry === 'object' && entry.consumer) {
               committedAncestry.set(mountId, entry);
+            }
+          }
+        } else if (state.mounts && typeof state.mounts === 'object') {
+          for (const [mountId, record] of Object.entries(state.mounts)) {
+            if (record && typeof record === 'object' && record.consumer) {
+              committedAncestry.set(mountId, {
+                consumer: record.consumer,
+                ...(record.parentMountId
+                  ? { parentMountId: record.parentMountId }
+                  : {}),
+              });
             }
           }
         }
