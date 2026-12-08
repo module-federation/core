@@ -759,6 +759,7 @@ describe('@module-federation/sdk deployment helpers', () => {
   it('aligns matchDeploymentRoute with React Router defaults (case-insensitive, optional segments), fixes findModuleInfoKey version guard, and preserves raw entries when projectModuleInfo=false', async () => {
     const routes = [
       { route: 'Shop/*', id: 'shop' },
+      { route: 'café/*', id: 'cafe' },
       { route: 'teams/:id?', id: 'teams' },
       { route: 'teams/new', id: 'teams-new' },
       { route: '*', id: 'catchall' },
@@ -768,6 +769,7 @@ describe('@module-federation/sdk deployment helpers', () => {
     expect(matchDeploymentRoute(routes, '/Portal/shop/1', '/portal')?.id).toBe(
       'shop',
     );
+    expect(matchDeploymentRoute(routes, '/caf%C3%A9/orders')?.id).toBe('cafe');
     expect(matchDeploymentRoute(routes, '/teams')?.id).toBe('teams');
     expect(matchDeploymentRoute(routes, '/teams/99')?.id).toBe('teams');
     expect(matchDeploymentRoute(routes, '/teams/new')?.id).toBe('teams-new');

@@ -478,13 +478,22 @@ export function projectGlobalModuleInfo(
   return result;
 }
 
+function decodeSegment(segment: string): string {
+  try {
+    return decodeURIComponent(segment);
+  } catch {
+    return segment;
+  }
+}
+
 function normalizePathSegments(path: string): string[] {
   const cleaned = path.split(/[?#]/, 1)[0].trim();
   if (!cleaned || cleaned === '/') return [];
   return cleaned
     .replace(/^\/+|\/+$/g, '')
     .split('/')
-    .filter(Boolean);
+    .filter(Boolean)
+    .map(decodeSegment);
 }
 
 function normalizePatternSegments(pattern: string): string[] {
@@ -493,7 +502,8 @@ function normalizePatternSegments(pattern: string): string[] {
   return cleaned
     .replace(/^\/+|\/+$/g, '')
     .split('/')
-    .filter(Boolean);
+    .filter(Boolean)
+    .map(decodeSegment);
 }
 
 function stripBasename(
