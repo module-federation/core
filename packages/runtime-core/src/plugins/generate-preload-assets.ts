@@ -169,7 +169,8 @@ export function generatePreloadAssets(
             name: remoteInfo.name,
             entry: remoteEntryUrl,
             type:
-              'remoteEntryType' in moduleInfoSnapshot
+              'remoteEntryType' in moduleInfoSnapshot &&
+              moduleInfoSnapshot.remoteEntryType
                 ? moduleInfoSnapshot.remoteEntryType
                 : 'global',
             entryGlobalName:
@@ -187,12 +188,15 @@ export function generatePreloadAssets(
       }
 
       let moduleAssetsInfo: NonNullable<ProviderModuleInfo['modules']> =
-        'modules' in moduleInfoSnapshot ? moduleInfoSnapshot.modules : [];
+        'modules' in moduleInfoSnapshot &&
+        Array.isArray(moduleInfoSnapshot.modules)
+          ? moduleInfoSnapshot.modules
+          : [];
       const normalizedPreloadExposes = normalizePreloadExposes(
         preloadConfig.exposes,
       );
-      if (normalizedPreloadExposes.length && 'modules' in moduleInfoSnapshot) {
-        moduleAssetsInfo = moduleInfoSnapshot?.modules?.reduce(
+      if (normalizedPreloadExposes.length && moduleAssetsInfo.length) {
+        moduleAssetsInfo = moduleAssetsInfo.reduce(
           (assets, moduleAssetInfo) => {
             if (
               normalizedPreloadExposes?.indexOf(moduleAssetInfo.moduleName) !==
@@ -202,7 +206,7 @@ export function generatePreloadAssets(
             }
             return assets;
           },
-          [] as NonNullable<(typeof moduleInfoSnapshot)['modules']>,
+          [] as NonNullable<ProviderModuleInfo['modules']>,
         );
       }
 
@@ -235,14 +239,19 @@ export function generatePreloadAssets(
             continue;
           }
 
+          const cssAsync = assetsInfo.assets?.css?.async || [];
+          const cssSync = assetsInfo.assets?.css?.sync || [];
+          const jsAsync = assetsInfo.assets?.js?.async || [];
+          const jsSync = assetsInfo.assets?.js?.sync || [];
+
           if (preloadConfig.resourceCategory === 'all') {
-            cssAssets.push(...handleAssets(assetsInfo.assets.css.async));
-            cssAssets.push(...handleAssets(assetsInfo.assets.css.sync));
-            jsAssets.push(...handleAssets(assetsInfo.assets.js.async));
-            jsAssets.push(...handleAssets(assetsInfo.assets.js.sync));
+            cssAssets.push(...handleAssets(cssAsync));
+            cssAssets.push(...handleAssets(cssSync));
+            jsAssets.push(...handleAssets(jsAsync));
+            jsAssets.push(...handleAssets(jsSync));
           } else if (preloadConfig.resourceCategory === 'sync') {
-            cssAssets.push(...handleAssets(assetsInfo.assets.css.sync));
-            jsAssets.push(...handleAssets(assetsInfo.assets.js.sync));
+            cssAssets.push(...handleAssets(cssSync));
+            jsAssets.push(...handleAssets(jsSync));
           }
 
           setPreloaded(exposeFullPath);
@@ -269,10 +278,10 @@ export function generatePreloadAssets(
       // If the global share does not exist, or the lib function does not exist, it means that the shared has not been loaded yet and can be preloaded.
 
       if (registeredShared && typeof registeredShared.lib === 'function') {
-        snapshotShared.assets.js.sync.forEach((asset) => {
+        snapshotShared.assets?.js?.sync?.forEach((asset) => {
           loadedSharedJsAssets.add(getResourceUrl(remoteSnapshot, asset));
         });
-        snapshotShared.assets.css.sync.forEach((asset) => {
+        snapshotShared.assets?.css?.sync?.forEach((asset) => {
           loadedSharedCssAssets.add(getResourceUrl(remoteSnapshot, asset));
         });
       }

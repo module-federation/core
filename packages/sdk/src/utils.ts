@@ -1,4 +1,4 @@
-import { RemoteEntryInfo, ModuleInfo } from './types';
+import { RemoteEntryInfo, ModuleInfo, SlimModuleInfo } from './types';
 import {
   NameTransformMap,
   NameTransformSymbol,
@@ -7,6 +7,7 @@ import {
   MANIFEST_EXT,
 } from './constant';
 import { getProcessEnv, isBrowserEnv, isReactNativeEnv } from './env';
+import { inferAutoPublicPath } from './generateSnapshotFromManifest';
 
 const LOG_CATEGORY = '[ Federation Runtime ]';
 
@@ -179,15 +180,60 @@ const generateShareFilename = (pkgName: string, withExt: boolean): string => {
 
 type ResourceUrlInfo =
   | { getPublicPath: string }
-  | { publicPath: string; ssrPublicPath?: string };
+  | { publicPath: string; ssrPublicPath?: string }
+  | { remoteEntry?: string; ssrRemoteEntry?: string; version?: string };
 
-function getResourceUrl(module: ModuleInfo, sourceUrl: string): string;
+function isAbsoluteResourceUrl(url: string): boolean {
+  return /^https?:\/\//i.test(url) || url.startsWith('//');
+}
+
+function inferFallbackBase(
+  module: ModuleInfo | SlimModuleInfo | ResourceUrlInfo,
+): string | undefined {
+  if (
+    !isBrowserEnv() &&
+    !isReactNativeEnv() &&
+    'ssrRemoteEntry' in module &&
+    typeof module.ssrRemoteEntry === 'string' &&
+    isAbsoluteResourceUrl(module.ssrRemoteEntry)
+  ) {
+    return module.ssrRemoteEntry;
+  }
+  if (
+    'remoteEntry' in module &&
+    typeof module.remoteEntry === 'string' &&
+    isAbsoluteResourceUrl(module.remoteEntry)
+  ) {
+    return module.remoteEntry;
+  }
+  if (
+    'version' in module &&
+    typeof module.version === 'string' &&
+    isAbsoluteResourceUrl(module.version)
+  ) {
+    return module.version;
+  }
+  return undefined;
+}
+
+function getResourceUrl(
+  module: ModuleInfo | SlimModuleInfo,
+  sourceUrl: string,
+): string;
 function getResourceUrl(module: ResourceUrlInfo, sourceUrl: string): string;
 function getResourceUrl(
-  module: ModuleInfo | ResourceUrlInfo,
+  module: ModuleInfo | SlimModuleInfo | ResourceUrlInfo,
   sourceUrl: string,
 ): string {
-  if ('getPublicPath' in module) {
+  if (isAbsoluteResourceUrl(sourceUrl)) {
+    return sourceUrl;
+  }
+
+  if (
+    'getPublicPath' in module &&
+    typeof module.getPublicPath === 'string' &&
+    module.getPublicPath
+  ) {
     let publicPath;
 
     if (!module.getPublicPath.startsWith('function')) {
@@ -197,17 +243,31 @@ function getResourceUrl(
     }
 
     return `${publicPath}${sourceUrl}`;
-  } else if ('publicPath' in module) {
+  } else if ('publicPath' in module && typeof module.publicPath === 'string') {
     if (
       !isBrowserEnv() &&
       !isReactNativeEnv() &&
       'ssrPublicPath' in module &&
-      typeof module.ssrPublicPath === 'string'
+      typeof module.ssrPublicPath === 'string' &&
+      module.ssrPublicPath !== 'auto'
     ) {
       return `${module.ssrPublicPath}${sourceUrl}`;
     }
+
+    if (module.publicPath === 'auto' || module.publicPath === '') {
+      const fallbackBase = inferFallbackBase(module);
+      if (fallbackBase) {
+        return `${inferAutoPublicPath(fallbackBase)}${sourceUrl}`;
+      }
+    }
+
     return `${module.publicPath}${sourceUrl}`;
   } else {
+    const fallbackBase = inferFallbackBase(module);
+    if (fallbackBase) {
+      return `${inferAutoPublicPath(fallbackBase)}${sourceUrl}`;
+    }
+
     console.warn(
       'Cannot get resource URL. If in debug mode, please ignore.',
       module,

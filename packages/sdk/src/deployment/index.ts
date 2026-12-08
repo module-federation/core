@@ -4,7 +4,17 @@ export {
   childSourceKey,
 } from './computeSnapshot';
 export {
+  extractStaticPublicPath,
+  projectModuleInfoEntry,
+  projectGlobalModuleInfo,
+  matchDeploymentRoute,
+  toRouteSkeleton,
+  projectDeploymentSnapshot,
+  type ProjectDeploymentSnapshotOptions,
+} from './projectSnapshot';
+export {
   createDeploymentClient,
+  createHttpDeploymentClient,
   createMemoryDeploymentStore,
   DeploymentSnapshotExpiredError,
   SNAPSHOT_EXPIRED_CODE,
@@ -14,6 +24,13 @@ export {
   type DiscoveryHandlerOptions,
 } from './handler';
 export type {
+  DiscoveryPhase,
+  DiscoveryPriority,
+  SnapshotAssetsMode,
+  ProjectModuleInfoOptions,
+  ProjectGlobalModuleInfoOptions,
+  DeploymentRouteSkeleton,
+  DeploymentDiscoveredRoute,
   DeploymentChildrenConfig,
   DeploymentApplicationConfig,
   DeploymentConfig,
@@ -30,6 +47,8 @@ export type {
   DeploymentApplicationRef,
   DeploymentDiscoveryContext,
   DeploymentClientOptions,
+  HttpDeploymentClientOptions,
   DeploymentClientLifecycle,
+  DeploymentClientResult,
   DeploymentClient,
 } from './types';

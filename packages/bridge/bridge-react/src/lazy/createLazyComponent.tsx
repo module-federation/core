@@ -137,7 +137,10 @@ export function collectSSRAssetDescriptors(
   const { module: targetModule, publicPath, remoteEntry } = moduleAndPublicPath;
   if (injectLink) {
     const seenStylesheetHrefs = new Set<string>();
-    [...targetModule.assets.css.sync, ...targetModule.assets.css.async]
+    [
+      ...(targetModule.assets?.css?.sync || []),
+      ...(targetModule.assets?.css?.async || []),
+    ]
       .sort()
       .forEach((file) => {
         const href = `${publicPath}${file}`;
@@ -151,7 +154,7 @@ export function collectSSRAssetDescriptors(
 
   if (injectScript) {
     scriptSrcs.push(`${publicPath}${remoteEntry}`);
-    [...targetModule.assets.js.sync].sort().forEach((file) => {
+    [...(targetModule.assets?.js?.sync || [])].sort().forEach((file) => {
       scriptSrcs.push(`${publicPath}${file}`);
     });
   }
