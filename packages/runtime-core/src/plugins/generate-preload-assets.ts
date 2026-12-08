@@ -174,7 +174,8 @@ export function generatePreloadAssets(
                 ? moduleInfoSnapshot.remoteEntryType
                 : 'global',
             entryGlobalName:
-              'globalName' in moduleInfoSnapshot
+              'globalName' in moduleInfoSnapshot &&
+              moduleInfoSnapshot.globalName
                 ? moduleInfoSnapshot.globalName
                 : remoteInfo.name,
             shareScope: '',

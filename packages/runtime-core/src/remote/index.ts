@@ -269,7 +269,10 @@ export class RemoteHandler {
       return;
     const snapshot = match?.remoteSnapshot;
     const metadata =
-      match && snapshot && 'modules' in snapshot
+      match &&
+      snapshot &&
+      'modules' in snapshot &&
+      Array.isArray(snapshot.modules)
         ? snapshot.modules.find(
             (item) =>
               item.modulePath === match.expose ||

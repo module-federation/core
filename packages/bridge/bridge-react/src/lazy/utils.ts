@@ -39,7 +39,10 @@ export const getDataFetchInfo = ({
   if (!remoteSnapshot) {
     return;
   }
-  if (!('modules' in remoteSnapshot)) {
+  if (
+    !('modules' in remoteSnapshot) ||
+    !Array.isArray(remoteSnapshot.modules)
+  ) {
     return;
   }
   const regex = new RegExp(`^${name}(/[^/].*|)$`);

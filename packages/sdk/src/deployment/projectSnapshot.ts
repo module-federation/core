@@ -6,10 +6,11 @@ import type {
   SlimStatsAssets,
   SnapshotModuleAssets,
 } from '../types';
+import { normalizeExpose } from './computeSnapshot';
 import type {
+  DeploymentClientEagerResult,
   DeploymentClientResult,
   DeploymentDiscoveredRoute,
-  DeploymentRemoteRoute,
   DeploymentRouteSkeleton,
   DeploymentSnapshot,
   DiscoveryPhase,
@@ -27,11 +28,8 @@ function isAbsoluteUrl(value: string): boolean {
 }
 
 function normalizeExposeKey(expose: string): string {
-  const trimmed = expose.trim();
-  if (!trimmed || trimmed === '.') return '.';
-  return trimmed.startsWith('./')
-    ? trimmed.slice(2)
-    : trimmed.replace(/^\/+/, '');
+  const normalized = normalizeExpose(expose);
+  return normalized === '.' ? '.' : normalized.slice(2);
 }
 
 /**
@@ -271,11 +269,14 @@ export function projectModuleInfoEntry(
   return projected as SlimModuleInfo;
 }
 
-function findModuleInfoKey(
-  moduleInfo: SlimGlobalModuleInfo,
+export function findModuleInfoKey(
+  moduleInfo: SlimGlobalModuleInfo | undefined,
   moduleName: string,
   version?: string,
 ): string | undefined {
+  if (!moduleInfo || typeof moduleInfo !== 'object') {
+    return undefined;
+  }
   if (version) {
     const exact = `${moduleName}:${version}`;
     if (moduleInfo[exact]) return exact;
@@ -283,24 +284,30 @@ function findModuleInfoKey(
       if (key.endsWith(`:${moduleName}:${version}`)) return key;
     }
   }
-  if (moduleInfo[moduleName]) return moduleName;
+  const direct = moduleInfo[moduleName];
+  if (direct && typeof direct === 'object') {
+    if (
+      version &&
+      'version' in direct &&
+      direct.version &&
+      direct.version !== version
+    ) {
+      return undefined;
+    }
+    return moduleName;
+  }
   return undefined;
 }
 
-/**
- * Project a `GlobalModuleInfo` map, optionally scoping it to a subset of keys
- * plus their transitive `remotesInfo` dependency closure.
- */
-export function projectGlobalModuleInfo(
-  moduleInfo: GlobalModuleInfo | SlimGlobalModuleInfo | undefined,
-  options: ProjectGlobalModuleInfoOptions = {},
-): SlimGlobalModuleInfo {
-  if (!moduleInfo || typeof moduleInfo !== 'object') {
-    return {};
-  }
-
+function selectScopedModuleKeys(
+  moduleInfo: GlobalModuleInfo | SlimGlobalModuleInfo,
+  options: {
+    keys?: readonly string[];
+    includeTransitiveRemotes?: boolean;
+    consumerKey?: string;
+  },
+): Set<string> {
   const includeTransitive = options.includeTransitiveRemotes ?? true;
-  const directKeys = new Set(options.keys ?? []);
   const selectedKeys = new Set<string>();
 
   if (options.keys && options.keys.length > 0) {
@@ -339,7 +346,91 @@ export function projectGlobalModuleInfo(
     }
   }
 
+  return selectedKeys;
+}
+
+function scopeConsumerEntryRemotes(
+  moduleInfo: GlobalModuleInfo | SlimGlobalModuleInfo,
+  entry: NonNullable<SlimGlobalModuleInfo[string]>,
+  selectedKeys: Set<string>,
+): Record<string, { matchedVersion: string }> | undefined {
+  if (!('remotesInfo' in entry) || !entry.remotesInfo) {
+    return undefined;
+  }
+  const scopedRemotesInfo: Record<string, { matchedVersion: string }> = {};
+  for (const [depName, depMeta] of Object.entries(entry.remotesInfo)) {
+    const depKey = findModuleInfoKey(
+      moduleInfo,
+      depName,
+      depMeta?.matchedVersion,
+    );
+    if (depKey && selectedKeys.has(depKey)) {
+      scopedRemotesInfo[depName] = depMeta;
+    }
+  }
+  return scopedRemotesInfo;
+}
+
+/**
+ * Slice a `GlobalModuleInfo` map down to the specified keys and their
+ * transitive `remotesInfo` closure WITHOUT stripping any fields from retained entries.
+ */
+export function sliceGlobalModuleInfo<
+  T extends GlobalModuleInfo | SlimGlobalModuleInfo,
+>(
+  moduleInfo: T | undefined,
+  options: {
+    keys?: readonly string[];
+    includeTransitiveRemotes?: boolean;
+    consumerKey?: string;
+  } = {},
+): T {
+  if (!moduleInfo || typeof moduleInfo !== 'object') {
+    return {} as T;
+  }
+  if (!options.keys || options.keys.length === 0) {
+    return { ...moduleInfo };
+  }
+
+  const selectedKeys = selectScopedModuleKeys(moduleInfo, options);
   const result: SlimGlobalModuleInfo = {};
+
+  for (const key of selectedKeys) {
+    const entry = moduleInfo[key];
+    if (!entry) continue;
+    if (options.consumerKey === key) {
+      const scopedRemotesInfo = scopeConsumerEntryRemotes(
+        moduleInfo,
+        entry,
+        selectedKeys,
+      );
+      result[key] = scopedRemotesInfo
+        ? ({ ...entry, remotesInfo: scopedRemotesInfo } as typeof entry)
+        : entry;
+      continue;
+    }
+    result[key] = entry;
+  }
+
+  return result as T;
+}
+
+/**
+ * Project a `GlobalModuleInfo` map, optionally scoping it to a subset of keys
+ * plus their transitive `remotesInfo` dependency closure.
+ */
+export function projectGlobalModuleInfo(
+  moduleInfo: GlobalModuleInfo | SlimGlobalModuleInfo | undefined,
+  options: ProjectGlobalModuleInfoOptions = {},
+): SlimGlobalModuleInfo {
+  if (!moduleInfo || typeof moduleInfo !== 'object') {
+    return {};
+  }
+
+  const directKeys = new Set(options.keys ?? []);
+  const selectedKeys = selectScopedModuleKeys(moduleInfo, options);
+  const result: SlimGlobalModuleInfo = {};
+
   for (const key of selectedKeys) {
     const entry = moduleInfo[key];
     if (!entry) continue;
@@ -351,21 +442,15 @@ export function projectGlobalModuleInfo(
       'remotesInfo' in entry &&
       entry.remotesInfo
     ) {
-      const scopedRemotesInfo: Record<string, { matchedVersion: string }> = {};
-      for (const [depName, depMeta] of Object.entries(entry.remotesInfo)) {
-        const depKey = findModuleInfoKey(
-          moduleInfo,
-          depName,
-          depMeta?.matchedVersion,
-        );
-        if (depKey && selectedKeys.has(depKey)) {
-          scopedRemotesInfo[depName] = depMeta;
-        }
-      }
+      const scopedRemotesInfo = scopeConsumerEntryRemotes(
+        moduleInfo,
+        entry,
+        selectedKeys,
+      );
       const projectedConsumer = projectModuleInfoEntry(
         {
           ...entry,
-          remotesInfo: scopedRemotesInfo,
+          remotesInfo: scopedRemotesInfo ?? {},
         },
         { ...options, exposes: undefined },
       );
@@ -402,6 +487,15 @@ function normalizePathSegments(path: string): string[] {
     .filter(Boolean);
 }
 
+function normalizePatternSegments(pattern: string): string[] {
+  const cleaned = pattern.trim();
+  if (!cleaned || cleaned === '/') return [];
+  return cleaned
+    .replace(/^\/+|\/+$/g, '')
+    .split('/')
+    .filter(Boolean);
+}
+
 function stripBasename(
   pathname: string,
   basename: string,
@@ -411,7 +505,9 @@ function stripBasename(
   if (baseSegs.length === 0) return pathSegs;
   if (pathSegs.length < baseSegs.length) return undefined;
   for (let i = 0; i < baseSegs.length; i += 1) {
-    if (pathSegs[i] !== baseSegs[i]) return undefined;
+    if (pathSegs[i].toLowerCase() !== baseSegs[i].toLowerCase()) {
+      return undefined;
+    }
   }
   return pathSegs.slice(baseSegs.length);
 }
@@ -420,37 +516,56 @@ function scoreRouteMatch(
   pattern: string,
   relSegments: string[],
 ): number | undefined {
-  const patSegs = normalizePathSegments(pattern);
+  const patSegs = normalizePatternSegments(pattern);
   if (patSegs.length === 0) {
-    return relSegments.length === 0 ? 1 : undefined;
+    return relSegments.length === 0 ? 2 : undefined;
   }
   const hasSplat = patSegs[patSegs.length - 1] === '*';
-  const staticCount = hasSplat ? patSegs.length - 1 : patSegs.length;
+  const coreSegs = hasSplat ? patSegs.slice(0, -1) : patSegs;
 
-  if (hasSplat) {
-    if (relSegments.length < staticCount) return undefined;
-  } else if (relSegments.length !== patSegs.length) {
-    return undefined;
-  }
-
-  let score = 0;
-  for (let i = 0; i < staticCount; i += 1) {
-    const seg = patSegs[i];
-    if (seg.startsWith(':')) {
-      score += 3;
-    } else if (seg === relSegments[i]) {
-      score += 10;
-    } else {
-      return undefined;
+  const matchFrom = (
+    pIndex: number,
+    rIndex: number,
+    score: number,
+  ): number | undefined => {
+    if (pIndex === coreSegs.length) {
+      if (hasSplat) {
+        return score + 1;
+      }
+      return rIndex === relSegments.length ? score + 2 : undefined;
     }
-  }
-  score += hasSplat ? 1 : 2;
-  return score;
+
+    const rawSeg = coreSegs[pIndex];
+    const isOptional = rawSeg.endsWith('?') && rawSeg.length > 1;
+    const seg = isOptional ? rawSeg.slice(0, -1) : rawSeg;
+    const isParam = seg.startsWith(':');
+
+    let best: number | undefined;
+    if (rIndex < relSegments.length) {
+      if (isParam) {
+        best = matchFrom(pIndex + 1, rIndex + 1, score + 3);
+      } else if (seg.toLowerCase() === relSegments[rIndex].toLowerCase()) {
+        best = matchFrom(pIndex + 1, rIndex + 1, score + 10);
+      }
+    }
+
+    if (isOptional) {
+      const skipped = matchFrom(pIndex + 1, rIndex, score);
+      if (skipped !== undefined && (best === undefined || skipped > best)) {
+        best = skipped;
+      }
+    }
+
+    return best;
+  };
+
+  return matchFrom(0, 0, 0);
 }
 
 /**
- * Match a pathname against deployment routes using segment, `:param`, and `*`
- * splat precedence consistent with React Router.
+ * Match a pathname against deployment routes using case-insensitive segment,
+ * `:param`, optional `seg?` / `:param?`, and `*` splat precedence aligned with
+ * React Router defaults.
  */
 export function matchDeploymentRoute<T extends { route: string }>(
   routes: readonly T[],
@@ -472,11 +587,11 @@ export function matchDeploymentRoute<T extends { route: string }>(
 }
 
 /**
- * Project a full `DeploymentRemoteRoute` down to a pure navigation skeleton
- * containing only route matching and optional display metadata.
+ * Project a discovered route down to a pure navigation skeleton containing
+ * only route matching and optional display metadata.
  */
 export function toRouteSkeleton(
-  route: DeploymentRemoteRoute,
+  route: DeploymentDiscoveredRoute,
 ): DeploymentRouteSkeleton {
   return {
     route: route.route,
@@ -504,6 +619,16 @@ export interface ProjectDeploymentSnapshotOptions extends ProjectModuleInfoOptio
  */
 export function projectDeploymentSnapshot(
   snapshot: DeploymentSnapshot,
+  options?: ProjectDeploymentSnapshotOptions & {
+    phase?: 'eager' | 'completion';
+  },
+): DeploymentClientEagerResult;
+export function projectDeploymentSnapshot(
+  snapshot: DeploymentSnapshot,
+  options?: ProjectDeploymentSnapshotOptions,
+): DeploymentClientResult;
+export function projectDeploymentSnapshot(
+  snapshot: DeploymentSnapshot,
   options: ProjectDeploymentSnapshotOptions = {},
 ): DeploymentClientResult {
   const phase = options.phase ?? 'eager';
@@ -515,19 +640,13 @@ export function projectDeploymentSnapshot(
     keys?: readonly string[],
     exposes?: readonly string[],
   ): SlimGlobalModuleInfo => {
-    if (!shouldProject && !keys) {
-      return snapshot.moduleInfo;
-    }
-    if (!shouldProject && keys) {
-      // Slice keys + transitive closure without stripping fields.
-      return projectGlobalModuleInfo(snapshot.moduleInfo, {
-        keys,
-        consumerKey: snapshot.consumer,
-        assetsMode: 'all',
-        includeShared: true,
-        omitDefaultRemoteEntryType: false,
-        preferStaticPublicPath: false,
-      });
+    if (!shouldProject) {
+      return keys
+        ? sliceGlobalModuleInfo(snapshot.moduleInfo, {
+            keys,
+            consumerKey: snapshot.consumer,
+          })
+        : snapshot.moduleInfo;
     }
     return projectGlobalModuleInfo(snapshot.moduleInfo, {
       ...options,
