@@ -7,8 +7,7 @@ import type { CustomResolver, Resolution } from 'metro-resolver';
 import MetroResolver from 'metro-resolver';
 import { afterAll, afterEach, describe, expect, it } from '@rstest/core';
 import {
-  getExpoDevEnvModuleCode,
-  getExpoPublicEnvSnapshot,
+  getExpoEnvModuleCode,
   getExpoBundleOptions,
   loadExpoEnv,
   withExpoCliDefaults,
@@ -435,44 +434,45 @@ describe('Expo CLI defaults for the bundle commands', () => {
     });
   });
 
-  describe('development environment snapshot', () => {
-    it.each([
-      ['host', 'remote'],
-      ['remote', 'host'],
-    ])('isolates snapshots loaded %s then %s in one realm', (first, second) => {
-      const publicEnv = { EXPO_PUBLIC_VALUE: 'runtime' };
-      const context = createContext({ process: { env: publicEnv } });
-      const snapshots: Record<string, string> = {};
-      for (const owner of [first, second]) {
-        const module = { exports: {} as { env: Record<string, string> } };
-        context.module = module;
-        const env = { EXPO_PUBLIC_VALUE: owner };
-        const code = getExpoDevEnvModuleCode(env);
-        env.EXPO_PUBLIC_VALUE = 'changed after generation';
-        runInContext(code, context);
-        snapshots[owner] = module.exports.env.EXPO_PUBLIC_VALUE;
-      }
-      expect(snapshots).toEqual({ host: 'host', remote: 'remote' });
-      expect(publicEnv).toEqual({ EXPO_PUBLIC_VALUE: 'runtime' });
+  describe('module served as expo/virtual/env', () => {
+    const evaluate = (code: string | undefined) => {
+      const module = { exports: {} as { env?: Record<string, string> } };
+      new Function('module', code ?? '')(module);
+      return module.exports.env;
+    };
+
+    it('holds the public variables that are set, and no others', () => {
+      process.env.EXPO_PUBLIC_KEPT = 'kept';
+      process.env.EXPO_PUBLIC_FIXTURE = '';
+
+      expect(evaluate(getExpoEnvModuleCode())).toEqual({
+        EXPO_PUBLIC_FIXTURE: '',
+        EXPO_PUBLIC_KEPT: 'kept',
+      });
     });
 
-    it('sorts and snapshots only public Expo variables', () => {
-      const env = {
-        EXPO_PUBLIC_ZEBRA: 'z',
-        EXPO_PUBLIC_ALPHA: 'a',
-        NODE_ENV: 'development',
-        EXPO_PRIVATE: 'secret',
-        EXPO_PUBLIC_EMPTY: '',
-      } as NodeJS.ProcessEnv;
+    it('is the same module in whatever order the variables were set', () => {
+      process.env.EXPO_PUBLIC_KEPT = 'kept';
+      process.env.EXPO_PUBLIC_FIXTURE = 'fixture';
+      const code = getExpoEnvModuleCode();
 
-      expect(getExpoPublicEnvSnapshot(env)).toEqual({
-        EXPO_PUBLIC_ALPHA: 'a',
-        EXPO_PUBLIC_EMPTY: '',
-        EXPO_PUBLIC_ZEBRA: 'z',
-      });
-      expect(getExpoDevEnvModuleCode(env)).toBe(
-        'module.exports = { env: {"EXPO_PUBLIC_ALPHA":"a","EXPO_PUBLIC_EMPTY":"","EXPO_PUBLIC_ZEBRA":"z"} };',
-      );
+      delete process.env.EXPO_PUBLIC_KEPT;
+      process.env.EXPO_PUBLIC_KEPT = 'kept';
+      expect(getExpoEnvModuleCode()).toBe(code);
+    });
+
+    it.each(['1', 'true'])(
+      'is not served when the app opts out with EXPO_NO_CLIENT_ENV_VARS=%s',
+      (value) => {
+        process.env.EXPO_PUBLIC_FIXTURE = 'fixture';
+        process.env.EXPO_NO_CLIENT_ENV_VARS = value;
+
+        expect(getExpoEnvModuleCode()).toBeUndefined();
+      },
+    );
+
+    it('is not served without public variables', () => {
+      expect(getExpoEnvModuleCode()).toBeUndefined();
     });
   });
 

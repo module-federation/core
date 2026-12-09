@@ -14,7 +14,6 @@ import type { Config } from '../types';
 import { createModulePathRemapper } from '../utils/create-module-path-remapper';
 import { createResolver } from '../utils/create-resolver';
 import { getExpoBundleOptions, loadExpoEnv } from '../utils/expo';
-import { setActiveBundleDev } from '../utils/bundle-context';
 import loadMetroConfig from '../utils/load-metro-config';
 import {
   normalizeOutputRelativePath,
@@ -111,7 +110,6 @@ async function bundleFederatedRemote(
   cfg: Config,
   args: BundleFederatedRemoteArgs,
 ): Promise<void> {
-  setActiveBundleDev(args.dev);
   loadExpoEnv(cfg.root, args.dev);
 
   const rawConfig = await loadMetroConfig(cfg, {

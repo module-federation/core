@@ -270,29 +270,31 @@ function hashPublicEnv() {
 }
 
 /**
- * Returns the deterministic `EXPO_PUBLIC_*` snapshot for one bundle command.
- * Federation serves this as the development `expo/virtual/env` module so a
- * host and each remote keep the values of their own build process instead of
- * sharing a mutable realm-global environment script.
+ * Returns the source of the module that a bundle command serves in place of
+ * `expo/virtual/env`, with the `EXPO_PUBLIC_*` variables that are set now.
+ *
+ * Expo's transformer reads those variables from that module in a development
+ * bundle. The module is `process.env`, which Expo CLI fills with a script
+ * that it adds to the bundle. That script is shared by everything that runs
+ * in the app, so a remote would read the values of its host. A module is
+ * part of one bundle. Production bundles do not import it: there the
+ * transformer inlines the values.
+ *
+ * Returns `undefined` when no such variable is set or the app opts out with
+ * `EXPO_NO_CLIENT_ENV_VARS`, which also keeps Expo CLI from adding its script.
  */
-export function getExpoPublicEnvSnapshot(
-  env: NodeJS.ProcessEnv = process.env,
-): Record<string, string> {
-  const publicEnv: Record<string, string> = {};
-  for (const name of Object.keys(env).sort()) {
-    if (name.startsWith('EXPO_PUBLIC_') && env[name] !== undefined) {
-      publicEnv[name] = env[name] as string;
+export function getExpoEnvModuleCode(): string | undefined {
+  const publicEnv: Record<string, string | undefined> = {};
+  // sorted, so that the same variables give the same module and cache entry
+  for (const name of Object.keys(process.env).sort()) {
+    if (name.startsWith('EXPO_PUBLIC_')) {
+      publicEnv[name] = process.env[name];
     }
   }
-  return publicEnv;
-}
-
-export function getExpoDevEnvModuleCode(
-  env: NodeJS.ProcessEnv = process.env,
-): string {
-  return `module.exports = { env: ${JSON.stringify(
-    getExpoPublicEnvSnapshot(env),
-  )} };`;
+  return isEnabled('EXPO_NO_CLIENT_ENV_VARS') ||
+    Object.keys(publicEnv).length === 0
+    ? undefined
+    : `module.exports = { env: ${JSON.stringify(publicEnv)} };`;
 }
 
 /**
