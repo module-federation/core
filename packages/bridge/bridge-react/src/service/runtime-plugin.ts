@@ -57,16 +57,21 @@ export default function bridgeServicePlugin(
             },
             match.origin,
           );
-          const provider = selected.factory();
-          const destroy = provider.destroy.bind(provider);
-          provider.destroy = async (info) => {
-            try {
-              await destroy(info);
-            } finally {
-              selected.release();
-            }
-          };
-          return provider;
+          try {
+            const provider = selected.factory();
+            const destroy = provider.destroy.bind(provider);
+            provider.destroy = async (info) => {
+              try {
+                await destroy(info);
+              } finally {
+                selected.release();
+              }
+            };
+            return provider;
+          } catch (error) {
+            selected.release();
+            throw error;
+          }
         },
       };
       Object.defineProperty(module, '__esModule', { value: true });

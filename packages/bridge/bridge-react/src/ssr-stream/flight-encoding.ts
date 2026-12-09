@@ -85,26 +85,6 @@ export function decodeFlightChunk(
   return textEncoder.encode(data);
 }
 
-/** Split oversized chunks by raw byte count. */
-export function sliceFlightBytes(
-  bytes: Uint8Array,
-  maxSliceBytes: number,
-): Uint8Array[] {
-  if (bytes.byteLength <= maxSliceBytes) {
-    return [bytes];
-  }
-  const slices: Uint8Array[] = [];
-  for (let offset = 0; offset < bytes.byteLength; offset += maxSliceBytes) {
-    slices.push(
-      bytes.subarray(
-        offset,
-        Math.min(offset + maxSliceBytes, bytes.byteLength),
-      ),
-    );
-  }
-  return slices;
-}
-
 /**
  * Lazily split and encode a Flight chunk one frame at a time so:
  * 1. Every emitted wire frame (including JSON/HTML script escaping and NDJSON

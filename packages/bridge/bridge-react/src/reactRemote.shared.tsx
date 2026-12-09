@@ -180,6 +180,7 @@ function createConsumer<P extends object>(
             service={service}
             loadService={loadService}
             loading={getOptions().loading}
+            hasFallback={Boolean(getOptions().fallback)}
             remoteProps={businessProps as Record<string, unknown>}
             routing={{
               basename: getOptions().basename,

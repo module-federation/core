@@ -4,6 +4,11 @@ import { describe, expect, it, rstest } from '@rstest/core';
 import { JSDOM } from 'jsdom';
 import { renderToPipeableStream } from 'react-dom/server';
 import { createBridgeRscServerComponent } from '../rsc-server';
+import {
+  collectBytes,
+  collectStream as collectMessages,
+  makeSSRRequest,
+} from '../ssr-stream/__tests__/harness';
 import { createBridgeServiceHandler } from './http.server';
 import { fetchBridgeService } from './fetch';
 import { BRIDGE_PRODUCER_PROTOCOL } from './protocol';
@@ -49,58 +54,16 @@ function renderElementToWebStream(
   });
 }
 
-async function collectMessages(
-  stream: ReadableStream<BridgeSSRMessage>,
-): Promise<BridgeSSRMessage[]> {
-  const out: BridgeSSRMessage[] = [];
-  const reader = stream.getReader();
-  try {
-    while (true) {
-      const next = await reader.read();
-      if (next.done) return out;
-      out.push(next.value);
-    }
-  } finally {
-    reader.releaseLock();
-  }
-}
-
-async function collectBytes(
-  stream: ReadableStream<Uint8Array>,
-): Promise<Uint8Array> {
-  const chunks: Uint8Array[] = [];
-  let total = 0;
-  const reader = stream.getReader();
-  try {
-    while (true) {
-      const next = await reader.read();
-      if (next.done) break;
-      chunks.push(next.value);
-      total += next.value.byteLength;
-    }
-  } finally {
-    reader.releaseLock();
-  }
-  const merged = new Uint8Array(total);
-  let offset = 0;
-  for (const chunk of chunks) {
-    merged.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  return merged;
-}
-
 function makeRequest(
   overrides: Partial<BridgeSSRRequest> = {},
 ): BridgeSSRRequest {
-  return {
+  return makeSSRRequest({
     instanceId: 'rsc-app',
     identifierPrefix: 'mf-rsc-',
     url: 'https://host.test/catalog',
     props: { category: 'books' },
-    signal: new AbortController().signal,
     ...overrides,
-  };
+  });
 }
 
 /** Minimal mock Flight serializer/deserializer supporting progressive Suspense rows. */
@@ -190,6 +153,8 @@ function decodeMockFlight(stream: ReadableStream<Uint8Array>) {
           if (parsed.row === 1) resolveRow1(parsed);
         }
       }
+    } catch {
+      // Stream cancelled or errored during abort tests.
     } finally {
       reader.releaseLock();
     }
@@ -616,6 +581,34 @@ describe('Bridge RSC dual-mode stream & HTTP service', () => {
 
     expect(flightCancelled).toBe(true);
     expect(htmlAborted).toBe(true);
+  });
+
+  it('releases the teed HTML Flight reader lock when the upstream Flight stream errors', async () => {
+    const provider = createBridgeRscServerComponent({
+      renderRscStream() {
+        return new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.error(new Error('upstream flight boom'));
+          },
+        });
+      },
+      decodeRscStream(stream) {
+        const reader = stream.getReader();
+        void reader.read().catch(() => {});
+        return React.createElement('div', null, 'shell');
+      },
+      renderHtmlStream(element, info) {
+        return renderElementToWebStream(element, info);
+      },
+    })();
+
+    const result = await provider.renderStream!(makeRequest());
+    expect('messages' in result).toBe(true);
+    if (!('messages' in result)) throw new Error('Expected message stream');
+    await expect(collectMessages(result.messages)).rejects.toThrow(
+      'upstream flight boom',
+    );
+    expect(() => result.abort()).not.toThrow();
   });
 
   it('rejects invalid acceptMode and invalid flight frames at protocol boundaries', async () => {

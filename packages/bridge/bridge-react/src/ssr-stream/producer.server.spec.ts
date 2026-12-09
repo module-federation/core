@@ -1,14 +1,8 @@
 import { describe, expect, it } from '@rstest/core';
 import type { BridgeSSRRequest, BridgeSSRResult } from '../ssr';
+import { deferred, makeSSRRequest } from './__tests__/harness';
 import { normalizeBridgeSSR } from './producer.server';
 
-function deferred<T>() {
-  let resolve!: (value: T) => void;
-  const promise = new Promise<T>((yes) => {
-    resolve = yes;
-  });
-  return { promise, resolve };
-}
 function channel<T>() {
   let controller!: ReadableStreamDefaultController<T>;
   let cancelled: unknown;
@@ -35,13 +29,12 @@ function setup(progressive = true, includeFinalSnapshot = true) {
   const initial = deferred<unknown>();
   const final = deferred<unknown>();
   const aborted: unknown[] = [];
-  const info: BridgeSSRRequest = {
+  const info: BridgeSSRRequest = makeSSRRequest({
     instanceId: 'b',
     identifierPrefix: 'b-',
     url: 'https://host.test/',
-    props: {},
     signal: aborter.signal,
-  };
+  });
   const stream = {
     stream: html.stream,
     abort(reason?: unknown) {

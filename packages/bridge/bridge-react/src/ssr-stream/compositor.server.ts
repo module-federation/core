@@ -1,10 +1,10 @@
 import {
   createBridgeSSRSession,
+  createHostPieceWriter,
   formatBridgeFrameScript,
   withAbort,
   type BridgeSSRControllerOptions,
 } from './compositor-core';
-import { createHostPieceSplitter } from './host-stream';
 import type { BridgeServerPlatform } from './platform';
 import { edgePlatform } from './platform.edge';
 
@@ -19,7 +19,6 @@ export function attachReadableStreamTransport(
 ): ReadableStream<Uint8Array> {
   const decoder = new TextDecoder('utf-8');
   const closed = new AbortController();
-  const isolate = session.createHostIsolator();
   let releaseShell!: () => void;
   const shellReady = new Promise<void>((resolve) => {
     releaseShell = resolve;
@@ -95,14 +94,12 @@ export function attachReadableStreamTransport(
     onAbort: destroyOutput,
   });
 
-  const pendingPieces: string[] = [];
-  const splitter = createHostPieceSplitter(
+  const host = createHostPieceWriter(
+    session,
     options.shellEndMarker,
-    undefined,
-    (piece) => {
-      pendingPieces.push(piece);
-    },
     platform.utf8ByteLength,
+    write,
+    releaseShell,
   );
   inputReader = input.getReader();
 
@@ -111,17 +108,9 @@ export function attachReadableStreamTransport(
       while (true) {
         const next = await withAbort(inputReader.read(), closed.signal);
         if (next.done) break;
-        splitter.write(decoder.decode(next.value, { stream: true }));
-        while (pendingPieces.length) {
-          await write(isolate(pendingPieces.shift()!));
-          releaseShell();
-        }
+        await host.write(decoder.decode(next.value, { stream: true }));
       }
-      splitter.end(decoder.decode());
-      while (pendingPieces.length) {
-        await write(isolate(pendingPieces.shift()!));
-        releaseShell();
-      }
+      await host.end(decoder.decode());
       await session.drainJobs();
       if (!outputClosed) {
         outputClosed = true;

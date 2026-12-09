@@ -1,5 +1,4 @@
 import { Parser } from 'htmlparser2';
-import { readNdjsonLines } from '../service/protocol';
 import { utf8ByteLength } from './utf8';
 
 const VOID_ELEMENTS = new Set([
@@ -154,87 +153,6 @@ export function createHTMLFramer<T extends string | HTMLFrame = string>(
       emit(base + buffer.length);
     },
   };
-}
-
-/** Preserve original markup; each output is a complete top-level HTML fragment. */
-export function htmlFrames(
-  options: HTMLFramesOptions & { includeMetadata: true },
-): TransformStream<Uint8Array | string, HTMLFrame>;
-export function htmlFrames(
-  options?: HTMLFramesOptions & { includeMetadata?: false },
-): TransformStream<Uint8Array | string, string>;
-export function htmlFrames(
-  options?: HTMLFramesOptions,
-): TransformStream<Uint8Array | string, string | HTMLFrame>;
-export function htmlFrames(
-  options: HTMLFramesOptions = {},
-): TransformStream<Uint8Array | string, string | HTMLFrame> {
-  const decoder = new TextDecoder('utf-8');
-  let activeController!: TransformStreamDefaultController<string | HTMLFrame>;
-  const framer = createHTMLFramer<string | HTMLFrame>(options, (frame) => {
-    activeController.enqueue(frame);
-  });
-
-  return new TransformStream<Uint8Array | string, string | HTMLFrame>({
-    transform(chunk, controller) {
-      activeController = controller;
-      const text =
-        typeof chunk === 'string'
-          ? chunk
-          : decoder.decode(chunk, { stream: true });
-      framer.write(text);
-    },
-    flush(controller) {
-      activeController = controller;
-      framer.end(decoder.decode());
-    },
-  });
-}
-
-export async function* readFrames(
-  stream: ReadableStream<Uint8Array>,
-  maxFrameBytes = 3 * 1024 * 1024,
-): AsyncGenerator<unknown> {
-  const reader = stream.getReader();
-  try {
-    yield* readNdjsonLines(reader, maxFrameBytes, {
-      allowEmptyLines: true,
-      requireObject: false,
-    });
-  } finally {
-    await reader.cancel().catch(() => {});
-    reader.releaseLock();
-  }
-}
-
-export function byteStream(
-  iterator: AsyncGenerator<string | Uint8Array>,
-  onCancel: () => void = () => {},
-): ReadableStream<Uint8Array> {
-  let cancelled = false;
-  const encoder = new TextEncoder();
-  return new ReadableStream<Uint8Array>({
-    async pull(controller) {
-      try {
-        const next = await iterator.next();
-        if (cancelled) return;
-        if (next.done) controller.close();
-        else
-          controller.enqueue(
-            typeof next.value === 'string'
-              ? encoder.encode(next.value)
-              : next.value,
-          );
-      } catch (error) {
-        if (!cancelled) controller.error(error);
-      }
-    },
-    async cancel() {
-      cancelled = true;
-      onCancel();
-      await iterator.return(undefined).catch(() => {});
-    },
-  });
 }
 
 /** A producer-owned marker identifies the complete shell, even across byte chunks. */
