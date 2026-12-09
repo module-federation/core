@@ -135,8 +135,7 @@ function validateShared(shared: ModuleFederationConfig['shared']) {
     }
 
     if (
-      'strictVersion' in sharedConfig &&
-      typeof sharedConfig.strictVersion !== 'undefined' &&
+      sharedConfig.strictVersion !== undefined &&
       typeof sharedConfig.strictVersion !== 'boolean'
     ) {
       throw new ConfigError(

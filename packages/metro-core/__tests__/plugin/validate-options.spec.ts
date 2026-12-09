@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, rs } from '@rstest/core';
 import { validateOptions } from '../../src/plugin/validate-options';
+import { ConfigError } from '../../src/utils';
 
 function getValidConfig() {
   return {
@@ -21,6 +22,17 @@ function getValidConfig() {
       },
     },
   };
+}
+
+function withReactStrictVersion(strictVersion: unknown) {
+  const config = getValidConfig();
+  return {
+    ...config,
+    shared: {
+      ...config.shared,
+      react: { ...config.shared.react, strictVersion },
+    },
+  } as any;
 }
 
 describe('validateOptions', () => {
@@ -167,59 +179,22 @@ describe('validateOptions', () => {
     ).toThrow('Absolute paths are not supported');
   });
 
-  it('accepts boolean shared.strictVersion without warning', () => {
-    const warnSpy = rs
-      .spyOn(console, 'warn')
-      .mockImplementation(() => undefined);
+  it.each([true, false, undefined])(
+    'accepts shared.strictVersion %s without a warning',
+    (strictVersion) => {
+      const warnSpy = rs
+        .spyOn(console, 'warn')
+        .mockImplementation(() => undefined);
 
-    validateOptions({
-      ...getValidConfig(),
-      shared: {
-        react: {
-          ...getValidConfig().shared.react,
-          strictVersion: true,
-        },
-        'react-native': {
-          ...getValidConfig().shared['react-native'],
-          strictVersion: false,
-        },
-      },
-    } as any);
+      validateOptions(withReactStrictVersion(strictVersion));
 
-    expect(warnSpy).not.toHaveBeenCalled();
-  });
+      expect(warnSpy).not.toHaveBeenCalled();
+    },
+  );
 
-  it('accepts undefined shared.strictVersion without warning', () => {
-    const warnSpy = rs
-      .spyOn(console, 'warn')
-      .mockImplementation(() => undefined);
-
-    validateOptions({
-      ...getValidConfig(),
-      shared: {
-        ...getValidConfig().shared,
-        react: {
-          ...getValidConfig().shared.react,
-          strictVersion: undefined,
-        },
-      },
-    } as any);
-
-    expect(warnSpy).not.toHaveBeenCalled();
-  });
-
-  it('throws for non-boolean shared.strictVersion values', () => {
-    expect(() =>
-      validateOptions({
-        ...getValidConfig(),
-        shared: {
-          ...getValidConfig().shared,
-          react: {
-            ...getValidConfig().shared.react,
-            strictVersion: 'true',
-          },
-        },
-      } as any),
-    ).toThrow("Unsupported shared.strictVersion value for 'react'");
+  it('rejects a shared.strictVersion that is not a boolean', () => {
+    expect(() => validateOptions(withReactStrictVersion('true'))).toThrow(
+      ConfigError,
+    );
   });
 });

@@ -298,6 +298,8 @@ export interface SharedConfig {
 }
 ```
 
+`strictVersion` applies to singletons. When it is `true`, a version that does not satisfy `requiredVersion` is an error, and the remote fails to load. Otherwise the runtime logs a warning and uses that version.
+
 #### Unsupported Option Warnings
 
 Metro currently supports only a subset of the shared Module Federation config options.
