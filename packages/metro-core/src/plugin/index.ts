@@ -30,7 +30,6 @@ import { createResolveRequest } from './resolver';
 import { createRewriteRequest } from './rewrite-request';
 import { getModuleFederationSerializer } from './serializer';
 import { validateOptions } from './validate-options';
-import { getExpoDevEnvModuleCode } from '../commands/utils/expo';
 import { getActiveBundleDev } from '../commands/utils/bundle-context';
 
 declare global {
@@ -107,12 +106,6 @@ function augmentConfig(
     isDevBundle &&
     process.env.EXPO_NO_CLIENT_ENV_VARS !== '1' &&
     Object.keys(process.env).some((name) => name.startsWith('EXPO_PUBLIC_'));
-  if (shouldSnapshotExpoDevEnv) {
-    vmManager.registerVirtualModule(
-      path.join(tmpDirPath, 'expo-virtual-env.js'),
-      () => getExpoDevEnvModuleCode(),
-    );
-  }
 
   // original host entrypoint, usually <projectRoot>/index.js
   const { originalEntryFilename, originalEntryPath } = getOriginalEntry(
@@ -228,8 +221,9 @@ function augmentConfig(
           remoteEntry: remoteEntryPath,
           projectDir: config.projectRoot,
           tmpDir: tmpDirPath,
-          expoVirtualEnv: path.join(tmpDirPath, 'expo-virtual-env.js'),
-          snapshotExpoDevEnv: shouldSnapshotExpoDevEnv,
+          expoVirtualEnv: shouldSnapshotExpoDevEnv
+            ? path.join(tmpDirPath, 'expo-virtual-env.js')
+            : undefined,
         },
         hacks: {
           patchHMRClient: flags.unstable_patchHMRClient,

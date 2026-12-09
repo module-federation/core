@@ -2,6 +2,7 @@ import path from 'node:path';
 import type { CustomResolver, Resolution } from 'metro-resolver';
 import type { ModuleFederationConfigNormalized } from '../types';
 import type { VirtualModuleManager } from '../utils';
+import { getExpoDevEnvModuleCode } from '../commands/utils/expo';
 import {
   ASYNC_REQUIRE,
   EXPO_GET_DEV_SERVER_REGEX,
@@ -42,8 +43,7 @@ interface CreateResolveRequestOptions {
     remoteModuleRegistry: string;
     projectDir: string;
     tmpDir: string;
-    expoVirtualEnv: string;
-    snapshotExpoDevEnv: boolean;
+    expoVirtualEnv?: string;
   };
   options: ModuleFederationConfigNormalized;
   vmManager: Pick<VirtualModuleManager, 'registerVirtualModule'>;
@@ -60,6 +60,10 @@ export function createResolveRequest({
 }: CreateResolveRequestOptions): CustomResolver {
   const hostEntry = removeExtension(paths.hostEntry);
   const remoteEntry = removeExtension(paths.remoteEntry);
+  // Capture this build's values before another config can change process.env.
+  const expoEnv = paths.expoVirtualEnv
+    ? { path: paths.expoVirtualEnv, code: getExpoDevEnvModuleCode() }
+    : undefined;
 
   return function resolveRequest(context, moduleName, platform) {
     // Metro resolves bundle entries relative to the request's origin module.
@@ -123,14 +127,9 @@ export function createResolveRequest({
       return { type: 'sourceFile', filePath: paths.asyncRequire };
     }
 
-    // Expo's development virtual env normally reads process.env at runtime.
-    // In one-shot MF commands, serve a snapshot owned by this host/remote build
-    // so shell-only values are present without mutating a shared realm env.
-    if (paths.snapshotExpoDevEnv && moduleName === EXPO_VIRTUAL_ENV) {
-      vmManager.registerVirtualModule(paths.expoVirtualEnv, () =>
-        require('../commands/utils/expo').getExpoDevEnvModuleCode(),
-      );
-      return { type: 'sourceFile', filePath: paths.expoVirtualEnv };
+    if (expoEnv && moduleName === EXPO_VIRTUAL_ENV) {
+      vmManager.registerVirtualModule(expoEnv.path, () => expoEnv.code);
+      return { type: 'sourceFile', filePath: expoEnv.path };
     }
 
     // shared modules handling in init-host.js
