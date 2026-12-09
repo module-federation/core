@@ -1,5 +1,12 @@
 # @module-federation/playground
 
+## 0.1.7
+
+### Patch Changes
+
+- @module-federation/runtime@2.9.7
+- @module-federation/bridge-react@2.9.7
+
 ## 0.1.6
 
 ### Patch Changes

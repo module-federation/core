@@ -2,9 +2,11 @@ import path from 'node:path';
 import type { CustomResolver, Resolution } from 'metro-resolver';
 import type { ModuleFederationConfigNormalized } from '../types';
 import type { VirtualModuleManager } from '../utils';
+import { getExpoEnvModuleCode } from '../commands/utils/expo';
 import {
   ASYNC_REQUIRE,
   EXPO_GET_DEV_SERVER_REGEX,
+  EXPO_VIRTUAL_ENV,
   GET_DEV_SERVER_REGEX,
   HMR_CLIENT_REGEX,
   INIT_HOST,
@@ -41,6 +43,7 @@ interface CreateResolveRequestOptions {
     remoteModuleRegistry: string;
     projectDir: string;
     tmpDir: string;
+    expoVirtualEnv?: string;
   };
   options: ModuleFederationConfigNormalized;
   vmManager: Pick<VirtualModuleManager, 'registerVirtualModule'>;
@@ -57,6 +60,9 @@ export function createResolveRequest({
 }: CreateResolveRequestOptions): CustomResolver {
   const hostEntry = removeExtension(paths.hostEntry);
   const remoteEntry = removeExtension(paths.remoteEntry);
+  // Read this build's variables now, because another config can change
+  // process.env before Metro resolves the module.
+  const expoEnvCode = paths.expoVirtualEnv ? getExpoEnvModuleCode() : undefined;
 
   return function resolveRequest(context, moduleName, platform) {
     // Metro resolves bundle entries relative to the request's origin module.
@@ -118,6 +124,15 @@ export function createResolveRequest({
     // module: async-require
     if (moduleName === ASYNC_REQUIRE) {
       return { type: 'sourceFile', filePath: paths.asyncRequire };
+    }
+
+    if (
+      paths.expoVirtualEnv &&
+      expoEnvCode &&
+      moduleName === EXPO_VIRTUAL_ENV
+    ) {
+      vmManager.registerVirtualModule(paths.expoVirtualEnv, () => expoEnvCode);
+      return { type: 'sourceFile', filePath: paths.expoVirtualEnv };
     }
 
     // shared modules handling in init-host.js
