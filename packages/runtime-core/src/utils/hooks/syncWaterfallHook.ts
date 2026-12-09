@@ -1,6 +1,6 @@
 import { error, warn } from '../logger';
 import { isObject } from '../tool';
-import { SyncHook } from './syncHook';
+import { HookBase } from './hookBase';
 
 // eslint-disable-next-line @typescript-eslint/explicit-module-boundary-types
 export function checkReturnData(originalData: any, returnedData: any): boolean {
@@ -18,7 +18,7 @@ export function checkReturnData(originalData: any, returnedData: any): boolean {
   return true;
 }
 
-export class SyncWaterfallHook<T extends Record<string, any>> extends SyncHook<
+export class SyncWaterfallHook<T extends Record<string, any>> extends HookBase<
   [T],
   T | void
 > {
@@ -29,7 +29,7 @@ export class SyncWaterfallHook<T extends Record<string, any>> extends SyncHook<
     this.type = type;
   }
 
-  override emit(data: T): T {
+  emit(data: T): T {
     if (!isObject(data)) {
       error(`The data for the "${this.type}" hook should be an object.`);
     }

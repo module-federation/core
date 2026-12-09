@@ -1,14 +1,12 @@
-import { ArgsType, SyncHook } from './syncHook';
+import { ArgsType, HookBase } from './hookBase';
 
 type CallbackReturnType = void | false | Promise<void | false>;
 
 export class AsyncHook<
   T,
   ExternalEmitReturnType = CallbackReturnType,
-> extends SyncHook<T, ExternalEmitReturnType> {
-  override emit(
-    ...data: ArgsType<T>
-  ): Promise<void | false | ExternalEmitReturnType> {
+> extends HookBase<T, ExternalEmitReturnType> {
+  emit(...data: ArgsType<T>): Promise<void | false | ExternalEmitReturnType> {
     let result;
     const ls = Array.from(this.listeners);
     if (ls.length > 0) {

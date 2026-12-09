@@ -791,9 +791,9 @@ export class SharedHandler {
     shared,
     from,
     lib,
-    loading,
+    loading = undefined,
     loaded,
-    get,
+    get = undefined,
     treeShaking,
     publishedTargets,
   }: {
