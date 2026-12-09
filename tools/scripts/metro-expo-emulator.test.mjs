@@ -36,11 +36,9 @@ Input Dispatcher State:
 ${overrides}`;
 
 test('requires an actual launcher window on the focused default display', () => {
-  assert.deepEqual(parseLauncherFocus(dump()), {
-    ready: true,
-    window: launcher,
-    reason: 'The AOSP launcher has input focus on display 0.',
-  });
+  const focus = parseLauncherFocus(dump());
+  assert.equal(focus.ready, true);
+  assert.equal(focus.window, launcher);
   assert.equal(
     parseLauncherFocus(dump().replace('true', '1').replace('false', '0')).ready,
     true,
@@ -89,6 +87,16 @@ test('rejects ANR dialogs, setup/fallback, System UI and launcher splash windows
     assert.equal(parseLauncherFocus(dump(window)).ready, false, window);
 });
 
+// The readiness gate may only read device state. Anything else, such as an
+// unlock key or a settings write, would be input sent to the emulator.
+const readOnlyProbes = [
+  'getprop sys.boot_completed',
+  'service check window',
+  'settings get secure user_setup_complete',
+  'settings get global device_provisioned',
+  'dumpsys input',
+];
+
 function harness(run, overrides = {}) {
   let clock = 0;
   let snapshot;
@@ -130,23 +138,24 @@ test('boot completion alone never permits the harness to continue or sends input
   assert.equal(result.elapsedMs, 20);
   assert.equal(result.samples.boot.stdout, '1\n');
   assert.match(result.samples.input.stdout, /FocusedWindows:/);
-  assert.equal(h.snapshot(), result);
+  assert.deepEqual(h.snapshot(), result);
   assert.equal(calls.length, 15);
   for (const call of calls) {
     assert.equal(call.command, '/sdk/platform-tools/adb');
     assert.deepEqual(call.args.slice(0, 3), ['-s', 'emulator-5554', 'shell']);
-    assert.ok(
-      ['getprop', 'service', 'settings', 'dumpsys'].includes(call.args[3]),
-    );
     assert.ok(call.timeoutMs <= 30);
   }
+  assert.deepEqual(
+    [...new Set(calls.map(({ args }) => args.slice(3).join(' ')))].sort(),
+    [...readOnlyProbes].sort(),
+  );
 });
 
 test('only offline/not-yet-available read probes may be polled again', async () => {
-  let calls = 0;
+  // The device is offline, then booted without a window service, then ready.
+  let boots = 0;
   const h = harness(async (_command, args) => {
-    calls++;
-    if (calls === 1)
+    if (args[3] === 'getprop' && ++boots === 1)
       throw Object.assign(new Error('offline'), {
         code: 1,
         stderr: 'adb: device offline',
@@ -156,7 +165,7 @@ test('only offline/not-yet-available read probes may be polled again', async () 
     if (args[3] === 'service')
       return {
         stdout:
-          calls < 5 ? 'Service window: not found' : 'Service window: found',
+          boots < 3 ? 'Service window: not found' : 'Service window: found',
         stderr: '',
       };
     return { stdout: dump(), stderr: '' };
@@ -211,7 +220,7 @@ test('completed boot waits for both SDK provisioning markers without unlocking',
             : '1',
         stderr: '',
       };
-    assert.equal(args[3], 'dumpsys');
+    assert.ok(readOnlyProbes.includes(args.slice(3).join(' ')));
     focusReads++;
     return { stdout: dump(), stderr: '' };
   });

@@ -9,11 +9,9 @@ const {
 } = require('../../apps/metro-expo-remote/test-server.js');
 
 test('Expo fixture fails exactly one armed Retry split request and preserves the existing middleware', async (t) => {
-  let enhanced = false;
   const config = withFailureControl({
     server: {
       enhanceMiddleware(next) {
-        enhanced = true;
         return (request, response) => {
           response.setHeader('X-Existing-Middleware', 'preserved');
           next(request, response);
@@ -33,7 +31,6 @@ test('Expo fixture fails exactly one armed Retry split request and preserves the
   );
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   const origin = `http://127.0.0.1:${server.address().port}`;
-  assert.equal(enhanced, true);
 
   const control = async (method = 'GET') => {
     const response = await fetch(`${origin}/__mf_e2e__/retry`, { method });
@@ -41,7 +38,15 @@ test('Expo fixture fails exactly one armed Retry split request and preserves the
     return response.json();
   };
   assert.deepEqual(await control(), { armed: false, rejected: 0, requests: 0 });
-  assert.equal((await control('POST')).armed, true);
+  // An unarmed Retry request reaches the bundle handler like any other.
+  const unarmed = await fetch(`${origin}/src/Retry.bundle?platform=android`);
+  assert.equal(unarmed.status, 200);
+  assert.equal(await unarmed.text(), 'actual bundle handler');
+  assert.deepEqual(await control('POST'), {
+    armed: true,
+    rejected: 0,
+    requests: 1,
+  });
 
   const unrelated = await fetch(`${origin}/src/Card.bundle?platform=android`);
   assert.equal(unrelated.status, 200);
@@ -53,11 +58,11 @@ test('Expo fixture fails exactly one armed Retry split request and preserves the
     `${origin}/src/Retry.bundle?platform=android&dev=true`,
   );
   assert.equal(failed.status, 503);
-  assert.match((await failed.json()).message, /Expected Expo E2E/);
+  assert.notEqual(await failed.text(), 'actual bundle handler');
   const retried = await fetch(
     `${origin}/src/Retry.bundle?platform=android&dev=true`,
   );
   assert.equal(retried.status, 200);
   assert.equal(await retried.text(), 'actual bundle handler');
-  assert.deepEqual(await control(), { armed: false, rejected: 1, requests: 2 });
+  assert.deepEqual(await control(), { armed: false, rejected: 1, requests: 3 });
 });

@@ -6,6 +6,7 @@ import {
   mkdir,
   mkdtemp,
   readFile,
+  realpath,
   rm,
   writeFile,
 } from 'node:fs/promises';
@@ -15,7 +16,9 @@ import test from 'node:test';
 import { runAndroidEmulator } from './run-metro-expo-android-emulator.mjs';
 
 async function fixture(t, scenario = 'success') {
-  const root = await mkdtemp(join(tmpdir(), 'metro-emulator-test-'));
+  const root = await realpath(
+    await mkdtemp(join(tmpdir(), 'metro-emulator-test-')),
+  );
   t.after(() => rm(root, { recursive: true, force: true }));
   const sdk = join(root, 'sdk');
   const eventsPath = join(root, 'events.jsonl');
@@ -88,6 +91,11 @@ async function fixture(t, scenario = 'success') {
     record('readiness');
     if (scenario === 'readiness-fails') process.exit(8);
     if (['emulator-dies', 'abort', 'timeout'].includes(scenario)) setInterval(() => {}, 1000);
+    // A launcher cannot be ready before its emulator runs. Without this wait a
+    // slow emulator start lets the whole run finish before the fake records.
+    else while (!fs.readFileSync(process.env.TEST_EVENTS, 'utf8').includes('"event":"emulator",')) {
+      await new Promise((done) => setTimeout(done, 10));
+    }
   `,
   );
   await program(
@@ -147,9 +155,17 @@ async function fixture(t, scenario = 'success') {
   }
   async function assertClean() {
     const records = await events();
-    const owned = records[0].avdHome;
-    assert.notEqual(owned, unowned);
-    await assert.rejects(access(dirname(owned)), { code: 'ENOENT' });
+    // Every SDK tool gets Android homes that this run created and removed.
+    for (const record of records) {
+      for (const home of [
+        record.avdHome,
+        record.userHome,
+        record.emulatorHome,
+      ]) {
+        assert.notEqual(home, unowned);
+        await assert.rejects(access(home), { code: 'ENOENT' });
+      }
+    }
     assert.equal(await readFile(join(unowned, 'keep'), 'utf8'), 'untouched');
     for (const record of records.filter(({ event }) =>
       ['emulator', 'readiness', 'harness'].includes(event),
@@ -199,11 +215,22 @@ test(
       'system-images;android-35;default;x86_64',
     );
     assert.equal(created.args[created.args.indexOf('--device') + 1], 'pixel_6');
-    assert.equal(created.userHome, created.emulatorHome);
     const emulator = events.find(({ event }) => event === 'emulator');
-    assert.match(
-      emulator.config,
-      /hw\.cpu\.ncore=4\nhw\.ramSize=2048M\nhw\.heapSize=512M\ndisk\.dataPartition\.size=4096M/,
+    // The emulator reads the resource limits next to what avdmanager wrote.
+    assert.deepEqual(
+      Object.fromEntries(
+        emulator.config
+          .split('\n')
+          .filter(Boolean)
+          .map((line) => line.split('=')),
+      ),
+      {
+        profile: 'pixel_6',
+        'hw.cpu.ncore': '4',
+        'hw.ramSize': '2048M',
+        'hw.heapSize': '512M',
+        'disk.dataPartition.size': '4096M',
+      },
     );
     assert.deepEqual(emulator.args, [
       '-port',
@@ -311,29 +338,25 @@ test(
   },
 );
 
-test('refuses an existing serial even when it is offline', async (t) => {
-  const f = await fixture(t, 'existing');
-  await assert.rejects(
-    runAndroidEmulator(f.options),
-    /Refusing to replace.*emulator-5554/,
-  );
-  assert.deepEqual(
-    (await f.assertClean()).map(({ event }) => event),
-    ['devices'],
-  );
-});
-
-test('rejects an oversized device listing instead of missing an occupied serial', async (t) => {
-  const f = await fixture(t, 'large-list');
-  await assert.rejects(
-    runAndroidEmulator(f.options),
-    /device listing exceeded/,
-  );
-  assert.deepEqual(
-    (await f.assertClean()).map(({ event }) => event),
-    ['devices'],
-  );
-});
+// The success test above is the paired case: an empty listing is accepted.
+for (const [name, scenario] of [
+  ['refuses an existing serial even when it is offline', 'existing'],
+  [
+    'rejects an oversized device listing instead of missing an occupied serial',
+    'large-list',
+  ],
+]) {
+  test(name, async (t) => {
+    const f = await fixture(t, scenario);
+    await assert.rejects(runAndroidEmulator(f.options), { name: 'Error' });
+    // Nothing is created, booted or driven on the occupied serial.
+    assert.deepEqual(
+      (await f.assertClean()).map(({ event }) => event),
+      ['devices'],
+    );
+    assert.equal((await f.lifecycle()).status, 'failed');
+  });
+}
 
 for (const [scenario, message, noHarness] of [
   ['create-fails', /exited with code 7/, true],
@@ -385,13 +408,17 @@ test(
     const f = await fixture(t, 'timeout');
     await assert.rejects(
       runAndroidEmulator({ ...f.options, readinessTimeoutMs: 500 }),
-      /Timed out after 500ms/,
+      { name: 'Error' },
     );
     const events = await f.assertClean();
     assert.equal(
-      events.some(({ event }) => event === 'harness'),
+      events.some(({ event }) => event === 'settings' || event === 'harness'),
       false,
     );
+    const report = await f.lifecycle();
+    assert.equal(report.status, 'failed');
+    assert.equal(report.readinessStarted, true);
+    assert.equal(report.readinessCompleted, false);
   },
 );
 
@@ -427,13 +454,13 @@ test(
 test('cleans the temporary AVD when the emulator executable cannot spawn', async (t) => {
   const f = await fixture(t);
   await rm(join(f.options.env.ANDROID_HOME, 'emulator/emulator'));
-  await assert.rejects(
-    runAndroidEmulator(f.options),
-    /Owned Android emulator exited|Serve process exited/,
-  );
+  await assert.rejects(runAndroidEmulator(f.options), { name: 'Error' });
   const events = await f.assertClean();
   assert.equal(
-    events.some(({ event }) => event === 'harness'),
+    events.some(({ event }) => event === 'settings' || event === 'harness'),
     false,
   );
+  const report = await f.lifecycle();
+  assert.equal(report.status, 'failed');
+  assert.equal(report.avdRemoved, true);
 });

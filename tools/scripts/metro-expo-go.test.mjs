@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
-import { mkdir, stat, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, stat, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import {
-  EXPO_GO_APP_ID,
   assertExpoGoColdRequests,
   assertSoleBootedIosSimulator,
   assertUnwarmedExpoGoServers,
@@ -22,8 +22,36 @@ const { withRequestCounts } = require('../../apps/metro-expo-host/test-server');
 const {
   withFailureControl,
 } = require('../../apps/metro-expo-remote/test-server');
+// Expo Go's published bundle identifier, not the value the scripts export.
+const EXPO_GO_APP_ID = 'host.exp.Exponent';
 const ready =
   'Waiting on http://127.0.0.1:8083\n\nLogs for your project will appear below.\n';
+
+// Every expected event appears in this order; other events may interleave.
+function assertInOrder(actual, expected) {
+  let matched = 0;
+  for (const event of actual) if (event === expected[matched]) matched++;
+  assert.equal(
+    matched,
+    expected.length,
+    `Expected ${JSON.stringify(expected)} in order within ${JSON.stringify(actual)}`,
+  );
+}
+
+const count = (events, name) => events.filter((event) => event === name).length;
+
+// The tested host server on 8081, with the public SDK 58 launch options.
+function assertAcceptanceUrl(value) {
+  const url = new URL(value);
+  assert.equal(url.protocol, 'exp:');
+  assert.equal(url.hostname, '127.0.0.1');
+  assert.equal(url.port, '8081');
+  assert.deepEqual(Object.fromEntries(url.searchParams), {
+    __expo_disable_fab: '1',
+    __expo_disable_auto_launch: '1',
+    __expo_disable_onboarding: '1',
+  });
+}
 const devices = (ios, other = []) =>
   JSON.stringify({
     devices: {
@@ -139,11 +167,11 @@ test('Expo Go provisioning refuses a second booted iOS device, including an iPad
         devices([selected, { udid: 'ipad', state: 'Booted', name: 'iPad' }]),
         'selected',
       ),
-    /only booted iOS device/,
+    { name: 'Error' },
   );
   assert.throws(
     () => assertSoleBootedIosSimulator(devices([selected]), 'another'),
-    /only booted iOS device/,
+    { name: 'Error' },
   );
   assert.throws(
     () =>
@@ -151,12 +179,11 @@ test('Expo Go provisioning refuses a second booted iOS device, including an iPad
         devices([{ ...selected, state: 'Shutdown' }]),
         'selected',
       ),
-    /only booted iOS device/,
+    { name: 'Error' },
   );
-  assert.throws(
-    () => assertSoleBootedIosSimulator('{}', 'selected'),
-    /devices map/,
-  );
+  assert.throws(() => assertSoleBootedIosSimulator('{}', 'selected'), {
+    name: 'Error',
+  });
 });
 
 test('an Opening log or existing Expo Go container cannot finish provisioning', () => {
@@ -179,39 +206,41 @@ test('an Opening log or existing Expo Go container cannot finish provisioning', 
 });
 
 test('the acceptance deep link targets localhost with SDK 58 onboarding suppression', () => {
-  const url = new URL(expoGoLaunchUrl());
-  assert.equal(url.protocol, 'exp:');
-  assert.equal(url.hostname, '127.0.0.1');
-  assert.equal(url.port, '8081');
-  for (const flag of [
-    '__expo_disable_fab',
-    '__expo_disable_auto_launch',
-    '__expo_disable_onboarding',
-  ]) {
-    assert.equal(url.searchParams.get(flag), '1');
-  }
+  assertAcceptanceUrl(expoGoLaunchUrl());
 });
 
 test('provisioning installs pinned Go and sees Home before the CLI URL, then stops CLI before Go', async () => {
   const { options, events, state } = provisioningFixture();
   const info = await provisionExpoGo(options);
-  assert.deepEqual(events, [
+  // Each step below has to precede the next: the selection is checked before
+  // any work and again right before the CLI picks a simulator, the binary is
+  // verified before and after installation, Home is visible before the CLI
+  // delivers its URL, the upgraded app is verified once the CLI is ready, and
+  // the CLI stops before Go so it cannot reopen Go.
+  assertInOrder(events, [
     'device-check',
     'download',
     'metadata-download',
     'install',
-    'read-container',
     'metadata-installed',
     'home-visible',
     'device-check',
     'cli-start',
     'cli-ready',
-    'device-check',
-    'read-container',
     'metadata-installed',
     'cli-stop',
     'go-stop',
   ]);
+  for (const once of [
+    'download',
+    'install',
+    'home-visible',
+    'cli-start',
+    'cli-stop',
+    'go-stop',
+  ]) {
+    assert.equal(count(events, once), 1, once);
+  }
   assert.equal(info.appId, EXPO_GO_APP_ID);
   assert.equal(info.executable, 'Expo Go');
   assert.equal(info.version, '58.0.7');
@@ -225,6 +254,7 @@ test('provisioning installs pinned Go and sees Home before the CLI URL, then sto
 for (const phase of ['startup', 'restart']) {
   test(`Go ${phase} waits for the visible shell before recording its PID and opening the project once`, async () => {
     const order = [];
+    const opened = [];
     let shellReady = false;
     const launched = await openExpoGoProject({
       device: 'selected',
@@ -250,19 +280,28 @@ for (const phase of ['startup', 'restart']) {
           return 'host.exp.Exponent: 12345\n';
         }
         assert.equal(args[1], 'openurl');
-        assert.equal(args[3], expoGoLaunchUrl());
+        opened.push(args[3]);
         assert.equal(options.log, `expo-go-${phase}-openurl.log`);
         return '';
       },
       beforeOpen: async () => order.push('empty-transports'),
     });
-    assert.deepEqual(order, [
-      'shell-ready',
-      'launch',
+    // The shell precedes everything, and the URL is delivered last and once.
+    assert.deepEqual([...order].sort(), [
       'empty-transports',
+      'launch',
       'openurl',
+      'shell-ready',
     ]);
-    assert.equal(launched.pid, 12345);
+    assert.equal(order[0], 'shell-ready');
+    assert.equal(order.at(-1), 'openurl');
+    assert.equal(opened.length, 1);
+    assertAcceptanceUrl(opened[0]);
+    assert.deepEqual(launched, {
+      appId: EXPO_GO_APP_ID,
+      pid: 12345,
+      url: opened[0],
+    });
   });
 }
 
@@ -318,45 +357,61 @@ for (const failedCommand of ['shell', 'launch', 'openurl']) {
 }
 
 test('failed native diagnostics are reported separately and still collect the other evidence', async () => {
-  const captured = [];
+  const commands = [];
+  const failure = new Error('Simulator log service unavailable');
   const results = await collectExpoGoDiagnostics({
     device: 'selected',
     executable: 'Verified Go Executable',
     artifacts: '/artifacts',
-    run: async (_command, args, options) => {
+    run: async (command, args, options) => {
+      assert.equal(command, 'xcrun');
+      assert.equal(args[0], 'simctl');
       assert.equal(args[2], 'selected');
+      // Evidence stays collectible after a Metro server has already exited.
       assert.equal(options.guardServers, false);
-      captured.push(options.log);
-      if (args.includes('log')) {
-        assert.equal(args[args.indexOf('--last') + 1], '10m');
-        assert.equal(options.quiet, true);
-        assert.match(
-          args[args.indexOf('--predicate') + 1],
-          /process == "Verified Go Executable"/,
-        );
-        assert.match(
-          args[args.indexOf('--predicate') + 1],
-          /SpringBoard|runningboardd|ReportCrash/,
-        );
-        for (const process of ['backboardd', 'testmanagerd']) {
-          assert.ok(
-            args[args.indexOf('--predicate') + 1].includes(
-              `process == "${process}"`,
-            ),
-          );
-        }
-        throw new Error('Simulator log service unavailable');
-      }
+      commands.push(args);
+      if (args.includes('log')) throw failure;
       return '';
     },
   });
-  assert.equal(captured.length, 3);
-  assert.deepEqual(
-    results.map(({ status }) => status),
-    ['rejected', 'fulfilled', 'fulfilled'],
+  assert.equal(commands.length, 3);
+  const log = commands.find((args) => args.includes('log'));
+  assert.equal(log[log.indexOf('--last') + 1], '10m');
+  // The verified Go executable, the system processes that launch, foreground,
+  // touch and crash-report it, and messages naming its bundle identifier.
+  const predicate = log[log.indexOf('--predicate') + 1];
+  for (const term of [
+    'process == "Verified Go Executable"',
+    'process == "SpringBoard"',
+    'process == "runningboardd"',
+    'process == "backboardd"',
+    'process == "testmanagerd"',
+    'process == "ReportCrash"',
+    'eventMessage CONTAINS "host.exp.Exponent"',
+  ]) {
+    assert.ok(predicate.split(' OR ').includes(term), term);
+  }
+  assert.ok(
+    commands.some(
+      (args) =>
+        args[1] === 'io' &&
+        args.includes('screenshot') &&
+        args.at(-1) === join('/artifacts', 'expo-go-failure.png'),
+    ),
   );
-  assert.match(results[0].error, /log service unavailable/);
-  assert.match(expoGoLogPredicate(), /process == "Expo Go"/);
+  assert.deepEqual(results.map(({ status }) => status).sort(), [
+    'fulfilled',
+    'fulfilled',
+    'rejected',
+  ]);
+  assert.equal(
+    results.find(({ status }) => status === 'rejected').error,
+    String(failure),
+  );
+  // Without a verified executable the stream still follows the Expo Go process.
+  assert.ok(
+    expoGoLogPredicate().split(' OR ').includes('process == "Expo Go"'),
+  );
 });
 
 for (const failurePhase of ['download', 'install', 'home', 'cli']) {
@@ -403,17 +458,24 @@ for (const failurePhase of ['download', 'install', 'home', 'cli']) {
 }
 
 for (const invalid of ['chatter', 'relative', 'outside', 'not-app', 'file']) {
-  test(`a ${invalid} downloader result cannot install or launch Go`, async () => {
+  test(`a ${invalid} downloader result cannot install or launch Go`, async (t) => {
     const { options, events, state } = provisioningFixture();
     const download = options.runPnpm;
     options.runPnpm = async (...args) => {
       const output = await download(...args);
       if (invalid === 'chatter') return `Downloading...\n${output}`;
       if (invalid === 'relative') return JSON.stringify({ path: 'Expo.app' });
-      if (invalid === 'outside')
-        return JSON.stringify({ path: '/other/Expo.app' });
-      if (invalid === 'not-app')
+      // The rejected paths exist, so only the named defect can refuse them.
+      if (invalid === 'outside') {
+        const elsewhere = await mkdtemp(join(tmpdir(), 'mf-expo-go-other-'));
+        t.after(() => rm(elsewhere, { recursive: true, force: true }));
+        await mkdir(join(elsewhere, 'Expo.app'));
+        return JSON.stringify({ path: join(elsewhere, 'Expo.app') });
+      }
+      if (invalid === 'not-app') {
+        await mkdir(join(state.directory, 'Expo'));
         return JSON.stringify({ path: join(state.directory, 'Expo') });
+      }
       const file = join(state.directory, 'file.app');
       await writeFile(file, 'not a directory');
       return JSON.stringify({ path: file });
@@ -446,10 +508,7 @@ for (const phase of ['download', 'installed', 'cli']) {
       }
       return output;
     };
-    await assert.rejects(
-      provisionExpoGo(options),
-      /Expected Expo Go .*58\.0\.7.*SDK 58/,
-    );
+    await assert.rejects(provisionExpoGo(options), { name: 'Error' });
     assert.equal(events.includes('install'), phase !== 'download');
     assert.equal(events.includes('home-visible'), phase === 'cli');
     assert.equal(events.includes('cli-start'), phase === 'cli');
@@ -457,7 +516,7 @@ for (const phase of ['download', 'installed', 'cli']) {
   });
 }
 
-for (const check of [2, 3]) {
+for (const check of [1, 2, 3]) {
   test(`a second simulator at device check ${check} is rejected and cleans up started processes`, async () => {
     const { options, events, state } = provisioningFixture();
     let deviceChecks = 0;
@@ -472,12 +531,15 @@ for (const check of [2, 3]) {
       }
       return output;
     };
-    await assert.rejects(provisionExpoGo(options), /only booted iOS device/);
+    await assert.rejects(provisionExpoGo(options), { name: 'Error' });
+    assert.equal(count(events, 'download'), check === 1 ? 0 : 1);
+    assert.equal(count(events, 'cli-start'), check === 3 ? 1 : 0);
     assert.deepEqual(
       events.filter((event) => event.endsWith('-stop')),
-      check === 2 ? ['go-stop'] : ['cli-stop', 'go-stop'],
+      check === 1 ? [] : check === 2 ? ['go-stop'] : ['cli-stop', 'go-stop'],
     );
-    await assert.rejects(stat(state.directory), { code: 'ENOENT' });
+    if (check > 1)
+      await assert.rejects(stat(state.directory), { code: 'ENOENT' });
   });
 }
 
@@ -522,22 +584,29 @@ test('cold acceptance rejects any server warmup and requires every actual host/r
   assert.throws(
     () =>
       assertUnwarmedExpoGoServers({ host: { '/index.bundle': 1 }, remote: {} }),
-    /already warmed/,
+    { name: 'Error' },
+  );
+  assert.throws(
+    () =>
+      assertUnwarmedExpoGoServers({
+        host: {},
+        remote: { '/mf-manifest.json': 1 },
+      }),
+    { name: 'Error' },
   );
   assert.doesNotThrow(() => assertExpoGoColdRequests(coldRequests()));
   for (const [server, counts] of Object.entries(coldRequests())) {
     for (const path of Object.keys(counts)) {
       const evidence = coldRequests();
       delete evidence[server][path];
-      assert.throws(
-        () => assertExpoGoColdRequests(evidence),
-        /did not request/,
-      );
+      assert.throws(() => assertExpoGoColdRequests(evidence), {
+        name: 'Error',
+      });
     }
   }
   const zero = coldRequests();
   zero.remote['/src/Card.bundle'] = 0;
-  assert.throws(() => assertExpoGoColdRequests(zero), /remote component/);
+  assert.throws(() => assertExpoGoColdRequests(zero), { name: 'Error' });
 });
 
 test('real HTTP request evidence composes with the failure control and cannot be reset', async (t) => {

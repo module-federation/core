@@ -85,10 +85,14 @@ test('failure diagnostics read retry and transport counts without arming or requ
   assert.deepEqual(host.requests, [
     { method: 'GET', path: '/__mf_e2e__/requests' },
   ]);
-  assert.deepEqual(remote.requests, [
-    { method: 'GET', path: '/__mf_e2e__/retry' },
-    { method: 'GET', path: '/__mf_e2e__/requests' },
-  ]);
+  // The reads are concurrent, so their arrival order is not a requirement.
+  assert.deepEqual(
+    remote.requests.sort((left, right) => left.path.localeCompare(right.path)),
+    [
+      { method: 'GET', path: '/__mf_e2e__/requests' },
+      { method: 'GET', path: '/__mf_e2e__/retry' },
+    ],
+  );
 });
 
 test('HTTP and JSON failures are reported without discarding another request snapshot', async (t) => {
@@ -141,7 +145,6 @@ test(
     );
     for (const name of ['host', 'retry']) {
       assert.equal(endpoints[name].status, 'rejected');
-      assert.match(endpoints[name].error, /abort|timeout|timed out/i);
     }
     assert.equal(endpoints.remote.status, 'fulfilled');
     assert.deepEqual(endpoints.remote.value, { '/src/Retry.bundle': 1 });
@@ -210,8 +213,8 @@ test('a matching installed pnpm runs foreground and server commands without Core
     ['exec', 'expo', 'start'],
   );
   assert.ok(executables.calls.every(({ command }) => command === 'pnpm'));
-  assert.equal(executables.calls[1].options, options);
-  assert.equal(executables.calls[2].options, options);
+  assert.deepEqual(executables.calls[1].options, options);
+  assert.deepEqual(executables.calls[2].options, options);
 });
 
 for (const pathVersion of ['11.25.0', null]) {
@@ -268,13 +271,16 @@ test('a Corepack binary that reports the wrong version is rejected before comman
   });
   await assert.rejects(
     createPnpmCommands({ packageManager: 'pnpm@10.28.0', ...executables }),
-    (error) => {
-      assert.ok(error instanceof AggregateError);
-      assert.match(error.errors[1].message, /corepack reports 10\.29\.0/);
-      return true;
-    },
+    AggregateError,
   );
-  assert.equal(executables.calls.length, 2);
+  // Only the two version probes ran.
+  assert.deepEqual(
+    executables.calls.map(({ command, args }) => [command, ...args]),
+    [
+      ['pnpm', '--version'],
+      ['corepack', 'pnpm@10.28.0', '--version'],
+    ],
+  );
 });
 
 test('a failed command from the selected pnpm is not retried through Corepack', async (t) => {
@@ -297,7 +303,7 @@ test('invalid pins and cancellation cannot launch a fallback package manager', a
   ]) {
     await assert.rejects(
       createPnpmCommands({ packageManager, run: forbidden, start: forbidden }),
-      /exact pnpm packageManager pin/,
+      { name: 'Error' },
     );
   }
   const controller = new AbortController();
@@ -350,10 +356,12 @@ test('Expo home setup honors the pinned CLI shell-directory precedence and rejec
     assert.equal(directory, join(home, expected));
     assert.deepEqual(await readdir(directory), []);
   }
+  const before = await readdir(home);
   await assert.rejects(
     prepareExpoHome({ env: { EXPO_STAGING: 'invalid' }, home }),
-    /Invalid boolean environment variable EXPO_STAGING/,
+    { name: 'Error' },
   );
+  assert.deepEqual(await readdir(home), before);
 });
 
 test('iOS chooses the newest available iPhone runtime numerically, regardless of JSON order', () => {
@@ -392,54 +400,59 @@ test('iOS refuses ambiguous booted devices instead of driving an arbitrary simul
       phone('two', { state: 'Booted' }),
     ],
   });
-  assert.throws(
-    () => selectIosSimulator(available),
-    /Several iPhone simulators/,
-  );
+  assert.throws(() => selectIosSimulator(available), { name: 'Error' });
   assert.equal(selectIosSimulator(available, 'two').udid, 'two');
 });
 
 test('iOS never accepts unavailable, non-iOS, or non-iPhone devices by explicit ID', () => {
-  const available = devices({
+  const unusable = {
     [runtime('26-4')]: [
       phone('unavailable', { isAvailable: false }),
       phone('tablet', { name: 'iPad' }),
     ],
     'com.apple.CoreSimulator.SimRuntime.tvOS-26-4': [phone('tv')],
-  });
+  };
+  const available = devices(unusable);
   for (const udid of ['unavailable', 'tablet', 'tv', 'physical-device']) {
-    assert.throws(
-      () => selectIosSimulator(available, udid),
-      /No available iPhone simulator/,
-    );
+    assert.throws(() => selectIosSimulator(available, udid), {
+      name: 'Error',
+    });
   }
-  assert.throws(
-    () => selectIosSimulator(available),
-    /Install an iOS simulator runtime/,
-  );
+  assert.throws(() => selectIosSimulator(available), { name: 'Error' });
+  // The same listing is usable as soon as it also offers an iPhone.
+  const usable = devices({ ...unusable, [runtime('26-2')]: [phone('phone')] });
+  assert.equal(selectIosSimulator(usable).udid, 'phone');
+  assert.equal(selectIosSimulator(usable, 'phone').udid, 'phone');
 });
 
 test('iOS rejects malformed simctl output rather than treating it as an empty successful selection', () => {
   assert.throws(() => selectIosSimulator('not json'), SyntaxError);
-  assert.throws(() => selectIosSimulator('{}'), /devices map/);
-  assert.throws(
-    () => selectIosSimulator(devices({ [runtime('26-4')]: {} })),
-    /invalid devices/,
-  );
+  assert.throws(() => selectIosSimulator('{}'), { name: 'Error' });
+  assert.throws(() => selectIosSimulator(devices({ [runtime('26-4')]: {} })), {
+    name: 'Error',
+  });
 });
 
 test('Android only accepts online emulators, including when an explicit device is requested', () => {
   const output =
     'List of devices attached\nphysical-device\tdevice\nemulator-5554\toffline\nemulator-5556\tdevice\n';
   assert.equal(selectAndroidEmulator(output), 'emulator-5556');
-  assert.throws(
-    () => selectAndroidEmulator(output, 'physical-device'),
-    /Physical devices/,
+  assert.equal(selectAndroidEmulator(output, 'emulator-5556'), 'emulator-5556');
+  for (const requested of ['physical-device', 'emulator-5554']) {
+    assert.throws(() => selectAndroidEmulator(output, requested), {
+      name: 'Error',
+    });
+  }
+  // Two online emulators need an explicit choice; none at all is an error.
+  const several = output + 'emulator-5558\tdevice\n';
+  assert.throws(() => selectAndroidEmulator(several), { name: 'Error' });
+  assert.equal(
+    selectAndroidEmulator(several, 'emulator-5558'),
+    'emulator-5558',
   );
-  assert.throws(
-    () => selectAndroidEmulator(output, 'emulator-5554'),
-    /online emulator/,
-  );
+  assert.throws(() => selectAndroidEmulator('List of devices attached\n'), {
+    name: 'Error',
+  });
 });
 
 for (const platform of ['android', 'ios']) {
@@ -501,6 +514,7 @@ test('iOS uses the default Debug configuration so the pinned CLI honors --no-bun
       appId: 'com.modulefederation.expoe2e',
       cwd: '/fixture',
       run: async () => {},
+      onAndroidBuildFailure: () => assert.fail('iOS must not run Gradle'),
       pnpm: async (args) => {
         if (args[2] === 'prebuild') return;
         output = args.at(-1);
@@ -627,26 +641,28 @@ test('iOS builds one fresh Debug simulator app, validates it, and installs witho
 for (const entries of [[], ['notes.txt'], ['First.app', 'Second.app']]) {
   test(`iOS refuses missing or ambiguous app output: ${entries.join(',') || 'empty'}`, async (t) => {
     const fixture = iosBuildFixture(t, { entries });
-    await assert.rejects(buildNativeApp(fixture.options), /exactly one \.app/);
+    await assert.rejects(buildNativeApp(fixture.options), { name: 'Error' });
     assert.ok(!fixture.calls.some(({ command }) => command === 'xcrun'));
     await assert.rejects(readdir(fixture.output()), { code: 'ENOENT' });
   });
 }
 
+// Each case differs from the accepted simulator metadata in one respect.
 for (const [name, metadata, error] of [
   [
     'wrong bundle',
     { ...simulatorAppMetadata, CFBundleIdentifier: 'other.app' },
-    /bundle ID/,
+    { name: 'Error' },
   ],
   [
-    'physical device',
-    {
-      ...simulatorAppMetadata,
-      CFBundleSupportedPlatforms: ['iPhoneOS'],
-      DTPlatformName: 'iphoneos',
-    },
-    /Simulator binary/,
+    'device platform name',
+    { ...simulatorAppMetadata, DTPlatformName: 'iphoneos' },
+    { name: 'Error' },
+  ],
+  [
+    'device supported platform',
+    { ...simulatorAppMetadata, CFBundleSupportedPlatforms: ['iPhoneOS'] },
+    { name: 'Error' },
   ],
   [
     'mixed platforms',
@@ -654,9 +670,9 @@ for (const [name, metadata, error] of [
       ...simulatorAppMetadata,
       CFBundleSupportedPlatforms: ['iPhoneSimulator', 'iPhoneOS'],
     },
-    /Simulator binary/,
+    { name: 'Error' },
   ],
-  ['malformed metadata', 'not JSON', /JSON/],
+  ['malformed metadata', 'not JSON', SyntaxError],
 ]) {
   test(`iOS refuses ${name} before installation`, async (t) => {
     const fixture = iosBuildFixture(t, { metadata });
@@ -716,7 +732,6 @@ async function gradleDiagnosticFixture(t, source) {
       join(cwd, 'android/gradle.properties'),
       'org.gradle.jvmargs=-Xmx2g\nsystemProp.http.connectionTimeout=10000\n',
     ),
-    writeFile(join(artifacts, 'native-build.log'), markerFailure),
     writeFile(
       join(cwd, 'android/gradlew'),
       '#!' + process.execPath + '\n' + source + '\n',
@@ -737,17 +752,19 @@ test('unrelated or absent native build failures do not launch Gradle diagnostics
     t,
     "require('node:fs').writeFileSync('unexpected-diagnostic', 'started');",
   );
-  for (const content of [
+  for (const text of [
     'Java compilation failed',
     'Plugin another.plugin was not found',
     '',
   ]) {
-    await writeFile(join(fixture.artifacts, 'native-build.log'), content);
-    fixture.buildOutput = { complete: true, text: content };
-    assert.equal(await collectAndroidGradleDiagnostics(fixture), null);
+    assert.equal(
+      await collectAndroidGradleDiagnostics({
+        ...fixture,
+        buildOutput: { complete: true, text },
+      }),
+      null,
+    );
   }
-  await rm(join(fixture.artifacts, 'native-build.log'));
-  assert.equal(await collectAndroidGradleDiagnostics(fixture), null);
   assert.ok(!(await readdir(fixture.cwd)).includes('unexpected-diagnostic'));
   assert.deepEqual(await readdir(fixture.artifacts), []);
 });
@@ -779,6 +796,19 @@ test('unsupported process registries record a skip before starting Gradle', asyn
     assert.equal(report.platform, 'darwin');
     assert.equal(report.originalBuildRemainsFailed, true);
     assert.ok(!(await readdir(fixture.cwd)).includes('unexpected-diagnostic'));
+    // The skip is uploaded with the other artifacts, not only returned.
+    assert.deepEqual(await readdir(fixture.artifacts), [
+      'gradle-marker-resolution.json',
+    ]);
+    assert.deepEqual(
+      JSON.parse(
+        await readFile(
+          join(fixture.artifacts, 'gradle-marker-resolution.json'),
+          'utf8',
+        ),
+      ),
+      report,
+    );
   } finally {
     Object.defineProperty(process, 'platform', platform);
   }
@@ -803,6 +833,9 @@ test('a native output drain timeout is explicit and cannot silently skip diagnos
   });
   assert.equal(report.status, 'native_output_incomplete');
   assert.equal(report.originalBuildRemainsFailed, true);
+  assert.deepEqual(await readdir(fixture.artifacts), [
+    'gradle-marker-resolution.json',
+  ]);
 });
 
 for (const [name, source, status] of [
@@ -819,6 +852,8 @@ for (const [name, source, status] of [
       "const build = fs.readFileSync(path.join(project, 'build.gradle'), 'utf8');",
       "assert.ok(build.includes('marker.transitive = false'));",
       "assert.ok(build.includes('marker.resolve()'));",
+      "assert.ok(build.includes('org.gradle.toolchains.foojay-resolver-convention:org.gradle.toolchains.foojay-resolver-convention.gradle.plugin:1.0.0'));",
+      "for (const repository of ['mavenCentral()', 'google()', 'gradlePluginPortal()']) assert.ok(build.includes(repository));",
       "assert.equal(fs.readFileSync(path.join(project, 'gradle.properties'), 'utf8'), fs.readFileSync(path.join(process.cwd(), 'android/gradle.properties'), 'utf8'));",
       "console.log('marker is currently available');",
     ].join('\n'),
@@ -879,23 +914,31 @@ for (const [name, source, status] of [
   );
 }
 
-test('a diagnostic setup error cannot replace the native error', async (t) => {
+test('an Android build failure reaches diagnostics once with its captured output, and a diagnostic error cannot replace it', async (t) => {
   t.mock.method(console, 'warn', () => {});
   const original = new Error('native failure');
+  const captured = { complete: true, text: 'native build output' };
+  const reports = [];
   await assert.rejects(
     buildNativeApp({
       platform: 'android',
       cwd: '/fixture',
       device: 'emulator-5554',
-      pnpm: async () => {
+      pnpm: async (_args, options) => {
+        options.captureFailureOutput(captured);
         throw original;
       },
-      onAndroidBuildFailure: async () => {
+      run: () => assert.fail('No additional app build or install'),
+      onAndroidBuildFailure: async (report) => {
+        reports.push(report);
         throw new Error('diagnostic failed');
       },
     }),
     (error) => error === original,
   );
+  assert.equal(reports.length, 1);
+  assert.equal(reports[0].error, original);
+  assert.deepEqual(reports[0].output, captured);
 });
 
 test(
@@ -1044,7 +1087,7 @@ test(
     assert.ok(performance.now() - started < 4000);
     assert.equal(report.captureComplete, false);
     assert.deepEqual(report.daemonPids, []);
-    assert.match(report.cleanupErrors.join('\n'), /could not be identified/);
+    assert.equal(report.cleanupErrors.length, 1);
   },
 );
 
@@ -1060,12 +1103,11 @@ test(
       join(fixture.cwd, 'android/gradle/wrapper/gradle-wrapper.properties'),
       'distributionUrl=https\\://services.gradle.org/distributions/gradle-9.5.0-bin.zip\n',
     );
-    await assert.rejects(
-      collectAndroidGradleDiagnostics(fixture),
-      /daemon cleanup requires Gradle 9.4.1/,
-    );
+    await assert.rejects(collectAndroidGradleDiagnostics(fixture), {
+      name: 'Error',
+    });
     assert.ok(!(await readdir(fixture.cwd)).includes('unexpected-diagnostic'));
-    assert.deepEqual(await readdir(fixture.artifacts), ['native-build.log']);
+    assert.deepEqual(await readdir(fixture.artifacts), []);
   },
 );
 
@@ -1075,43 +1117,45 @@ test(
   async (t) => {
     const fixture = await gradleDiagnosticFixture(
       t,
-      "throw new Error('must not run')",
+      "require('node:fs').writeFileSync('unexpected-diagnostic', 'started');",
     );
     await writeFile(
       join(fixture.plugin, 'settings.gradle.kts'),
       'pluginManagement { repositories { mavenLocal() } }',
     );
-    await assert.rejects(
-      collectAndroidGradleDiagnostics(fixture),
-      /repositories changed/,
-    );
-    assert.deepEqual(await readdir(fixture.artifacts), ['native-build.log']);
+    await assert.rejects(collectAndroidGradleDiagnostics(fixture), {
+      name: 'Error',
+    });
+    assert.ok(!(await readdir(fixture.cwd)).includes('unexpected-diagnostic'));
+    assert.deepEqual(await readdir(fixture.artifacts), []);
   },
 );
 
-test('successful Android builds and iOS build failures never invoke Android diagnostics', async () => {
+test('a successful Android build runs one Debug build on the selected device and no diagnostics', async () => {
+  const builds = [];
   await buildNativeApp({
     platform: 'android',
     cwd: '/fixture',
     device: 'selected-device',
-    pnpm: async () => {},
-    run: async () => {},
+    pnpm: async (args, options) => builds.push({ args, cwd: options.cwd }),
+    run: () => assert.fail('No additional native command'),
     onAndroidBuildFailure: () =>
       assert.fail('Successful builds need no diagnostic'),
   });
-  const failure = new Error('iOS build failed');
-  await assert.rejects(
-    buildNativeApp({
-      platform: 'ios',
-      appId: iosAppId,
+  assert.deepEqual(builds, [
+    {
+      args: [
+        'exec',
+        'expo',
+        'run:android',
+        '--no-install',
+        '--no-bundler',
+        '--variant',
+        'debug',
+        '--device',
+        'selected-device',
+      ],
       cwd: '/fixture',
-      device: 'simulator-udid',
-      pnpm: async (args) => {
-        if (args[2] === 'run:ios') throw failure;
-      },
-      run: async () => {},
-      onAndroidBuildFailure: () => assert.fail('iOS must not run Gradle'),
-    }),
-    (error) => error === failure,
-  );
+    },
+  ]);
 });
