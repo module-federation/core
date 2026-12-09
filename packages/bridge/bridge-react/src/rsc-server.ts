@@ -108,6 +108,15 @@ function createAbortableBranch(source: ReadableStream<Uint8Array>): {
           c.enqueue(next.value);
         }
       } catch (error) {
+        if (reader) {
+          const active = reader;
+          reader = undefined;
+          try {
+            active.releaseLock();
+          } catch {
+            // Already released.
+          }
+        }
         if (!closed) {
           closed = true;
           c.error(error);

@@ -28,7 +28,7 @@ export function receiveBridgeService(
   const renderId = `${instanceId}-mount-${++sequence}`;
   const sessionId = `${renderId}-receive-${++sequence}`;
   element.id = sessionId;
-  runtime.expect(sessionId);
+  runtime.expect(sessionId, true);
   const session = runtime.claim(sessionId, element)!;
   const identifierPrefix = bridgeIdentifierPrefix(renderId, 'mf-client');
   const done = (async () => {

@@ -1,12 +1,12 @@
 import type { ModuleInfo } from '@module-federation/sdk';
-import type { BridgeSSRMessage } from '../types';
+import type { BridgeHydrationMode, BridgeSSRMessage } from '../types';
 export const BRIDGE_PRODUCER_PROTOCOL =
   'module-federation/bridge-ssr/producer/v1';
 export const CONTENT_TYPE = 'application/x-ndjson';
 export const DEFAULT_FRAME_BYTES = 3 * 1024 * 1024;
 export const DEFAULT_BUFFER_BYTES = 4 * 1024 * 1024;
 export const BUFFER_HEADER = 'x-mf-bridge-buffer-bytes';
-export type HydrationMode = 'progressive' | 'complete' | 'flight';
+export type HydrationMode = BridgeHydrationMode;
 /** Selected by the producer for this render, never inferred from a Host cache. */
 export interface BridgeServiceClient {
   name: string;
@@ -27,7 +27,7 @@ export type Meta = {
 export type Frame =
   | Meta
   | BridgeSSRMessage
-  | { type: 'error'; message: string };
+  | { type: 'error'; message: string; status?: number };
 export function error(value: unknown): Error {
   return value instanceof Error ? value : new Error(String(value));
 }
@@ -441,29 +441,38 @@ export function validateServiceClient(
 ): asserts value is BridgeServiceClient | undefined {
   if (value === undefined) return;
   const client = value as BridgeServiceClient;
-  const validSnapshot = (snapshot: ModuleInfo | undefined) =>
+  const validSnapshot = (
+    snapshot: ModuleInfo | undefined,
+    requireModules = true,
+  ) =>
     snapshot &&
     typeof snapshot.buildVersion === 'string' &&
     !!snapshot.buildVersion &&
     'remoteEntry' in snapshot &&
     typeof snapshot.remoteEntry === 'string' &&
     !!snapshot.remoteEntry &&
-    'modules' in snapshot &&
-    Array.isArray(snapshot.modules);
+    (requireModules
+      ? 'modules' in snapshot && Array.isArray(snapshot.modules)
+      : !('modules' in snapshot) ||
+        snapshot.modules === undefined ||
+        Array.isArray(snapshot.modules));
+  const validExpose =
+    typeof client?.expose === 'string' &&
+    (client.expose === '.' ||
+      (client.expose.startsWith('./') && client.expose.length > 2));
   if (
     !client ||
     typeof client.name !== 'string' ||
     !client.name ||
-    typeof client.expose !== 'string' ||
-    !client.expose.startsWith('./') ||
-    !validSnapshot(client.snapshot) ||
+    !validExpose ||
+    !validSnapshot(client.snapshot, true) ||
     (client.dependencies !== undefined &&
       (!Array.isArray(client.dependencies) ||
         client.dependencies.some(
           (item) =>
             !item ||
             typeof item.name !== 'string' ||
-            !validSnapshot(item.snapshot),
+            !validSnapshot(item.snapshot, false),
         )))
   )
     throw Error('Invalid Bridge Service client description');

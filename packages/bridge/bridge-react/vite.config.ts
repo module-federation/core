@@ -1,6 +1,42 @@
 import { defineConfig } from 'vite';
+import fs from 'fs';
 import path from 'path';
+import { createRequire } from 'module';
 import packageJson from './package.json';
+
+const require = createRequire(import.meta.url);
+const esbuild = require('esbuild') as typeof import('esbuild');
+
+function buildMinifiedBootstrapSource(): string {
+  const raw = fs.readFileSync(
+    path.resolve(__dirname, 'src/ssr-stream/bootstrap.ts'),
+    'utf8',
+  );
+  // Strip type imports/exports and export keyword so esbuild emits a standalone
+  // minified function expression safe to inline into SSR HTML <head>.
+  const withoutExports = raw
+    .replace(/^import\s+type\s+[\s\S]*?;\s*/gm, '')
+    .replace(/^export\s+interface\s+\w+\s*\{[\s\S]*?\}\s*/gm, '')
+    .replace(
+      /\bexport\s+function\s+bridgeStreamBootstrap\b/,
+      'function bridgeStreamBootstrap',
+    );
+  const code = esbuild
+    .transformSync(withoutExports, {
+      loader: 'ts',
+      minify: true,
+      target: 'es2020',
+    })
+    .code.trim()
+    .replace(/;$/, '')
+    .replace(/<\//g, '<\\/');
+  if (!code.startsWith('function bridgeStreamBootstrap(')) {
+    throw new Error(
+      'Failed to pre-minify bridgeStreamBootstrap for SSR inline.',
+    );
+  }
+  return code;
+}
 
 const perDepsKeys = Object.keys(packageJson.peerDependencies);
 
@@ -178,5 +214,8 @@ export default defineConfig({
   },
   define: {
     __APP_VERSION__: JSON.stringify(packageJson.version),
+    __BRIDGE_STREAM_BOOTSTRAP_SOURCE__: JSON.stringify(
+      buildMinifiedBootstrapSource(),
+    ),
   },
 });

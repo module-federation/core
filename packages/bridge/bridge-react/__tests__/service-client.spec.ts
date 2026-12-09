@@ -112,3 +112,102 @@ it('selects a late dependency even when its producer registers an older configur
     loaded.release();
   }
 });
+
+it('supports root expose "." without trailing slash and produces order-independent compact view keys', async () => {
+  const parent = createInstance({ name: 'parent-root', shared: {} });
+  const factory = () => ({ render() {}, destroy() {} });
+  const get = jest.fn(async (expose: string) => {
+    expect(expose).toBe('.');
+    return () => ({ default: factory });
+  });
+  const loadedUrls: string[] = [];
+  jest.mocked(sdk.loadScript).mockImplementation(async (url) => {
+    loadedUrls.push(url);
+    (globalThis as any)[name] = {
+      init() {},
+      get,
+    };
+  });
+  const depA = { name: 'dep_a', snapshot: snapshot('dep-a-v1') };
+  const depB = { name: 'dep_b', snapshot: snapshot('dep-b-v1') };
+
+  const first = await loadServiceClient(
+    {
+      name,
+      expose: '.',
+      snapshot: snapshot('root-v1'),
+      dependencies: [depB, depA],
+    },
+    parent,
+  );
+  const second = await loadServiceClient(
+    {
+      name,
+      expose: '.',
+      snapshot: snapshot('root-v1'),
+      dependencies: [depA, depB],
+    },
+    parent,
+  );
+  try {
+    expect(first.factory).toBe(factory);
+    expect(second.factory).toBe(factory);
+    expect(get).toHaveBeenCalledWith('.');
+    expect(loadedUrls).toHaveLength(1);
+    const viewParam = new URL(loadedUrls[0]).searchParams.get(
+      'mf_service_view',
+    );
+    expect(viewParam).toMatch(/^[0-9a-f]{16}$/);
+  } finally {
+    first.release();
+    second.release();
+  }
+});
+
+it('releases loadServiceClient scope in browser runtime plugin when selected.factory() throws', async () => {
+  const { default: bridgeServicePlugin } =
+    await import('../src/service/runtime-plugin');
+  jest.mocked(sdk.loadScript).mockImplementation(async () => {
+    (globalThis as any)[name] = {
+      init() {},
+      get: async () => () => ({
+        default: () => {
+          throw new Error('provider init exploded');
+        },
+      }),
+    };
+  });
+  const remoteSnapshot = {
+    ...snapshot('throw-v1'),
+    serviceBaseUrl: 'https://service.test/',
+    modules: [
+      {
+        moduleName: 'App',
+        modulePath: './App',
+        render: 'bridge',
+        servicePath: 'render',
+        assets: { js: { sync: [], async: [] }, css: { sync: [], async: [] } },
+      },
+    ],
+  } as any;
+  const host = createInstance({
+    name: 'host-plugin-throw',
+    remotes: [{ name, entry: remoteSnapshot.version }],
+    shareStrategy: 'loaded-first',
+    plugins: [
+      bridgeServicePlugin({ ingressPath: '/_modern/mf/service' }),
+      {
+        name: 'fixture-snap',
+        loadSnapshot: (args) => ({ ...args, remoteSnapshot }),
+      },
+    ],
+  });
+  const mod = await host.loadRemote<{ default: () => unknown }>(`${name}/App`);
+  await expect(mod!.default()).rejects.toThrow('provider init exploded');
+  expect(
+    globalThis.__FEDERATION__.__INSTANCES__.filter((instance) =>
+      instance.name.startsWith('bridge_service_client_'),
+    ),
+  ).toEqual([]);
+  expect(Object.keys(globalThis.__GLOBAL_LOADING_REMOTE_ENTRY__)).toEqual([]);
+});

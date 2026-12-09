@@ -261,15 +261,7 @@ export function createBridgeServiceHandlerForPlatform(
           request.signal.removeEventListener('abort', abortBody);
           reader.releaseLock();
         }
-        if (
-          input?.protocol !== BRIDGE_PRODUCER_PROTOCOL ||
-          typeof input.request?.instanceId !== 'string' ||
-          typeof input.request?.identifierPrefix !== 'string' ||
-          typeof input.request?.url !== 'string' ||
-          !input.request?.props ||
-          typeof input.request.props !== 'object' ||
-          Array.isArray(input.request.props)
-        )
+        if (input?.protocol !== BRIDGE_PRODUCER_PROTOCOL)
           throw new Error('Invalid Bridge service request.');
         validateServiceRequest(input.request);
       } catch {
@@ -297,7 +289,7 @@ export function createBridgeServiceHandlerForPlatform(
       // rewritten in its opaque HTML or hydration data.
       // Re-serializing parsed JSON would collapse observable values such as -0
       // and overflowing numeric literals into 0/null for arbitrary producers.
-      const cacheKey = cache?.key(serializedInput);
+      const cacheKey = cache?.key(`${buildVersion}\0${serializedInput}`);
       // Wire bytes conservatively bound all decoded HTML and update bytes. Only
       // replay a transcript that fits even before the consumer starts reading.
       // Larger renders retain the live transport's existing buffering behavior.

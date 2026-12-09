@@ -35,6 +35,8 @@ export interface RemoteAppWrapperProps {
   routing?: BridgeRouting;
   loading?: React.ReactNode;
   fallback?: React.ComponentType<ErrorFallbackProps>;
+  /** True when an outer consumer boundary owns local error recovery for this mount. */
+  hasFallback?: boolean;
   className?: string;
   style?: React.CSSProperties;
   /** Stable Host React id shared by server composition and browser hydration. */
@@ -120,9 +122,19 @@ export const RemoteAppWrapper = forwardRef<
     let service: ReturnType<typeof receiveBridgeService> | undefined;
     let resolvedService: BrowserServiceRequest | undefined =
       initialProps.service;
+    let localRecovery = Boolean(initialProps.hasFallback);
     let renderedProps: RemoteAppWrapperProps | undefined;
     let clientRelease: (() => void) | undefined;
     let destroyed = false;
+    let failed = false;
+    const handleFailure = (failure: unknown) => {
+      if (!owner.active || failed) return;
+      failed = true;
+      clientRelease?.();
+      if (localRecovery && !owner.provider) element.replaceChildren();
+      else if (!localRecovery) hydration?.runtime.fallback?.(failure);
+      setError(asError(failure));
+    };
     const resolveFallbackService = (): BrowserServiceRequest | undefined => {
       if (resolvedService) return resolvedService;
       if (!moduleName || !instance || !instance.options?.remotes)
@@ -247,6 +259,7 @@ export const RemoteAppWrapper = forwardRef<
         if (!hydration && serviceOptions) {
           if (!instanceId)
             throw Error('Service hydration requires React 18 or newer.');
+          localRecovery = true;
           const { receiveBridgeService } = await import('../service/browser');
           if (!owner.active) return;
           service = receiveBridgeService(
@@ -267,9 +280,11 @@ export const RemoteAppWrapper = forwardRef<
             serviceOptions,
           );
           hydration = service;
-          void service.done.catch((failure) => {
-            if (owner.active) setError(asError(failure));
-          });
+          void service.done.catch(handleFailure);
+        }
+        if (hydration) {
+          // Observe post-ready progressive stream errors independently of ready.
+          void hydration.session.done.catch(handleFailure);
         }
         let factory;
         if (hydration && serviceOptions) {
@@ -312,19 +327,15 @@ export const RemoteAppWrapper = forwardRef<
               ? { ...initialParams, service: activeService }
               : initialParams,
             () => owner.active,
-            (failure) => claimed.runtime.fallback?.(failure),
+            (failure) => {
+              if (!localRecovery) claimed.runtime.fallback?.(failure);
+            },
           );
           renderedProps = initialProps;
         }
         if (owner.active) setPrepared(owner);
       })
-      .catch((failure) => {
-        if (owner.active) {
-          clientRelease?.();
-          hydration?.runtime.fallback?.(failure);
-          setError(asError(failure));
-        }
-      });
+      .catch(handleFailure);
     return () => {
       owner.active = false;
       // Producer abort listeners may synchronously cancel hydration readers.
@@ -363,6 +374,7 @@ export const RemoteAppWrapper = forwardRef<
         id={instanceId}
         data-mf-bridge-root={instanceId}
         data-mf-bridge-ssr={serverHTML ? '' : undefined}
+        data-mf-bridge-fallback={props.hasFallback ? '' : undefined}
         className={`${getRootDomDefaultClassName(moduleName)} ${className || ''}`}
         style={style}
         suppressHydrationWarning={Boolean(serverHTML)}

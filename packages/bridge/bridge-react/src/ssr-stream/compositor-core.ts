@@ -7,7 +7,8 @@ import type {
   BridgeSSRRequest,
 } from '../types';
 import { bridgeStreamBootstrap } from './bootstrap';
-import { bridgeIdentifierPrefix } from './identity.server';
+import { createHostPieceSplitter } from './host-stream';
+import { bridgeIdentifierPrefix } from './identity';
 import type { BridgeServerPlatform } from './platform';
 import { createNormalizeBridgeSSR } from './producer.server';
 import { createReactStreamScriptIsolator } from './script-isolation.server';
@@ -64,6 +65,43 @@ export function withAbort<T>(
       .then(resolve, reject)
       .finally(() => signal.removeEventListener('abort', abort));
   });
+}
+
+declare const __BRIDGE_STREAM_BOOTSTRAP_SOURCE__: string | undefined;
+
+export function createHostPieceWriter(
+  session: { createHostIsolator(): (html: string) => string },
+  shellEndMarker: string,
+  utf8ByteLength: (text: string) => number,
+  write: (chunk: string) => Promise<void>,
+  releaseShell: () => void,
+) {
+  const isolate = session.createHostIsolator();
+  const pendingPieces: string[] = [];
+  const splitter = createHostPieceSplitter(
+    shellEndMarker,
+    undefined,
+    (piece) => {
+      pendingPieces.push(piece);
+    },
+    utf8ByteLength,
+  );
+  const flush = async () => {
+    while (pendingPieces.length) {
+      await write(isolate(pendingPieces.shift()!));
+      releaseShell();
+    }
+  };
+  return {
+    async write(text: string) {
+      splitter.write(text);
+      await flush();
+    },
+    async end(tail: string) {
+      splitter.end(tail);
+      await flush();
+    },
+  };
 }
 
 export function formatBridgeFrameScript(
@@ -228,7 +266,11 @@ export function createBridgeSSRSession(
           `<link rel="stylesheet" href="${escapeHTMLAttribute(href)}"${attribute}>`,
       )
       .join('');
-    const bootstrapSource = bridgeStreamBootstrap.toString();
+    const bootstrapSource =
+      typeof __BRIDGE_STREAM_BOOTSTRAP_SOURCE__ === 'string' &&
+      __BRIDGE_STREAM_BOOTSTRAP_SOURCE__
+        ? __BRIDGE_STREAM_BOOTSTRAP_SOURCE__
+        : bridgeStreamBootstrap.toString();
     // Bundlers such as Wrangler/esbuild with keepNames:true inject __name(...)
     // into serialized functions; supply a local no-op helper when present.
     const invoke = /\b__name\s*\(/.test(bootstrapSource)

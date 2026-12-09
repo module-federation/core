@@ -1,1 +1,0 @@
-export { bridgeIdentifierPrefix } from './identity';

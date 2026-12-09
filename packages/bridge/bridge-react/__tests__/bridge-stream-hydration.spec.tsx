@@ -339,3 +339,67 @@ it('releases transport ownership before producer abort listeners cancel pending 
     window.history.replaceState(null, '', previousURL);
   }
 });
+
+it.each(['before-ready', 'after-ready'] as const)(
+  'isolates a fallback-owned RemoteAppWrapper SSR failure (%s) locally without calling runtime.fallback',
+  async (phase) => {
+    const live = await setup(`local-${phase}`);
+    const fallbackSpy = jest
+      .spyOn(live.runtime, 'fallback')
+      .mockImplementation(() => {});
+    const consoleError = jest
+      .spyOn(console, 'error')
+      .mockImplementation(() => {});
+    try {
+      const viewWithFallback = () => (
+        <Boundary>
+          <RemoteAppWrapper
+            moduleName="shop/App"
+            ssrInstanceId={live.id}
+            providerInfo={live.factory}
+            hasFallback
+            routing={{ basename: '/inventory' }}
+            remoteProps={{ title: 'initial' }}
+            loading={<p>loading</p>}
+          />
+        </Boundary>
+      );
+      live.host
+        .querySelector(`#${live.id}`)!
+        .setAttribute('data-mf-bridge-fallback', '');
+      if (phase === 'before-ready') {
+        live.runtime.accept(live.id, {
+          type: 'error',
+          message: 'Sidebar unavailable',
+          status: 500,
+        });
+      } else {
+        live.sendHTML();
+      }
+      await act(async () => {
+        const root = hydrateRoot(live.host, viewWithFallback());
+        roots.push(root);
+        await tick();
+      });
+      if (phase === 'after-ready') {
+        await act(async () => {
+          live.runtime.accept(live.id, {
+            type: 'error',
+            message: 'Sidebar stream failed after ready',
+            status: 500,
+          });
+          await tick();
+        });
+      }
+      expect(fallbackSpy).not.toHaveBeenCalled();
+      expect(live.host.querySelector('[role="alert"]')?.textContent).toContain(
+        phase === 'before-ready'
+          ? 'Sidebar unavailable'
+          : 'Sidebar stream failed after ready',
+      );
+    } finally {
+      consoleError.mockRestore();
+      fallbackSpy.mockRestore();
+    }
+  },
+);

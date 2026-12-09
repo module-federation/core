@@ -22,6 +22,7 @@ export const RemoteAppWrapper = forwardRef<
       id={id}
       data-mf-bridge-root={id}
       data-mf-bridge-ssr={props.ssrProvider ? '' : undefined}
+      data-mf-bridge-fallback={props.hasFallback ? '' : undefined}
       className={`${getRootDomDefaultClassName(props.moduleName)} ${props.className || ''}`}
       style={props.style}
     >

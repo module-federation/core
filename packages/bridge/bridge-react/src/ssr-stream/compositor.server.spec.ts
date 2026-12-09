@@ -1,6 +1,7 @@
 import { describe, expect, it, rstest } from '@rstest/core';
 import { PassThrough } from 'node:stream';
 import { once } from 'node:events';
+import { createWorkTracker, tick } from './__tests__/harness';
 import {
   createBridgeSSRController,
   type BridgeSSRControllerOptions,
@@ -92,23 +93,11 @@ function collect(
     },
   };
 }
-const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
-
 describe('request-scoped Bridge composition', () => {
   it.each(['resolve', 'reject'] as const)(
     'retains original work after abort until its promises %s',
     async (settlement) => {
-      const pending = new Set<Promise<unknown>>();
-      const work = {
-        track<T>(promise: Promise<T>) {
-          pending.add(promise);
-          void promise.then(
-            () => pending.delete(promise),
-            () => pending.delete(promise),
-          );
-          return promise;
-        },
-      };
+      const { pending, work } = createWorkTracker();
       const abort = new AbortController();
       const controller = setup(1000, abort.signal, undefined, work);
       let finishPreparation!: () => void;

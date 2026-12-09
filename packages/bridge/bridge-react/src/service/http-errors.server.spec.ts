@@ -1,24 +1,16 @@
 import { describe, expect, it, rstest } from '@rstest/core';
-import type { BridgeSSRRequest } from '../types';
+import {
+  createHandlerFetch,
+  makeSSRRequest,
+} from '../ssr-stream/__tests__/harness';
 import { fetchBridgeService } from './fetch';
 import { createBridgeServiceHandler } from './http.server';
-import { BRIDGE_PRODUCER_PROTOCOL } from './protocol';
 
-const info = (): BridgeSSRRequest => ({
-  instanceId: 'service',
-  identifierPrefix: 'service-',
-  url: 'https://host.test/page',
-  props: {},
-  signal: new AbortController().signal,
-});
 const fetcher = (handler: (request: Request) => Promise<Response>) =>
-  rstest.fn(async (url, init) =>
-    handler(new Request(url, init)),
-  ) as unknown as typeof fetch;
+  rstest.fn(createHandlerFetch(handler)) as unknown as typeof fetch;
 const load = (fetch: typeof globalThis.fetch) =>
-  fetchBridgeService(info(), {
+  fetchBridgeService(makeSSRRequest(), {
     url: 'https://service.test/render',
-    buildVersion: 'old',
     fetch,
   });
 const unexpectedRender = () =>
@@ -27,35 +19,6 @@ const unexpectedRender = () =>
   });
 
 describe('Bridge Service HTTP errors', () => {
-  it('accepts a stale caller build and returns the producer selected response without replay', async () => {
-    const render = rstest.fn(async () => ({
-      protocol: BRIDGE_PRODUCER_PROTOCOL as typeof BRIDGE_PRODUCER_PROTOCOL,
-      hydration: 'complete' as const,
-      messages: new ReadableStream({
-        start(controller) {
-          controller.enqueue({ type: 'html', html: '<h1>new release</h1>' });
-          controller.enqueue({ type: 'data', snapshot: {} });
-          controller.enqueue({ type: 'done' });
-          controller.close();
-        },
-      }),
-      abort() {},
-    }));
-    const handler = createBridgeServiceHandler({ buildVersion: 'new', render });
-    const transport = fetcher(handler);
-    const result = await load(transport);
-    const reader = result.messages.getReader();
-    const frames = [];
-    while (true) {
-      const frame = await reader.read();
-      if (frame.done) break;
-      frames.push(frame.value);
-    }
-    expect(frames[0]).toEqual({ type: 'html', html: '<h1>new release</h1>' });
-    expect(transport).toHaveBeenCalledTimes(1);
-    expect(render).toHaveBeenCalledTimes(1);
-  });
-
   it.each([401, 409, 503])(
     'reports HTTP %s without reading the response body or replaying the POST',
     async (status) => {

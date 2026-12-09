@@ -28,27 +28,20 @@ export interface BridgeSSRContextValue {
 export const BridgeSSRContext =
   React.createContext<BridgeSSRContextValue | null>(null);
 
-export interface BridgeSSRBrowserSnapshot {
-  mode?: 'ssr' | 'rsc';
-  client?: import('./service/protocol').BridgeServiceClient;
-  updates?: ReadableStream<unknown>;
-  flight?: ReadableStream<Uint8Array>;
-  snapshot: unknown;
-  identifierPrefix: string;
-}
-
-export interface BridgeSSRBrowserSession {
-  ready?: Promise<BridgeSSRBrowserSnapshot>;
-  done: Promise<BridgeSSRBrowserSnapshot>;
-}
+export type {
+  BridgeBrowserSnapshot as BridgeSSRBrowserSnapshot,
+  BridgeBrowserSession as BridgeSSRBrowserSession,
+} from './ssr-stream/protocol';
 
 export interface BridgeSSRBrowserRuntime {
-  expect(instanceId: string): void;
-  get(instanceId: string): BridgeSSRBrowserSession | undefined;
+  expect(instanceId: string, local?: boolean): void;
+  get(
+    instanceId: string,
+  ): import('./ssr-stream/protocol').BridgeBrowserSession | undefined;
   claim(
     instanceId: string,
     container: HTMLElement,
-  ): BridgeSSRBrowserSession | undefined;
+  ): import('./ssr-stream/protocol').BridgeBrowserSession | undefined;
   release(instanceId: string, container: HTMLElement): void;
   fallback?(error?: unknown): void;
 }
