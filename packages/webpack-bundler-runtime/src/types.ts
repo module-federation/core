@@ -219,15 +219,16 @@ export interface GetSharedFallbackGetterOptions {
 }
 
 export interface Federation {
-  // The build opts into ordered dispatch on its own federation object.
-  shareScopeDispatch?: 'declared';
-  additionalShareScopeKeys?: string[];
+  // Emitted provider scopes opt this build into declared dispatch. An empty
+  // list still opts in; undefined preserves legacy unlayered initialization.
+  declaredShareScopes?: string[];
   runtime?: typeof runtime;
   instance?: runtime.ModuleFederation;
   initOptions?: InitOptions;
   installInitialConsumes?: (options: InstallInitialConsumesOptions) => any;
   bundlerRuntime?: {
     supportsSharedIdentity?: boolean;
+    supportsDeclaredShareScopes?: boolean;
     remotes: (options: RemotesOptions) => void;
     consumes: (options: ConsumesOptions) => void;
     I: typeof initializeSharing;

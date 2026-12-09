@@ -51,24 +51,14 @@ beforeAll(() => {
   const remotePackage = nativeRequire.resolve('@rspack/core/package.json');
   const revision = remotePreview.slice(remotePreview.lastIndexOf('@') + 1);
   const remoteVersion = nativeRequire('@rspack/core/package.json').version;
-  expect(remoteVersion).toBe('2.3.3');
+  expect(remoteVersion).toBe('2.3.6');
   // pnpm truncates long URL dependency directory names, retaining the SHA prefix.
   expect(remotePackage).toContain(revision.slice(0, 12));
   const bindingRequire = process
     .getBuiltinModule('module')
     .createRequire(remotePackage);
-  const bindingPreview =
-    bindingRequire('./package.json').dependencies['@rspack/binding'];
-  // The published wrapper URL may abbreviate the pinned compiler's commit.
-  expect([
-    `https://pkg.pr.new/web-infra-dev/rspack/@rspack/binding@${revision}`,
-    `https://pkg.pr.new/web-infra-dev/rspack/@rspack/binding@${revision.slice(0, 7)}`,
-  ]).toContain(bindingPreview);
   const bindingPath = bindingRequire.resolve('@rspack/binding');
-  const bindingRevision = bindingPreview.slice(
-    bindingPreview.lastIndexOf('@') + 1,
-  );
-  expect(bindingPath).toContain(`${bindingRevision}${path.sep}`);
+  expect(bindingPath).toContain(revision);
   const platformRequire = process
     .getBuiltinModule('module')
     .createRequire(bindingPath);

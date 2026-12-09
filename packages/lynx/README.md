@@ -7,7 +7,7 @@ JavaScript realm.
 
 The package requires a layers-capable Rspack build. This repository pins the
 pkg.pr.new preview of the [layers stack](https://github.com/web-infra-dev/rspack/pull/14913)
-at `44017e21f108fa7abec1c3631a3a7efc7a8f334b`. The bundle transport uses
+at `12d01ffff687dc14087ef875048249b4bb02c034`. The bundle transport uses
 `lynx.loadScript`, available in Lynx SDK 3.7 and later; `remoteBundle.engineVersion`
 therefore defaults to `3.7`.
 

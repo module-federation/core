@@ -36,11 +36,11 @@ jobs:
           cache: 'pnpm'
           cache-dependency-path: '**/pnpm-lock.yaml'
 
-      - name: Test preview dependency isolation
-        run: node --test tools/scripts/pnpm-preview-bindings.test.mjs
-
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
+
+      - name: Test preview dependency isolation
+        run: node --test tools/scripts/pnpm-preview-bindings.test.mjs
 
       - name: Evaluate E2E affected suites
         id: e2e-affected
@@ -63,7 +63,7 @@ jobs:
         run: node tools/scripts/check-format-changed.mjs
 
       - name: Test CI and release tooling
-        run: node --test tools/scripts/ci-is-affected.test.mjs tools/scripts/create-release-draft.test.mjs tools/scripts/prepare-browser-release.test.mjs tools/scripts/tsdown/config-helpers.test.mjs
+        run: node --test tools/scripts/ci-is-affected.test.mjs tools/scripts/e2e-process-utils.test.mjs tools/scripts/run-modern-e2e.test.mjs tools/scripts/create-release-draft.test.mjs tools/scripts/prepare-browser-release.test.mjs tools/scripts/tsdown/config-helpers.test.mjs
 
       - name: Verify Rslib Template Publint Wiring
         run: node packages/create-module-federation/scripts/verify-rslib-templates.mjs
