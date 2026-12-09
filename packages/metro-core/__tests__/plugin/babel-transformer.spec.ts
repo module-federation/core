@@ -115,6 +115,54 @@ describe('createBabelTransformer', () => {
     }
   });
 
+  it("passes Metro's cache key options to the configured transformer", () => {
+    const outputPath = createBabelTransformer({
+      blacklistedPaths: [],
+      federationConfig: createConfig(),
+      originalBabelTransformerPath: 'fixture-transformer',
+      tmpDirPath,
+      enableInitializeCorePatching: false,
+      enableRuntimeRequirePatching: false,
+    });
+    const babelConfigPath = path.join(tmpDirPath, 'babel.config.js');
+    fs.writeFileSync(babelConfigPath, 'module.exports = { presets: [] };');
+    const received: unknown[][] = [];
+    const module = {
+      exports: {} as { getCacheKey: (...args: unknown[]) => string },
+    };
+    runInNewContext(fs.readFileSync(outputPath, 'utf8'), {
+      module,
+      require(id: string) {
+        if (id === 'fixture-transformer')
+          return {
+            transform: () => undefined,
+            // like metro-babel-transformer 0.84 and Expo's transformer: hashes
+            // the Babel config of the project root that Metro passes
+            getCacheKey: (...args: unknown[]) => {
+              received.push(args);
+              const options = args[0] as { projectRoot?: string } | undefined;
+              return options?.projectRoot
+                ? fs.readFileSync(
+                    path.join(options.projectRoot, 'babel.config.js'),
+                    'utf8',
+                  )
+                : '';
+            },
+          };
+        if (id.endsWith('patch-script-runtime.js'))
+          return require('../../babel-plugin/patch-script-runtime');
+        throw Error(id);
+      },
+    });
+    const options = { projectRoot: tmpDirPath, enableBabelRCLookup: true };
+
+    const firstKey = module.exports.getCacheKey(options);
+    fs.writeFileSync(babelConfigPath, 'module.exports = { presets: ["x"] };');
+
+    expect(received[0]).toEqual([options]);
+    expect(module.exports.getCacheKey(options)).not.toBe(firstKey);
+  });
+
   it.each(['script', 'module'])(
     'normalizes runtime helpers only for scripts (%s)',
     async (type) => {

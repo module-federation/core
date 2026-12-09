@@ -26,9 +26,11 @@ async function transform(config) {
 module.exports = {
   ...babelTransformer,
   transform,
-  getCacheKey() {
+  // Metro 0.84 passes `{ projectRoot, enableBabelRCLookup }`, which
+  // transformers such as Metro's and Expo's use to hash the app's Babel config.
+  getCacheKey(...args) {
     return JSON.stringify([
-      babelTransformer.getCacheKey?.() ?? '',
+      babelTransformer.getCacheKey?.(...args) ?? '',
       patchScriptRuntimeAst.getCacheKey(),
     ]);
   },
