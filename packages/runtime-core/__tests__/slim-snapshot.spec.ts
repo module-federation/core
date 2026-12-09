@@ -38,6 +38,18 @@ describe('slim snapshot runtime-core compatibility', () => {
     );
     expect(remoteInfo.entryGlobalName).toBe('slim_remote');
     expect(remoteInfo.buildVersion).toBe('build-1');
+
+    // Omitting globalName in SlimProviderModuleInfo yields empty string (defaulting to runtime-core custom global key) without undefined.
+    const noGlobalNameInfo = {
+      name: 'slim_remote',
+      entryGlobalName: 'slim_remote',
+    } as any;
+    assignRemoteInfo(noGlobalNameInfo, {
+      version: '1.0.0',
+      remoteEntry: 'https://cdn.example.com/slim/remoteEntry.js',
+    } as any);
+    expect(noGlobalNameInfo.entryGlobalName).toBe('');
+    expect(noGlobalNameInfo.type).toBe('global');
   });
 
   it('generates sync preload assets from slim snapshot without shared, remoteEntryType, publicPath, or async assets', () => {

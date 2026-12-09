@@ -270,7 +270,17 @@ export interface DeploymentClientResult {
   hasCompletion?: boolean;
 }
 
+export interface DeploymentClientEagerResult extends Omit<
+  DeploymentClientResult,
+  'routes'
+> {
+  routes: DeploymentRemoteRoute[];
+}
+
 export interface DeploymentClient {
+  getApplications(
+    ctx: DeploymentDiscoveryContext & { phase?: 'eager' | 'completion' },
+  ): Promise<DeploymentClientEagerResult>;
   getApplications(
     ctx: DeploymentDiscoveryContext,
   ): Promise<DeploymentClientResult>;

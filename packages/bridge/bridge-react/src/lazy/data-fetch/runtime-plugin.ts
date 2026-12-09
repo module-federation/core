@@ -32,7 +32,12 @@ export function initializeRemoteDataFetch(args: {
   if (typeof id === 'string' && isDataLoaderExpose(id)) {
     return;
   }
-  if (!remoteSnapshot || !id || !('modules' in remoteSnapshot)) {
+  if (
+    !remoteSnapshot ||
+    !id ||
+    !('modules' in remoteSnapshot) ||
+    !Array.isArray(remoteSnapshot.modules)
+  ) {
     return;
   }
 

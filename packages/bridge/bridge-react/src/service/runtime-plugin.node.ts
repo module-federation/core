@@ -115,6 +115,7 @@ export default function bridgeServicePlugin(
       if (
         snapshot &&
         'modules' in snapshot &&
+        Array.isArray(snapshot.modules) &&
         snapshot.modules.some((item) =>
           Object.prototype.hasOwnProperty.call(item, 'servicePath'),
         )
@@ -125,7 +126,7 @@ export default function bridgeServicePlugin(
     beforeLoadRemote(match) {
       const { remoteSnapshot: snapshot, expose, origin, id } = match;
       const metadata =
-        snapshot && 'modules' in snapshot
+        snapshot && 'modules' in snapshot && Array.isArray(snapshot.modules)
           ? snapshot.modules.find(
               (item) =>
                 item.modulePath === expose ||

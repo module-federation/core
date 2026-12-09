@@ -11,7 +11,11 @@ export default function bridgeServicePlugin(
   return {
     name: 'bridge-service',
     generatePreloadAssets: (async ({ preloadOptions, remoteSnapshot }) => {
-      if (!('modules' in remoteSnapshot)) return;
+      if (
+        !('modules' in remoteSnapshot) ||
+        !Array.isArray(remoteSnapshot.modules)
+      )
+        return;
       const exposes = preloadOptions.preloadConfig.exposes;
       if (
         exposes?.length &&
@@ -29,7 +33,7 @@ export default function bridgeServicePlugin(
     beforeLoadRemote(match) {
       const snapshot = match.remoteSnapshot;
       const metadata =
-        snapshot && 'modules' in snapshot
+        snapshot && 'modules' in snapshot && Array.isArray(snapshot.modules)
           ? snapshot.modules.find(
               (item) =>
                 item.modulePath === match.expose ||

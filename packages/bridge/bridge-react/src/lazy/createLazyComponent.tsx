@@ -2,7 +2,11 @@ import type {
   ModuleFederation,
   getInstance,
 } from '@module-federation/enhanced/runtime';
-import type { BasicProviderModuleInfo } from '@module-federation/sdk';
+import {
+  inferAutoPublicPath,
+  type BasicProviderModuleInfo,
+  type GlobalModuleInfo,
+} from '@module-federation/sdk';
 import React, { ReactNode, useEffect, useRef, useState } from 'react';
 import type { ErrorInfo } from './AwaitDataFetch';
 import type { DataFetchParams, NoSSRRemoteInfo } from './types';
@@ -59,6 +63,63 @@ type SSRAssetDescriptors = {
   stylesheetHrefs: string[];
 };
 
+function isAbsoluteAssetUrl(url: string): boolean {
+  return /^https?:\/\//i.test(url) || url.startsWith('//');
+}
+
+function resolveBrowserPublicPath(
+  snapshot: NonNullable<GlobalModuleInfo[string]>,
+): string {
+  const inferFallbackPrefix = (): string => {
+    if (
+      'remoteEntry' in snapshot &&
+      typeof snapshot.remoteEntry === 'string' &&
+      isAbsoluteAssetUrl(snapshot.remoteEntry)
+    ) {
+      return inferAutoPublicPath(snapshot.remoteEntry);
+    }
+    if (
+      'version' in snapshot &&
+      typeof snapshot.version === 'string' &&
+      isAbsoluteAssetUrl(snapshot.version)
+    ) {
+      return inferAutoPublicPath(snapshot.version);
+    }
+    return '';
+  };
+
+  if (
+    'getPublicPath' in snapshot &&
+    typeof snapshot.getPublicPath === 'string' &&
+    snapshot.getPublicPath
+  ) {
+    const fn = snapshot.getPublicPath.trim();
+    const evaluated = !fn.startsWith('function')
+      ? new Function(fn)()
+      : new Function('return ' + fn)()();
+    if (typeof evaluated === 'string' && evaluated && evaluated !== 'auto') {
+      return evaluated;
+    }
+    return inferFallbackPrefix();
+  }
+
+  if ('publicPath' in snapshot && typeof snapshot.publicPath === 'string') {
+    if (snapshot.publicPath === 'auto' || snapshot.publicPath === '') {
+      return inferFallbackPrefix();
+    }
+    return snapshot.publicPath;
+  }
+
+  return inferFallbackPrefix();
+}
+
+function resolveBrowserAssetUrl(publicPath: string, file: string): string {
+  if (isAbsoluteAssetUrl(file)) {
+    return file;
+  }
+  return `${publicPath}${file}`;
+}
+
 function getTargetModuleInfo(
   id: string,
   instance?: ModuleFederation,
@@ -82,16 +143,14 @@ function getTargetModuleInfo(
   if (!snapshot) {
     return;
   }
-  const publicPath: string =
-    'publicPath' in snapshot
-      ? snapshot.publicPath
-      : 'getPublicPath' in snapshot
-        ? new Function(snapshot.getPublicPath)()
-        : '';
+  const publicPath = resolveBrowserPublicPath(snapshot);
   if (!publicPath) {
     return;
   }
-  const modules = 'modules' in snapshot ? snapshot.modules : [];
+  const modules =
+    'modules' in snapshot && Array.isArray(snapshot.modules)
+      ? snapshot.modules
+      : [];
   const targetModule = modules.find(
     (m) => m.modulePath === loadedRemoteInfo.expose,
   );
@@ -143,7 +202,7 @@ export function collectSSRAssetDescriptors(
     ]
       .sort()
       .forEach((file) => {
-        const href = `${publicPath}${file}`;
+        const href = resolveBrowserAssetUrl(publicPath, file);
         if (seenStylesheetHrefs.has(href)) {
           return;
         }
@@ -153,9 +212,9 @@ export function collectSSRAssetDescriptors(
   }
 
   if (injectScript) {
-    scriptSrcs.push(`${publicPath}${remoteEntry}`);
+    scriptSrcs.push(resolveBrowserAssetUrl(publicPath, remoteEntry));
     [...(targetModule.assets?.js?.sync || [])].sort().forEach((file) => {
-      scriptSrcs.push(`${publicPath}${file}`);
+      scriptSrcs.push(resolveBrowserAssetUrl(publicPath, file));
     });
   }
 

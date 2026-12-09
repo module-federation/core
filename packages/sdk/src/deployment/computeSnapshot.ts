@@ -10,7 +10,7 @@ import type {
   ResolveManifestOptions,
 } from './types';
 
-function normalizeExpose(expose: string): string {
+export function normalizeExpose(expose: string): string {
   const trimmed = expose.trim();
   if (!trimmed || trimmed === '.') return '.';
   return trimmed.startsWith('./')

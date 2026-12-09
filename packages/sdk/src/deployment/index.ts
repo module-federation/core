@@ -2,9 +2,12 @@ export {
   resolveManifest,
   computeDeploymentSnapshot,
   childSourceKey,
+  normalizeExpose,
 } from './computeSnapshot';
 export {
   extractStaticPublicPath,
+  findModuleInfoKey,
+  sliceGlobalModuleInfo,
   projectModuleInfoEntry,
   projectGlobalModuleInfo,
   matchDeploymentRoute,
@@ -17,6 +20,7 @@ export {
   createHttpDeploymentClient,
   createMemoryDeploymentStore,
   DeploymentSnapshotExpiredError,
+  isSnapshotExpiredError,
   SNAPSHOT_EXPIRED_CODE,
 } from './client';
 export {
@@ -49,6 +53,7 @@ export type {
   DeploymentClientOptions,
   HttpDeploymentClientOptions,
   DeploymentClientLifecycle,
+  DeploymentClientEagerResult,
   DeploymentClientResult,
   DeploymentClient,
 } from './types';
