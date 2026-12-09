@@ -136,18 +136,14 @@ export function satisfy(version: string, range: string): boolean {
         return true;
       }
 
-      // Split the sub-range by space for implicit AND conditions
+      // Split the sub-range by space for implicit AND conditions.
+      // `parseGTE0` turns `>=0.0.0` into an empty "any version" comparator,
+      // which is dropped here, so a sub-range made only of such comparators
+      // has no conditions and is satisfied by any version.
       const comparators = parsedComparatorString
         .split(/\s+/)
         .map((comparator) => parseGTE0(comparator))
-        // Filter out empty strings that might result from multiple spaces
         .filter(Boolean);
-
-      // If a sub-range becomes empty after parsing (e.g., invalid characters),
-      // it cannot be satisfied. This check might be redundant now but kept for safety.
-      if (comparators.length === 0) {
-        continue;
-      }
 
       let subRangeSatisfied = true;
       for (const comparator of comparators) {
