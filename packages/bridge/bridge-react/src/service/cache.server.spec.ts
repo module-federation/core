@@ -185,14 +185,56 @@ describe('Bridge service transcript cache', () => {
     expect(cache.key('{"a":1,"b":2}')).not.toBe(cache.key('{"b":2,"a":1}'));
   });
 
-  it('uses bounded defaults and fits the default entry limit into a smaller total', () => {
-    expect(createBridgeServiceCache({ maxAgeMs: 1000 }).maxEntryBytes).toBe(
-      1024 * 1024,
-    );
-    const cache = createBridgeServiceCache({ maxAgeMs: 1000, maxBytes: 10 });
-    expect(cache.maxEntryBytes).toBe(10);
-    expect(cache.set('full', transcript('1234567890'))).toBe(true);
-    expect(cache.set('large', transcript('12345678901'))).toBe(false);
+  it.each([
+    {
+      label: 'Node defaults',
+      factory: createBridgeServiceCache,
+      options: { maxAgeMs: 1000 },
+      expected: {
+        maxEntries: 128,
+        maxBytes: 32 * 1024 * 1024,
+        maxEntryBytes: 1024 * 1024,
+      },
+    },
+    {
+      label: 'Node clamped maxEntryBytes',
+      factory: createBridgeServiceCache,
+      options: { maxAgeMs: 1000, maxBytes: 10 },
+      expected: { maxEntries: 128, maxBytes: 10, maxEntryBytes: 10 },
+    },
+    {
+      label: 'Edge defaults',
+      factory: createEdgeBridgeServiceCache,
+      options: { maxAgeMs: 1000 },
+      expected: {
+        maxEntries: 64,
+        maxBytes: 4 * 1024 * 1024,
+        maxEntryBytes: 512 * 1024,
+      },
+    },
+    {
+      label: 'Edge custom limits',
+      factory: createEdgeBridgeServiceCache,
+      options: {
+        maxAgeMs: 1000,
+        maxBytes: 2 * 1024 * 1024,
+        maxEntries: 16,
+      },
+      expected: {
+        maxEntries: 16,
+        maxBytes: 2 * 1024 * 1024,
+        maxEntryBytes: 512 * 1024,
+      },
+    },
+  ])('applies $label correctly', ({ factory, options, expected }) => {
+    const cache = factory(options);
+    expect(cache.maxEntries).toBe(expected.maxEntries);
+    expect(cache.maxBytes).toBe(expected.maxBytes);
+    expect(cache.maxEntryBytes).toBe(expected.maxEntryBytes);
+    if (options.maxBytes === 10) {
+      expect(cache.set('full', transcript('1234567890'))).toBe(true);
+      expect(cache.set('large', transcript('12345678901'))).toBe(false);
+    }
   });
 
   it('rejects invalid cache limits at configuration time', () => {
@@ -242,26 +284,5 @@ describe('Bridge service transcript cache', () => {
       const expected = createHash('sha256').update(sample).digest('hex');
       expect(cache.key(sample)).toBe(expected);
     }
-  });
-
-  it('uses smaller default memory limits for Edge platform and preserves Node defaults', () => {
-    const nodeCache = createBridgeServiceCache({ maxAgeMs: 1000 });
-    expect(nodeCache.maxEntries).toBe(128);
-    expect(nodeCache.maxBytes).toBe(32 * 1024 * 1024);
-    expect(nodeCache.maxEntryBytes).toBe(1024 * 1024);
-
-    const edgeCache = createEdgeBridgeServiceCache({ maxAgeMs: 1000 });
-    expect(edgeCache.maxEntries).toBe(64);
-    expect(edgeCache.maxBytes).toBe(4 * 1024 * 1024);
-    expect(edgeCache.maxEntryBytes).toBe(512 * 1024);
-
-    const customEdge = createEdgeBridgeServiceCache({
-      maxAgeMs: 1000,
-      maxBytes: 2 * 1024 * 1024,
-      maxEntries: 16,
-    });
-    expect(customEdge.maxEntries).toBe(16);
-    expect(customEdge.maxBytes).toBe(2 * 1024 * 1024);
-    expect(customEdge.maxEntryBytes).toBe(512 * 1024);
   });
 });

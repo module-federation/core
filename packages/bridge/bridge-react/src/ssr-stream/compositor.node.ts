@@ -3,11 +3,11 @@ import { PassThrough, type Readable } from 'node:stream';
 import { StringDecoder } from 'node:string_decoder';
 import {
   createBridgeSSRSession,
+  createHostPieceWriter,
   formatBridgeFrameScript,
   type BridgeSSRControllerOptions,
 } from './compositor-core';
 import { attachReadableStreamTransport } from './compositor.server';
-import { createHostPieceSplitter } from './host-stream';
 import { nodePlatform } from './platform.node';
 
 export type { BridgeSSRControllerOptions } from './compositor-core';
@@ -34,7 +34,6 @@ export function createBridgeSSRController(options: BridgeSSRControllerOptions) {
       const output = new PassThrough();
       const closed = new AbortController();
       const decoder = new StringDecoder('utf8');
-      const isolate = session.createHostIsolator();
       let releaseShell!: () => void;
       const shellReady = new Promise<void>((resolve) => {
         releaseShell = resolve;
@@ -68,14 +67,12 @@ export function createBridgeSSRController(options: BridgeSSRControllerOptions) {
       });
       input.on('error', (error) => output.destroy(error));
 
-      const pendingPieces: string[] = [];
-      const splitter = createHostPieceSplitter(
+      const host = createHostPieceWriter(
+        session,
         options.shellEndMarker,
-        undefined,
-        (piece) => {
-          pendingPieces.push(piece);
-        },
         nodePlatform.utf8ByteLength,
+        write,
+        releaseShell,
       );
 
       const pump = (async () => {
@@ -87,17 +84,9 @@ export function createBridgeSSRController(options: BridgeSSRControllerOptions) {
               : decoder.write(
                   Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk),
                 );
-          splitter.write(text);
-          while (pendingPieces.length) {
-            await write(isolate(pendingPieces.shift()!));
-            releaseShell();
-          }
+          await host.write(text);
         }
-        splitter.end(decoder.end());
-        while (pendingPieces.length) {
-          await write(isolate(pendingPieces.shift()!));
-          releaseShell();
-        }
+        await host.end(decoder.end());
         await session.drainJobs();
         session.finish();
         if (!output.destroyed) output.end();

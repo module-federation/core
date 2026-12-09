@@ -26,26 +26,17 @@ export function bridgeErrorFrame(
 export type BridgeStreamFrame =
   | {
       type: 'meta';
-      mode?: 'ssr' | 'rsc';
+      mode?: import('../types').BridgeStreamMode;
       client?: import('../service/protocol').BridgeServiceClient;
       identifierPrefix: string;
       stylesheets?: string[];
       hydration?: 'progressive' | 'flight';
     }
-  | {
-      type: 'client';
-      client: import('../service/protocol').BridgeServiceClient;
-    }
-  | { type: 'html'; html: string }
-  | { type: 'ready'; snapshot: unknown }
-  | { type: 'update'; value: unknown }
-  | { type: 'data'; snapshot: unknown }
-  | { type: 'flight'; data: string; encoding?: 'utf8' | 'base64' }
-  | { type: 'done' }
+  | import('../types').BridgeSSRMessage
   | BridgeStreamErrorFrame;
 
 export interface BridgeBrowserSnapshot {
-  mode?: 'ssr' | 'rsc';
+  mode?: import('../types').BridgeStreamMode;
   client?: import('../service/protocol').BridgeServiceClient;
   updates?: ReadableStream<unknown>;
   flight?: ReadableStream<Uint8Array>;
@@ -62,7 +53,7 @@ export interface BridgeStreamBrowserRuntime {
   get(id: string): BridgeBrowserSession | undefined;
   claim(id: string, container: HTMLElement): BridgeBrowserSession | undefined;
   release(id: string, container: HTMLElement): void;
-  expect(id: string): void;
+  expect(id: string, local?: boolean): void;
   accept(id: string, frame: BridgeStreamFrame): void;
   fallback(error?: unknown): void;
 }

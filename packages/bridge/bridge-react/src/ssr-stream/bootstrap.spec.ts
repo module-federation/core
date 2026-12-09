@@ -644,47 +644,35 @@ describe('Bridge progressive hydration', () => {
     ).toHaveLength(1);
   });
 
-  it.each(['release', 'pagehide'] as const)(
-    'rejects pending data and stops accepting frames on %s',
-    async (action) => {
+  it.each(
+    (['release', 'pagehide'] as const).flatMap((action) =>
+      ([false, true] as const).map((afterDone) => ({ action, afterDone })),
+    ),
+  )(
+    'rejects unread data on $action (afterDone=$afterDone) and stops accepting late frames',
+    async ({ action, afterDone }) => {
       const { dom, runtime } = createDocument();
-      prepare(runtime, 'a');
+      prepare(runtime, 'a', afterDone ? '<p>shell</p>' : undefined);
       const session = runtime.get('a')!;
       const reader = (await session.ready!).updates!.getReader();
-      const next = reader.read();
+      const pendingRead = afterDone ? undefined : reader.read();
+      if (afterDone) {
+        runtime.accept('a', { type: 'update', value: patch('unconsumed') });
+        runtime.accept('a', { type: 'done' });
+        await session.done;
+      }
       const container = dom.window.document.getElementById('a')!;
       const before = container.innerHTML;
       const message = action === 'release' ? 'unmounted' : 'unloaded';
       if (action === 'release') runtime.release('a', container);
       else dom.window.dispatchEvent(new dom.window.Event('pagehide'));
-      await expect(next).rejects.toThrow(message);
-      await expect(session.done).rejects.toThrow(message);
+      await expect(pendingRead ?? reader.read()).rejects.toThrow(message);
+      if (!afterDone) await expect(session.done).rejects.toThrow(message);
       runtime.accept('a', { type: 'update', value: patch('late data') });
       runtime.accept('a', { type: 'html', html: '<p>late content</p>' });
       runtime.accept('a', { type: 'done' });
       expect(container.innerHTML).toBe(before);
       expect(runtime.claim('a', container)).toBeUndefined();
-      expect(
-        dom.window.document.querySelector('#mf-bridge-fatal-error'),
-      ).toBeNull();
-    },
-  );
-
-  it.each(['release', 'pagehide'] as const)(
-    'rejects unread data on %s even after transport completion',
-    async (action) => {
-      const { dom, runtime } = createDocument();
-      prepare(runtime, 'a', '<p>shell</p>');
-      const session = runtime.get('a')!;
-      const reader = (await session.ready!).updates!.getReader();
-      runtime.accept('a', { type: 'update', value: patch('unconsumed') });
-      runtime.accept('a', { type: 'done' });
-      await session.done;
-      const message = action === 'release' ? 'unmounted' : 'unloaded';
-      if (action === 'release')
-        runtime.release('a', dom.window.document.getElementById('a')!);
-      else dom.window.dispatchEvent(new dom.window.Event('pagehide'));
-      await expect(reader.read()).rejects.toThrow(message);
       expect(
         dom.window.document.querySelector('#mf-bridge-fatal-error'),
       ).toBeNull();
@@ -725,5 +713,167 @@ describe('Bridge progressive hydration', () => {
     expect(
       dom.window.document.querySelectorAll('#mf-bridge-fatal-error'),
     ).toHaveLength(1);
+  });
+});
+
+describe('Bridge local recovery isolation and stylesheet retries', () => {
+  function createNavigableDocument(html: string, timeoutMs = 1000) {
+    const dom = new JSDOM(`<!doctype html><html><body>${html}</body></html>`, {
+      url: 'https://host.example/dashboard',
+      runScripts: 'dangerously',
+    });
+    documents.push(dom);
+    Object.assign(dom.window, { ReadableStream, TextEncoder });
+    const replace = rstest.fn();
+    Object.defineProperty(dom.window, 'location', {
+      configurable: true,
+      value: {
+        href: 'https://host.example/dashboard',
+        origin: 'https://host.example',
+        search: '',
+        replace,
+      },
+    });
+    dom.window.eval(
+      `(${bridgeStreamBootstrap.toString()})(${JSON.stringify({ timeoutMs })})`,
+    );
+    const runtime = (
+      dom.window as unknown as { __MF_BRIDGE_SSR__: BridgeStreamBrowserRuntime }
+    ).__MF_BRIDGE_SSR__;
+    return { dom, runtime, replace };
+  }
+
+  it.each(['before-ready', 'after-ready', 'timeout'] as const)(
+    'isolates a fallback-marked sidebar failure (%s) without triggering ?csr=1 navigation while main completes',
+    async (phase) => {
+      const { dom, runtime, replace } = createNavigableDocument(
+        '<div id="main">loading main</div><div id="sidebar" data-mf-bridge-fallback="">loading sidebar</div>',
+        phase === 'timeout' ? 15 : 1000,
+      );
+      runtime.expect('main');
+      runtime.expect('sidebar');
+      const mainSession = runtime.get('main')!;
+      const sidebarSession = runtime.get('sidebar')!;
+
+      runtime.accept('main', {
+        type: 'meta',
+        identifierPrefix: 'main-',
+      });
+      runtime.accept('main', {
+        type: 'html',
+        html: '<article>Main OK</article>',
+      });
+      runtime.accept('main', { type: 'data', snapshot: { ok: true } });
+      runtime.accept('main', { type: 'done' });
+
+      if (phase === 'before-ready') {
+        runtime.accept('sidebar', {
+          type: 'error',
+          message: 'Sidebar 500',
+          status: 500,
+        });
+      } else if (phase === 'after-ready') {
+        runtime.accept('sidebar', {
+          type: 'meta',
+          identifierPrefix: 'sidebar-',
+          hydration: 'progressive',
+        });
+        runtime.accept('sidebar', {
+          type: 'html',
+          html: '<aside>shell</aside>',
+        });
+        runtime.accept('sidebar', { type: 'ready', snapshot: { step: 1 } });
+        await sidebarSession.ready!;
+        runtime.accept('sidebar', {
+          type: 'error',
+          message: 'Sidebar deferred 500',
+          status: 500,
+        });
+      }
+
+      await expect(sidebarSession.done).rejects.toThrow();
+      expect(await mainSession.done).toMatchObject({ snapshot: { ok: true } });
+      expect(dom.window.document.getElementById('main')!.textContent).toBe(
+        'Main OK',
+      );
+      expect(replace).not.toHaveBeenCalled();
+    },
+  );
+
+  it('preserves full-page ?csr=1 redirect when a non-fallback SSR session fails, and suppresses 409', async () => {
+    const { runtime, replace } = createNavigableDocument(
+      '<div id="main">loading main</div>',
+    );
+    runtime.expect('main');
+    runtime.accept('main', { type: 'error', message: 'Boom', status: 500 });
+    await expect(runtime.get('main')!.done).rejects.toThrow('Boom');
+    expect(replace).toHaveBeenCalledTimes(1);
+    expect(replace).toHaveBeenCalledWith(
+      'https://host.example/dashboard?csr=1',
+    );
+
+    const conflict = createNavigableDocument('<div id="c">loading</div>');
+    conflict.runtime.expect('c');
+    conflict.runtime.accept('c', {
+      type: 'error',
+      message: 'Conflict',
+      status: 409,
+    });
+    await expect(conflict.runtime.get('c')!.done).rejects.toMatchObject({
+      status: 409,
+    });
+    expect(conflict.replace).not.toHaveBeenCalled();
+  });
+
+  it('clears failed owned stylesheets on release so a local retry can reload the same href', async () => {
+    const { dom, runtime, replace } = createNavigableDocument(
+      '<div id="card" data-mf-bridge-fallback="">loading</div>',
+    );
+    const href = 'https://cdn.example/card.css';
+    runtime.expect('card');
+    runtime.accept('card', {
+      type: 'meta',
+      identifierPrefix: 'card-',
+      stylesheets: [href],
+    });
+    const firstLink = dom.window.document.head.querySelector(
+      `link[href="${href}"]`,
+    )!;
+    expect(firstLink).not.toBeNull();
+    firstLink.dispatchEvent(new dom.window.Event('error'));
+    await expect(runtime.get('card')!.done).rejects.toThrow(
+      `Bridge stylesheet failed to load: ${href}`,
+    );
+    expect(replace).not.toHaveBeenCalled();
+    // Failed owned <link> and cache entry must be removed once zero users remain.
+    expect(
+      dom.window.document.head.querySelector(`link[href="${href}"]`),
+    ).toBeNull();
+
+    // Retry under a new mount session ID using the same stylesheet href.
+    const retrySlot = dom.window.document.createElement('div');
+    retrySlot.id = 'card-retry';
+    retrySlot.setAttribute('data-mf-bridge-fallback', '');
+    dom.window.document.body.appendChild(retrySlot);
+    runtime.expect('card-retry');
+    runtime.accept('card-retry', {
+      type: 'meta',
+      identifierPrefix: 'card-retry-',
+      stylesheets: [href],
+    });
+    runtime.accept('card-retry', { type: 'html', html: '<p>Recovered</p>' });
+    runtime.accept('card-retry', { type: 'data', snapshot: { ok: true } });
+    runtime.accept('card-retry', { type: 'done' });
+    const retryLink = dom.window.document.head.querySelector(
+      `link[href="${href}"]`,
+    )!;
+    expect(retryLink).not.toBeNull();
+    expect(retryLink).not.toBe(firstLink);
+    retryLink.dispatchEvent(new dom.window.Event('load'));
+    expect(await runtime.get('card-retry')!.done).toMatchObject({
+      snapshot: { ok: true },
+    });
+    expect(retrySlot.textContent).toBe('Recovered');
+    expect(replace).not.toHaveBeenCalled();
   });
 });

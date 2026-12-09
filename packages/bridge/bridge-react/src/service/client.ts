@@ -16,6 +16,22 @@ import { validateServiceClient } from './protocol';
 const locks = new Map<string, Promise<unknown>>();
 const entries = new Map<string, Set<object>>();
 let sequence = 0;
+function hashViewKey(input: string): string {
+  // Two independent 32-bit FNV-1a lanes yield a compact 16-char hex view key
+  // without bloating script URLs with base64-encoded manifest URLs.
+  let h1 = 0x811c9dc5;
+  let h2 = 0x050c5d1f;
+  for (let i = 0; i < input.length; i++) {
+    const code = input.charCodeAt(i);
+    h1 = Math.imul(h1 ^ code, 0x01000193);
+    h2 = Math.imul(h2 ^ ((code + i) & 0xffff), 0x85ebca6b);
+  }
+  return (
+    (h1 >>> 0).toString(16).padStart(8, '0') +
+    (h2 >>> 0).toString(16).padStart(8, '0')
+  );
+}
+
 /** One mount owns this consumer scope. The Host's registered release is untouched. */
 export async function loadServiceClient(
   client: BridgeServiceClient,
@@ -26,18 +42,21 @@ export async function loadServiceClient(
   const installed = new Set<ModuleFederation>();
   const ownedEntries = new Set<string>();
   const token = {};
-  const description = JSON.stringify([
-    client.snapshot.buildVersion,
-    ...(client.dependencies || []).map((item) => [
+  const sortedDeps = [...(client.dependencies || [])]
+    .map((item) => [
       item.name,
-      item.snapshot.version,
-      item.snapshot.buildVersion,
-    ]),
-  ]);
-  const view = btoa(
-    Array.from(new TextEncoder().encode(description), (byte) =>
-      String.fromCharCode(byte),
-    ).join(''),
+      item.snapshot.version || '',
+      item.snapshot.buildVersion || '',
+    ])
+    .sort((a, b) =>
+      a[0] !== b[0]
+        ? a[0].localeCompare(b[0])
+        : a[2] !== b[2]
+          ? a[2].localeCompare(b[2])
+          : a[1].localeCompare(b[1]),
+    );
+  const view = hashViewKey(
+    JSON.stringify([client.snapshot.buildVersion, ...sortedDeps]),
   );
   if (!('remoteEntry' in client.snapshot))
     throw Error('Service client requires a resolved snapshot');
@@ -213,9 +232,13 @@ export async function loadServiceClient(
     runtime.snapshotHandler.manifestCache.clear();
   };
   try {
+    const requestId =
+      client.expose === '.'
+        ? client.name
+        : `${client.name}/${client.expose.replace(/^\.\//, '')}`;
     const module = await runtime.loadRemote<{
       default: () => BridgeProviderInstance;
-    }>(`${client.name}/${client.expose.replace(/^\.\//, '')}`);
+    }>(requestId);
     if (typeof module?.default !== 'function')
       throw Error('Service client has no default Bridge provider');
     return { factory: module.default, release };

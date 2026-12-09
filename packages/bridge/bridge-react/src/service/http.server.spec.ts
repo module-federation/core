@@ -1,36 +1,30 @@
 import { describe, expect, it, rstest } from '@rstest/core';
+import {
+  collectStream as collect,
+  createHandlerFetch,
+  createWorkTracker,
+  makeSSRRequest,
+} from '../ssr-stream/__tests__/harness';
 import { createBridgeServiceHandler } from './http.server';
 import { fetchBridgeService } from './fetch';
 import { frames, BRIDGE_PRODUCER_PROTOCOL } from './protocol';
 import type { BridgeSSRMessage, BridgeSSRRequest } from '../types';
 
 const encoder = new TextEncoder();
-const input = (signal = new AbortController().signal): BridgeSSRRequest => ({
-  instanceId: 'app',
-  identifierPrefix: 'prefix-',
-  url: 'https://host.test/weather',
-  props: { city: '北京' },
-  signal,
-});
+const input = (signal = new AbortController().signal): BridgeSSRRequest =>
+  makeSSRRequest({
+    instanceId: 'app',
+    identifierPrefix: 'prefix-',
+    url: 'https://host.test/weather',
+    props: { city: '北京' },
+    signal,
+  });
 const messages: BridgeSSRMessage[] = [
   { type: 'html', html: '<div>晴\n天</div>' },
   { type: 'ready', snapshot: { initial: true } },
   { type: 'update', value: { temperature: 20 } },
   { type: 'done' },
 ];
-const collect = async <T>(stream: ReadableStream<T>) => {
-  const result: T[] = [];
-  const reader = stream.getReader();
-  try {
-    while (true) {
-      const next = await reader.read();
-      if (next.done) return result;
-      result.push(next.value);
-    }
-  } finally {
-    reader.releaseLock();
-  }
-};
 function fixture(
   options: {
     cache?: boolean;
@@ -74,8 +68,8 @@ function fixture(
     authorize,
     ...(options.cache ? { cache: { maxAgeMs: 40, maxEntries: 2 } } : {}),
   });
-  const fetcher = rstest.fn(async (url, init) =>
-    handler(new Request(url, init)),
+  const fetcher = rstest.fn(
+    createHandlerFetch(handler),
   ) as unknown as typeof fetch;
   const load = (info = input(), version = 'build-1') =>
     fetchBridgeService(info, {
@@ -88,17 +82,7 @@ function fixture(
 }
 describe('Service producer transport', () => {
   it('tracks the original HTTP transfer after abort and keeps ownership out of its payload', async () => {
-    const pending = new Set<Promise<unknown>>();
-    const work = {
-      track<T>(promise: Promise<T>) {
-        pending.add(promise);
-        void promise.then(
-          () => pending.delete(promise),
-          () => pending.delete(promise),
-        );
-        return promise;
-      },
-    };
+    const { pending, work } = createWorkTracker();
     let rejectFetch!: (reason: Error) => void;
     const response = new Promise<Response>((_resolve, reject) => {
       rejectFetch = reject;
@@ -251,22 +235,7 @@ describe('Service producer ownership', () => {
       signal,
     });
   };
-  const tracker = () => {
-    const pending = new Set<Promise<unknown>>();
-    return {
-      pending,
-      work: {
-        track<T>(promise: Promise<T>) {
-          pending.add(promise);
-          void promise.then(
-            () => pending.delete(promise),
-            () => pending.delete(promise),
-          );
-          return promise;
-        },
-      },
-    };
-  };
+  const tracker = createWorkTracker;
 
   it.each(
     (['render', 'snapshot'] as const).flatMap((stage) =>
@@ -454,6 +423,72 @@ describe('Service input and completion boundaries', () => {
     expect(await collect((await f.load()).messages)).toEqual(messages);
     expect(f.render).toHaveBeenCalledTimes(2);
   });
+
+  it('partitions cached transcripts by server-selected dynamic buildVersion', async () => {
+    let activeBuild = 'build-a';
+    const render = rstest.fn(async () => ({
+      protocol: BRIDGE_PRODUCER_PROTOCOL as typeof BRIDGE_PRODUCER_PROTOCOL,
+      hydration: 'complete' as const,
+      messages: new ReadableStream<BridgeSSRMessage>({
+        start(controller) {
+          controller.enqueue({ type: 'html', html: `<p>${activeBuild}</p>` });
+          controller.enqueue({
+            type: 'data',
+            snapshot: { build: activeBuild },
+          });
+          controller.enqueue({ type: 'done' });
+          controller.close();
+        },
+      }),
+      abort() {},
+    }));
+    const handler = createBridgeServiceHandler({
+      buildVersion: () => activeBuild,
+      cache: { maxAgeMs: 60_000 },
+      render,
+    });
+    const cacheHeaders: (string | null)[] = [];
+    const fetchWithHeader = (async (
+      url: RequestInfo | URL,
+      init?: RequestInit,
+    ) => {
+      const res = await handler(new Request(url, init));
+      cacheHeaders.push(res.headers.get('x-mf-bridge-cache'));
+      return res;
+    }) as typeof fetch;
+
+    const first = await collect(
+      (
+        await fetchBridgeService(input(), {
+          url: 'https://service.test/render',
+          fetch: fetchWithHeader,
+        })
+      ).messages,
+    );
+    const second = await collect(
+      (
+        await fetchBridgeService(input(), {
+          url: 'https://service.test/render',
+          fetch: fetchWithHeader,
+        })
+      ).messages,
+    );
+    activeBuild = 'build-b';
+    const third = await collect(
+      (
+        await fetchBridgeService(input(), {
+          url: 'https://service.test/render',
+          fetch: fetchWithHeader,
+        })
+      ).messages,
+    );
+
+    expect(first[0]).toEqual({ type: 'html', html: '<p>build-a</p>' });
+    expect(second[0]).toEqual({ type: 'html', html: '<p>build-a</p>' });
+    expect(third[0]).toEqual({ type: 'html', html: '<p>build-b</p>' });
+    expect(cacheHeaders).toEqual(['miss', 'hit', 'miss']);
+    expect(render).toHaveBeenCalledTimes(2);
+  });
 });
 
 describe('Service inbound body lifetime', () => {
@@ -598,60 +633,63 @@ describe('Service inbound body lifetime', () => {
 describe('Pure static CSR direct mode & Producer CORS', () => {
   it('handles OPTIONS preflight and Origin allowlists when cors is configured, while defaulting to 405 without cors', async () => {
     const fDefault = fixture();
-    const defaultOptionsRes = await fDefault.handler(
-      new Request('https://service.test/render', {
-        method: 'OPTIONS',
-        headers: { origin: 'https://static-csr.test' },
-      }),
-    );
-    expect(defaultOptionsRes.status).toBe(405);
-
     const corsAllowlistHandler = createBridgeServiceHandler({
       buildVersion: 'build-1',
       cors: ['https://static-csr.test'],
       render: fDefault.render,
     });
-
-    // Allowed origin preflight -> 204
-    const preflightOk = await corsAllowlistHandler(
-      new Request('https://service.test/render', {
+    const cases = [
+      {
+        handler: fDefault.handler,
         method: 'OPTIONS',
-        headers: { origin: 'https://static-csr.test' },
-      }),
-    );
-    expect(preflightOk.status).toBe(204);
-    expect(preflightOk.headers.get('access-control-allow-origin')).toBe(
-      'https://static-csr.test',
-    );
-    expect(preflightOk.headers.get('access-control-allow-headers')).toContain(
-      'x-mf-bridge-buffer-bytes',
-    );
-    expect(preflightOk.headers.get('vary')).toBe('Origin');
-
-    // Disallowed origin preflight -> 403
-    const preflightDenied = await corsAllowlistHandler(
-      new Request('https://service.test/render', {
+        origin: 'https://static-csr.test',
+        status: 405,
+      },
+      {
+        handler: corsAllowlistHandler,
         method: 'OPTIONS',
-        headers: { origin: 'https://untrusted.test' },
-      }),
-    );
-    expect(preflightDenied.status).toBe(403);
-
-    // Disallowed origin POST -> 403 without invoking render
-    const postDenied = await corsAllowlistHandler(
-      new Request('https://service.test/render', {
+        origin: 'https://static-csr.test',
+        status: 204,
+        acao: 'https://static-csr.test',
+        vary: 'Origin',
+      },
+      {
+        handler: corsAllowlistHandler,
+        method: 'OPTIONS',
+        origin: 'https://untrusted.test',
+        status: 403,
+      },
+      {
+        handler: corsAllowlistHandler,
         method: 'POST',
-        headers: {
-          origin: 'https://untrusted.test',
-          'content-type': 'application/json',
-        },
-        body: '{}',
-      }),
-    );
-    expect(postDenied.status).toBe(403);
+        origin: 'https://untrusted.test',
+        status: 403,
+      },
+    ];
+    for (const c of cases) {
+      const res = await c.handler(
+        new Request('https://service.test/render', {
+          method: c.method,
+          headers: {
+            origin: c.origin,
+            ...(c.method === 'POST'
+              ? { 'content-type': 'application/json' }
+              : {}),
+          },
+          ...(c.method === 'POST' ? { body: '{}' } : {}),
+        }),
+      );
+      expect(res.status).toBe(c.status);
+      if (c.acao) {
+        expect(res.headers.get('access-control-allow-origin')).toBe(c.acao);
+        expect(res.headers.get('access-control-allow-headers')).toContain(
+          'x-mf-bridge-buffer-bytes',
+        );
+        expect(res.headers.get('vary')).toBe(c.vary);
+      }
+    }
     expect(fDefault.render).not.toHaveBeenCalled();
 
-    // Allowed origin POST -> 200 with CORS headers
     const result = await fetchBridgeService(input(), {
       url: 'https://service.test/render',
       serviceHeaders: { origin: 'https://static-csr.test' },
@@ -666,86 +704,74 @@ describe('Pure static CSR direct mode & Producer CORS', () => {
     expect((await collect(result.messages)).at(-1)).toEqual({ type: 'done' });
   });
 
-  it('merges CORS headers onto custom responses returned by authorize and validate while preserving callback headers', async () => {
-    const f = fixture();
-    const { signal: _signal, ...reqInfo } = input();
-    const validBody = JSON.stringify({
-      protocol: BRIDGE_PRODUCER_PROTOCOL,
-      buildVersion: 'build-1',
-      request: reqInfo,
-    });
-
-    const authDeniedHandler = createBridgeServiceHandler({
-      buildVersion: 'build-1',
-      cors: ['https://static-csr.test'],
-      authorize() {
-        return new Response('Login required', {
-          status: 401,
+  it.each([
+    {
+      stage: 'authorize' as const,
+      body: 'Login required',
+      status: 401,
+      headers: {
+        'www-authenticate': 'Bearer realm="mf"',
+        vary: 'Authorization',
+      } as Record<string, string>,
+      expectedAcao: 'https://static-csr.test',
+      expectedVary: 'Authorization, Origin',
+      extraHeader: ['www-authenticate', 'Bearer realm="mf"'] as const,
+    },
+    {
+      stage: 'validate' as const,
+      body: 'Stale tenant state',
+      status: 409,
+      headers: {
+        'x-custom-reason': 'tenant-mismatch',
+        'access-control-allow-origin': 'https://override.test',
+      } as Record<string, string>,
+      expectedAcao: 'https://override.test',
+      expectedVary: 'Origin',
+      extraHeader: ['x-custom-reason', 'tenant-mismatch'] as const,
+    },
+  ])(
+    'merges CORS headers onto custom $stage response while preserving callback headers',
+    async ({
+      stage,
+      body,
+      status,
+      headers,
+      expectedAcao,
+      expectedVary,
+      extraHeader,
+    }) => {
+      const f = fixture();
+      const { signal: _signal, ...reqInfo } = input();
+      const handler = createBridgeServiceHandler({
+        buildVersion: 'build-1',
+        cors: ['https://static-csr.test'],
+        [stage]: () => new Response(body, { status, headers }),
+        render: f.render,
+      });
+      const res = await handler(
+        new Request('https://service.test/render', {
+          method: 'POST',
           headers: {
-            'www-authenticate': 'Bearer realm="mf"',
-            vary: 'Authorization',
+            origin: 'https://static-csr.test',
+            'content-type': 'application/json',
           },
-        });
-      },
-      render: f.render,
-    });
-
-    const authRes = await authDeniedHandler(
-      new Request('https://service.test/render', {
-        method: 'POST',
-        headers: {
-          origin: 'https://static-csr.test',
-          'content-type': 'application/json',
-        },
-        body: validBody,
-      }),
-    );
-    expect(authRes.status).toBe(401);
-    expect(await authRes.text()).toBe('Login required');
-    expect(authRes.headers.get('access-control-allow-origin')).toBe(
-      'https://static-csr.test',
-    );
-    expect(authRes.headers.get('access-control-expose-headers')).toBe(
-      'x-mf-bridge-cache',
-    );
-    expect(authRes.headers.get('www-authenticate')).toBe('Bearer realm="mf"');
-    expect(authRes.headers.get('vary')).toBe('Authorization, Origin');
-
-    const validateRejectedHandler = createBridgeServiceHandler({
-      buildVersion: 'build-1',
-      cors: ['https://static-csr.test'],
-      validate() {
-        return new Response('Stale tenant state', {
-          status: 409,
-          headers: {
-            'x-custom-reason': 'tenant-mismatch',
-            'access-control-allow-origin': 'https://override.test',
-          },
-        });
-      },
-      render: f.render,
-    });
-
-    const validateRes = await validateRejectedHandler(
-      new Request('https://service.test/render', {
-        method: 'POST',
-        headers: {
-          origin: 'https://static-csr.test',
-          'content-type': 'application/json',
-        },
-        body: validBody,
-      }),
-    );
-    expect(validateRes.status).toBe(409);
-    expect(await validateRes.text()).toBe('Stale tenant state');
-    expect(validateRes.headers.get('x-custom-reason')).toBe('tenant-mismatch');
-    // Callback's explicit Access-Control-Allow-Origin is preserved while missing CORS headers are merged
-    expect(validateRes.headers.get('access-control-allow-origin')).toBe(
-      'https://override.test',
-    );
-    expect(validateRes.headers.get('vary')).toBe('Origin');
-    expect(f.render).not.toHaveBeenCalled();
-  });
+          body: JSON.stringify({
+            protocol: BRIDGE_PRODUCER_PROTOCOL,
+            request: reqInfo,
+          }),
+        }),
+      );
+      expect(res.status).toBe(status);
+      expect(await res.text()).toBe(body);
+      expect(res.headers.get('access-control-allow-origin')).toBe(expectedAcao);
+      expect(res.headers.get('access-control-expose-headers')).toBe(
+        'x-mf-bridge-cache',
+      );
+      expect(res.headers.get(extraHeader[0])).toBe(extraHeader[1]);
+      expect(res.headers.get('vary')).toBe(expectedVary);
+      expect(f.render).not.toHaveBeenCalled();
+    },
+  );
 
   it('enforces same-origin ingress by default in browser receiveBridgeService and allows cross-origin Producer when direct: true', async () => {
     const { JSDOM } = await import('jsdom');
