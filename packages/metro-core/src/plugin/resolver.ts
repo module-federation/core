@@ -60,8 +60,8 @@ export function createResolveRequest({
 }: CreateResolveRequestOptions): CustomResolver {
   const hostEntry = removeExtension(paths.hostEntry);
   const remoteEntry = removeExtension(paths.remoteEntry);
-  // Read this build's variables now: another config can change process.env
-  // before Metro resolves the module.
+  // Read this build's variables now, because another config can change
+  // process.env before Metro resolves the module.
   const expoEnvCode = paths.expoVirtualEnv ? getExpoEnvModuleCode() : undefined;
 
   return function resolveRequest(context, moduleName, platform) {

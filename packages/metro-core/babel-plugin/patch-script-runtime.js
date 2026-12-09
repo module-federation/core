@@ -8,10 +8,12 @@ const DEFINE_PROPERTY_HELPER_RE =
   /^@babel\/runtime\/helpers\/defineProperty(?:\.js)?$/;
 
 /**
- * Metro polyfill scripts have no module require. Expo 53.0.0/53.0.1 can still
- * inject this runtime import because their Babel caller lacks metroSourceType.
- * Use Babel's inline helper, including its dependencies and property-key
- * conversion, rather than maintaining a second implementation of the helper.
+ * A Metro polyfill script runs before the module system, so it has no
+ * `require`. The transformer of Expo 53.0.0 and 53.0.1 still adds a `require`
+ * of this helper, because its Babel caller lacks `metroSourceType`. This
+ * replaces the `require` with Babel's inline helper. Babel adds the helpers
+ * that it depends on and its property-key conversion, so there is no second
+ * implementation to maintain.
  */
 function patchScriptRuntimeAst(ast) {
   babel.transformFromAstSync(ast, undefined, {

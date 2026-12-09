@@ -4,22 +4,22 @@ import path from 'node:path';
 import type { ConfigT } from 'metro-config';
 import type { CustomResolver } from 'metro-resolver';
 
-// The bundle commands run in React Native's CLI. In an Expo app that replaces
-// Expo CLI (`expo export:embed`), which loads the project's `.env` files and
-// adds to the project's Metro config before it bundles. This module adds the
-// parts of it that the bundle commands depend on; it does not make them
-// equivalent to Expo CLI.
+// The bundle commands run in React Native's CLI. In an Expo app they take the
+// place of `expo export:embed`. Before it bundles, that Expo CLI command loads
+// the app's `.env` files and adds to the app's Metro config. This module adds
+// the parts of that work that the bundle commands depend on. It does not make
+// them equivalent to Expo CLI.
 //
 // The functions take the root of the app, the directory that React Native's
 // CLI runs in. Whether it is an Expo app does not depend on Metro's
 // `projectRoot`, which a workspace can point elsewhere.
 
-/** Packages whose dependencies Expo CLI resolves for the whole project. */
+/** Packages whose dependencies Expo CLI resolves for the whole app. */
 const EXPO_ORIGIN_PACKAGES = ['expo', 'expo-router'];
 
 /**
  * Dependencies of the origin packages that Expo CLI does not resolve through
- * them: they only run in Node, in scripts and config plugins.
+ * them, because they only run in Node, in scripts and config plugins.
  */
 const EXCLUDED_ORIGIN_DEPENDENCIES: Record<string, true> = {
   '@expo/config': true,
@@ -79,7 +79,7 @@ function isEnabled(name: string) {
 }
 
 /**
- * Returns the directory of `expo` if the app is an Expo app: one that
+ * Returns the directory of `expo` if the app is an Expo app. An Expo app
  * declares `expo` in its own `package.json`, as Expo requires of an app in a
  * workspace too. An app that can only resolve `expo` from a workspace root
  * is not one.
@@ -104,13 +104,13 @@ function replaceProcessEnv(env: NodeJS.ProcessEnv) {
 
 /**
  * Loads the app's `.env` files like Expo CLI does before it bundles, so that
- * `EXPO_PUBLIC_*` variables are inlined. Variables that are already set are
- * kept, except those that a parent Expo CLI loaded from env files. Does
- * nothing outside an Expo app.
+ * Expo's transformer inlines `EXPO_PUBLIC_*` variables. It keeps variables
+ * that are already set, except those that a parent Expo CLI loaded from env
+ * files. It does nothing outside an Expo app.
  *
- * It sets `NODE_ENV` to the mode that is bundled first: the env files and the
- * Metro config can refer to it, and React Native's CLI only sets it once it
- * bundles.
+ * It first sets `NODE_ENV` to the mode that is bundled. The env files and the
+ * Metro config can refer to `NODE_ENV`, and React Native's CLI only sets it
+ * once it bundles.
  *
  * Call it before the Metro config is loaded, so that the config sees the
  * variables too.
@@ -146,7 +146,7 @@ export function getExpoBundleOptions(appRoot: string, dev: boolean) {
 }
 
 /**
- * Whether Metro found no package for a module specifier. Metro throws the
+ * Returns whether Metro found no package for a module specifier. Metro throws the
  * error from the copy of `metro-resolver` that it runs with, which
  * `instanceof` can't match from here. Expo CLI recognizes it the same way.
  */
@@ -161,12 +161,13 @@ function isMissingModuleError(error: unknown) {
 /**
  * Resolves the dependencies of `expo` and `expo-router` from those packages
  * when the app cannot resolve them itself, which is the case with isolated
- * installs (pnpm). Expo apps rely on it, for example for `@babel/runtime`.
+ * installs such as pnpm's. Expo apps rely on it, for example for
+ * `@babel/runtime`.
  *
- * Like Expo CLI's, the fallback follows Metro's own resolution, where the
- * app's resolver delegates to: it sees the specifier that resolver asked for,
- * and only takes over when Metro found nothing. Any other failure, such as a
- * package with a broken `main`, is reported as is.
+ * Like Expo CLI's fallback, it runs after Metro's own resolution, which is
+ * what the app's resolver delegates to. It therefore gets the specifier that
+ * the app's resolver asked for, and it runs only when Metro found no package.
+ * It rethrows any other failure, such as a package with a broken `main`.
  */
 function createExpoFallbackResolver(
   appRoot: string,
@@ -258,7 +259,7 @@ function createExpoFallbackResolver(
   };
 }
 
-/** Summarizes the variables that Expo's transformer inlines. */
+/** Hashes the names and values of the variables that Expo's transformer inlines. */
 function hashPublicEnv() {
   const hash = createHash('sha1');
   for (const name of Object.keys(process.env).sort()) {
@@ -277,8 +278,8 @@ function hashPublicEnv() {
  * bundle. The module is `process.env`, which Expo CLI fills with a script
  * that it adds to the bundle. That script is shared by everything that runs
  * in the app, so a remote would read the values of its host. A module is
- * part of one bundle. Production bundles do not import it: there the
- * transformer inlines the values.
+ * part of one bundle. Production bundles do not import it, because there
+ * the transformer inlines the values.
  *
  * Returns `undefined` when no such variable is set or the app opts out with
  * `EXPO_NO_CLIENT_ENV_VARS`, which also keeps Expo CLI from adding its script.
@@ -304,8 +305,8 @@ export function getExpoEnvModuleCode(): string | undefined {
  * Since SDK 58, Expo's transformer records the values it inlines in a
  * transform result, and the `VaryingCacheStore` of Expo's Metro config misses
  * when they changed. Expo CLI wraps the cache stores with it, and so does
- * this. Before SDK 58 nothing records them, so the cache version includes all
- * of the public variables.
+ * this function. Before SDK 58 nothing records them, so the cache version
+ * includes all of the public variables.
  */
 function withCacheVary(
   expoDir: string,
@@ -368,12 +369,13 @@ export function withExpoCliDefaults(config: ConfigT, appRoot: string): ConfigT {
 
 /**
  * Adds Expo's streams polyfill to the bundle of a host, like Expo CLI does on
- * native platforms: Expo's global `fetch` reads responses with
+ * native platforms. Expo's global `fetch` reads responses with
  * `ReadableStream`. Remotes run on the globals of their host.
  *
- * The Federation transformer normalizes the one Babel runtime helper that
- * older `@expo/metro-config` versions inject into this script, so Expo 53.0.0
- * and 53.0.1 receive the same working polyfill as newer Expo releases.
+ * `@expo/metro-config` 0.20.8 and 0.20.9, which `expo` 53.0.0 and 53.0.1
+ * install, add a `require` of Babel's `defineProperty` helper to this script.
+ * A script cannot `require`, so the Federation transformer replaces the
+ * `require` with Babel's inline copy of the helper.
  */
 export function withExpoStreamsPolyfill(
   config: ConfigT,

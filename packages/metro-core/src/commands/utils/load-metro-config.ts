@@ -9,9 +9,9 @@ function getOverrideConfig(cfg: Config, config: ConfigT): InputConfigT {
   // create alias for path - seems like a bug in rslib
   const nodePath = path;
   const resolver: Partial<ConfigT['resolver']> = {
-    // the platforms of the Metro config are kept after the ones the CLI
-    // reports: an Expo app declares them there and has no platform packages
-    // for the CLI to report. The order is part of Metro's cache key.
+    // Keep the platforms of the Metro config after the ones the CLI reports.
+    // An Expo app declares them there and has no platform packages for the
+    // CLI to report. The order is part of Metro's cache key.
     platforms: [
       ...new Set([
         ...Object.keys(cfg.platforms),
