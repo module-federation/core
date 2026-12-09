@@ -1,5 +1,14 @@
 # @module-federation/dts-plugin
 
+## 2.9.7
+
+### Patch Changes
+
+- @module-federation/sdk@2.9.7
+- @module-federation/managers@2.9.7
+- @module-federation/third-party-dts-extractor@2.9.7
+- @module-federation/error-codes@2.9.7
+
 ## 2.9.6
 
 ### Patch Changes
