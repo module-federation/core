@@ -237,7 +237,7 @@ In an Expo app, the native projects that `expo prebuild` generates bundle a Rele
 Install React Native Community CLI next to the plugin:
 
 ```shell
-pnpm add -D @module-federation/metro-plugin-rnc-cli @react-native-community/cli @react-native-community/cli-platform-ios @react-native-community/cli-platform-android
+pnpm add -D @module-federation/metro-plugin-rnc-cli @react-native-community/cli
 ```
 
 Add the config plugin to your app config (`app.json`):
@@ -266,7 +266,9 @@ On [EAS Build](https://docs.expo.dev/build/introduction/), also disable the step
 }
 ```
 
-Use `getDefaultConfig` from `expo/metro-config` as the base of the Metro config that you pass to `withModuleFederation`. Remotes are bundled with `react-native bundle-mf-remote`, like in any other React Native project.
+`expo-updates` is not supported. In a Release build, it bundles the app with Expo CLI to list the assets of the embedded update. Expo CLI doesn't run Module Federation, so the imports of a remote's modules don't resolve and the build fails. EAS Update publishes a bundle that `expo export` builds, which doesn't run Module Federation either.
+
+Use `getDefaultConfig` from `expo/metro-config` as the base of the Metro config that you pass to `withModuleFederation`. [Expo apps](#expo-apps) lists what `bundle-mf-host` and `bundle-mf-remote` add to it for an Expo app. Remotes are bundled with `react-native bundle-mf-remote`, like in any other React Native project.
 
 ## Rock Integration
 

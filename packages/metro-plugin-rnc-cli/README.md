@@ -13,7 +13,7 @@ npm install --save-dev @module-federation/metro-plugin-rnc-cli
 2. In an Expo app, also install React Native Community CLI and add the config plugin to your app config:
 
 ```bash
-npm install --save-dev @react-native-community/cli @react-native-community/cli-platform-ios @react-native-community/cli-platform-android
+npm install --save-dev @react-native-community/cli
 ```
 
 ```json
@@ -25,6 +25,8 @@ npm install --save-dev @react-native-community/cli @react-native-community/cli-p
 ```
 
 The native projects that `expo prebuild` generates bundle a Release build with Expo CLI, which doesn't run Module Federation. The config plugin makes them bundle with `bundle-mf-host` instead. Run `npx expo prebuild` again after adding it. On EAS Build, set `EAS_BUILD_DISABLE_BUNDLE_JAVASCRIPT_STEP=1` in the build profile, because that step bundles with Expo CLI before the native build. Build Release from Xcode or `xcodebuild`, with `./gradlew`, or on EAS Build. `npx expo run:ios --configuration Release` and `npx expo run:android --variant release` also bundle with Expo CLI before the native build, with no option to skip it.
+
+`expo-updates` is not supported. In a Release build, it bundles the app with Expo CLI to list the assets of the embedded update. Expo CLI doesn't run Module Federation, so the imports of a remote's modules don't resolve and the build fails. EAS Update publishes a bundle that `expo export` builds, which doesn't run Module Federation either.
 
 ## Usage
 
