@@ -41,6 +41,8 @@ function loadRuntime(): Runtime {
 
 type SharedEntry = {
   version: string;
+  requiredVersion?: string;
+  strictVersion?: boolean;
   get: () => Promise<Factory>;
 };
 
@@ -75,15 +77,22 @@ function createRemote(
     __NAME__: name,
     __REMOTES__: [],
     __SHARED__: Object.fromEntries(
-      Object.entries(shared).map(([id, { version, get }]) => [
-        id,
-        {
-          version,
-          scope: 'default',
-          shareConfig: { singleton: true, eager: false, requiredVersion: '*' },
-          get,
-        },
-      ]),
+      Object.entries(shared).map(
+        ([id, { version, requiredVersion, strictVersion, get }]) => [
+          id,
+          {
+            version,
+            scope: 'default',
+            shareConfig: {
+              singleton: true,
+              eager: false,
+              requiredVersion: requiredVersion ?? '*',
+              ...(typeof strictVersion === 'boolean' ? { strictVersion } : {}),
+            },
+            get,
+          },
+        ],
+      ),
     ),
     __EXPOSES_MAP__: { './App': async () => ({ default: 'remote app' }) },
     __SHARE_STRATEGY__: 'loaded-first',
@@ -199,6 +208,34 @@ describe('remote entry', () => {
       });
       expect(() => remote.registry.getModuleFromRegistry('filtered')).toThrow(
         'Module filtered not found in registry',
+      );
+    },
+  );
+
+  it.each([
+    ['react-native', true],
+    ['react-native-reanimated', false],
+  ])(
+    'rejects remote initialization when strictVersion is true and %s mismatches (early: %s)',
+    async (pkgName, early) => {
+      const remote = createRemote(
+        {
+          [pkgName]: {
+            version: '2.0.0',
+            requiredVersion: '2.0.0',
+            strictVersion: true,
+            get: provide({ name: 'remote copy' }),
+          },
+        },
+        [],
+        early ? [pkgName] : [],
+      );
+      const host = createHost(remote, {
+        [pkgName]: { version: '1.0.0', lib: () => ({ name: 'host copy' }) },
+      });
+
+      await expect(host.loadRemote(`${remote.name}/App`)).rejects.toThrow(
+        /does not satisfy the requirement/,
       );
     },
   );

@@ -135,14 +135,25 @@ function generateShared(options: ModuleFederationConfigNormalized) {
 }
 
 function getSharedModuleEntry(name: string, options: ShareObject[string]) {
+  const shareConfig: {
+    singleton: ShareObject[string]['singleton'];
+    eager: ShareObject[string]['eager'];
+    requiredVersion: ShareObject[string]['requiredVersion'];
+    strictVersion?: boolean;
+  } = {
+    singleton: options.singleton,
+    eager: options.eager,
+    requiredVersion: options.requiredVersion,
+  };
+
+  if (typeof options.strictVersion === 'boolean') {
+    shareConfig.strictVersion = options.strictVersion;
+  }
+
   const template = {
     version: options.version,
     scope: 'default',
-    shareConfig: {
-      singleton: options.singleton,
-      eager: options.eager,
-      requiredVersion: options.requiredVersion,
-    },
+    shareConfig,
     get: options.eager
       ? '__GET_SYNC_PLACEHOLDER__'
       : '__GET_ASYNC_PLACEHOLDER__',

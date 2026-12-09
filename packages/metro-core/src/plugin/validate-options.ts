@@ -26,7 +26,6 @@ const unsupportedSharedFields = [
   'packageName',
   'shareKey',
   'shareScope',
-  'strictVersion',
   'treeShaking',
   'shareStrategy',
 ];
@@ -132,6 +131,16 @@ function validateShared(shared: ModuleFederationConfig['shared']) {
     ) {
       throw new ConfigError(
         `Unsupported shared.import value for '${sharedName}'. Only string and false are supported in Metro.`,
+      );
+    }
+
+    if (
+      'strictVersion' in sharedConfig &&
+      typeof sharedConfig.strictVersion !== 'undefined' &&
+      typeof sharedConfig.strictVersion !== 'boolean'
+    ) {
+      throw new ConfigError(
+        `Unsupported shared.strictVersion value for '${sharedName}'. Only boolean values are supported in Metro.`,
       );
     }
 

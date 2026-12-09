@@ -166,4 +166,60 @@ describe('validateOptions', () => {
       } as any),
     ).toThrow('Absolute paths are not supported');
   });
+
+  it('accepts boolean shared.strictVersion without warning', () => {
+    const warnSpy = rs
+      .spyOn(console, 'warn')
+      .mockImplementation(() => undefined);
+
+    validateOptions({
+      ...getValidConfig(),
+      shared: {
+        react: {
+          ...getValidConfig().shared.react,
+          strictVersion: true,
+        },
+        'react-native': {
+          ...getValidConfig().shared['react-native'],
+          strictVersion: false,
+        },
+      },
+    } as any);
+
+    expect(warnSpy).not.toHaveBeenCalled();
+  });
+
+  it('accepts undefined shared.strictVersion without warning', () => {
+    const warnSpy = rs
+      .spyOn(console, 'warn')
+      .mockImplementation(() => undefined);
+
+    validateOptions({
+      ...getValidConfig(),
+      shared: {
+        ...getValidConfig().shared,
+        react: {
+          ...getValidConfig().shared.react,
+          strictVersion: undefined,
+        },
+      },
+    } as any);
+
+    expect(warnSpy).not.toHaveBeenCalled();
+  });
+
+  it('throws for non-boolean shared.strictVersion values', () => {
+    expect(() =>
+      validateOptions({
+        ...getValidConfig(),
+        shared: {
+          ...getValidConfig().shared,
+          react: {
+            ...getValidConfig().shared.react,
+            strictVersion: 'true',
+          },
+        },
+      } as any),
+    ).toThrow("Unsupported shared.strictVersion value for 'react'");
+  });
 });
