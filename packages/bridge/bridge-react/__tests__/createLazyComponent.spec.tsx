@@ -570,4 +570,43 @@ describe('collectSSRAssets', () => {
       container.querySelector('link[href="http://localhost:3001/main.css"]'),
     ).toBe(originalMainLink);
   });
+
+  it('collects browser SSR assets from slim snapshots without publicPath, avoids double-prefixing absolute remoteEntry, and ignores ssrPublicPath', () => {
+    mockGetLoadedRemoteInfos.mockReturnValue({
+      name: 'slimRemote',
+      alias: 'slimRemote',
+      expose: './Component',
+      version: '1.0.0',
+      snapshot: {
+        remoteEntry: 'https://cdn.example.com/slim/remoteEntry.js',
+        ssrPublicPath: 'http://internal-node-only.local/ssr/',
+        modules: [
+          {
+            moduleName: 'Component',
+            modulePath: './Component',
+            assets: {
+              css: { sync: ['static/css/app.css'] },
+              js: { sync: ['static/js/app.js'] },
+            },
+          },
+        ],
+      },
+      entryGlobalName: 'slimRemote',
+    });
+
+    const assets = collectSSRAssets({
+      id: 'slimRemote/Component',
+      instance: mockInstance,
+      injectLink: true,
+      injectScript: true,
+    });
+    const fragment = renderAssetsToFragment(assets);
+    expect(getStylesheetHrefs(fragment)).toEqual([
+      'https://cdn.example.com/slim/static/css/app.css',
+    ]);
+    expect(getScriptSrcs(fragment)).toEqual([
+      'https://cdn.example.com/slim/remoteEntry.js',
+      'https://cdn.example.com/slim/static/js/app.js',
+    ]);
+  });
 });

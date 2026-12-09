@@ -1,10 +1,14 @@
 import {
   createDeploymentClient,
   DeploymentSnapshotExpiredError,
+  formatDeploymentResult,
+  isSnapshotExpiredError,
+  resolveChildSnapshotStep,
   SNAPSHOT_EXPIRED_CODE,
 } from './client';
 import type {
   DeploymentApplicationRef,
+  DeploymentClientResult,
   DeploymentDiscoveryContext,
   DeploymentStore,
   DiscoveryPhase,
@@ -48,6 +52,34 @@ function parseOptionalBoolean(value: unknown): boolean | undefined {
   if (value === 'true' || value === '1') return true;
   if (value === 'false' || value === '0') return false;
   return undefined;
+}
+
+function isValidApplicationRef(
+  value: unknown,
+): value is DeploymentApplicationRef {
+  if (!value || typeof value !== 'object') return false;
+  const candidate = value as Record<string, unknown>;
+  return (
+    typeof candidate.moduleName === 'string' &&
+    candidate.moduleName.length > 0 &&
+    typeof candidate.expose === 'string' &&
+    candidate.expose.length > 0 &&
+    typeof candidate.versionOrUrl === 'string' &&
+    candidate.versionOrUrl.length > 0
+  );
+}
+
+function parseConsumerChain(
+  rawChain: unknown,
+  fallbackConsumer: DeploymentApplicationRef,
+): DeploymentApplicationRef[] {
+  if (Array.isArray(rawChain) && rawChain.length > 0) {
+    const valid = rawChain.filter(isValidApplicationRef);
+    if (valid.length === rawChain.length) {
+      return valid;
+    }
+  }
+  return [fallbackConsumer];
 }
 
 export interface DiscoveryHandlerOptions {
@@ -161,18 +193,17 @@ export function createDiscoveryHandler(options: DiscoveryHandlerOptions) {
               }
             : projection;
 
-      const client = createDeploymentClient({
-        rootSource: source,
-        rootDeploymentId: deploymentId,
-        readDeployment,
-        projection: effectiveProjection,
-      });
-
       const consumer =
         custom?.consumer ??
-        (body.consumer && typeof body.consumer === 'object'
-          ? (body.consumer as DeploymentApplicationRef)
-          : null);
+        (isValidApplicationRef(body.consumer) ? body.consumer : null);
+
+      const parentMountId =
+        custom?.parentMountId ??
+        (typeof body.parentMountId === 'string'
+          ? body.parentMountId
+          : undefined) ??
+        url.searchParams.get('parentMountId') ??
+        undefined;
 
       const ctx: DeploymentDiscoveryContext = {
         consumer,
@@ -196,12 +227,77 @@ export function createDiscoveryHandler(options: DiscoveryHandlerOptions) {
           (typeof body.mountId === 'string' ? body.mountId : undefined) ??
           url.searchParams.get('mountId') ??
           'root',
+        ...(parentMountId ? { parentMountId } : {}),
         ...(phase ? { phase } : {}),
         ...(requestedSid ? { sid: requestedSid } : {}),
         signal: request.signal,
       };
 
-      const result = await client.getApplications(ctx);
+      let result: DeploymentClientResult;
+      if (!consumer) {
+        const client = createDeploymentClient({
+          rootSource: source,
+          rootDeploymentId: deploymentId,
+          readDeployment,
+          projection: effectiveProjection,
+        });
+        result = await client.getApplications(ctx);
+      } else {
+        // Resolve nested child deployments statelessly from the root deployment
+        // along `consumerChain` so serverless/multi-pod handlers require zero
+        // cross-request memory while preserving fixedChildren and sid validation.
+        const chain = parseConsumerChain(body.consumerChain, consumer);
+        let currentSnapshot = await readDeployment({
+          source,
+          deploymentId,
+          signal: request.signal,
+        });
+        if (!currentSnapshot) {
+          if (deploymentId) {
+            throw new DeploymentSnapshotExpiredError(
+              `Pinned root deployment "${source}@${deploymentId}" could not be restored.`,
+              { source },
+            );
+          }
+          throw new Error(`Unknown root deployment source "${source}".`);
+        }
+        let currentSource = source;
+        let currentPinned = false;
+        for (const hop of chain) {
+          const resolved = await resolveChildSnapshotStep({
+            parentSources: currentSnapshot.sources || {},
+            parentFixedChildren: currentSnapshot.fixedChildren,
+            parentBundledChildren: currentSnapshot.bundledChildren,
+            parentLabel: `source "${currentSource}"`,
+            consumer: hop,
+            readDeployment,
+            signal: request.signal,
+          });
+          currentSnapshot = resolved.snapshot;
+          currentSource = resolved.childSource.source;
+          currentPinned = resolved.pinned;
+        }
+        if (
+          !currentPinned &&
+          requestedSid !== undefined &&
+          currentSnapshot.sid !== undefined &&
+          requestedSid !== currentSnapshot.sid
+        ) {
+          throw new DeploymentSnapshotExpiredError(
+            `Deployment source "${currentSource}" changed from sid "${requestedSid}" to "${currentSnapshot.sid}".`,
+            {
+              source: currentSource,
+              expectedSid: requestedSid,
+              receivedSid: currentSnapshot.sid,
+            },
+          );
+        }
+        result = formatDeploymentResult(
+          currentSnapshot,
+          ctx,
+          effectiveProjection,
+        );
+      }
       const isImmutableEdgeCacheable = Boolean(
         request.method === 'GET' &&
         requestedSid &&
@@ -222,14 +318,8 @@ export function createDiscoveryHandler(options: DiscoveryHandlerOptions) {
         },
       });
     } catch (error) {
-      const isExpired = Boolean(
-        error &&
-        typeof error === 'object' &&
-        (error as { code?: unknown }).code === SNAPSHOT_EXPIRED_CODE,
-      );
-      const expired = isExpired
-        ? (error as DeploymentSnapshotExpiredError)
-        : undefined;
+      const isExpired = isSnapshotExpiredError(error);
+      const expired = isExpired ? error : undefined;
       return new Response(
         JSON.stringify({
           error: error instanceof Error ? error.message : String(error),

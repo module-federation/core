@@ -1,6 +1,7 @@
 import { childSourceKey } from './computeSnapshot';
 import { projectDeploymentSnapshot } from './projectSnapshot';
 import type {
+  DeploymentApplicationRef,
   DeploymentChildSource,
   DeploymentClient,
   DeploymentClientOptions,
@@ -9,6 +10,7 @@ import type {
   DeploymentSnapshot,
   DeploymentStore,
   HttpDeploymentClientOptions,
+  ProjectModuleInfoOptions,
 } from './types';
 
 export const SNAPSHOT_EXPIRED_CODE = 'MF_DEPLOYMENT_SNAPSHOT_EXPIRED';
@@ -25,14 +27,249 @@ export class DeploymentSnapshotExpiredError extends Error {
       source?: string;
       expectedSid?: string;
       receivedSid?: string;
+      cause?: unknown;
     } = {},
   ) {
-    super(message);
+    super(
+      message,
+      options.cause !== undefined ? { cause: options.cause } : undefined,
+    );
     this.name = 'SnapshotExpiredError';
     this.source = options.source;
     this.expectedSid = options.expectedSid;
     this.receivedSid = options.receivedSid;
   }
+}
+
+export function isSnapshotExpiredError(
+  error: unknown,
+): error is DeploymentSnapshotExpiredError {
+  return (
+    error instanceof DeploymentSnapshotExpiredError ||
+    Boolean(
+      error &&
+      typeof error === 'object' &&
+      (error as { code?: unknown }).code === SNAPSHOT_EXPIRED_CODE,
+    )
+  );
+}
+
+interface SidLedger {
+  getExpected(
+    bucket: string,
+    transactionId?: string,
+    explicitSid?: string,
+  ): string | undefined;
+  assertMatches(
+    bucket: string,
+    receivedSid: string | undefined,
+    options: {
+      transactionId?: string;
+      explicitSid?: string;
+      source?: string;
+      label?: string;
+    },
+  ): void;
+  stage(bucket: string, sid: string | undefined, transactionId?: string): void;
+  commit(transactionId: string): void;
+  discard(transactionId: string): void;
+  dehydrate(): Record<string, string>;
+  hydrate(raw: unknown): void;
+}
+
+/**
+ * Shared transactional SID ledger for direct and HTTP deployment clients.
+ * Read priority is always: explicit request `sid` > committed `acceptedSids` > current tx `stagedSids`.
+ */
+function createSidLedger(): SidLedger {
+  const accepted = new Map<string, string>();
+  const staged = new Map<string, Map<string, string>>();
+
+  const getExpected = (
+    bucket: string,
+    transactionId?: string,
+    explicitSid?: string,
+  ): string | undefined => {
+    if (explicitSid !== undefined) return explicitSid;
+    const committed = accepted.get(bucket);
+    if (committed !== undefined) return committed;
+    if (transactionId) {
+      return staged.get(transactionId)?.get(bucket);
+    }
+    return undefined;
+  };
+
+  return {
+    getExpected,
+    assertMatches(bucket, receivedSid, options) {
+      const expectedSid = getExpected(
+        bucket,
+        options.transactionId,
+        options.explicitSid,
+      );
+      if (
+        expectedSid !== undefined &&
+        receivedSid !== undefined &&
+        expectedSid !== receivedSid
+      ) {
+        throw new DeploymentSnapshotExpiredError(
+          `${options.label ?? `Deployment source "${bucket}"`} changed from sid "${expectedSid}" to "${receivedSid}".`,
+          {
+            source: options.source ?? bucket,
+            expectedSid,
+            receivedSid,
+          },
+        );
+      }
+    },
+    stage(bucket, sid, transactionId) {
+      if (sid === undefined) return;
+      if (!transactionId) {
+        accepted.set(bucket, sid);
+        return;
+      }
+      let tx = staged.get(transactionId);
+      if (!tx) {
+        tx = new Map();
+        staged.set(transactionId, tx);
+      }
+      tx.set(bucket, sid);
+    },
+    commit(transactionId) {
+      const tx = staged.get(transactionId);
+      if (!tx) return;
+      for (const [bucket, sid] of tx) {
+        accepted.set(bucket, sid);
+      }
+      staged.delete(transactionId);
+    },
+    discard(transactionId) {
+      staged.delete(transactionId);
+    },
+    dehydrate() {
+      return Object.fromEntries(accepted.entries());
+    },
+    hydrate(raw) {
+      if (!raw || typeof raw !== 'object') return;
+      for (const [bucket, sid] of Object.entries(
+        raw as Record<string, unknown>,
+      )) {
+        if (typeof sid === 'string') {
+          accepted.set(bucket, sid);
+        }
+      }
+    },
+  };
+}
+
+export interface ResolvedChildStep {
+  childSource: DeploymentChildSource;
+  snapshot: DeploymentSnapshot;
+  pinned: boolean;
+}
+
+/**
+ * Resolve one child hop from a parent snapshot's `sources` / `fixedChildren` /
+ * `bundledChildren` index and validate consumer manifest compatibility.
+ */
+export async function resolveChildSnapshotStep(params: {
+  parentSources: Record<string, DeploymentChildSource>;
+  parentFixedChildren?: Record<string, DeploymentSnapshot>;
+  parentBundledChildren?: Record<string, DeploymentSnapshot>;
+  parentLabel: string;
+  consumer: DeploymentApplicationRef;
+  readDeployment: DeploymentStore['read'];
+  signal?: AbortSignal;
+}): Promise<ResolvedChildStep> {
+  const {
+    parentSources,
+    parentFixedChildren,
+    parentBundledChildren,
+    parentLabel,
+    consumer,
+    readDeployment,
+    signal,
+  } = params;
+
+  const key = childSourceKey(
+    consumer.moduleName,
+    consumer.expose,
+    consumer.versionOrUrl,
+  );
+  const childSource = parentSources[key];
+  if (!childSource) {
+    throw new Error(
+      `Unknown child deployment source for "${consumer.moduleName}" (${consumer.expose}) under ${parentLabel}.`,
+    );
+  }
+
+  // Serve pinned child snapshots directly from parent deployment without drifting.
+  const embeddedFixed = parentFixedChildren?.[key];
+  if (embeddedFixed) {
+    return {
+      childSource,
+      snapshot: embeddedFixed,
+      pinned: true,
+    };
+  }
+
+  // Serve full-delivery pre-bundled child snapshots without extra network calls,
+  // while preserving independent source `sid` consistency checks.
+  const embeddedBundled = parentBundledChildren?.[key];
+  const childSnapshot =
+    embeddedBundled ??
+    (await readDeployment({
+      source: childSource.source,
+      deploymentId: childSource.deploymentId,
+      signal,
+    }));
+  if (!childSnapshot) {
+    if (childSource.deploymentId) {
+      throw new DeploymentSnapshotExpiredError(
+        `Pinned child deployment "${childSource.source}@${childSource.deploymentId}" could not be restored.`,
+        { source: childSource.source },
+      );
+    }
+    throw new Error(`Unknown child deployment source "${childSource.source}".`);
+  }
+
+  if (
+    childSnapshot.consumerManifestUrl &&
+    childSnapshot.consumerManifestUrl !== consumer.versionOrUrl
+  ) {
+    throw new Error(
+      `Child deployment "${childSource.source}" expects consumer manifest "${childSnapshot.consumerManifestUrl}", which does not match parent-selected "${consumer.versionOrUrl}".`,
+    );
+  }
+
+  return {
+    childSource,
+    snapshot: childSnapshot,
+    pinned: Boolean(childSource.deploymentId),
+  };
+}
+
+export function formatDeploymentResult(
+  snapshot: DeploymentSnapshot,
+  ctx: DeploymentDiscoveryContext,
+  projection?: ProjectModuleInfoOptions | false,
+): DeploymentClientResult {
+  const phase = ctx.phase ?? 'eager';
+  return projectDeploymentSnapshot(snapshot, {
+    phase,
+    pathname: ctx.pathname,
+    basename: ctx.basename,
+    ...(projection === false
+      ? { projectModuleInfo: false }
+      : projection
+        ? { ...projection, projectModuleInfo: true }
+        : {}),
+  });
+}
+
+interface HttpMountAncestry {
+  consumer: DeploymentApplicationRef;
+  parentMountId?: string;
 }
 
 interface MountSourceRecord {
@@ -41,12 +278,17 @@ interface MountSourceRecord {
   sources: Record<string, DeploymentChildSource>;
   fixedChildren?: Record<string, DeploymentSnapshot>;
   bundledChildren?: Record<string, DeploymentSnapshot>;
+  consumer?: DeploymentApplicationRef;
+  parentMountId?: string;
+  sid?: string;
 }
 
 interface SerializedClientState {
   version: 1;
   acceptedSids: Record<string, string>;
   mounts: Record<string, MountSourceRecord>;
+  ancestry?: Record<string, HttpMountAncestry>;
+  mountSids?: Record<string, string>;
 }
 
 /**
@@ -59,28 +301,11 @@ export function createDeploymentClient(
 ): DeploymentClient {
   const { rootSource, rootDeploymentId, readDeployment, projection } = options;
 
-  const acceptedSids = new Map<string, string>();
+  const sidLedger = createSidLedger();
   const committedMounts = new Map<string, MountSourceRecord>();
   const stagedMounts = new Map<string, Map<string, MountSourceRecord>>();
-  const stagedSids = new Map<string, Map<string, string>>();
 
-  const formatResult = (
-    snapshot: DeploymentSnapshot,
-    ctx: DeploymentDiscoveryContext,
-  ): DeploymentClientResult => {
-    const phase = ctx.phase ?? 'eager';
-    return projectDeploymentSnapshot(snapshot, {
-      phase,
-      pathname: ctx.pathname,
-      basename: ctx.basename,
-      ...(projection === false
-        ? { projectModuleInfo: false }
-        : projection
-          ? { ...projection, projectModuleInfo: true }
-          : {}),
-    });
-  };
-
+  // Mount records intentionally prefer current transaction staging over committed state.
   const getMountRecord = (
     mountId: string,
     transactionId?: string,
@@ -92,18 +317,6 @@ export function createDeploymentClient(
     return committedMounts.get(mountId);
   };
 
-  const getAcceptedSid = (
-    source: string,
-    transactionId?: string,
-  ): string | undefined => {
-    const committed = acceptedSids.get(source);
-    if (committed !== undefined) return committed;
-    if (transactionId) {
-      return stagedSids.get(transactionId)?.get(source);
-    }
-    return undefined;
-  };
-
   const stageMountRecord = (
     mountId: string,
     record: MountSourceRecord,
@@ -112,49 +325,18 @@ export function createDeploymentClient(
   ) => {
     if (!transactionId) {
       committedMounts.set(mountId, record);
-      if (sid !== undefined) acceptedSids.set(record.source, sid);
-      return;
-    }
-    let txMounts = stagedMounts.get(transactionId);
-    if (!txMounts) {
-      txMounts = new Map();
-      stagedMounts.set(transactionId, txMounts);
-    }
-    txMounts.set(mountId, record);
-    if (sid !== undefined) {
-      let txSids = stagedSids.get(transactionId);
-      if (!txSids) {
-        txSids = new Map();
-        stagedSids.set(transactionId, txSids);
+    } else {
+      let txMounts = stagedMounts.get(transactionId);
+      if (!txMounts) {
+        txMounts = new Map();
+        stagedMounts.set(transactionId, txMounts);
       }
-      txSids.set(record.source, sid);
+      txMounts.set(mountId, record);
     }
+    sidLedger.stage(record.source, sid, transactionId);
   };
 
-  const assertSameSourceSid = (
-    source: string,
-    receivedSid: string | undefined,
-    transactionId?: string,
-    requestedSid?: string,
-  ) => {
-    const expectedSid = requestedSid ?? getAcceptedSid(source, transactionId);
-    if (
-      expectedSid !== undefined &&
-      receivedSid !== undefined &&
-      expectedSid !== receivedSid
-    ) {
-      throw new DeploymentSnapshotExpiredError(
-        `Deployment source "${source}" changed from sid "${expectedSid}" to "${receivedSid}".`,
-        {
-          source,
-          expectedSid,
-          receivedSid,
-        },
-      );
-    }
-  };
-
-  const getApplications = async (
+  const getApplications = (async (
     ctx: DeploymentDiscoveryContext,
   ): Promise<DeploymentClientResult> => {
     ctx.signal?.throwIfAborted();
@@ -174,7 +356,10 @@ export function createDeploymentClient(
         }
         throw new Error(`Unknown root deployment source "${rootSource}".`);
       }
-      assertSameSourceSid(rootSource, snapshot.sid, ctx.transactionId, ctx.sid);
+      sidLedger.assertMatches(rootSource, snapshot.sid, {
+        transactionId: ctx.transactionId,
+        explicitSid: ctx.sid,
+      });
       stageMountRecord(
         ctx.mountId,
         {
@@ -183,11 +368,12 @@ export function createDeploymentClient(
           sources: snapshot.sources || {},
           fixedChildren: snapshot.fixedChildren,
           bundledChildren: snapshot.bundledChildren,
+          sid: snapshot.sid,
         },
         snapshot.sid,
         ctx.transactionId,
       );
-      return formatResult(snapshot, ctx);
+      return formatDeploymentResult(snapshot, ctx, projection);
     }
 
     const parentRecord = ctx.parentMountId
@@ -199,75 +385,29 @@ export function createDeploymentClient(
       );
     }
 
-    const key = childSourceKey(
-      ctx.consumer.moduleName,
-      ctx.consumer.expose,
-      ctx.consumer.versionOrUrl,
-    );
-    const childSource = parentRecord.sources[key];
-    if (!childSource) {
-      throw new Error(
-        `Unknown child deployment source for "${ctx.consumer.moduleName}" (${ctx.consumer.expose}) under mount "${ctx.parentMountId}".`,
-      );
+    const {
+      childSource,
+      snapshot: childSnapshot,
+      pinned,
+    } = await resolveChildSnapshotStep({
+      parentSources: parentRecord.sources,
+      parentFixedChildren: parentRecord.fixedChildren,
+      parentBundledChildren: parentRecord.bundledChildren,
+      parentLabel: `mount "${ctx.parentMountId}"`,
+      consumer: ctx.consumer,
+      readDeployment,
+      signal: ctx.signal,
+    });
+
+    // Only compare sid within the same independent (unpinned) source.
+    if (!pinned) {
+      sidLedger.assertMatches(childSource.source, childSnapshot.sid, {
+        transactionId: ctx.transactionId,
+        explicitSid: ctx.sid,
+      });
     }
 
-    // Serve pinned child snapshots directly from parent deployment without drifting.
-    const embeddedFixed = parentRecord.fixedChildren?.[key];
-    if (embeddedFixed) {
-      stageMountRecord(
-        ctx.mountId,
-        {
-          source: childSource.source,
-          deploymentId: childSource.deploymentId,
-          sources: embeddedFixed.sources || {},
-          fixedChildren: embeddedFixed.fixedChildren,
-          bundledChildren: embeddedFixed.bundledChildren,
-        },
-        undefined,
-        ctx.transactionId,
-      );
-      return formatResult(embeddedFixed, ctx);
-    }
-
-    // Serve full-delivery pre-bundled child snapshots without extra network calls,
-    // while preserving independent source `sid` consistency checks.
-    const embeddedBundled = parentRecord.bundledChildren?.[key];
-    const childSnapshot =
-      embeddedBundled ??
-      (await readDeployment({
-        source: childSource.source,
-        deploymentId: childSource.deploymentId,
-        signal: ctx.signal,
-      }));
-    if (!childSnapshot) {
-      if (childSource.deploymentId) {
-        throw new DeploymentSnapshotExpiredError(
-          `Pinned child deployment "${childSource.source}@${childSource.deploymentId}" could not be restored.`,
-          { source: childSource.source },
-        );
-      }
-      throw new Error(
-        `Unknown child deployment source "${childSource.source}".`,
-      );
-    }
-
-    if (
-      childSnapshot.consumerManifestUrl &&
-      childSnapshot.consumerManifestUrl !== ctx.consumer.versionOrUrl
-    ) {
-      throw new Error(
-        `Child deployment "${childSource.source}" expects consumer manifest "${childSnapshot.consumerManifestUrl}", which does not match parent-selected "${ctx.consumer.versionOrUrl}".`,
-      );
-    }
-
-    // Only compare sid within the same independent source.
-    assertSameSourceSid(
-      childSource.source,
-      childSnapshot.sid,
-      ctx.transactionId,
-      ctx.sid,
-    );
-
+    const effectiveSid = pinned ? undefined : childSnapshot.sid;
     stageMountRecord(
       ctx.mountId,
       {
@@ -276,13 +416,16 @@ export function createDeploymentClient(
         sources: childSnapshot.sources || {},
         fixedChildren: childSnapshot.fixedChildren,
         bundledChildren: childSnapshot.bundledChildren,
+        consumer: ctx.consumer,
+        ...(ctx.parentMountId ? { parentMountId: ctx.parentMountId } : {}),
+        ...(effectiveSid !== undefined ? { sid: effectiveSid } : {}),
       },
-      childSnapshot.sid,
+      effectiveSid,
       ctx.transactionId,
     );
 
-    return formatResult(childSnapshot, ctx);
-  };
+    return formatDeploymentResult(childSnapshot, ctx, projection);
+  }) as DeploymentClient['getApplications'];
 
   const lifecycle = {
     onCommit(transactionId: string) {
@@ -293,34 +436,60 @@ export function createDeploymentClient(
         }
         stagedMounts.delete(transactionId);
       }
-      const txSids = stagedSids.get(transactionId);
-      if (txSids) {
-        for (const [source, sid] of txSids) {
-          acceptedSids.set(source, sid);
-        }
-        stagedSids.delete(transactionId);
-      }
+      sidLedger.commit(transactionId);
     },
     onDiscard(transactionId: string) {
       stagedMounts.delete(transactionId);
-      stagedSids.delete(transactionId);
+      sidLedger.discard(transactionId);
     },
     dehydrate(): SerializedClientState {
+      // Omit raw `fixedChildren` / `bundledChildren` snapshot payloads from SSR
+      // hydration state so HTML scripts stay slim; `sources` retains exact
+      // `source` + pinned `deploymentId` pointers, and `ancestry` / `mountSids`
+      // allow browser `createHttpDeploymentClient` to hydrate 3+ layer chains seamlessly.
+      const mounts: Record<string, MountSourceRecord> = {};
+      const ancestry: Record<string, HttpMountAncestry> = {};
+      const mountSids: Record<string, string> = {};
+      const acceptedBySource = sidLedger.dehydrate();
+      for (const [mountId, record] of committedMounts.entries()) {
+        const sid =
+          record.sid ??
+          (record.deploymentId ? undefined : acceptedBySource[record.source]);
+        mounts[mountId] = {
+          source: record.source,
+          ...(record.deploymentId ? { deploymentId: record.deploymentId } : {}),
+          sources: record.sources,
+          ...(record.consumer ? { consumer: record.consumer } : {}),
+          ...(record.parentMountId
+            ? { parentMountId: record.parentMountId }
+            : {}),
+          ...(sid !== undefined ? { sid } : {}),
+        };
+        if (record.consumer) {
+          ancestry[mountId] = {
+            consumer: record.consumer,
+            ...(record.parentMountId
+              ? { parentMountId: record.parentMountId }
+              : {}),
+          };
+        }
+        if (sid !== undefined) {
+          mountSids[mountId] = sid;
+        }
+      }
       return {
         version: 1,
-        acceptedSids: Object.fromEntries(acceptedSids.entries()),
-        mounts: Object.fromEntries(committedMounts.entries()),
+        acceptedSids: acceptedBySource,
+        mounts,
+        ...(Object.keys(ancestry).length > 0 ? { ancestry } : {}),
+        ...(Object.keys(mountSids).length > 0 ? { mountSids } : {}),
       };
     },
     hydrate(raw: unknown) {
       if (!raw || typeof raw !== 'object') return;
       const state = raw as SerializedClientState;
       if (state.version !== 1) return;
-      if (state.acceptedSids && typeof state.acceptedSids === 'object') {
-        for (const [source, sid] of Object.entries(state.acceptedSids)) {
-          if (typeof sid === 'string') acceptedSids.set(source, sid);
-        }
-      }
+      sidLedger.hydrate(state.acceptedSids);
       if (state.mounts && typeof state.mounts === 'object') {
         for (const [mountId, record] of Object.entries(state.mounts)) {
           if (record && typeof record === 'object') {
@@ -340,13 +509,17 @@ export function createDeploymentClient(
 interface SerializedHttpClientState {
   version: 1;
   acceptedSids: Record<string, string>;
+  ancestry?: Record<string, HttpMountAncestry>;
+  mountSids?: Record<string, string>;
+  mounts?: Record<string, Partial<MountSourceRecord>>;
 }
 
 /**
  * Browser / Edge HTTP client paired with `createDiscoveryHandler`.
  * Sends GET requests for root discovery (enabling immutable CDN edge caching on
  * `sid`-bound `completion` and `route` phases), forwards `ctx.priority` to
- * `fetch(..., { priority })`, and maps HTTP 409 `SNAPSHOT_EXPIRED_CODE` to
+ * `fetch(..., { priority })`, sends stateless `consumerChain` ancestry for nested
+ * child discovery, and maps HTTP 409 `SNAPSHOT_EXPIRED_CODE` to
  * `DeploymentSnapshotExpiredError`.
  */
 export function createHttpDeploymentClient(
@@ -362,45 +535,59 @@ export function createHttpDeploymentClient(
     includeShared,
   } = options;
 
-  const acceptedSids = new Map<string, string>();
-  const stagedSids = new Map<string, Map<string, string>>();
+  const sidLedger = createSidLedger();
+  const committedAncestry = new Map<string, HttpMountAncestry>();
+  const stagedAncestry = new Map<string, Map<string, HttpMountAncestry>>();
 
   const sidBucketKey = (ctx: DeploymentDiscoveryContext) =>
     ctx.mountId || 'root';
 
-  const getExpectedSid = (
-    bucket: string,
+  const getAncestry = (
+    mountId: string,
     transactionId?: string,
-    explicitSid?: string,
-  ): string | undefined => {
-    if (explicitSid !== undefined) return explicitSid;
-    const committed = acceptedSids.get(bucket);
-    if (committed !== undefined) return committed;
+  ): HttpMountAncestry | undefined => {
     if (transactionId) {
-      return stagedSids.get(transactionId)?.get(bucket);
+      const staged = stagedAncestry.get(transactionId)?.get(mountId);
+      if (staged) return staged;
     }
-    return undefined;
+    return committedAncestry.get(mountId);
   };
 
-  const recordSid = (
-    bucket: string,
-    sid: string | undefined,
+  const stageAncestry = (
+    mountId: string,
+    entry: HttpMountAncestry,
     transactionId?: string,
   ) => {
-    if (sid === undefined) return;
     if (!transactionId) {
-      acceptedSids.set(bucket, sid);
+      committedAncestry.set(mountId, entry);
       return;
     }
-    let tx = stagedSids.get(transactionId);
+    let tx = stagedAncestry.get(transactionId);
     if (!tx) {
       tx = new Map();
-      stagedSids.set(transactionId, tx);
+      stagedAncestry.set(transactionId, tx);
     }
-    tx.set(bucket, sid);
+    tx.set(mountId, entry);
   };
 
-  const getApplications = async (
+  const buildConsumerChain = (
+    ctx: DeploymentDiscoveryContext,
+  ): DeploymentApplicationRef[] => {
+    if (!ctx.consumer) return [];
+    const chain: DeploymentApplicationRef[] = [ctx.consumer];
+    const visited = new Set<string>([ctx.mountId]);
+    let cursor = ctx.parentMountId;
+    while (cursor && !visited.has(cursor)) {
+      visited.add(cursor);
+      const ancestor = getAncestry(cursor, ctx.transactionId);
+      if (!ancestor) break;
+      chain.unshift(ancestor.consumer);
+      cursor = ancestor.parentMountId;
+    }
+    return chain;
+  };
+
+  const getApplications = (async (
     ctx: DeploymentDiscoveryContext,
   ): Promise<DeploymentClientResult> => {
     ctx.signal?.throwIfAborted();
@@ -412,7 +599,11 @@ export function createHttpDeploymentClient(
     }
 
     const bucket = sidBucketKey(ctx);
-    const expectedSid = getExpectedSid(bucket, ctx.transactionId, ctx.sid);
+    const expectedSid = sidLedger.getExpected(
+      bucket,
+      ctx.transactionId,
+      ctx.sid,
+    );
     const baseOrigin =
       typeof window !== 'undefined' && window.location?.origin
         ? window.location.origin
@@ -439,6 +630,7 @@ export function createHttpDeploymentClient(
       ? url.toString()
       : `${url.pathname}${url.search}${url.hash}`;
 
+    const consumerChain = ctx.consumer ? buildConsumerChain(ctx) : undefined;
     const requestInit: RequestInit & { priority?: string } = {
       method: ctx.consumer ? 'POST' : 'GET',
       headers: {
@@ -451,6 +643,7 @@ export function createHttpDeploymentClient(
         ? {
             body: JSON.stringify({
               consumer: ctx.consumer,
+              consumerChain,
               pathname: ctx.pathname,
               search: ctx.search,
               basename: ctx.basename,
@@ -501,52 +694,77 @@ export function createHttpDeploymentClient(
     }
 
     const result = payload as unknown as DeploymentClientResult;
-    if (
-      expectedSid !== undefined &&
-      result.sid !== undefined &&
-      expectedSid !== result.sid
-    ) {
-      throw new DeploymentSnapshotExpiredError(
-        `Deployment mount "${bucket}" changed from sid "${expectedSid}" to "${result.sid}".`,
+    sidLedger.assertMatches(bucket, result.sid, {
+      transactionId: ctx.transactionId,
+      explicitSid: ctx.sid,
+      source,
+      label: `Deployment mount "${bucket}"`,
+    });
+
+    sidLedger.stage(bucket, result.sid, ctx.transactionId);
+    if (ctx.consumer) {
+      stageAncestry(
+        ctx.mountId,
         {
-          source,
-          expectedSid,
-          receivedSid: result.sid,
+          consumer: ctx.consumer,
+          ...(ctx.parentMountId ? { parentMountId: ctx.parentMountId } : {}),
         },
+        ctx.transactionId,
       );
     }
-
-    recordSid(bucket, result.sid, ctx.transactionId);
     return result;
-  };
+  }) as DeploymentClient['getApplications'];
 
   return {
     getApplications,
     lifecycle: {
       onCommit(transactionId: string) {
-        const tx = stagedSids.get(transactionId);
-        if (tx) {
-          for (const [bucket, sid] of tx) {
-            acceptedSids.set(bucket, sid);
+        sidLedger.commit(transactionId);
+        const txAncestry = stagedAncestry.get(transactionId);
+        if (txAncestry) {
+          for (const [mountId, entry] of txAncestry) {
+            committedAncestry.set(mountId, entry);
           }
-          stagedSids.delete(transactionId);
+          stagedAncestry.delete(transactionId);
         }
       },
       onDiscard(transactionId: string) {
-        stagedSids.delete(transactionId);
+        sidLedger.discard(transactionId);
+        stagedAncestry.delete(transactionId);
       },
       dehydrate(): SerializedHttpClientState {
         return {
           version: 1,
-          acceptedSids: Object.fromEntries(acceptedSids.entries()),
+          acceptedSids: sidLedger.dehydrate(),
+          ...(committedAncestry.size > 0
+            ? { ancestry: Object.fromEntries(committedAncestry.entries()) }
+            : {}),
         };
       },
       hydrate(raw: unknown) {
         if (!raw || typeof raw !== 'object') return;
         const state = raw as SerializedHttpClientState;
-        if (state.version !== 1 || !state.acceptedSids) return;
-        for (const [bucket, sid] of Object.entries(state.acceptedSids)) {
-          if (typeof sid === 'string') acceptedSids.set(bucket, sid);
+        if (state.version !== 1) return;
+        // When hydrating from SSR `createDeploymentClient.dehydrate()`, prefer
+        // mountId-bucketed `mountSids` over source-bucketed `acceptedSids`.
+        sidLedger.hydrate(state.mountSids ?? state.acceptedSids);
+        if (state.ancestry && typeof state.ancestry === 'object') {
+          for (const [mountId, entry] of Object.entries(state.ancestry)) {
+            if (entry && typeof entry === 'object' && entry.consumer) {
+              committedAncestry.set(mountId, entry);
+            }
+          }
+        } else if (state.mounts && typeof state.mounts === 'object') {
+          for (const [mountId, record] of Object.entries(state.mounts)) {
+            if (record && typeof record === 'object' && record.consumer) {
+              committedAncestry.set(mountId, {
+                consumer: record.consumer,
+                ...(record.parentMountId
+                  ? { parentMountId: record.parentMountId }
+                  : {}),
+              });
+            }
+          }
         }
       },
     },
