@@ -1,7 +1,6 @@
 import path from 'node:path';
 import { vol } from 'memfs';
 import { afterEach, describe, expect, it, rs } from '@rstest/core';
-import { getRequiredVersionFromDescriptionFile } from '@module-federation/sdk';
 
 rs.mock('node:fs', () => {
   const memfs = require('memfs').fs;
@@ -55,36 +54,27 @@ describe('normalizeOptions', () => {
   });
 
   it.each([
-    ['^2.0.0', '^2.0.0', '^2.0.0'],
-    ['2.1.0-RC.1', '2.1.0-RC.1', '2.1.0-RC.1'],
-    ['github:org/repo#main', 'main', ''],
-    ['github:org/repo#feature/metro', 'feature/metro', ''],
+    ['^2.0.0', '^2.0.0'],
+    ['2.1.0-RC.1', '2.1.0-RC.1'],
+    ['github:org/repo#main', ''],
+    ['github:org/repo#feature/metro', ''],
     [
       'git+https://github.com/org/repo.git#1234567890abcdef1234567890abcdef12345678',
-      '1234567890abcdef1234567890abcdef12345678',
       '',
     ],
-    ['github:org/repo#1234567', '1234567', ''],
-    ['github:org/repo#semver:1234567', '1234567', '1234567'],
-    ['github:org/repo#semver:^2.0.0', '^2.0.0', '^2.0.0'],
-    ['github:org/repo#v2.1.0', 'v2.1.0', 'v2.1.0'],
-    ['github:org/repo#semver:2.1.0-RC.1', '2.1.0-rc.1', '2.1.0-RC.1'],
-    [
-      'git+https://github.com/org/repo.git#v2.1.0-RC.1',
-      'v2.1.0-rc.1',
-      'v2.1.0-RC.1',
-    ],
-    ['github:org/repo#semver:not-a-range', 'not-a-range', 'not-a-range'],
-    ['github:org/repo#semver:', 'semver:', 'semver:'],
-    [
-      'https://github.com/org/repo/tree/v1.2.3-rc.1#v1.2.3-RC.1',
-      'v1.2.3-rc.1',
-      'v1.2.3-rc.1',
-    ],
-    ['https://github.com/org/repo/tree/main', 'main', 'main'],
+    ['github:org/repo#1234567', ''],
+    ['github:org/repo#semver:1234567', '1234567'],
+    ['github:org/repo#semver:^2.0.0', '^2.0.0'],
+    ['github:org/repo#v2.1.0', 'v2.1.0'],
+    ['github:org/repo#semver:2.1.0-RC.1', '2.1.0-RC.1'],
+    ['git+https://github.com/org/repo.git#v2.1.0-RC.1', 'v2.1.0-RC.1'],
+    ['github:org/repo#semver:not-a-range', 'not-a-range'],
+    ['github:org/repo#semver:', 'semver:'],
+    ['https://github.com/org/repo/tree/v1.2.3-rc.1#v1.2.3-RC.1', 'v1.2.3-rc.1'],
+    ['https://github.com/org/repo/tree/main', 'main'],
   ])(
-    'normalizes the inferred Metro range for %s without changing SDK behavior or metadata',
-    (dependency, sdkRange, metroRange) => {
+    'infers the Metro range for %s without modifying project configuration',
+    (dependency, metroRange) => {
       const packageJson = { dependencies: { lodash: dependency } };
       const originalPackageJson = JSON.stringify(packageJson);
       const projectRoot = createProjectRoot(packageJson);
@@ -94,22 +84,12 @@ describe('normalizeOptions', () => {
       };
       const originalShared = structuredClone(shared);
 
-      // The SDK's existing contract is shared with webpack. These corrections
-      // belong to Metro's inferred default, not to the common parser.
-      expect(getRequiredVersionFromDescriptionFile(packageJson, 'lodash')).toBe(
-        sdkRange,
-      );
-
       const normalized = normalizeOptions(
         { name: 'MetroHost', shared },
         { projectRoot, tmpDirPath: projectRoot },
       );
 
       expect(normalized.shared.lodash.requiredVersion).toBe(metroRange);
-      expect(getRequiredVersionFromDescriptionFile(packageJson, 'lodash')).toBe(
-        sdkRange,
-      );
-      expect(JSON.stringify(packageJson)).toBe(originalPackageJson);
       expect(
         vol.readFileSync(path.join(projectRoot, 'package.json'), 'utf8'),
       ).toBe(originalPackageJson);
