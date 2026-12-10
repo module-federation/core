@@ -3587,6 +3587,9 @@ importers:
       '@module-federation/sdk':
         specifier: workspace:*
         version: link:../sdk
+      semver:
+        specifier: 7.8.6
+        version: 7.8.6
     devDependencies:
       '@rslib/core':
         specifier: ^0.23.2
@@ -3597,6 +3600,9 @@ importers:
       '@types/react':
         specifier: ^19.1.0
         version: 19.3.3
+      '@types/semver':
+        specifier: 7.8.0
+        version: 7.8.0
       '@typescript-eslint/eslint-plugin':
         specifier: 8.56.1
         version: 8.56.1(@typescript-eslint/parser@8.56.1(eslint@9.39.3(jiti@2.7.0))(typescript@6.0.3))(eslint@9.39.3(jiti@2.7.0))(typescript@6.0.3)

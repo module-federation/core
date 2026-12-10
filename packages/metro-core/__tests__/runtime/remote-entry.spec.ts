@@ -6,7 +6,10 @@ import { runInNewContext } from 'node:vm';
 import { describe, expect, it } from '@rstest/core';
 import ts from 'typescript';
 import type { ModuleFederationRuntimePlugin } from '@module-federation/runtime';
-import { getRemoteEntryModule } from '../../src/plugin/generators';
+import {
+  getInitHostModule,
+  getRemoteEntryModule,
+} from '../../src/plugin/generators';
 import { normalizeOptions } from '../../src/plugin/normalize-options';
 import type { ModuleFederationConfig } from '../../src/types';
 
@@ -53,10 +56,10 @@ type SharedEntry = {
 // every test gets a host and a remote of its own
 let id = 0;
 
-// Runs a remote entry on a real runtime and the real module registry.
+// Runs an entry on a real runtime and the real module registry.
 // `globals` are the values that the plugin and the serializer put in the
 // bundle, and `packages` are the modules that the entry can require.
-function runRemoteEntry(
+function runEntry(
   name: string,
   source: string,
   globals: Record<string, unknown>,
@@ -87,8 +90,11 @@ function runRemoteEntry(
   };
   runInNewContext(source, context);
 
-  const container: Container = context.__FEDERATION__.__NATIVE__[name].exports;
-  return { name, container, registry: registryModule.exports };
+  const state = context.__FEDERATION__.__NATIVE__[name] as {
+    exports: Container;
+    init: Promise<unknown>;
+  };
+  return { name, state, registry: registryModule.exports };
 }
 
 // The remote's entry from remote-entry.js. `shared` is the remote's own shared
@@ -99,7 +105,7 @@ function createRemote(
   early: string[] = [],
 ) {
   const name = `remote${++id}`;
-  return runRemoteEntry(name, remoteEntrySource, {
+  const entry = runEntry(name, remoteEntrySource, {
     __NAME__: name,
     __REMOTES__: [],
     __SHARED__: Object.fromEntries(
@@ -119,48 +125,58 @@ function createRemote(
     __PLUGINS__: undefined,
     plugins,
   });
+  return { name, container: entry.state.exports, registry: entry.registry };
 }
 
-// The remote's entry as the plugin generates it from the `shared` option, in
-// a project with `packageJson`. `packages` are the remote's own copies of the
+// An entry as the plugin generates it from the `shared` option, in a project
+// with `packageJson`. `packages` are the bundle's own copies of the
 // shared packages.
-function createConfiguredRemote({
+function createConfiguredEntry({
+  entry,
   shared,
   packageJson = {},
   packages,
   early,
 }: {
+  entry: 'host' | 'remote';
   shared: ModuleFederationConfig['shared'];
   packageJson?: Record<string, unknown>;
   packages: Record<string, unknown>;
   early: string[];
 }) {
-  const name = `remote${++id}`;
-  const projectRoot = mkdtempSync(path.join(tmpdir(), 'mf-metro-remote-'));
+  const name = `${entry}${++id}`;
+  const projectRoot = mkdtempSync(path.join(tmpdir(), 'mf-metro-entry-'));
   try {
     writeFileSync(
       path.join(projectRoot, 'package.json'),
       JSON.stringify(packageJson),
     );
     const options = normalizeOptions(
-      { name, exposes: { './App': './App' }, shared },
+      {
+        name,
+        ...(entry === 'remote' ? { exposes: { './App': './App' } } : {}),
+        shared,
+      },
       { projectRoot, tmpDirPath: projectRoot },
     );
-    // the runtime plugins only load the remote's own remotes, and it has none
+    // These bundles have no remotes of their own for the plugins to load.
     const plugins = Object.fromEntries(
       options.plugins.map((plugin) => [
         plugin,
         { __esModule: true, default: () => ({ name: plugin }) },
       ]),
     );
-    const source = getRemoteEntryModule(options, {
-      tmpDir: projectRoot,
-      projectDir: projectRoot,
-    });
-    return runRemoteEntry(
+    const source =
+      entry === 'host'
+        ? getInitHostModule(options)
+        : getRemoteEntryModule(options, {
+            tmpDir: projectRoot,
+            projectDir: projectRoot,
+          });
+    return runEntry(
       name,
       transpile(source),
-      { __EARLY_SHARED__: early },
+      { __EARLY_SHARED__: early, __EARLY_REMOTES__: [] },
       {
         ...plugins,
         ...packages,
@@ -200,6 +216,20 @@ const provideLater = (module: Record<string, unknown>) => async () => {
   await new Promise((resolve) => setTimeout(resolve, 10));
   return () => module;
 };
+
+function versionMismatch(pkg: string, requiredVersion: string) {
+  const range = requiredVersion.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return new RegExp(
+    `shared singleton module ${pkg} does not satisfy the requirement of \\S+ which needs ${range}\\)`,
+  );
+}
+
+const gitReferences = [
+  'github:org/repo#main',
+  'github:org/repo#feature/metro',
+  'git+https://github.com/org/repo.git#abcdef1234567890abcdef1234567890abcdef12',
+  'git+https://github.com/org/repo.git#1234567890abcdef1234567890abcdef12345678',
+];
 
 describe('remote entry', () => {
   it('initializes when the host shares a package that the remote does not declare', async () => {
@@ -300,7 +330,8 @@ describe('remote entry', () => {
       const networking = 'react-native/Libraries/Network/RCTNetworking';
       hostVersions[networking] = hostVersions['react-native'];
 
-      const remote = createConfiguredRemote({
+      const remote = createConfiguredEntry({
+        entry: 'remote',
         shared: Object.fromEntries(
           Object.entries(shared).map(([id, entry]) => [
             id,
@@ -315,7 +346,7 @@ describe('remote entry', () => {
         early: Object.keys(hostVersions).filter((id) => EARLY.test(id)),
       });
       const host = createHost(
-        remote,
+        { name: remote.name, container: remote.state.exports },
         Object.fromEntries(
           Object.entries(hostVersions).map(([id, version]) => [
             id,
@@ -335,7 +366,7 @@ describe('remote entry', () => {
         '1.0.0',
       );
 
-      await expect(loading).rejects.toThrow();
+      await expect(loading).rejects.toThrow(versionMismatch(pkg, '^2.0.0'));
     });
 
     it('uses the host copy with strictVersion when the host version satisfies requiredVersion', async () => {
@@ -388,23 +419,64 @@ describe('remote entry', () => {
           default: 'remote app',
         });
         expect(accepted.provider()).toEqual(hostCopy);
-        await expect(rejected.loading).rejects.toThrow();
+        await expect(rejected.loading).rejects.toThrow(
+          versionMismatch(pkg, '>=1.0.0'),
+        );
       },
     );
 
-    it('requires the semver range of a git dependency in package.json', async () => {
-      const packageJson = {
-        dependencies: { [pkg]: 'github:org/repo#semver:^2.0.0' },
-      };
-      const accepted = load({ strictVersion: true }, '2.1.0', packageJson);
-      const rejected = load({ strictVersion: true }, '1.0.0', packageJson);
+    it.each([
+      ['github:org/repo#semver:^2.0.0', '^2.0.0', '2.1.0', '1.0.0'],
+      ['github:org/repo#v2.1.0', 'v2.1.0', '2.1.0', '2.2.0'],
+      [
+        'github:org/repo#semver:2.1.0-RC.1',
+        '2.1.0-RC.1',
+        '2.1.0-RC.1',
+        '2.1.0-rc.1',
+      ],
+      [
+        'git+https://github.com/org/repo.git#v2.1.0-RC.1',
+        'v2.1.0-RC.1',
+        '2.1.0-RC.1',
+        '2.1.0-rc.1',
+      ],
+    ])(
+      'enforces the version in the git dependency %s',
+      async (dependency, range, matchingVersion, mismatchingVersion) => {
+        const packageJson = { dependencies: { [pkg]: dependency } };
+        const accepted = load(
+          { strictVersion: true },
+          matchingVersion,
+          packageJson,
+        );
 
-      await expect(accepted.loading).resolves.toMatchObject({
-        default: 'remote app',
-      });
-      expect(accepted.provider()).toEqual(hostCopy);
-      await expect(rejected.loading).rejects.toThrow();
-    });
+        await expect(accepted.loading).resolves.toMatchObject({
+          default: 'remote app',
+        });
+        expect(accepted.provider()).toEqual(hostCopy);
+
+        const rejected = load(
+          { strictVersion: true },
+          mismatchingVersion,
+          packageJson,
+        );
+        await expect(rejected.loading).rejects.toThrow(
+          versionMismatch(pkg, range),
+        );
+      },
+    );
+
+    it.each(gitReferences)(
+      'accepts the host version with strictVersion when the git ref is not a version: %s',
+      async (dependency) => {
+        const { loading, provider } = load({ strictVersion: true }, '1.0.0', {
+          dependencies: { [pkg]: dependency },
+        });
+
+        await expect(loading).resolves.toMatchObject({ default: 'remote app' });
+        expect(provider()).toEqual(hostCopy);
+      },
+    );
 
     // a range that is not semver, as in webpack, accepts any version
     it.each(['workspace:*', 'workspace:^2.0.0', 'npm:other@^2.0.0'])(
@@ -417,6 +489,65 @@ describe('remote entry', () => {
         await expect(loading).resolves.toMatchObject({ default: 'remote app' });
         expect(provider()).toEqual(hostCopy);
       },
+    );
+  });
+});
+
+describe('generated host entry', () => {
+  const hostCopy = { name: 'host copy' };
+
+  function start(dependency: string, pkg: 'react' | 'lodash' = 'lodash') {
+    return createConfiguredEntry({
+      entry: 'host',
+      shared: {
+        react: {
+          singleton: true,
+          version: '19.0.0',
+          requiredVersion: '19.0.0',
+        },
+        'react-native': {
+          singleton: true,
+          version: '0.80.0',
+          requiredVersion: '0.80.0',
+        },
+        [pkg]: { singleton: true, version: '1.0.0', strictVersion: true },
+      },
+      packageJson: { dependencies: { [pkg]: dependency } },
+      packages: {
+        react: {},
+        'react-native': {},
+        'react-native/Libraries/Network/RCTNetworking': {},
+        [pkg]: hostCopy,
+      },
+      early: ['react', 'react-native'],
+    });
+  }
+
+  it.each(gitReferences)(
+    'loads its own eager copy with strictVersion for the git ref %s',
+    async (dependency) => {
+      const host = start(dependency);
+
+      await expect(host.state.init).resolves.toBeDefined();
+      expect(host.registry.getModuleFromRegistry('lodash')).toEqual(hostCopy);
+    },
+  );
+
+  it.each([gitReferences[0], gitReferences[3]])(
+    'loads its own early React singleton synchronously for the git ref %s',
+    async (dependency) => {
+      const host = start(dependency, 'react');
+
+      expect(host.registry.getModuleFromRegistry('react')).toBe(hostCopy);
+      await expect(host.state.init).resolves.toBeDefined();
+    },
+  );
+
+  it('rejects its own copy when a git semver range does not match', async () => {
+    const host = start('github:org/repo#semver:^2.0.0');
+
+    await expect(host.state.init).rejects.toThrow(
+      versionMismatch('lodash', '^2.0.0'),
     );
   });
 });

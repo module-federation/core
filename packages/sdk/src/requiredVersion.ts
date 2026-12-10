@@ -360,4 +360,5 @@ export function getRequiredVersionFromDescriptionFile(
   ) {
     return normalizeVersion(data['devDependencies'][packageName]);
   }
+  return undefined;
 }

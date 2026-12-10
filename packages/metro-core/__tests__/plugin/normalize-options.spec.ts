@@ -1,6 +1,7 @@
 import path from 'node:path';
 import { vol } from 'memfs';
 import { afterEach, describe, expect, it, rs } from '@rstest/core';
+import { getRequiredVersionFromDescriptionFile } from '@module-federation/sdk';
 
 rs.mock('node:fs', () => {
   const memfs = require('memfs').fs;
@@ -14,16 +15,18 @@ let projectCount = 0;
 const DYNAMIC_REMOTE_TYPE_HINTS_PLUGIN =
   '@module-federation/dts-plugin/dynamic-remote-type-hints-plugin';
 
-function createProjectRoot() {
+function createProjectRoot(
+  packageJson: Record<string, unknown> = {
+    dependencies: {
+      react: '19.1.0',
+      'react-native': '0.80.0',
+    },
+  },
+) {
   projectCount += 1;
   const projectRoot = `/virtual/metro-core-${projectCount}`;
   vol.fromJSON({
-    [path.join(projectRoot, 'package.json')]: JSON.stringify({
-      dependencies: {
-        react: '19.1.0',
-        'react-native': '0.80.0',
-      },
-    }),
+    [path.join(projectRoot, 'package.json')]: JSON.stringify(packageJson),
   });
   return projectRoot;
 }
@@ -50,6 +53,95 @@ describe('normalizeOptions', () => {
     vol.reset();
     rs.restoreAllMocks();
   });
+
+  it.each([
+    ['^2.0.0', '^2.0.0', '^2.0.0'],
+    ['2.1.0-RC.1', '2.1.0-RC.1', '2.1.0-RC.1'],
+    ['github:org/repo#main', 'main', ''],
+    ['github:org/repo#feature/metro', 'feature/metro', ''],
+    [
+      'git+https://github.com/org/repo.git#1234567890abcdef1234567890abcdef12345678',
+      '1234567890abcdef1234567890abcdef12345678',
+      '',
+    ],
+    ['github:org/repo#1234567', '1234567', ''],
+    ['github:org/repo#semver:1234567', '1234567', '1234567'],
+    ['github:org/repo#semver:^2.0.0', '^2.0.0', '^2.0.0'],
+    ['github:org/repo#v2.1.0', 'v2.1.0', 'v2.1.0'],
+    ['github:org/repo#semver:2.1.0-RC.1', '2.1.0-rc.1', '2.1.0-RC.1'],
+    [
+      'git+https://github.com/org/repo.git#v2.1.0-RC.1',
+      'v2.1.0-rc.1',
+      'v2.1.0-RC.1',
+    ],
+    ['github:org/repo#semver:not-a-range', 'not-a-range', 'not-a-range'],
+    ['github:org/repo#semver:', 'semver:', 'semver:'],
+    [
+      'https://github.com/org/repo/tree/v1.2.3-rc.1#v1.2.3-RC.1',
+      'v1.2.3-rc.1',
+      'v1.2.3-rc.1',
+    ],
+    ['https://github.com/org/repo/tree/main', 'main', 'main'],
+  ])(
+    'normalizes the inferred Metro range for %s without changing SDK behavior or metadata',
+    (dependency, sdkRange, metroRange) => {
+      const packageJson = { dependencies: { lodash: dependency } };
+      const originalPackageJson = JSON.stringify(packageJson);
+      const projectRoot = createProjectRoot(packageJson);
+      const shared = {
+        ...getShared(),
+        lodash: { singleton: true, version: '2.0.0' },
+      };
+      const originalShared = structuredClone(shared);
+
+      // The SDK's existing contract is shared with webpack. These corrections
+      // belong to Metro's inferred default, not to the common parser.
+      expect(getRequiredVersionFromDescriptionFile(packageJson, 'lodash')).toBe(
+        sdkRange,
+      );
+
+      const normalized = normalizeOptions(
+        { name: 'MetroHost', shared },
+        { projectRoot, tmpDirPath: projectRoot },
+      );
+
+      expect(normalized.shared.lodash.requiredVersion).toBe(metroRange);
+      expect(getRequiredVersionFromDescriptionFile(packageJson, 'lodash')).toBe(
+        sdkRange,
+      );
+      expect(JSON.stringify(packageJson)).toBe(originalPackageJson);
+      expect(
+        vol.readFileSync(path.join(projectRoot, 'package.json'), 'utf8'),
+      ).toBe(originalPackageJson);
+      expect(shared).toEqual(originalShared);
+    },
+  );
+
+  it.each([false, '', '^3.0.0', 'github:org/repo#main'])(
+    'preserves an explicit requiredVersion %s instead of applying Git inference',
+    (requiredVersion) => {
+      const projectRoot = createProjectRoot({
+        dependencies: { lodash: 'github:org/repo#semver:^2.0.0' },
+      });
+
+      const normalized = normalizeOptions(
+        {
+          name: 'MetroHost',
+          shared: {
+            ...getShared(),
+            lodash: {
+              singleton: true,
+              version: '2.0.0',
+              requiredVersion: requiredVersion as string | false,
+            },
+          },
+        },
+        { projectRoot, tmpDirPath: projectRoot },
+      );
+
+      expect(normalized.shared.lodash.requiredVersion).toBe(requiredVersion);
+    },
+  );
 
   it('defaults dts to false and does not inject type-hints plugin', () => {
     const projectRoot = createProjectRoot();

@@ -298,9 +298,11 @@ export interface SharedConfig {
 }
 ```
 
-`requiredVersion` defaults to the version range of the package in your `package.json`, read from `optionalDependencies`, `dependencies`, `peerDependencies` or `devDependencies` in that order, as webpack does. A git dependency uses the version after its `#`, such as `#semver:^1.2.0`. A range that is not a version, such as `workspace:*` or `npm:other@^1.0.0`, accepts any version. Set `requiredVersion` to `false` to accept any version.
+`requiredVersion` defaults to the version range of the package in your `package.json`, read from `optionalDependencies`, `dependencies`, `peerDependencies` or `devDependencies` in that order, as webpack does. A git dependency can specify a version tag or an explicit range in its `#` fragment, such as `#v1.2.0` or `#semver:^1.2.0`; prerelease identifiers keep their case. Branch names and commit hashes in that fragment do not specify a package version and accept any version, as do `workspace:*` and `npm:other@^1.0.0`. Set an explicit version range to constrain these dependencies, or set `requiredVersion` to `false` to accept any version. Git URLs that infer a version from their path, such as GitHub `/tree/` URLs, retain their existing parsing behavior; use an explicit `requiredVersion` for those URLs when needed.
 
-`strictVersion` applies to singletons. When the shared version does not satisfy `requiredVersion` and `strictVersion` is `true`, loading the remote fails. Otherwise the runtime logs a warning and uses that version.
+If the shared package is absent from all four dependency fields, Metro leaves `requiredVersion` unset and the runtime defaults to `^version`, using the shared package's configured version. This differs from webpack's missing-dependency fallback.
+
+`strictVersion` applies to singletons. When the selected shared version does not satisfy `requiredVersion` and `strictVersion` is `true`, host initialization or remote loading fails. Otherwise the runtime logs a warning and uses that version. An unconstrained requirement, including `requiredVersion: false`, does not produce a version mismatch.
 
 #### Unsupported Option Warnings
 
