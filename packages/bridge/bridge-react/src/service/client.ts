@@ -6,6 +6,7 @@ import {
 } from '@module-federation/enhanced/runtime';
 import {
   getResourceUrl,
+  isStaticResourcesEqual,
   loadScript,
   type ModuleInfo,
 } from '@module-federation/sdk';
@@ -15,7 +16,34 @@ import { validateServiceClient } from './protocol';
 
 const locks = new Map<string, Promise<unknown>>();
 const entries = new Map<string, Set<object>>();
+const loadedContainers = new Map<
+  string,
+  { url: string; buildVersion?: string; container: unknown }
+>();
 let sequence = 0;
+
+function stripInternalServiceParams(rawUrl: string): string {
+  try {
+    const parsed = new URL(rawUrl);
+    parsed.searchParams.delete('mf_service_view');
+    parsed.searchParams.delete('mf_service_build');
+    return parsed.href;
+  } catch {
+    return rawUrl;
+  }
+}
+
+function hasExistingScriptTag(targetUrl: string): boolean {
+  if (typeof document === 'undefined') return false;
+  const scripts = document.getElementsByTagName('script');
+  for (let i = 0; i < scripts.length; i++) {
+    const src = scripts[i].getAttribute('src');
+    if (src && isStaticResourcesEqual(src, targetUrl)) {
+      return true;
+    }
+  }
+  return false;
+}
 function hashViewKey(input: string): string {
   // Two independent 32-bit FNV-1a lanes yield a compact 16-char hex view key
   // without bloating script URLs with base64-encoded manifest URLs.
@@ -146,8 +174,40 @@ export async function loadServiceClient(
         .catch(() => {})
         .then(async () => {
           const url = new URL(remoteInfo.entry);
-          if (remoteInfo.buildVersion)
+          url.searchParams.delete('mf_service_view');
+          const cleanHref = url.href;
+          const cached = loadedContainers.get(key);
+          if (
+            cached &&
+            cached.url === cleanHref &&
+            cached.buildVersion === remoteInfo.buildVersion &&
+            (globalThis as any)[key] === cached.container
+          ) {
+            return cached.container;
+          }
+          const hostLoaded = parent.moduleCache?.get(remoteInfo.name);
+          if (
+            hostLoaded?.remoteEntryExports &&
+            hostLoaded.remoteInfo.buildVersion === remoteInfo.buildVersion &&
+            stripInternalServiceParams(hostLoaded.remoteInfo.entry) ===
+              cleanHref
+          ) {
+            loadedContainers.set(key, {
+              url: cleanHref,
+              buildVersion: remoteInfo.buildVersion,
+              container: hostLoaded.remoteEntryExports,
+            });
+            return hostLoaded.remoteEntryExports;
+          }
+          if (
+            remoteInfo.buildVersion &&
+            ((cached &&
+              cached.url === cleanHref &&
+              cached.buildVersion !== remoteInfo.buildVersion) ||
+              hasExistingScriptTag(cleanHref))
+          ) {
             url.searchParams.set('mf_service_build', remoteInfo.buildVersion);
+          }
           await loadScript(url.href, {
             attrs: {},
             createScriptHook(url, attrs) {
@@ -161,6 +221,11 @@ export async function loadServiceClient(
           const container = (globalThis as any)[key];
           if (!container)
             throw Error(`Service client entry did not publish ${key}`);
+          loadedContainers.set(key, {
+            url: cleanHref,
+            buildVersion: remoteInfo.buildVersion,
+            container,
+          });
           return container;
         });
       locks.set(key, loading);

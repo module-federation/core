@@ -153,14 +153,83 @@ it('supports root expose "." without trailing slash and produces order-independe
     expect(first.factory).toBe(factory);
     expect(second.factory).toBe(factory);
     expect(get).toHaveBeenCalledWith('.');
-    expect(loadedUrls).toHaveLength(1);
-    const viewParam = new URL(loadedUrls[0]).searchParams.get(
-      'mf_service_view',
+    expect(loadedUrls).toEqual(['https://service.test/root-v1/entry.js']);
+    const globalLoadingKeys = Object.keys(
+      globalThis.__GLOBAL_LOADING_REMOTE_ENTRY__,
     );
+    expect(globalLoadingKeys).toHaveLength(1);
+    const viewParam = globalLoadingKeys[0].match(
+      /mf_service_view=([^:&]+)/,
+    )?.[1];
     expect(viewParam).toMatch(/^[0-9a-f]{16}$/);
   } finally {
     first.release();
     second.release();
+  }
+});
+
+it('reuses an already-loaded Host container for the same buildVersion without re-fetching remoteEntry, while cache-busting unhashed URLs on new buildVersion', async () => {
+  const hostFactory = () => ({ render() {}, destroy() {} });
+  const hostContainer = {
+    init() {},
+    get: jest.fn(async () => () => ({ default: hostFactory })),
+  };
+  const unhashedSnapshot = (buildVersion: string) => ({
+    ...snapshot(buildVersion),
+    version: 'https://service.test/vmok-manifest.json',
+    publicPath: 'https://service.test/',
+    remoteEntry: 'vmok-remote-entry.js',
+  });
+  const parent = createInstance({ name: 'parent-reuse', shared: {} });
+  parent.moduleCache.set(name, {
+    remoteInfo: {
+      name,
+      entry: 'https://service.test/vmok-remote-entry.js',
+      buildVersion: 'build-1',
+    },
+    remoteEntryExports: hostContainer,
+  } as any);
+
+  const loadedUrls: string[] = [];
+  const nextFactory = () => ({ render() {}, destroy() {} });
+  jest.mocked(sdk.loadScript).mockImplementation(async (url) => {
+    loadedUrls.push(url);
+    (globalThis as any)[name] = {
+      init() {},
+      get: async () => () => ({ default: nextFactory }),
+    };
+  });
+
+  // Same buildVersion as Host moduleCache -> 0 script network fetches!
+  const reused = await loadServiceClient(
+    {
+      name,
+      expose: './App',
+      snapshot: unhashedSnapshot('build-1'),
+    },
+    parent,
+  );
+  expect(reused.factory).toBe(hostFactory);
+  expect(loadedUrls).toEqual([]);
+
+  // New buildVersion ('build-2') deployed at the exact same unhashed URL ->
+  // appends mf_service_build=build-2 so browser cache does not serve 'build-1'.
+  const updated = await loadServiceClient(
+    {
+      name,
+      expose: './App',
+      snapshot: unhashedSnapshot('build-2'),
+    },
+    parent,
+  );
+  try {
+    expect(updated.factory).toBe(nextFactory);
+    expect(loadedUrls).toEqual([
+      'https://service.test/vmok-remote-entry.js?mf_service_build=build-2',
+    ]);
+  } finally {
+    reused.release();
+    updated.release();
   }
 });
 

@@ -42,7 +42,7 @@ export interface BridgeSSRBrowserRuntime {
     instanceId: string,
     container: HTMLElement,
   ): import('./ssr-stream/protocol').BridgeBrowserSession | undefined;
-  release(instanceId: string, container: HTMLElement): void;
+  release(instanceId: string, container?: HTMLElement): void;
   fallback?(error?: unknown): void;
 }
 

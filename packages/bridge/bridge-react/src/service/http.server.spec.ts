@@ -682,6 +682,9 @@ describe('Pure static CSR direct mode & Producer CORS', () => {
       expect(res.status).toBe(c.status);
       if (c.acao) {
         expect(res.headers.get('access-control-allow-origin')).toBe(c.acao);
+        expect(res.headers.get('access-control-allow-credentials')).toBe(
+          'true',
+        );
         expect(res.headers.get('access-control-allow-headers')).toContain(
           'x-mf-bridge-buffer-bytes',
         );
@@ -689,6 +692,33 @@ describe('Pure static CSR direct mode & Producer CORS', () => {
       }
     }
     expect(fDefault.render).not.toHaveBeenCalled();
+
+    // Preflight with custom headers (for example Authorization / X-Tenant) reflects allowed headers.
+    const preflightWithCustomHeaders = await corsAllowlistHandler(
+      new Request('https://service.test/render', {
+        method: 'OPTIONS',
+        headers: {
+          origin: 'https://static-csr.test',
+          'access-control-request-headers':
+            'Authorization, X-Tenant-Id, content-type',
+        },
+      }),
+    );
+    expect(preflightWithCustomHeaders.status).toBe(204);
+    expect(
+      preflightWithCustomHeaders.headers.get(
+        'access-control-allow-credentials',
+      ),
+    ).toBe('true');
+    expect(
+      preflightWithCustomHeaders.headers.get('access-control-allow-headers'),
+    ).toContain('authorization');
+    expect(
+      preflightWithCustomHeaders.headers.get('access-control-allow-headers'),
+    ).toContain('x-tenant-id');
+    expect(preflightWithCustomHeaders.headers.get('vary')).toBe(
+      'Origin, Access-Control-Request-Headers',
+    );
 
     const result = await fetchBridgeService(input(), {
       url: 'https://service.test/render',

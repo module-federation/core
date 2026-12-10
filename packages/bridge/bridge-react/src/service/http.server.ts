@@ -119,9 +119,43 @@ function evaluateCorsRequest(
     allowed: true,
     headers: {
       'access-control-allow-origin': requestOrigin,
+      'access-control-allow-credentials': 'true',
       'access-control-expose-headers': 'x-mf-bridge-cache',
       vary: 'Origin',
     },
+  };
+}
+
+const VALID_HEADER_TOKEN_LIST_RE = /^[!#$%&'*+\-.^_`|~0-9A-Za-z,\s]+$/;
+
+function resolveCorsPreflightHeaders(
+  request: Request,
+  corsHeaders: Record<string, string>,
+): Record<string, string> {
+  const baseAllowed = ['content-type', 'accept', BUFFER_HEADER];
+  const requested = request.headers.get('access-control-request-headers');
+  if (!requested || !VALID_HEADER_TOKEN_LIST_RE.test(requested)) {
+    return {
+      ...corsHeaders,
+      'access-control-allow-methods': 'POST, OPTIONS',
+      'access-control-allow-headers': baseAllowed.join(', '),
+      'access-control-max-age': '86400',
+    };
+  }
+  const seen = new Set(baseAllowed);
+  for (const rawToken of requested.split(',')) {
+    const token = rawToken.trim().toLowerCase();
+    if (token && !seen.has(token)) seen.add(token);
+  }
+  const vary = corsHeaders.vary
+    ? `${corsHeaders.vary}, Access-Control-Request-Headers`
+    : 'Access-Control-Request-Headers';
+  return {
+    ...corsHeaders,
+    vary,
+    'access-control-allow-methods': 'POST, OPTIONS',
+    'access-control-allow-headers': [...seen].join(', '),
+    'access-control-max-age': '86400',
   };
 }
 
@@ -193,12 +227,7 @@ export function createBridgeServiceHandlerForPlatform(
         }
         return new Response(null, {
           status: 204,
-          headers: {
-            ...cors.headers,
-            'access-control-allow-methods': 'POST, OPTIONS',
-            'access-control-allow-headers': `content-type, accept, ${BUFFER_HEADER}`,
-            'access-control-max-age': '86400',
-          },
+          headers: resolveCorsPreflightHeaders(request, cors.headers),
         });
       }
       if (!cors.allowed) {

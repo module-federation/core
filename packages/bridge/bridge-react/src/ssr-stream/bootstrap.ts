@@ -280,6 +280,7 @@ export function bridgeStreamBootstrap(
     }
     state.updateChannel?.fail(error);
     state.flightChannel?.fail(error);
+    if (!state.meta) state.rejectClient(error);
     if (!state.complete) {
       if (!tombstone) state.complete = true;
       state.reject(error);
@@ -326,11 +327,27 @@ export function bridgeStreamBootstrap(
       rejectReady = no;
     });
     ready.catch(() => {});
+    let resolveClient: (value: any) => void = () => {};
+    let rejectClient: (reason: unknown) => void = () => {};
+    const clientReady = new Promise<any>((yes, no) => {
+      resolveClient = yes;
+      rejectClient = no;
+    });
+    clientReady.catch(() => {});
+    let resolvePainted: () => void = () => {};
+    const painted = new Promise<void>((yes) => {
+      resolvePainted = yes;
+    });
     const state: any = {
       done,
       ready,
+      clientReady,
+      painted,
       resolveReady,
       rejectReady,
+      resolveClient,
+      rejectClient,
+      resolvePainted,
       resolve,
       reject,
       pending: [],
@@ -360,11 +377,13 @@ export function bridgeStreamBootstrap(
         throw Error('Bridge SSR supports inline classic scripts only');
       }
     });
-    if (!state.hasHTML) {
+    const firstHTML = !state.hasHTML;
+    if (firstHTML) {
       container.replaceChildren();
       state.hasHTML = true;
     }
     container.appendChild(template.content);
+    if (firstHTML) state.resolvePainted();
     scripts.forEach((old) => {
       const type = old.getAttribute('type');
       if (
@@ -503,6 +522,7 @@ export function bridgeStreamBootstrap(
               ))
           )
             throw Error('Invalid Bridge stylesheet metadata');
+          state.resolveClient(state.client);
           if (frame.stylesheets?.length) {
             state.stylesReady = false;
             const resources = Array.from(new Set(frame.stylesheets)).map(

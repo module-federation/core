@@ -208,6 +208,11 @@ async function defaultFetchFlight(
     {
       url: endpoint.href,
       timeoutMs: service.timeoutMs,
+      ...(service.credentials !== undefined
+        ? { credentials: service.credentials }
+        : {}),
+      ...(service.headers !== undefined ? { headers: service.headers } : {}),
+      ...(service.fetch !== undefined ? { fetch: service.fetch } : {}),
     },
   );
 
