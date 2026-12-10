@@ -78,7 +78,7 @@ function getNormalizedShared(
 
   // default requiredVersion
   for (const sharedName of Object.keys(shared)) {
-    if (!shared[sharedName].requiredVersion) {
+    if (shared[sharedName].requiredVersion === undefined) {
       shared[sharedName].requiredVersion =
         pkg.dependencies?.[sharedName] || pkg.devDependencies?.[sharedName];
     }
