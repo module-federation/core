@@ -1,99 +1,295 @@
 import { loadServiceClient } from './client';
-import type { ModuleFederationRuntimePlugin } from '@module-federation/enhanced/runtime';
+import type {
+  ModuleFederation,
+  ModuleFederationRuntimePlugin,
+} from '@module-federation/enhanced/runtime';
+import type { Manifest, ModuleInfo } from '@module-federation/sdk';
 import { installBridgeProvenance } from '../remote/provenance';
 import {
   registerBridgeServices,
   registerBridgeServiceIngress,
   type BrowserBridgeServiceOptions,
 } from './config';
+
+function normalizeExposeKey(expose: string | undefined): string {
+  if (!expose || expose === '.' || expose === './') return '.';
+  return expose.replace(/^\.\//, '');
+}
+
+function hasServicePath(item: unknown): item is {
+  moduleName?: string;
+  modulePath?: string;
+  render?: string;
+  servicePath?: string;
+} {
+  return Boolean(
+    item &&
+    typeof item === 'object' &&
+    Object.prototype.hasOwnProperty.call(item, 'servicePath'),
+  );
+}
+
+function findSnapshotModule(snapshot: unknown, expose: string) {
+  if (
+    !snapshot ||
+    typeof snapshot !== 'object' ||
+    !('modules' in snapshot) ||
+    !Array.isArray((snapshot as { modules?: unknown }).modules)
+  ) {
+    return undefined;
+  }
+  const target = normalizeExposeKey(expose);
+  return (
+    snapshot as {
+      modules: Array<{
+        moduleName?: string;
+        modulePath?: string;
+        render?: string;
+        servicePath?: string;
+      }>;
+    }
+  ).modules.find(
+    (item) =>
+      item.modulePath === expose ||
+      normalizeExposeKey(item.modulePath) === target ||
+      normalizeExposeKey(item.moduleName) === target,
+  );
+}
+
+function enrichSnapshotFromManifest(
+  remoteSnapshot: ModuleInfo,
+  manifestJson?: Manifest,
+): ModuleInfo {
+  if (!manifestJson || !remoteSnapshot || typeof remoteSnapshot !== 'object') {
+    return remoteSnapshot;
+  }
+  let patched: ModuleInfo & { serviceBaseUrl?: string } = remoteSnapshot;
+  let cloned = false;
+  const ensureClone = () => {
+    if (!cloned) {
+      patched = { ...remoteSnapshot };
+      cloned = true;
+    }
+    return patched;
+  };
+  const serviceBaseUrl = manifestJson.metaData?.serviceBaseUrl;
+  if (
+    serviceBaseUrl !== undefined &&
+    !('serviceBaseUrl' in remoteSnapshot && remoteSnapshot.serviceBaseUrl)
+  ) {
+    ensureClone().serviceBaseUrl = serviceBaseUrl;
+  }
+  if (
+    Array.isArray(manifestJson.exposes) &&
+    'modules' in patched &&
+    Array.isArray(patched.modules)
+  ) {
+    let modulesChanged = false;
+    const nextModules = patched.modules.map((mod) => {
+      const target = normalizeExposeKey(mod.modulePath || mod.moduleName);
+      const expose = manifestJson.exposes.find(
+        (item) =>
+          normalizeExposeKey(item.path) === target ||
+          normalizeExposeKey(item.name) === target,
+      );
+      if (!expose) return mod;
+      const missingServicePath =
+        Object.prototype.hasOwnProperty.call(expose, 'servicePath') &&
+        !Object.prototype.hasOwnProperty.call(mod, 'servicePath');
+      const missingRender =
+        expose.render !== undefined && mod.render === undefined;
+      if (!missingServicePath && !missingRender) return mod;
+      modulesChanged = true;
+      return {
+        ...mod,
+        ...(missingRender ? { render: expose.render } : {}),
+        ...(missingServicePath ? { servicePath: expose.servicePath } : {}),
+      };
+    });
+    if (modulesChanged) {
+      (ensureClone() as { modules: typeof nextModules }).modules = nextModules;
+    }
+  }
+  return patched;
+}
+
+function createServiceLazyModule(
+  name: string,
+  expose: string,
+  snapshot: ModuleInfo,
+  origin: ModuleFederation,
+) {
+  // Discover Service identity without evaluating a stale client application.
+  // CSR-only mounts use this lazy fallback. SSR mounts load from the stream.
+  const module = {
+    default: async () => {
+      const selected = await loadServiceClient(
+        {
+          name,
+          expose,
+          snapshot,
+        },
+        origin,
+      );
+      try {
+        const provider = selected.factory();
+        const destroy = provider.destroy.bind(provider);
+        provider.destroy = async (info) => {
+          try {
+            await destroy(info);
+          } finally {
+            selected.release();
+          }
+        };
+        return provider;
+      } catch (error) {
+        selected.release();
+        throw error;
+      }
+    },
+  };
+  Object.defineProperty(module, '__esModule', { value: true });
+  return module;
+}
+
 export default function bridgeServicePlugin(
   options: BrowserBridgeServiceOptions,
 ): ModuleFederationRuntimePlugin {
+  const resolvedSnapshots = new Map<string, ModuleInfo>();
+  const loadRemoteSnapshot: ModuleFederationRuntimePlugin['loadRemoteSnapshot'] =
+    (args) => {
+      const enriched = enrichSnapshotFromManifest(
+        args.remoteSnapshot,
+        args.manifestJson,
+      );
+      if (args.moduleInfo?.name && enriched) {
+        resolvedSnapshots.set(args.moduleInfo.name, enriched);
+      }
+      return enriched === args.remoteSnapshot
+        ? args
+        : { ...args, remoteSnapshot: enriched };
+    };
+  const generatePreloadAssets = (async ({ preloadOptions, remoteSnapshot }) => {
+    if (
+      !('modules' in remoteSnapshot) ||
+      !Array.isArray(remoteSnapshot.modules) ||
+      !remoteSnapshot.modules.length
+    )
+      return;
+    const exposes = preloadOptions.preloadConfig.exposes;
+    const allRequestedAreServices = exposes?.length
+      ? exposes.every((expose) =>
+          hasServicePath(findSnapshotModule(remoteSnapshot, expose)),
+        )
+      : remoteSnapshot.modules.every(hasServicePath);
+    if (allRequestedAreServices)
+      return { cssAssets: [], jsAssetsWithoutEntry: [], entryAssets: [] };
+  }) as ModuleFederationRuntimePlugin['generatePreloadAssets'];
+
   return {
     name: 'bridge-service',
-    generatePreloadAssets: (async ({ preloadOptions, remoteSnapshot }) => {
-      if (
-        !('modules' in remoteSnapshot) ||
-        !Array.isArray(remoteSnapshot.modules)
-      )
-        return;
-      const exposes = preloadOptions.preloadConfig.exposes;
-      if (
-        exposes?.length &&
-        exposes.every((expose) =>
-          remoteSnapshot.modules.some(
-            (item) =>
-              (item.modulePath === expose ||
-                item.moduleName === expose.replace(/^\.\//, '')) &&
-              Object.prototype.hasOwnProperty.call(item, 'servicePath'),
-          ),
-        )
-      )
-        return { cssAssets: [], jsAssetsWithoutEntry: [], entryAssets: [] };
-    }) as ModuleFederationRuntimePlugin['generatePreloadAssets'],
+    loadRemoteSnapshot,
+    generatePreloadAssets,
     beforeLoadRemote(match) {
       const snapshot = match.remoteSnapshot;
-      const metadata =
-        snapshot && 'modules' in snapshot && Array.isArray(snapshot.modules)
-          ? snapshot.modules.find(
-              (item) =>
-                item.modulePath === match.expose ||
-                item.moduleName === match.expose.replace(/^\.\//, ''),
-            )
-          : undefined;
-      if (
-        !metadata ||
-        !Object.prototype.hasOwnProperty.call(metadata, 'servicePath')
-      )
-        return;
-      // Discover Service identity without evaluating a stale client application.
-      // CSR-only mounts use this lazy fallback. SSR mounts load from the stream.
-      const module = {
-        default: async () => {
-          const selected = await loadServiceClient(
-            {
-              name: match.remote.name,
-              expose: match.expose,
-              snapshot: snapshot!,
-            },
-            match.origin,
-          );
-          try {
-            const provider = selected.factory();
-            const destroy = provider.destroy.bind(provider);
-            provider.destroy = async (info) => {
-              try {
-                await destroy(info);
-              } finally {
-                selected.release();
-              }
-            };
-            return provider;
-          } catch (error) {
-            selected.release();
-            throw error;
-          }
-        },
-      };
-      Object.defineProperty(module, '__esModule', { value: true });
+      const metadata = findSnapshotModule(snapshot, match.expose);
+      if (!hasServicePath(metadata)) return;
+      const module = createServiceLazyModule(
+        match.remote.name,
+        match.expose,
+        snapshot!,
+        match.origin,
+      );
       return { factory: () => module };
     },
     apply(instance) {
       installBridgeProvenance(instance);
       const configuredServices = options.services || {};
-      const mergedServices = options.direct
-        ? {
-            ...configuredServices,
-            '*': {
-              direct: true,
-              ...configuredServices['*'],
-            },
-          }
-        : configuredServices;
-      registerBridgeServices(instance, mergedServices);
+      const defaultOptions = {
+        ...(options.direct ? { direct: true } : {}),
+        ...(options.credentials !== undefined
+          ? { credentials: options.credentials }
+          : {}),
+        ...(options.headers !== undefined ? { headers: options.headers } : {}),
+        ...(options.fetch !== undefined ? { fetch: options.fetch } : {}),
+      };
+      registerBridgeServices(
+        instance,
+        configuredServices,
+        Object.keys(defaultOptions).length ? defaultOptions : undefined,
+      );
       if (typeof options.ingressPath === 'string' && options.ingressPath) {
         registerBridgeServiceIngress(instance, options.ingressPath);
       }
+      const hasBeforeLoadRemote =
+        typeof instance.remoteHandler?.hooks?.lifecycle?.beforeLoadRemote
+          ?.on === 'function';
+      if (
+        hasBeforeLoadRemote ||
+        typeof instance.remoteHandler?.hooks?.lifecycle?.loadEntry?.on !==
+          'function'
+      ) {
+        return;
+      }
+      // Older MF 2.x / Vmok Host runtimes do not have `beforeLoadRemote`.
+      // Intercept Service exposes via `loadEntry` / `getModuleFactory` so
+      // `loadRemote(id)` resolves immediately from manifest metadata without
+      // downloading `remoteEntry.js` or sync JS/CSS chunks ahead of Service POST.
+      const lookupSnapshot = (remoteInfo: {
+        name: string;
+        version?: string;
+        entry?: string;
+      }): ModuleInfo | undefined =>
+        resolvedSnapshots.get(remoteInfo.name) ||
+        (instance.snapshotHandler?.getGlobalRemoteInfo?.(remoteInfo as any)
+          ?.remoteSnapshot as ModuleInfo | undefined);
+
+      return {
+        loadRemoteSnapshot,
+        generatePreloadAssets,
+        afterResolve(match) {
+          if (match.remote?.name && match.remoteSnapshot) {
+            resolvedSnapshots.set(match.remote.name, match.remoteSnapshot);
+          }
+          return match;
+        },
+        async loadEntry({ remoteInfo }) {
+          const snapshot = lookupSnapshot(remoteInfo);
+          if (
+            !snapshot ||
+            !('modules' in snapshot) ||
+            !Array.isArray(snapshot.modules) ||
+            !snapshot.modules.length ||
+            !snapshot.modules.every(hasServicePath)
+          ) {
+            return;
+          }
+          return {
+            init() {},
+            async get(expose: string) {
+              const module = createServiceLazyModule(
+                remoteInfo.name,
+                expose,
+                snapshot,
+                instance,
+              );
+              return () => module;
+            },
+          } as any;
+        },
+        getModuleFactory({ expose, moduleInfo }) {
+          const snapshot = lookupSnapshot(moduleInfo);
+          const metadata = findSnapshotModule(snapshot, expose);
+          if (!snapshot || !hasServicePath(metadata)) return;
+          const module = createServiceLazyModule(
+            moduleInfo.name,
+            expose,
+            snapshot,
+            instance,
+          );
+          return () => module;
+        },
+      };
     },
   };
 }

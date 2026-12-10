@@ -125,7 +125,9 @@ it('hands off an empty container, hydrates once before done, and retains the net
     expect(view.container.querySelector('[data-mf-bridge]')!.textContent).toBe(
       'initial: 0',
     );
-    expect(view.container.textContent).toContain('Loading service');
+    await waitFor(() =>
+      expect(view.container.textContent).not.toContain('Loading service'),
+    );
     expect(provider.render).not.toHaveBeenCalled();
     await act(async () => {
       load(() => provider);
@@ -285,3 +287,113 @@ it.each([true, false])(
     }
   },
 );
+
+it('starts loadServiceClient immediately on meta in parallel with HTML/ready and hides loading on first HTML chunk', async () => {
+  delete window.__MF_BRIDGE_SSR__;
+  const originalFetch = global.fetch;
+  let sendHTML!: () => void;
+  let sendReady!: () => void;
+  const htmlGate = new Promise<void>((resolve) => {
+    sendHTML = resolve;
+  });
+  const readyGate = new Promise<void>((resolve) => {
+    sendReady = resolve;
+  });
+  let root: Root;
+  const provider: BridgeProviderInstance = {
+    hydrate: jest.fn((info) => {
+      root = hydrateRoot(info.dom, <Counter label={info.label as string} />);
+    }),
+    render: jest.fn((info) => {
+      root.render(<Counter label={info.label as string} />);
+    }),
+    destroy: jest.fn(() => {
+      root.unmount();
+    }),
+  };
+  const release = jest.fn();
+  jest.mocked(loadServiceClient).mockResolvedValue({
+    factory: () => provider,
+    release,
+  });
+  global.fetch = jest.fn(async (_url, init) => {
+    const input = JSON.parse(init!.body as string);
+    const encoder = new TextEncoder();
+    return {
+      status: 200,
+      headers: { get: () => 'application/x-ndjson' },
+      body: new ReadableStream<Uint8Array>({
+        async start(controller) {
+          const send = (frame: unknown) =>
+            controller.enqueue(encoder.encode(JSON.stringify(frame) + '\n'));
+          send({
+            type: 'meta',
+            protocol: BRIDGE_PRODUCER_PROTOCOL,
+            buildVersion: 'build-1',
+            client,
+            identifierPrefix: input.request.identifierPrefix,
+            hydration: 'progressive',
+          });
+          await htmlGate;
+          send({
+            type: 'html',
+            html: renderToString(<Counter label={input.request.props.label} />),
+          });
+          await readyGate;
+          send({ type: 'ready', snapshot: {} });
+          send({ type: 'done' });
+          controller.close();
+        },
+      }),
+    } as unknown as Response;
+  });
+  try {
+    const view = render(
+      <RemoteAppWrapper
+        moduleName="weather/App"
+        instance={instance}
+        ssrInstanceId="parallel-service"
+        service={{
+          moduleName: 'weather/App',
+          url: '/render',
+        }}
+        loadProvider={async () => () => provider}
+        remoteProps={{ label: 'parallel' }}
+        loading={<span data-testid="svc-loading">Loading service</span>}
+      />,
+    );
+    // Before first HTML arrives: loading placeholder is visible, AND loadServiceClient
+    // has ALREADY started from the initial `meta` frame without waiting for `ready`!
+    expect(view.queryByTestId('svc-loading')).not.toBeNull();
+    await waitFor(() =>
+      expect(loadServiceClient).toHaveBeenCalledWith(client, instance),
+    );
+    expect(provider.hydrate).not.toHaveBeenCalled();
+
+    // First HTML chunk arrives (ready still pending): loading hides immediately!
+    await act(async () => {
+      sendHTML();
+    });
+    await waitFor(() =>
+      expect(
+        view.container.querySelector('[data-mf-bridge] button'),
+      ).not.toBeNull(),
+    );
+    await waitFor(() => expect(view.queryByTestId('svc-loading')).toBeNull());
+    expect(provider.hydrate).not.toHaveBeenCalled();
+
+    // Ready arrives: already-loaded client hydrates immediately.
+    await act(async () => {
+      sendReady();
+    });
+    await waitFor(() => expect(provider.hydrate).toHaveBeenCalledTimes(1));
+    view.unmount();
+    await waitFor(() => expect(provider.destroy).toHaveBeenCalledTimes(1));
+    expect(release).toHaveBeenCalledTimes(1);
+  } finally {
+    sendHTML();
+    sendReady();
+    global.fetch = originalFetch;
+    delete window.__MF_BRIDGE_SSR__;
+  }
+});

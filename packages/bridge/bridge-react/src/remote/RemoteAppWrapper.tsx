@@ -111,6 +111,7 @@ export const RemoteAppWrapper = forwardRef<
   };
   const ownerRef = useRef<Owner>();
   const [prepared, setPrepared] = useState<Owner>();
+  const [paintedOwner, setPaintedOwner] = useState<Owner>();
   const [error, setError] = useState<Error>();
 
   useEffect(() => {
@@ -265,18 +266,44 @@ export const RemoteAppWrapper = forwardRef<
           void service.done.catch(handleFailure);
         }
         if (hydration) {
+          // Hide CSR loading placeholder as soon as the first styled HTML chunk paints.
+          void hydration.session.painted?.then(() => {
+            if (owner.active) setPaintedOwner(owner);
+          });
           // Observe post-ready progressive stream errors independently of ready.
           void hydration.session.done.catch(handleFailure);
         }
         let factory;
         if (hydration && serviceOptions) {
-          const snapshot = await (hydration.session.ready ||
-            hydration.session.done);
-          if (!owner.active) return;
-          if (!snapshot.client || !instance)
-            throw Error('Service response has no client description');
-          const { loadServiceClient } = await import('../service/client');
-          const selected = await loadServiceClient(snapshot.client, instance);
+          const readyPromise =
+            hydration.session.ready || hydration.session.done;
+          const clientSource = hydration.session.clientReady
+            ? hydration.session.clientReady
+            : readyPromise.then((s) => s.client);
+          const loadClientPromise = clientSource.then(
+            async (selectedClient) => {
+              if (!owner.active) return undefined;
+              if (!selectedClient || !instance)
+                throw Error('Service response has no client description');
+              const { loadServiceClient } = await import('../service/client');
+              if (!owner.active) return undefined;
+              return loadServiceClient(selectedClient, instance);
+            },
+          );
+          let selected:
+            | Awaited<
+                ReturnType<typeof import('../service/client').loadServiceClient>
+              >
+            | undefined;
+          try {
+            [selected] = await Promise.all([loadClientPromise, readyPromise]);
+          } catch (err) {
+            void loadClientPromise
+              .then((res) => res?.release())
+              .catch(() => {});
+            throw err;
+          }
+          if (!selected) return;
           if (!owner.active) {
             selected.release();
             return;
@@ -349,7 +376,12 @@ export const RemoteAppWrapper = forwardRef<
   if (error) throw error;
   return (
     <>
-      {props.service && !prepared?.active && !serverHTML ? loading : null}
+      {props.service &&
+      !prepared?.active &&
+      !paintedOwner?.active &&
+      !serverHTML
+        ? loading
+        : null}
       <div
         ref={(element) => {
           dom.current = element;

@@ -377,6 +377,220 @@ describe('React remote runtime snapshot resolution', () => {
     },
   );
 
+  it('forwards credentials, merged headers, and custom fetch in direct: true mode and preloads client chunks in parallel', async () => {
+    delete window.__MF_BRIDGE_SSR__;
+    document.head.innerHTML = '';
+    const hydrate = jest.fn(({ dom }: { dom: HTMLElement }) => {
+      dom.dataset.hydrated = 'true';
+    });
+    const destroy = jest.fn();
+    const localRender = jest.fn();
+    const runtime = snapshotRuntime({
+      module: { default: () => ({ hydrate, destroy, render: localRender }) },
+      render: 'bridge',
+      servicePath: '_modern/mf/service/Card',
+    });
+    (runtime.snapshot as any).publicPath = 'https://cdn.producer.test/';
+    (runtime.snapshot as any).remoteEntry = 'vmok-remote-entry.js';
+    (runtime.snapshot.modules[0] as any).assets = {
+      js: {
+        sync: ['static/js/lib-router.js', 'static/js/expose-Card.js'],
+        async: [],
+      },
+      css: { sync: ['static/css/Card.css'], async: [] },
+    };
+    const customFetch = jest.fn(
+      async (url: RequestInfo | URL, init?: RequestInit) => {
+        expect(String(url)).toBe(
+          'https://service.test/_modern/mf/service/Card',
+        );
+        expect(init?.credentials).toBe('include');
+        expect(init?.headers).toMatchObject({
+          'x-global-auth': 'global-1',
+          'x-service-tenant': 'tenant-a',
+          'content-type': 'application/json',
+        });
+        // Parallel <link rel="preload"> hints must already be in document.head when POST fires!
+        const preloadHrefs = Array.from(
+          document.head.querySelectorAll('link[rel="preload"]'),
+        ).map((el) => el.getAttribute('href'));
+        expect(preloadHrefs).toEqual(
+          expect.arrayContaining([
+            'https://cdn.producer.test/vmok-remote-entry.js',
+            'https://cdn.producer.test/static/js/lib-router.js',
+            'https://cdn.producer.test/static/js/expose-Card.js',
+            'https://cdn.producer.test/static/css/Card.css',
+          ]),
+        );
+        const body = JSON.parse(init!.body as string);
+        const frames = [
+          {
+            type: 'meta',
+            protocol: BRIDGE_PRODUCER_PROTOCOL,
+            buildVersion: 'direct-build',
+            client: {
+              name: runtime.name,
+              expose: './Card',
+              snapshot: { ...runtime.snapshot, buildVersion: 'direct-build' },
+            },
+            identifierPrefix: body.request.identifierPrefix,
+            hydration: 'progressive',
+          },
+          { type: 'html', html: '<p>direct authed HTML</p>' },
+          { type: 'ready', snapshot: { ok: true } },
+          { type: 'done' },
+        ];
+        return {
+          status: 200,
+          headers: { get: () => 'application/x-ndjson' },
+          body: new ReadableStream({
+            start(controller) {
+              controller.enqueue(
+                new TextEncoder().encode(
+                  frames.map((frame) => JSON.stringify(frame)).join('\n') +
+                    '\n',
+                ),
+              );
+              controller.close();
+            },
+          }),
+        } as unknown as Response;
+      },
+    );
+    runtime.instance.registerPlugins([
+      bridgeServicePlugin({
+        direct: true,
+        credentials: 'include',
+        headers: {
+          'x-global-auth': 'global-1',
+          'x-service-tenant': 'default',
+        },
+        services: {
+          'alias/Card': {
+            headers: { 'x-service-tenant': 'tenant-a' },
+            fetch: customFetch as unknown as typeof fetch,
+          },
+        },
+      }),
+    ]);
+    jest.mocked(loadServiceClient).mockResolvedValue({
+      factory: () => ({ hydrate, destroy, render: localRender }),
+      release: jest.fn(),
+    });
+    try {
+      const view = render(
+        <ReactRemote
+          remote={() => runtime.instance.loadRemote('alias/Card')}
+          instance={runtime.instance}
+        />,
+      );
+      await screen.findByText('direct authed HTML');
+      await waitFor(() => expect(hydrate).toHaveBeenCalledTimes(1));
+      expect(customFetch).toHaveBeenCalledTimes(1);
+      expect(runtime.loadEntry).not.toHaveBeenCalled();
+      await act(async () => view.unmount());
+      await waitFor(() => expect(destroy).toHaveBeenCalledTimes(1));
+    } finally {
+      document.head.innerHTML = '';
+      delete window.__MF_BRIDGE_SSR__;
+    }
+  });
+
+  it('intercepts Service loadRemote without downloading remoteEntry even on legacy MF 2.x Host runtimes lacking beforeLoadRemote', async () => {
+    delete window.__MF_BRIDGE_SSR__;
+    const hydrate = jest.fn();
+    const destroy = jest.fn();
+    const localRender = jest.fn();
+    const runtime = snapshotRuntime({
+      module: { default: () => ({ hydrate, destroy, render: localRender }) },
+      render: 'bridge',
+      servicePath: 'producer/render',
+    });
+    // Simulate an MF 2.x / @vmok/runtime Host instance lacking `beforeLoadRemote`:
+    // remove `beforeLoadRemote` during plugin registration so `bridgeServicePlugin`
+    // installs its MF 2.x `loadEntry` / `getModuleFactory` fallback, then stub an
+    // inert `emit` so v3's `RemoteHandler.loadRemote` behaves like MF 2.x.
+    delete (runtime.instance.remoteHandler.hooks.lifecycle as any)
+      .beforeLoadRemote;
+    // Remove snapshotRuntime's test `loadEntry` override so only `bridgeServicePlugin`'s
+    // legacy `loadEntry` prevents real network `<script>` evaluation.
+    runtime.instance.remoteHandler.hooks.lifecycle.loadEntry.removeAll();
+    runtime.instance.registerPlugins([
+      bridgeServicePlugin({
+        direct: true,
+        credentials: 'include',
+      }),
+    ]);
+    (runtime.instance.remoteHandler.hooks.lifecycle as any).beforeLoadRemote = {
+      emit: async () => undefined,
+    };
+    const customFetch = jest.fn(
+      async (_url: RequestInfo | URL, init?: RequestInit) => {
+        expect(init?.credentials).toBe('include');
+        const body = JSON.parse(init!.body as string);
+        const frames = [
+          {
+            type: 'meta',
+            protocol: BRIDGE_PRODUCER_PROTOCOL,
+            buildVersion: 'legacy-host-build',
+            client: {
+              name: runtime.name,
+              expose: './Card',
+              snapshot: {
+                ...runtime.snapshot,
+                buildVersion: 'legacy-host-build',
+              },
+            },
+            identifierPrefix: body.request.identifierPrefix,
+            hydration: 'progressive',
+          },
+          { type: 'html', html: '<p>legacy host streaming HTML</p>' },
+          { type: 'ready', snapshot: {} },
+          { type: 'done' },
+        ];
+        return {
+          status: 200,
+          headers: { get: () => 'application/x-ndjson' },
+          body: new ReadableStream({
+            start(controller) {
+              controller.enqueue(
+                new TextEncoder().encode(
+                  frames.map((frame) => JSON.stringify(frame)).join('\n') +
+                    '\n',
+                ),
+              );
+              controller.close();
+            },
+          }),
+        } as unknown as Response;
+      },
+    );
+    const originalFetch = global.fetch;
+    global.fetch = customFetch as unknown as typeof fetch;
+    jest.mocked(loadServiceClient).mockResolvedValue({
+      factory: () => ({ hydrate, destroy, render: localRender }),
+      release: jest.fn(),
+    });
+    try {
+      const view = render(
+        <ReactRemote
+          remote={() => runtime.instance.loadRemote('alias/Card')}
+          instance={runtime.instance}
+        />,
+      );
+      await screen.findByText('legacy host streaming HTML');
+      await waitFor(() => expect(hydrate).toHaveBeenCalledTimes(1));
+      // Host loadEntry must NEVER have been invoked before Service POST!
+      expect(runtime.loadEntry).not.toHaveBeenCalled();
+      expect(customFetch).toHaveBeenCalledTimes(1);
+      await act(async () => view.unmount());
+      await waitFor(() => expect(destroy).toHaveBeenCalledTimes(1));
+    } finally {
+      global.fetch = originalFetch;
+      delete window.__MF_BRIDGE_SSR__;
+    }
+  });
+
   it.each(['noSSR', 'csr-recovery'])(
     'keeps explicit %s independent of invalid Service endpoint configuration',
     async (mode) => {

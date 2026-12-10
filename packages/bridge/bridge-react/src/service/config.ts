@@ -28,6 +28,10 @@ export interface BridgeServicePolicy {
    * over CORS. Defaults to `false` (recommended same-origin server ingress).
    */
   direct?: boolean;
+  /** Fetch credentials mode (for example `'include'` for cross-origin cookie authentication in browser direct mode). */
+  credentials?: RequestCredentials;
+  /** Transport HTTP headers attached to browser Service requests. */
+  headers?: Record<string, string>;
   /** Business request headers allowed to reach application loaders. */
   forwardHeaders?: string[];
   /** Service-to-service authentication, separate from business request headers. */
@@ -46,15 +50,22 @@ export interface BridgeServicePluginOptions {
   /** Default dynamic Fetch resolver across all Services in this runtime. */
   resolveFetch?: BridgeServiceFetchResolver;
 }
-export type BrowserBridgeServices = Record<
-  string,
-  Pick<BridgeServicePolicy, 'timeoutMs' | 'direct'>
+export type BrowserBridgeServicePolicy = Pick<
+  BridgeServicePolicy,
+  'timeoutMs' | 'direct' | 'credentials' | 'headers' | 'fetch'
 >;
+export type BrowserBridgeServices = Record<string, BrowserBridgeServicePolicy>;
 export interface BrowserBridgeServiceOptions {
   /** A same-origin path prefix. The resolved module ID is appended as one segment. Optional when `direct: true` is used. */
   ingressPath?: string | false;
   /** Default all browser Service requests to direct cross-origin Producer endpoints (requires Producer CORS). @default false */
   direct?: boolean;
+  /** Default Fetch credentials mode (for example `'include'` for cross-origin cookie auth) across browser Service requests. */
+  credentials?: RequestCredentials;
+  /** Default HTTP transport headers attached to browser Service requests. */
+  headers?: Record<string, string>;
+  /** Default custom Fetch implementation across browser Service requests. */
+  fetch?: typeof fetch;
   services?: BrowserBridgeServices;
 }
 // ESM and CJS runtime plugins can coexist in one bundler compilation. Bind
@@ -63,8 +74,8 @@ const bindings = Symbol.for('module-federation/bridge-services');
 const defaults = Symbol.for('module-federation/bridge-service-defaults');
 const ingress = Symbol.for('module-federation/bridge-service-ingress');
 type ServiceDefaults = Pick<
-  BridgeServicePluginOptions,
-  'fetch' | 'resolveFetch'
+  BridgeServicePolicy,
+  'direct' | 'timeoutMs' | 'credentials' | 'headers' | 'fetch' | 'resolveFetch'
 >;
 type ServiceRuntime = ModuleFederation & {
   [bindings]?: BridgeServices | (() => BridgeServices);
@@ -157,6 +168,18 @@ export function getDirectBridgeServiceUrl(
   }
   return getServiceUrl(candidate.serviceBaseUrl, metadata.servicePath);
 }
+function mergeHeaderRecords(
+  ...layers: Array<Record<string, string> | undefined>
+): Record<string, string> | undefined {
+  let merged: Record<string, string> | undefined;
+  for (const layer of layers) {
+    if (layer) {
+      merged = { ...merged, ...layer };
+    }
+  }
+  return merged;
+}
+
 export function getBridgeService(instance: ModuleFederation, id: string) {
   // Callers resolve policy only after identifying the current Service expose.
   // Registering a nested container must not require its private server context.
@@ -172,10 +195,16 @@ export function getBridgeService(instance: ModuleFederation, id: string) {
         (id === remote.alias || id.startsWith(`${remote.alias}/`))),
   );
   if (!remote) {
+    const mergedHeaders = mergeHeaderRecords(
+      fallbackDefaults?.headers,
+      services?.['*']?.headers,
+      services?.[id]?.headers,
+    );
     return {
       ...fallbackDefaults,
       ...services?.['*'],
       ...services?.[id],
+      ...(mergedHeaders !== undefined ? { headers: mergedHeaders } : {}),
       moduleName: id,
     };
   }
@@ -187,6 +216,15 @@ export function getBridgeService(instance: ModuleFederation, id: string) {
   );
   const canonical = remote.name + expose;
   const alias = (remote.alias || remote.name) + expose;
+  const mergedHeaders = mergeHeaderRecords(
+    fallbackDefaults?.headers,
+    services?.['*']?.headers,
+    services?.[remote.name]?.headers,
+    remote.alias ? services?.[remote.alias]?.headers : undefined,
+    services?.[canonical]?.headers,
+    services?.[alias]?.headers,
+    services?.[id]?.headers,
+  );
   const merged = {
     ...fallbackDefaults,
     ...services?.['*'],
@@ -195,11 +233,17 @@ export function getBridgeService(instance: ModuleFederation, id: string) {
     ...services?.[canonical],
     ...services?.[alias],
     ...services?.[id],
+    ...(mergedHeaders !== undefined ? { headers: mergedHeaders } : {}),
   };
   return {
     ...merged,
     moduleName: alias,
   };
+}
+export interface BrowserServicePreloadAssets {
+  scripts?: string[];
+  moduleScripts?: string[];
+  styles?: string[];
 }
 export interface BrowserServiceRequest {
   moduleName: string;
@@ -208,6 +252,11 @@ export interface BrowserServiceRequest {
   direct?: boolean;
   buildVersion?: string;
   timeoutMs?: number;
+  credentials?: RequestCredentials;
+  headers?: Record<string, string>;
+  fetch?: typeof fetch;
+  /** Optional non-blocking browser preload hints kicked off in parallel with the Service POST request. */
+  preloadAssets?: BrowserServicePreloadAssets;
 }
 
 export function resolveBrowserService(
@@ -220,6 +269,13 @@ export function resolveBrowserService(
 ): BrowserServiceRequest | undefined {
   if (!id || !instance || !instance.options?.remotes) return undefined;
   const binding = getBridgeService(instance, id);
+  const transportExtras = {
+    ...(binding.credentials !== undefined
+      ? { credentials: binding.credentials }
+      : {}),
+    ...(binding.headers !== undefined ? { headers: binding.headers } : {}),
+    ...(binding.fetch !== undefined ? { fetch: binding.fetch } : {}),
+  };
   if (binding.direct) {
     const directUrl =
       options?.directUrl ||
@@ -233,6 +289,7 @@ export function resolveBrowserService(
       url: directUrl,
       direct: true,
       timeoutMs: binding.timeoutMs,
+      ...transportExtras,
     };
   }
   const ingressUrl = getBridgeServiceIngress(instance, binding.moduleName);
@@ -248,5 +305,6 @@ export function resolveBrowserService(
     moduleName: binding.moduleName,
     url: ingressUrl,
     timeoutMs: binding.timeoutMs,
+    ...transportExtras,
   };
 }
