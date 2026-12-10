@@ -24,7 +24,15 @@ import type { RemoteAppWrapperProps } from './remote/RemoteAppWrapper';
 import { createLazyComponentResource } from './lazy/createLazyComponent';
 import { autoFetchDataPlugin } from './lazy';
 import { initializeRemoteDataFetch } from './lazy/data-fetch/runtime-plugin';
+import {
+  ensureGlobalBridgeProvenance,
+  getBridgeLoadedRemoteInfo,
+  hasBridgeProvenance,
+  installBridgeProvenance,
+} from './remote/provenance';
 import type { BridgeProviderInstance } from './types';
+
+ensureGlobalBridgeProvenance();
 
 type Namespace = Record<string, any> & { [key: symbol]: unknown };
 const configured = new WeakSet<ModuleFederation>();
@@ -197,6 +205,7 @@ function createConsumer<P extends object>(
               throw new Error(
                 'An initialized MF runtime instance is required.',
               );
+            installBridgeProvenance(instance);
             if (!configured.has(instance)) {
               instance.registerPlugins([autoFetchDataPlugin()]);
               configured.add(instance);
@@ -208,21 +217,12 @@ function createConsumer<P extends object>(
             // The loader executes the module before protocol discovery. SSR
             // reserves this work before it starts, including late Bridge jobs.
             const value = await options.remote();
-            const handler = instance.remoteHandler as {
-              getLoadedRemoteInfo?: (value: unknown) =>
-                | {
-                    remoteMatchInfo?: RemoteMatch;
-                    id: string;
-                    recovered: boolean;
-                    isModule: boolean;
-                  }
-                | undefined;
-            };
-            let source = handler.getLoadedRemoteInfo?.(value);
+            const provenanceAvailable = hasBridgeProvenance(instance);
+            let source = getBridgeLoadedRemoteInfo(instance, value);
             let selectedNamespace: Namespace | undefined;
             if (
               !source &&
-              handler.getLoadedRemoteInfo &&
+              provenanceAvailable &&
               value &&
               typeof value === 'object'
             ) {
@@ -230,7 +230,7 @@ function createConsumer<P extends object>(
               // returns. Identify only the export actually requested here.
               const exportName = options.exportName || 'default';
               const selected = (value as Namespace)[exportName];
-              source = handler.getLoadedRemoteInfo(selected);
+              source = getBridgeLoadedRemoteInfo(instance, selected);
               if (source) selectedNamespace = { [exportName]: selected };
             }
             if (source) {
@@ -246,7 +246,7 @@ function createConsumer<P extends object>(
               // Older runtimes only identify module namespaces. Never guess
               // the source of a default export or another runtime's object.
               module = namespace(value);
-              const identity = !handler.getLoadedRemoteInfo && module[moduleId];
+              const identity = !provenanceAvailable && module[moduleId];
               if (typeof identity !== 'string')
                 throw new Error(
                   'The remote loader returned no MF module identity for this runtime instance. Load the value with the same updated runtime instance.',
@@ -488,6 +488,8 @@ export function createReactRemoteFactory(
   return function createReactRemote<P extends object = Record<string, unknown>>(
     options: CreateReactRemoteOptions,
   ): React.ComponentType<P> {
+    ensureGlobalBridgeProvenance();
+    installBridgeProvenance(options.instance);
     return createConsumer<P>(() => options, RemoteApp, useEnvironment);
   } as CreateReactRemote;
 }

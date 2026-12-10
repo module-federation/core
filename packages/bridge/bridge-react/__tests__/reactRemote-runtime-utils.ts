@@ -1,5 +1,6 @@
 import { ModuleFederation, helpers } from '@module-federation/enhanced/runtime';
 import type { ModuleInfo } from '@module-federation/sdk';
+import { installBridgeProvenance } from '../src/remote/provenance';
 
 let sequence = 0;
 export function snapshotRuntime({
@@ -85,6 +86,7 @@ export function snapshotRuntime({
       },
     ],
   });
+  installBridgeProvenance(instance);
   if (globalSnapshot) {
     helpers.global.addGlobalSnapshot({
       [instance.name]: {
