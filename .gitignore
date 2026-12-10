@@ -116,5 +116,8 @@ apps/rsc-demo/e2e/test-results/
 # Repo-local Cursor litter; tokensave/Cursor config comes from the installed user-level plugin
 .cursor/
 
-# Local git worktrees
+# Local git worktrees & benchmark outputs
 .worktrees/
+.ci-local-base*/
+cold-*.json
+stream-performance.json
