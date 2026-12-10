@@ -72,26 +72,28 @@ export function createBuildVersionCoordinator(
     /** True only for the latest complete set of this application's compilations. */
     isCurrent(stats: unknown): boolean {
       const children = (stats as { stats?: unknown })?.stats ?? [stats];
-      if (
-        !states.size ||
-        !Array.isArray(children) ||
-        children.length !== states.size
-      )
-        return false;
+      if (!states.size || !Array.isArray(children)) return false;
+      const tracked = children.filter(
+        (child: { compilation?: object } | undefined) =>
+          Boolean(child?.compilation && compilations.has(child.compilation)),
+      );
+      if (tracked.length !== states.size) return false;
       const seen = new Set<State>();
-      return children.every((child: { compilation?: object } | undefined) => {
-        const compilation = child?.compilation;
-        const captured = compilation && compilations.get(compilation);
-        if (
-          !captured ||
-          captured.version !== buildVersion ||
-          captured.state.compilation !== compilation ||
-          seen.has(captured.state)
-        )
-          return false;
-        seen.add(captured.state);
-        return true;
-      });
+      return (
+        tracked.every((child: { compilation?: object }) => {
+          const compilation = child.compilation!;
+          const captured = compilations.get(compilation);
+          if (
+            !captured ||
+            captured.version !== buildVersion ||
+            captured.state.compilation !== compilation ||
+            seen.has(captured.state)
+          )
+            return false;
+          seen.add(captured.state);
+          return true;
+        }) && seen.size === states.size
+      );
     },
   };
 }

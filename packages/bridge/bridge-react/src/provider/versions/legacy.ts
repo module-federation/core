@@ -2,20 +2,12 @@
  * Entry point for React 16/17 (legacy) specific bridge components
  * This file provides support for React 16 and 17 versions, using the traditional ReactDOM.render API
  */
-import type { ProviderFnParams } from '../../types';
+import type { CreateRootOptions, ProviderFnParams, Root } from '../../types';
 import { createBaseBridgeComponent } from './bridge-base';
 import ReactDOM from 'react-dom';
 import { LoggerInstance } from '../../utils';
 
-export interface CreateRootOptions {
-  identifierPrefix?: string;
-  onRecoverableError?: (error: unknown, errorInfo: unknown) => void;
-}
-
-export interface Root {
-  render(children: React.ReactNode): void;
-  unmount(): void;
-}
+export type { CreateRootOptions, Root };
 
 /**
  * Default createRoot function that automatically detects React version and uses the appropriate API(only support React 16/17, 18)

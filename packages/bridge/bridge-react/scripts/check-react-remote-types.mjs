@@ -65,8 +65,9 @@ import {
   createReactRemote as createBaseRemote,
   ReactRemote as BaseRemote,
 } from '@module-federation/bridge-react/base';
-import { createBridgeComponent as create18 } from '@module-federation/bridge-react/v18';
-import { createBridgeComponent as create19 } from '@module-federation/bridge-react/v19';
+import { createBridgeComponent as create18, normalizeBridgeMemoryRoute as normalize18, bridgeMemoryEntryToPath as toPath18, type BridgeMemoryRoute as MemoryRoute18 } from '@module-federation/bridge-react/v18';
+import { createBridgeComponent as create19, normalizeBridgeMemoryRoute as normalize19 } from '@module-federation/bridge-react/v19';
+import { normalizeBridgeMemoryRoute as normalizeServer } from '@module-federation/bridge-react/server';
 import { createBridgeComponent as create17 } from '@module-federation/bridge-react';
 import type { BridgeSSRResult } from '@module-federation/bridge-react/ssr';
 import { createBridgeRouterConnector as connectDefault } from '@module-federation/bridge-react';
@@ -74,12 +75,44 @@ import { createBridgeRouterConnector, type BridgeRouterAdapter, type BridgeRoute
 import { createBridgeRouterConnector as connect18 } from '@module-federation/bridge-react/v18';
 import { createBridgeRouterConnector as connect19 } from '@module-federation/bridge-react/v19';
 import Shop, * as namespace from './remote.js';
-import { loadRemote } from '@module-federation/enhanced/runtime';
+import {
+  createInstance,
+  helpers,
+  loadRemote,
+  type ModuleFederation,
+  type ModuleFederationRuntimePlugin,
+} from '@module-federation/enhanced/runtime';
 import bridgePlugin from '@module-federation/bridge-react/plugin';
-import lazyPlugin from '@module-federation/bridge-react/lazy-load-component-plugin';
+import lazyPlugin, { lazyLoadComponentPlugin } from '@module-federation/bridge-react/lazy-load-component-plugin';
 import dataMiddleware from '@module-federation/bridge-react/data-fetch-server-middleware';
 bridgePlugin(); lazyPlugin();
 type MiddlewareArguments = Parameters<typeof dataMiddleware>;
+const mem18: MemoryRoute18 = { entryPath: '/ok' };
+void [normalize18(mem18), normalize19(mem18), normalizeServer(mem18), toPath18('/ok')];
+
+const runtimePlugin: ModuleFederationRuntimePlugin = lazyLoadComponentPlugin();
+const runtimeInstance: ModuleFederation = createInstance({
+  name: 'bridge-runtime-consumer',
+  remotes: [],
+  plugins: [runtimePlugin],
+});
+runtimeInstance.createLazyComponent({
+  loader: async () => ({ default: () => null }),
+  loading: null,
+  fallback: null,
+});
+runtimeInstance.prefetch({ id: 'remote/component' });
+runtimeInstance.collectSSRAssets({ id: 'remote/component' });
+helpers.global.getGlobalFederationInstance(runtimeInstance.name, runtimeInstance.options.version);
+helpers.utils.matchRemoteWithNameAndExpose(runtimeInstance.options.remotes, 'remote/component');
+const RuntimeCard = createBaseRemote<{ label: string }>({
+  remote: () => runtimeInstance.loadRemote('shop/Card'),
+  instance: runtimeInstance,
+});
+const validRuntimeProps: React.ComponentProps<typeof RuntimeCard> = { label: 'valid' };
+// @ts-expect-error Remote props keep the declared business type.
+const invalidRuntimeProps: React.ComponentProps<typeof RuntimeCard> = { label: 123 };
+void [validRuntimeProps, invalidRuntimeProps];
 
 const htmlStream = new ReadableStream<Uint8Array>();
 const hydration = {

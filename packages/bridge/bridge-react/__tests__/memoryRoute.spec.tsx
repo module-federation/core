@@ -7,40 +7,47 @@ import {
   useLocation,
   useNavigate,
 } from 'react-router';
-import { normalizeBridgeMemoryRoute } from '../src/memoryRoute';
+import {
+  Link as Link6,
+  Routes as Routes6,
+  Route as Route6,
+  Outlet as Outlet6,
+  createBrowserRouter as createBrowserRouter6,
+} from 'react-router-dom';
+import {
+  bridgeMemoryEntryToPath,
+  normalizeBridgeMemoryRoute,
+} from '../src/memoryRoute';
+import * as v18Entry from '../src/v18';
+import * as v19Entry from '../src/v19';
+import * as serverEntry from '../src/server';
+import * as serverEdgeEntry from '../src/server.edge';
+import * as baseEdgeEntry from '../src/base.edge';
+import * as indexEdgeEntry from '../src/index.edge';
 import { RouterContext } from '../src/provider/context';
-import { RouterProvider } from '../src/router/v7';
+import {
+  BrowserRouter as DefaultBrowserRouter,
+  RouterProvider as DefaultRouterProvider,
+} from '../src/router/default';
+import { RouterProvider as V7RouterProvider } from '../src/router/v7';
 import { validateServiceRequest } from '../src/service/protocol';
+import { getHtml, getWindowImpl } from './helpers';
 
-const originalRequest = globalThis.Request;
+describe('bridge memoryRoute contract & router adapters', () => {
+  it('exports memoryRoute helpers consistently across provider and edge entrypoints', () => {
+    for (const entry of [
+      v18Entry,
+      v19Entry,
+      serverEntry,
+      serverEdgeEntry,
+      baseEdgeEntry,
+      indexEdgeEntry,
+    ]) {
+      expect(entry.normalizeBridgeMemoryRoute).toBe(normalizeBridgeMemoryRoute);
+      expect(entry.bridgeMemoryEntryToPath).toBe(bridgeMemoryEntryToPath);
+    }
+  });
 
-beforeAll(() => {
-  if (typeof globalThis.Request === 'undefined') {
-    (globalThis as any).Request = class MockRequest {
-      url: string;
-      method: string;
-      signal?: AbortSignal;
-      constructor(
-        input: string | URL,
-        init?: { method?: string; signal?: AbortSignal },
-      ) {
-        this.url = String(input);
-        this.method = init?.method || 'GET';
-        this.signal = init?.signal;
-      }
-    };
-  }
-});
-
-afterAll(() => {
-  if (originalRequest === undefined) {
-    delete (globalThis as any).Request;
-  } else {
-    globalThis.Request = originalRequest;
-  }
-});
-
-describe('bridge memoryRoute contract & v7 router adapter', () => {
   it('normalizes entryPath, initialState, initialEntries, initialIndex, and basename', () => {
     expect(normalizeBridgeMemoryRoute(undefined)).toBeUndefined();
 
@@ -93,73 +100,34 @@ describe('bridge memoryRoute contract & v7 router adapter', () => {
       props: {},
     };
 
-    expect(() =>
-      validateServiceRequest({
-        ...base,
-        memoryRoute: { entryPath: '/detail/42' },
-      }),
-    ).not.toThrow();
+    for (const memoryRoute of [
+      { entryPath: '/detail/42' },
+      {
+        initialEntries: [
+          '/home',
+          { pathname: '/detail/42', search: '?tab=1', state: { from: 'svc' } },
+        ],
+        initialIndex: 1,
+        basename: '/shop',
+      },
+      { entryPath: '/detail/42', initialState: { tab: 'specs' } },
+    ]) {
+      expect(() =>
+        validateServiceRequest({ ...base, memoryRoute }),
+      ).not.toThrow();
+    }
 
-    expect(() =>
-      validateServiceRequest({
-        ...base,
-        memoryRoute: {
-          initialEntries: [
-            '/home',
-            {
-              pathname: '/detail/42',
-              search: '?tab=1',
-              state: { from: 'svc' },
-            },
-          ],
-          initialIndex: 1,
-          basename: '/shop',
-        },
-      }),
-    ).not.toThrow();
-
-    expect(() =>
-      validateServiceRequest({
-        ...base,
-        memoryRoute: {
-          entryPath: '/detail/42',
-          initialState: { tab: 'specs' },
-        },
-      }),
-    ).not.toThrow();
-
-    // Reject invalid payloads
-    expect(() => validateServiceRequest({ ...base, memoryRoute: {} })).toThrow(
-      'Invalid Bridge service request parameters.',
-    );
-
-    expect(() =>
-      validateServiceRequest({
-        ...base,
-        memoryRoute: { initialEntries: [] },
-      }),
-    ).toThrow('Invalid Bridge service request parameters.');
-
-    expect(() =>
-      validateServiceRequest({
-        ...base,
-        memoryRoute: { initialEntries: ['/home'], initialIndex: 2 },
-      }),
-    ).toThrow('Invalid Bridge service request parameters.');
-
-    expect(() =>
-      validateServiceRequest({
-        ...base,
-        memoryRoute: { initialEntries: ['relative/path'] },
-      }),
-    ).toThrow('Invalid Bridge service request parameters.');
-
-    expect(() =>
-      validateServiceRequest({
-        ...base,
-        memoryRoute: { entryPath: '/ok', basename: 'no-leading-slash' },
-      }),
-    ).toThrow('Invalid Bridge service request parameters.');
+    for (const memoryRoute of [
+      {},
+      { initialEntries: [] },
+      { initialEntries: ['/home'], initialIndex: 2 },
+      { initialEntries: ['relative/path'] },
+      { entryPath: '/ok', basename: 'no-leading-slash' },
+    ]) {
+      expect(() => validateServiceRequest({ ...base, memoryRoute })).toThrow(
+        'Invalid Bridge service request parameters.',
+      );
+    }
   });
 
   it('memoizes the v7 memory router across parent rerenders and preserves navigation history & state', async () => {
@@ -180,7 +148,7 @@ describe('bridge memoryRoute contract & v7 router adapter', () => {
       );
     }
 
-    const routes = [
+    const sourceRouter = createBrowserRouter([
       {
         path: '/',
         element: <Outlet />,
@@ -190,8 +158,7 @@ describe('bridge memoryRoute contract & v7 router adapter', () => {
           { path: 'next', element: <p data-testid="v7-loc">next-page</p> },
         ],
       },
-    ];
-    const sourceRouter = createBrowserRouter(routes);
+    ]);
     const memoryRoute = {
       initialEntries: [
         '/',
@@ -206,7 +173,7 @@ describe('bridge memoryRoute contract & v7 router adapter', () => {
 
     const view = render(
       <RouterContext.Provider value={{ memoryRoute }}>
-        <RouterProvider router={sourceRouter} />
+        <V7RouterProvider router={sourceRouter} />
       </RouterContext.Provider>,
     );
 
@@ -219,15 +186,55 @@ describe('bridge memoryRoute contract & v7 router adapter', () => {
       expect(view.getByTestId('v7-loc').textContent).toBe('next-page'),
     );
 
-    // Rerendering parent with structurally equal memoryRoute must NOT wipe navigation state
     view.rerender(
       <RouterContext.Provider value={{ memoryRoute: { ...memoryRoute } }}>
-        <RouterProvider router={sourceRouter} />
+        <V7RouterProvider router={sourceRouter} />
       </RouterContext.Provider>,
     );
     expect(view.getByTestId('v7-loc').textContent).toBe('next-page');
 
     view.unmount();
     sourceRouter.dispose();
+  });
+
+  it('proxies default BrowserRouter and RouterProvider basename from RouterContext', () => {
+    const browserView = render(
+      <RouterContext.Provider value={{ basename: '/test' } as any}>
+        <DefaultBrowserRouter
+          basename="/"
+          window={getWindowImpl('/test', false)}
+        >
+          <Link6 to="/">Home</Link6>
+          <Routes6>
+            <Route6 path="/" Component={() => <div>home page</div>} />
+            <Route6 path="/detail" Component={() => <div>detail page</div>} />
+          </Routes6>
+        </DefaultBrowserRouter>
+      </RouterContext.Provider>,
+    );
+    expect(getHtml(browserView.container)).toMatch('home page');
+    browserView.unmount();
+
+    const router = createBrowserRouter6(
+      [
+        {
+          path: '/',
+          element: <Outlet6 />,
+          children: [
+            { index: true, element: <div>home page</div> },
+            { path: '/detail', element: <div>detail page</div> },
+          ],
+        },
+      ],
+      { window: getWindowImpl('/test', false) },
+    );
+    const providerView = render(
+      <RouterContext.Provider value={{ basename: '/test' } as any}>
+        <DefaultRouterProvider router={router} />
+      </RouterContext.Provider>,
+    );
+    expect(getHtml(providerView.container)).toMatch('home page');
+    providerView.unmount();
+    router.dispose();
   });
 });

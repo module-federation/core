@@ -65,103 +65,66 @@ export class StatsPlugin implements WebpackPluginInstance {
                 .PROCESS_ASSETS_STAGE_OPTIMIZE_TRANSFER,
           },
           async () => {
-            if (this._options.manifest !== false) {
-              const buildVersion = getCompilationBuildVersion(compilation);
-              const existedStats = compilation.getAsset(
-                this._statsManager.fileName,
-              );
-              // new rspack should hit
-              if (existedStats) {
-                let updatedStats = this._statsManager.updateStats(
+            if (this._options.manifest === false) return;
+            const buildVersion = getCompilationBuildVersion(compilation);
+            const existedStats = compilation.getAsset(
+              this._statsManager.fileName,
+            );
+            let stats = existedStats
+              ? this._statsManager.updateStats(
                   JSON.parse(existedStats.source.source().toString()),
                   compiler,
-                );
-                updatedStats.metaData.buildInfo.buildVersion = buildVersion;
-                if (
-                  typeof this._options.manifest === 'object' &&
-                  this._options.manifest.additionalData
-                ) {
-                  // Frameworks bind Service addresses using the analyzed export.
-                  updatedStats = annotateBridgeExposes(
-                    updatedStats,
-                    bridgeMetadata,
-                  );
-                  updatedStats =
-                    (await this._options.manifest.additionalData({
-                      stats: updatedStats,
-                      compiler,
-                      compilation,
-                      bundler: this._bundler,
-                    })) || updatedStats;
-                }
-
-                updatedStats = annotateBridgeExposes(
-                  updatedStats,
-                  bridgeMetadata,
-                );
-                compilation.updateAsset(
-                  this._statsManager.fileName,
-                  new compiler.webpack.sources.RawSource(
-                    JSON.stringify(updatedStats, null, 2),
-                  ),
-                );
-                const updatedManifest = this._manifestManager.updateManifest({
-                  compilation,
-                  stats: updatedStats,
-                  publicPath: this._statsManager.getPublicPath(compiler),
-                  compiler,
-                  bundler: this._bundler,
-                });
-                const source = new compiler.webpack.sources.RawSource(
-                  JSON.stringify(updatedManifest, null, 2),
-                );
-                compilation.updateAsset(this._manifestManager.fileName, source);
-
-                return;
-              }
-
-              // webpack + legacy rspack
-              let stats = await this._statsManager.generateStats(
-                compiler,
-                compilation,
-              );
-              stats.metaData.buildInfo.buildVersion = buildVersion;
-              if (
-                typeof this._options.manifest === 'object' &&
-                this._options.manifest.additionalData
-              ) {
-                stats = annotateBridgeExposes(stats, bridgeMetadata);
-                stats =
-                  (await this._options.manifest.additionalData({
-                    stats,
-                    compiler,
-                    compilation,
-                    bundler: this._bundler,
-                  })) || stats;
-              }
-
+                )
+              : await this._statsManager.generateStats(compiler, compilation);
+            stats.metaData.buildInfo.buildVersion = buildVersion;
+            if (
+              typeof this._options.manifest === 'object' &&
+              this._options.manifest.additionalData
+            ) {
+              // Frameworks bind Service addresses using the analyzed export.
               stats = annotateBridgeExposes(stats, bridgeMetadata);
-              const manifest = await this._manifestManager.generateManifest({
-                compilation,
-                stats: stats,
-                publicPath: this._statsManager.getPublicPath(compiler),
-                compiler,
-                bundler: this._bundler,
-              });
-
-              compilation.emitAsset(
-                this._statsManager.fileName,
-                new compiler.webpack.sources.RawSource(
-                  JSON.stringify(stats, null, 2),
-                ),
-              );
-              compilation.emitAsset(
-                this._manifestManager.fileName,
-                new compiler.webpack.sources.RawSource(
-                  JSON.stringify(manifest, null, 2),
-                ),
-              );
+              stats =
+                (await this._options.manifest.additionalData({
+                  stats,
+                  compiler,
+                  compilation,
+                  bundler: this._bundler,
+                })) || stats;
             }
+            stats = annotateBridgeExposes(stats, bridgeMetadata);
+
+            const toSource = (value: unknown) =>
+              new compiler.webpack.sources.RawSource(
+                JSON.stringify(value, null, 2),
+              );
+            const manifestOptions = {
+              compilation,
+              stats,
+              publicPath: this._statsManager.getPublicPath(compiler),
+              compiler,
+              bundler: this._bundler,
+            };
+            if (existedStats) {
+              compilation.updateAsset(
+                this._statsManager.fileName,
+                toSource(stats),
+              );
+              const updatedManifest =
+                this._manifestManager.updateManifest(manifestOptions);
+              compilation.updateAsset(
+                this._manifestManager.fileName,
+                toSource(updatedManifest),
+              );
+              return;
+            }
+
+            const manifest =
+              await this._manifestManager.generateManifest(manifestOptions);
+            compilation.emitAsset(this._statsManager.fileName, toSource(stats));
+            compilation.emitAsset(
+              this._manifestManager.fileName,
+              toSource(manifest),
+            );
           },
         );
       },

@@ -14,7 +14,7 @@ import type {
   BridgeProvider,
 } from '../../types';
 import { BRIDGE_ROUTING } from '../routing';
-import { LoggerInstance } from '../../utils';
+import { defineNonEnumerableRenderMeta, LoggerInstance } from '../../utils';
 import { federationRuntime } from '../plugin';
 import { createBridgeElement } from '../create-element';
 
@@ -76,10 +76,18 @@ export function createBaseBridgeComponent<T>({
       if (hydrate && !rootMap.has(dom)) {
         let root: RootType;
         if (bridgeInfo.hydrate) {
-          root = await bridgeInfo.hydrate(rootComponentWithErrorBoundary, dom, {
-            ...info,
-            rootComponent: bridgeInfo.rootComponent,
-          } as HydrateParams & { rootComponent: React.ComponentType<T> });
+          root = await bridgeInfo.hydrate(
+            rootComponentWithErrorBoundary,
+            dom,
+            defineNonEnumerableRenderMeta(
+              {
+                ...info,
+                rootComponent: bridgeInfo.rootComponent,
+              },
+              signal,
+              _service,
+            ) as HydrateParams & { rootComponent: React.ComponentType<T> },
+          );
           if (signal?.aborted) {
             if ('unmount' in root) root.unmount();
             return;
@@ -98,10 +106,18 @@ export function createBaseBridgeComponent<T>({
         rootMap.set(dom, root);
       } else if (bridgeInfo.render) {
         const root = await Promise.resolve(
-          bridgeInfo.render(rootComponentWithErrorBoundary, dom, {
-            ...info,
-            rootComponent: bridgeInfo.rootComponent,
-          }),
+          bridgeInfo.render(
+            rootComponentWithErrorBoundary,
+            dom,
+            defineNonEnumerableRenderMeta(
+              {
+                ...info,
+                rootComponent: bridgeInfo.rootComponent,
+              },
+              signal,
+              _service,
+            ),
+          ),
         );
         if (signal?.aborted) {
           if (root && 'unmount' in root) root.unmount();

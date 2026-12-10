@@ -1,4 +1,9 @@
-import { destroyNodeInstance, getNodeInstanceLifecycle } from '../lifecycle';
+import {
+  collectNodeRuntimeGraph,
+  destroyNodeInstance,
+  destroyNodeInstances,
+  getNodeInstanceLifecycle,
+} from '../lifecycle';
 import { matchesDebugNamespaces } from '../lifecycle/debug';
 import { describe, it, expect, rs } from '@rstest/core';
 import { ModuleFederation } from './runtimeTestUtils';
@@ -8,6 +13,8 @@ import {
   CurrentGlobal,
   setGlobalFederationInstance,
 } from '../../../runtime-core/src/global';
+
+const LAYERED_SHARES = Symbol.for('module-federation.share-scope.layers');
 
 describe('instance disposal', () => {
   it('drains loads, rejects new work and removes owned roots once', async () => {
@@ -64,10 +71,10 @@ describe('instance disposal', () => {
     await destroyNodeInstance(other);
   });
 
-  it('removes loaded shared records even when their settled promise remains', async () => {
+  it('removes loaded regular and layered shared records cleanly on disposal', async () => {
     const host = new ModuleFederation({ name: 'dispose-settled' });
     const lib = () => ({ value: true });
-    const shared = {
+    const regularShared = {
       from: host.name,
       useIn: [host.name],
       loaded: true,
@@ -75,13 +82,138 @@ describe('instance disposal', () => {
       lib,
       get: () => Promise.resolve(lib),
     } as any;
-    host.shareScopeMap.default = { react: { '1': shared } };
+    const layeredShared = {
+      from: host.name,
+      useIn: [host.name],
+      loaded: true,
+      lib,
+      layer: 'rsc',
+    } as any;
+    const defaultScope: any = { react: { '1': regularShared } };
+    const layeredMap = new Map([
+      ['react', new Map([['rsc', { '19.0.0': layeredShared }]])],
+    ]);
+    Object.defineProperty(defaultScope, LAYERED_SHARES, {
+      value: layeredMap,
+      configurable: true,
+    });
+    host.shareScopeMap.default = defaultScope;
     const scope = host.shareScopeMap;
     CurrentGlobal.__FEDERATION__.__SHARE__.settled = scope;
     setGlobalFederationInstance(host);
     await destroyNodeInstance(host);
-    expect(scope.default.react['1']).toBeUndefined();
+    expect(scope.default.react).toBeUndefined();
+    expect((scope.default as any)[LAYERED_SHARES]).toBeUndefined();
     expect(CurrentGlobal.__FEDERATION__.__SHARE__.settled).toBeUndefined();
+  });
+
+  it('collects the runtime graph and retires a batch without sibling false-retention while keeping external singletons', async () => {
+    const hostA = new ModuleFederation({
+      name: 'batch-host-a',
+      remotes: [
+        { name: 'batch-provider', entry: 'https://example.test/p1.js' },
+      ],
+    });
+    const hostB = new ModuleFederation({
+      name: 'batch-host-b',
+      remotes: [
+        { name: 'batch-provider', entry: 'https://example.test/p1.js' },
+      ],
+    });
+    const externalHost = new ModuleFederation({ name: 'external-live-host' });
+    const provider = new CoreFederation({
+      name: 'batch-provider',
+      id: 'batch-provider:b1',
+    });
+    const nestedProvider = new CoreFederation({
+      name: 'nested-provider',
+      id: 'nested-provider:n1',
+    });
+    for (const ins of [hostA, hostB, externalHost, provider, nestedProvider]) {
+      setGlobalFederationInstance(ins);
+    }
+
+    const containerClear = rs.fn(() => true);
+    const get = rs.fn();
+    const clearers: WeakMap<object, (preserveShared: boolean) => boolean> = ((
+      globalThis as any
+    )[Symbol.for('module-federation.clear-cache.containers')] ||=
+      new WeakMap());
+    clearers.set(get, containerClear);
+    const entryExports = { init() {}, get };
+    const remoteInfo = {
+      name: 'batch-provider',
+      buildVersion: 'b1',
+      entry: 'https://example.test/p1.js',
+      type: 'global',
+      entryGlobalName: 'batch_provider_global',
+      shareScope: 'default',
+    } as any;
+    (globalThis as any).batch_provider_global = entryExports;
+    hostA.moduleCache.set('batch-provider', {
+      remoteInfo,
+      remoteEntryExports: entryExports,
+    } as any);
+    hostB.moduleCache.set('batch-provider', {
+      remoteInfo,
+      remoteEntryExports: entryExports,
+    } as any);
+    provider.moduleCache.set('nested-provider', {
+      remoteInfo: {
+        name: 'nested-provider',
+        buildVersion: 'n1',
+        entry: 'https://example.test/n1.js',
+        type: 'global',
+        entryGlobalName: 'nested_provider_global',
+        shareScope: 'default',
+      },
+      remoteEntryExports: { init() {}, get: rs.fn() },
+    } as any);
+
+    const inBatchOnlyShare = {
+      from: 'batch-provider',
+      useIn: ['batch-provider', 'batch-host-a', 'batch-host-b'],
+      loaded: true,
+      lib: () => ({ batchOnly: true }),
+    } as any;
+    const externalSingletonShare = {
+      from: 'batch-provider',
+      useIn: ['batch-provider', 'batch-host-a', 'external-live-host'],
+      loaded: true,
+      lib: () => ({ externalAlive: true }),
+    } as any;
+    provider.shareScopeMap.default = {
+      'batch-only-pkg': { '1.0.0': inBatchOnlyShare },
+      'shared-singleton': { '1.0.0': externalSingletonShare },
+    };
+    CurrentGlobal.__FEDERATION__.__SHARE__['batch-provider:b1'] =
+      provider.shareScopeMap;
+
+    const graph = collectNodeRuntimeGraph([hostA, hostB]);
+    expect(graph).toEqual([hostA, hostB, provider, nestedProvider]);
+    expect(graph).not.toContain(externalHost);
+
+    await destroyNodeInstances(graph);
+
+    for (const retired of graph) {
+      expect(CurrentGlobal.__FEDERATION__.__INSTANCES__).not.toContain(retired);
+    }
+    expect(CurrentGlobal.__FEDERATION__.__INSTANCES__).toContain(externalHost);
+    expect(
+      CurrentGlobal.__FEDERATION__.__SHARE__['batch-provider:b1']?.default?.[
+        'batch-only-pkg'
+      ],
+    ).toBeUndefined();
+    expect(externalSingletonShare.useIn).toEqual(['external-live-host']);
+    expect(
+      CurrentGlobal.__FEDERATION__.__SHARE__['batch-provider:b1']?.default?.[
+        'shared-singleton'
+      ]?.['1.0.0'],
+    ).toBe(externalSingletonShare);
+
+    delete CurrentGlobal.__FEDERATION__.__SHARE__['batch-provider:b1'];
+    delete (globalThis as any).batch_provider_global;
+    await destroyNodeInstance(externalHost);
   });
 
   it('runs all cleanup hooks and remains closed when cleanup fails', async () => {
@@ -182,250 +314,194 @@ describe('instance disposal', () => {
     }
   });
 
-  it('emits concise single-line retention debug logs for usedElsewhere and preserveShared (with and without provider)', async () => {
-    const previousFedDebug = process.env.FEDERATION_DEBUG;
-    const previousDebug = process.env.DEBUG;
-    const debugSpy = rs.spyOn(console, 'debug').mockImplementation(() => {});
-    try {
-      // 1. Silent when neither DEBUG nor FEDERATION_DEBUG is enabled
-      delete process.env.FEDERATION_DEBUG;
-      delete process.env.DEBUG;
-      const silentA = new ModuleFederation({
-        name: 'silent-a',
-        remotes: [
-          { name: 'silent-remote', entry: 'https://example.test/v1.js' },
-        ],
+  describe('retention debug logging', () => {
+    const createRetainedPair = (prefix: string, remoteName: string) => {
+      const a = new ModuleFederation({
+        name: `${prefix}-a`,
+        remotes: [{ name: remoteName, entry: 'https://example.test/v1.js' }],
       });
-      const silentB = new ModuleFederation({
-        name: 'silent-b',
-        remotes: [
-          { name: 'silent-remote', entry: 'https://example.test/v1.js' },
-        ],
+      const b = new ModuleFederation({
+        name: `${prefix}-b`,
+        remotes: [{ name: remoteName, entry: 'https://example.test/v1.js' }],
       });
-      setGlobalFederationInstance(silentA);
-      setGlobalFederationInstance(silentB);
-      const silentExports = { init: () => {}, get: async () => () => ({}) };
-      const silentInfo = {
-        name: 'silent-remote',
-        entry: 'https://example.test/v1.js',
-        type: 'global',
-        entryGlobalName: 'silent_remote',
-        shareScope: 'default',
-      } as any;
-      silentA.moduleCache.set('silent-remote', {
-        remoteInfo: silentInfo,
-        remoteEntryExports: silentExports,
-      } as any);
-      silentB.moduleCache.set('silent-remote', {
-        remoteInfo: silentInfo,
-        remoteEntryExports: silentExports,
-      } as any);
-      await silentA.removeRemote('silent-remote');
-      expect(debugSpy).not.toHaveBeenCalled();
-      await destroyNodeInstance(silentA);
-      await destroyNodeInstance(silentB);
-
-      // 2. usedElsewhere with DEBUG=mf:node:lifecycle,-modern-js:mf-ssr includes holders and no Stack trace
-      process.env.DEBUG = 'mf:node:lifecycle,-modern-js:mf-ssr';
-      const hostA = new ModuleFederation({
-        name: 'host-a',
-        remotes: [
-          { name: 'shared-remote', entry: 'https://example.test/v1.js' },
-        ],
-      });
-      const hostB = new ModuleFederation({
-        name: 'host-b',
-        remotes: [
-          { name: 'shared-remote', entry: 'https://example.test/v1.js' },
-        ],
-      });
-      setGlobalFederationInstance(hostA);
-      setGlobalFederationInstance(hostB);
+      setGlobalFederationInstance(a);
+      setGlobalFederationInstance(b);
       const exportsObj = { init: () => {}, get: async () => () => ({}) };
       const remoteInfo = {
-        name: 'shared-remote',
+        name: remoteName,
         entry: 'https://example.test/v1.js',
         type: 'global',
-        entryGlobalName: 'shared_remote',
+        entryGlobalName: remoteName.replace(/-/g, '_'),
         shareScope: 'default',
       } as any;
-      hostA.moduleCache.set('shared-remote', {
+      a.moduleCache.set(remoteName, {
         remoteInfo,
         remoteEntryExports: exportsObj,
       } as any);
-      hostB.moduleCache.set('shared-remote', {
+      b.moduleCache.set(remoteName, {
         remoteInfo,
         remoteEntryExports: exportsObj,
       } as any);
+      return { a, b };
+    };
 
-      await hostA.removeRemote('shared-remote');
+    it.each([
+      { label: 'unset', debug: undefined, fedDebug: undefined, silent: true },
+      {
+        label: 'negated',
+        debug: '*,-mf:node:lifecycle',
+        fedDebug: undefined,
+        silent: true,
+      },
+      {
+        label: 'other namespace',
+        debug: 'modern-js:mf-ssr',
+        fedDebug: undefined,
+        silent: true,
+      },
+      {
+        label: 'enabled with sibling negation',
+        debug: 'mf:node:lifecycle,-modern-js:mf-ssr',
+        fedDebug: undefined,
+        silent: false,
+      },
+    ])(
+      'controls usedElsewhere debug output ($label)',
+      async ({ debug, fedDebug, silent }) => {
+        const prevFed = process.env.FEDERATION_DEBUG;
+        const prevDbg = process.env.DEBUG;
+        const debugSpy = rs
+          .spyOn(console, 'debug')
+          .mockImplementation(() => {});
+        try {
+          if (debug === undefined) delete process.env.DEBUG;
+          else process.env.DEBUG = debug;
+          if (fedDebug === undefined) delete process.env.FEDERATION_DEBUG;
+          else process.env.FEDERATION_DEBUG = fedDebug;
 
-      let messages = debugSpy.mock.calls.map((args) => args.join(' '));
-      expect(
-        messages.some(
-          (msg) =>
-            msg.includes('[MF Node Lifecycle]') &&
-            msg.includes('remote=shared-remote') &&
-            msg.includes('reason=usedElsewhere') &&
-            msg.includes('holders=host-b') &&
-            !msg.includes('Stack trace:'),
-        ),
-      ).toBe(true);
-      await destroyNodeInstance(hostA);
-      await destroyNodeInstance(hostB);
+          const { a, b } = createRetainedPair('dbg', 'shared-remote');
+          await a.removeRemote('shared-remote');
+          if (silent) {
+            expect(debugSpy).not.toHaveBeenCalled();
+          } else {
+            const messages = debugSpy.mock.calls.map((args) => args.join(' '));
+            expect(
+              messages.some(
+                (msg) =>
+                  msg.includes('[MF Node Lifecycle]') &&
+                  msg.includes('remote=shared-remote') &&
+                  msg.includes('reason=usedElsewhere') &&
+                  msg.includes('holders=dbg-b') &&
+                  !msg.includes('Stack trace:'),
+              ),
+            ).toBe(true);
+          }
+          await destroyNodeInstance(a);
+          await destroyNodeInstance(b);
+        } finally {
+          if (prevFed === undefined) delete process.env.FEDERATION_DEBUG;
+          else process.env.FEDERATION_DEBUG = prevFed;
+          if (prevDbg === undefined) delete process.env.DEBUG;
+          else process.env.DEBUG = prevDbg;
+          debugSpy.mockRestore();
+        }
+      },
+    );
 
-      // 3. preserveShared with provider (useIn + loading + peer) using DEBUG=mf:node:lifecycle
-      debugSpy.mockClear();
-      process.env.DEBUG = 'mf:node:lifecycle';
-      const hostC = new ModuleFederation({
-        name: 'host-c',
-        remotes: [
-          { name: 'provider-remote', entry: 'https://example.test/p1.js' },
-        ],
-      });
-      const provider = new ModuleFederation({
-        name: 'provider-remote',
-        id: 'provider-remote:b1',
-      });
-      setGlobalFederationInstance(hostC);
-      setGlobalFederationInstance(provider);
-      const sharedUseIn = {
-        from: 'provider-remote',
-        useIn: ['provider-remote', 'host-c'],
-        loaded: true,
-        lib: () => ({}),
-      } as any;
-      const sharedLoading = {
-        from: 'provider-remote',
-        useIn: ['provider-remote'],
-        loading: Promise.resolve(),
-        loaded: false,
-      } as any;
-      provider.shareScopeMap.default = {
-        react: { '19.0.0': sharedUseIn },
-        'react-dom': { '19.0.0': sharedLoading },
-      };
-      CurrentGlobal.__FEDERATION__.__SHARE__['provider-remote:b1'] =
-        provider.shareScopeMap;
-      hostC.moduleCache.set('provider-remote', {
-        remoteInfo: {
-          name: 'provider-remote',
-          buildVersion: 'b1',
-          entry: 'https://example.test/p1.js',
-          type: 'global',
-          entryGlobalName: 'provider_remote',
-          shareScope: 'default',
-        },
-        remoteEntryExports: { init: () => {}, get: async () => () => ({}) },
-      } as any);
+    it.each([true, false])(
+      'logs preserveShared retention details (withProvider=%s)',
+      async (withProvider) => {
+        const prevFed = process.env.FEDERATION_DEBUG;
+        const prevDbg = process.env.DEBUG;
+        const debugSpy = rs
+          .spyOn(console, 'debug')
+          .mockImplementation(() => {});
+        try {
+          if (withProvider) {
+            process.env.DEBUG = 'mf:node:lifecycle';
+            delete process.env.FEDERATION_DEBUG;
+          } else {
+            delete process.env.DEBUG;
+            process.env.FEDERATION_DEBUG = '1';
+          }
+          const remoteName = withProvider ? 'provider-remote' : 'bare-remote';
+          const shareKey = withProvider ? 'provider-remote:b1' : 'bare-remote';
+          const host = new ModuleFederation({
+            name: 'host-preserve',
+            remotes: [
+              { name: remoteName, entry: 'https://example.test/p1.js' },
+            ],
+          });
+          setGlobalFederationInstance(host);
+          const provider = withProvider
+            ? new ModuleFederation({ name: remoteName, id: shareKey })
+            : undefined;
+          if (provider) setGlobalFederationInstance(provider);
 
-      await hostC.removeRemote('provider-remote');
+          const scopes = {
+            default: {
+              react: {
+                '19.0.0': {
+                  from: remoteName,
+                  useIn: [remoteName, 'host-preserve'],
+                  loaded: true,
+                  lib: () => ({}),
+                } as any,
+              },
+              ...(withProvider
+                ? {
+                    'react-dom': {
+                      '19.0.0': {
+                        from: remoteName,
+                        useIn: [remoteName],
+                        loading: Promise.resolve(),
+                        loaded: false,
+                      } as any,
+                    },
+                  }
+                : {}),
+            },
+          };
+          if (provider) provider.shareScopeMap = scopes;
+          CurrentGlobal.__FEDERATION__.__SHARE__[shareKey] = scopes;
+          host.moduleCache.set(remoteName, {
+            remoteInfo: {
+              name: remoteName,
+              ...(withProvider ? { buildVersion: 'b1' } : {}),
+              entry: 'https://example.test/p1.js',
+              type: 'global',
+              entryGlobalName: remoteName.replace(/-/g, '_'),
+              shareScope: 'default',
+            },
+            remoteEntryExports: { init: () => {}, get: async () => () => ({}) },
+          } as any);
 
-      messages = debugSpy.mock.calls.map((args) => args.join(' '));
-      expect(
-        messages.some(
-          (msg) =>
-            msg.includes('[MF Node Lifecycle]') &&
-            msg.includes('remote=provider-remote') &&
-            msg.includes('provider=provider-remote') &&
-            msg.includes('reason=preserveShared') &&
-            msg.includes('react@19.0.0(useIn=host-c)') &&
-            msg.includes('react-dom@19.0.0(loading)') &&
-            !msg.includes('Stack trace:'),
-        ),
-      ).toBe(true);
-      delete CurrentGlobal.__FEDERATION__.__SHARE__['provider-remote:b1'];
-      await destroyNodeInstance(hostC);
+          await host.removeRemote(remoteName);
+          const messages = debugSpy.mock.calls.map((args) => args.join(' '));
+          expect(
+            messages.some(
+              (msg) =>
+                msg.includes('[MF Node Lifecycle]') &&
+                msg.includes(`remote=${remoteName}`) &&
+                msg.includes('provider=') === withProvider &&
+                msg.includes('reason=preserveShared') &&
+                msg.includes('react@19.0.0(useIn=host-preserve)') &&
+                (!withProvider || msg.includes('react-dom@19.0.0(loading)')),
+            ),
+          ).toBe(true);
+          delete CurrentGlobal.__FEDERATION__.__SHARE__[shareKey];
+          await destroyNodeInstance(host);
+        } finally {
+          if (prevFed === undefined) delete process.env.FEDERATION_DEBUG;
+          else process.env.FEDERATION_DEBUG = prevFed;
+          if (prevDbg === undefined) delete process.env.DEBUG;
+          else process.env.DEBUG = prevDbg;
+          debugSpy.mockRestore();
+        }
+      },
+    );
 
-      // 4. preserveShared without a provider instance (!provider container remote)
-      debugSpy.mockClear();
-      delete process.env.DEBUG;
-      process.env.FEDERATION_DEBUG = '1';
-      const hostD = new ModuleFederation({
-        name: 'host-d',
-        remotes: [
-          { name: 'bare-remote', entry: 'https://example.test/bare.js' },
-        ],
-      });
-      setGlobalFederationInstance(hostD);
-      const bareShared = {
-        from: 'bare-remote',
-        useIn: ['bare-remote', 'host-d'],
-        loaded: true,
-        lib: () => ({}),
-      } as any;
-      CurrentGlobal.__FEDERATION__.__SHARE__['bare-remote'] = {
-        default: { lodash: { '4.17.21': bareShared } },
-      };
-      hostD.moduleCache.set('bare-remote', {
-        remoteInfo: {
-          name: 'bare-remote',
-          entry: 'https://example.test/bare.js',
-          type: 'global',
-          entryGlobalName: 'bare_remote',
-          shareScope: 'default',
-        },
-        remoteEntryExports: { init: () => {}, get: async () => () => ({}) },
-      } as any);
-
-      await hostD.removeRemote('bare-remote');
-
-      messages = debugSpy.mock.calls.map((args) => args.join(' '));
-      expect(
-        messages.some(
-          (msg) =>
-            msg.includes('[MF Node Lifecycle]') &&
-            msg.includes('remote=bare-remote') &&
-            !msg.includes('provider=') &&
-            msg.includes('reason=preserveShared') &&
-            msg.includes('lodash@4.17.21(useIn=host-d)'),
-        ),
-      ).toBe(true);
-      delete CurrentGlobal.__FEDERATION__.__SHARE__['bare-remote'];
-      await destroyNodeInstance(hostD);
-
-      // 5. Negated DEBUG pattern and decoupled downstream namespace stay silent
-      debugSpy.mockClear();
-      delete process.env.FEDERATION_DEBUG;
-      for (const debugValue of ['*,-mf:node:lifecycle', 'modern-js:mf-ssr']) {
-        process.env.DEBUG = debugValue;
-        const mutedA = new ModuleFederation({
-          name: `muted-a-${debugValue}`,
-          remotes: [
-            { name: 'muted-remote', entry: 'https://example.test/m.js' },
-          ],
-        });
-        const mutedB = new ModuleFederation({
-          name: `muted-b-${debugValue}`,
-          remotes: [
-            { name: 'muted-remote', entry: 'https://example.test/m.js' },
-          ],
-        });
-        setGlobalFederationInstance(mutedA);
-        setGlobalFederationInstance(mutedB);
-        const mutedExports = { init: () => {}, get: async () => () => ({}) };
-        const mutedInfo = {
-          name: 'muted-remote',
-          entry: 'https://example.test/m.js',
-          type: 'global',
-          entryGlobalName: 'muted_remote',
-          shareScope: 'default',
-        } as any;
-        mutedA.moduleCache.set('muted-remote', {
-          remoteInfo: mutedInfo,
-          remoteEntryExports: mutedExports,
-        } as any);
-        mutedB.moduleCache.set('muted-remote', {
-          remoteInfo: mutedInfo,
-          remoteEntryExports: mutedExports,
-        } as any);
-        await mutedA.removeRemote('muted-remote');
-        await destroyNodeInstance(mutedA);
-        await destroyNodeInstance(mutedB);
-      }
-      expect(debugSpy).not.toHaveBeenCalled();
-
-      // Independent per-namespace negation check
+    it('matches independent per-namespace negation patterns', () => {
       expect(
         matchesDebugNamespaces('mf:node:lifecycle,-modern-js:mf-ssr', [
           'mf:node:lifecycle',
@@ -435,12 +511,6 @@ describe('instance disposal', () => {
       expect(
         matchesDebugNamespaces('*,-mf:node:lifecycle', ['mf:node:lifecycle']),
       ).toBe(false);
-    } finally {
-      if (previousFedDebug === undefined) delete process.env.FEDERATION_DEBUG;
-      else process.env.FEDERATION_DEBUG = previousFedDebug;
-      if (previousDebug === undefined) delete process.env.DEBUG;
-      else process.env.DEBUG = previousDebug;
-      debugSpy.mockRestore();
-    }
+    });
   });
 });

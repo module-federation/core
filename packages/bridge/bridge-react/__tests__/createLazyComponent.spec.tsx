@@ -9,7 +9,6 @@ import { ERROR_TYPE } from '../src/lazy/constant';
 import * as runtime from '@module-federation/enhanced/runtime';
 import * as utils from '../src/lazy/utils';
 
-// Mocking dependencies
 jest.mock('@module-federation/enhanced/runtime', () => ({
   ...jest.requireActual('@module-federation/enhanced/runtime'),
   getInstance: jest.fn(),
@@ -23,6 +22,9 @@ const mockFetchData = utils.fetchData as jest.Mock;
 const mockResetDataFetchResult = utils.resetDataFetchResult as jest.Mock;
 
 const MockComponent = () => <div>Mock Component</div>;
+const DataMessageComponent = (props: { mfData: { message: string } }) => (
+  <div>{props.mfData.message}</div>
+);
 const LoadingComponent = () => <div>Loading...</div>;
 const ErrorComponent = () => <div>Error!</div>;
 
@@ -52,6 +54,38 @@ const getScriptSrcs = (root: ParentNode) =>
 
 describe('createLazyComponent', () => {
   let mockInstance: any;
+
+  const moduleWith = (Component: React.ComponentType<any> = MockComponent) => ({
+    default: Component,
+    [Symbol.for('mf_module_id')]: 'remoteApp/Component',
+  });
+
+  const renderNoSSRLazy = (
+    overrides: Partial<Parameters<typeof createLazyComponent>[0]> = {},
+    wrapStrictMode = false,
+  ) => {
+    const loader =
+      overrides.loader ||
+      jest.fn().mockResolvedValue(moduleWith(DataMessageComponent));
+    const LazyComponent = createLazyComponent({
+      loader,
+      instance: mockInstance,
+      loading: <LoadingComponent />,
+      fallback: <ErrorComponent />,
+      noSSR: true,
+      ...overrides,
+    });
+    const view = render(
+      wrapStrictMode ? (
+        <React.StrictMode>
+          <LazyComponent />
+        </React.StrictMode>
+      ) : (
+        <LazyComponent />
+      ),
+    );
+    return { ...view, LazyComponent, loader };
+  };
 
   beforeEach(() => {
     jest.clearAllMocks();
@@ -85,13 +119,8 @@ describe('createLazyComponent', () => {
   });
 
   it('should render loading component then the actual component', async () => {
-    const loader = jest.fn().mockResolvedValue({
-      default: MockComponent,
-      [Symbol.for('mf_module_id')]: 'remoteApp/Component',
-    });
-
     const LazyComponent = createLazyComponent({
-      loader,
+      loader: jest.fn().mockResolvedValue(moduleWith()),
       instance: mockInstance,
       loading: <LoadingComponent />,
       fallback: <ErrorComponent />,
@@ -104,35 +133,19 @@ describe('createLazyComponent', () => {
     );
 
     expect(screen.getByText('Loading...')).toBeInTheDocument();
-
-    await waitFor(() => {
-      expect(screen.getByText('Mock Component')).toBeInTheDocument();
-    });
+    await waitFor(() =>
+      expect(screen.getByText('Mock Component')).toBeInTheDocument(),
+    );
   });
 
   it('should load a CSR component without a data loader once', async () => {
     mockGetDataFetchMapKey.mockReturnValue(undefined);
-    const loader = jest.fn().mockResolvedValue({
-      default: MockComponent,
-      [Symbol.for('mf_module_id')]: 'remoteApp/Component',
-    });
-    const LazyComponent = createLazyComponent({
-      loader,
-      instance: mockInstance,
-      loading: <LoadingComponent />,
-      fallback: <ErrorComponent />,
-      noSSR: true,
-    });
+    const loader = jest.fn().mockResolvedValue(moduleWith());
+    renderNoSSRLazy({ loader });
 
-    render(
-      <Suspense fallback={<LoadingComponent />}>
-        <LazyComponent />
-      </Suspense>,
+    await waitFor(() =>
+      expect(screen.getByText('Mock Component')).toBeInTheDocument(),
     );
-
-    await waitFor(() => {
-      expect(screen.getByText('Mock Component')).toBeInTheDocument();
-    });
     expect(loader).toHaveBeenCalledTimes(1);
     expect(mockFetchData).not.toHaveBeenCalled();
   });
@@ -150,35 +163,24 @@ describe('createLazyComponent', () => {
     const loader = jest.fn(() => moduleDeferred.promise);
     mockFetchData.mockReturnValue(dataDeferred.promise);
 
-    const LazyComponent = createLazyComponent({
+    renderNoSSRLazy({
       loader,
-      instance: mockInstance,
       loading: <Loading />,
       delayLoading: 10,
-      fallback: <ErrorComponent />,
-      noSSR: true,
       dataFetchParams: {
         query: { source: 'test' },
         isDowngrade: true,
       },
     });
 
-    render(<LazyComponent />);
-
-    await waitFor(() => {
-      expect(screen.getByText('Loading continuously...')).toBeInTheDocument();
-    });
+    await waitFor(() =>
+      expect(screen.getByText('Loading continuously...')).toBeInTheDocument(),
+    );
 
     await act(async () => {
-      moduleDeferred.resolve({
-        default: (props: { mfData: { message: string } }) => (
-          <div>{props.mfData.message}</div>
-        ),
-        [Symbol.for('mf_module_id')]: 'remoteApp/Component',
-      });
+      moduleDeferred.resolve(moduleWith(DataMessageComponent));
       await moduleDeferred.promise;
     });
-
     expect(screen.getByText('Loading continuously...')).toBeInTheDocument();
 
     await act(async () => {
@@ -186,18 +188,15 @@ describe('createLazyComponent', () => {
       await dataDeferred.promise;
     });
 
-    await waitFor(() => {
-      expect(screen.getByText('Loaded with data')).toBeInTheDocument();
-    });
+    await waitFor(() =>
+      expect(screen.getByText('Loaded with data')).toBeInTheDocument(),
+    );
     expect(loader).toHaveBeenCalledTimes(1);
     expect(loadingMounted).toHaveBeenCalledTimes(1);
     expect(mockFetchData).toHaveBeenCalledTimes(1);
     expect(mockFetchData).toHaveBeenCalledWith(
       'data-fetch-key',
-      {
-        query: { source: 'test' },
-        isDowngrade: false,
-      },
+      { query: { source: 'test' }, isDowngrade: false },
       expect.any(Object),
     );
   });
@@ -205,62 +204,29 @@ describe('createLazyComponent', () => {
   it('should not fetch data again on a CSR component rerender', async () => {
     const dataDeferred = createDeferred<{ message: string }>();
     mockFetchData.mockReturnValue(dataDeferred.promise);
-    const LazyComponent = createLazyComponent({
-      loader: jest.fn().mockResolvedValue({
-        default: (props: { mfData: { message: string } }) => (
-          <div>{props.mfData.message}</div>
-        ),
-        [Symbol.for('mf_module_id')]: 'remoteApp/Component',
-      }),
-      instance: mockInstance,
-      loading: <LoadingComponent />,
-      fallback: <ErrorComponent />,
-      noSSR: true,
-    });
-
-    const { rerender } = render(<LazyComponent />);
+    const { rerender, LazyComponent } = renderNoSSRLazy();
     rerender(<LazyComponent />);
 
-    await waitFor(() => {
-      expect(mockFetchData).toHaveBeenCalledTimes(1);
-    });
+    await waitFor(() => expect(mockFetchData).toHaveBeenCalledTimes(1));
 
     await act(async () => {
       dataDeferred.resolve({ message: 'Rerendered data' });
       await dataDeferred.promise;
     });
 
-    await waitFor(() => {
-      expect(screen.getByText('Rerendered data')).toBeInTheDocument();
-    });
+    await waitFor(() =>
+      expect(screen.getByText('Rerendered data')).toBeInTheDocument(),
+    );
     expect(mockFetchData).toHaveBeenCalledTimes(1);
   });
 
   it('should reuse the in-flight CSR request when StrictMode replays effects', async () => {
     mockFetchData.mockResolvedValue({ message: 'Strict mode data' });
-    const loader = jest.fn().mockResolvedValue({
-      default: (props: { mfData: { message: string } }) => (
-        <div>{props.mfData.message}</div>
-      ),
-      [Symbol.for('mf_module_id')]: 'remoteApp/Component',
-    });
-    const LazyComponent = createLazyComponent({
-      loader,
-      instance: mockInstance,
-      loading: <LoadingComponent />,
-      fallback: <ErrorComponent />,
-      noSSR: true,
-    });
+    const { loader } = renderNoSSRLazy({}, true);
 
-    render(
-      <React.StrictMode>
-        <LazyComponent />
-      </React.StrictMode>,
+    await waitFor(() =>
+      expect(screen.getByText('Strict mode data')).toBeInTheDocument(),
     );
-
-    await waitFor(() => {
-      expect(screen.getByText('Strict mode data')).toBeInTheDocument();
-    });
     expect(loader).toHaveBeenCalledTimes(1);
     expect(mockFetchData).toHaveBeenCalledTimes(1);
   });
@@ -269,29 +235,16 @@ describe('createLazyComponent', () => {
     mockFetchData
       .mockResolvedValueOnce({ message: 'First mount' })
       .mockResolvedValueOnce({ message: 'Second mount' });
-    const LazyComponent = createLazyComponent({
-      loader: jest.fn().mockResolvedValue({
-        default: (props: { mfData: { message: string } }) => (
-          <div>{props.mfData.message}</div>
-        ),
-        [Symbol.for('mf_module_id')]: 'remoteApp/Component',
-      }),
-      instance: mockInstance,
-      loading: <LoadingComponent />,
-      fallback: <ErrorComponent />,
-      noSSR: true,
-    });
-
-    const firstRender = render(<LazyComponent />);
-    await waitFor(() => {
-      expect(screen.getByText('First mount')).toBeInTheDocument();
-    });
+    const firstRender = renderNoSSRLazy();
+    await waitFor(() =>
+      expect(screen.getByText('First mount')).toBeInTheDocument(),
+    );
     firstRender.unmount();
 
-    render(<LazyComponent />);
-    await waitFor(() => {
-      expect(screen.getByText('Second mount')).toBeInTheDocument();
-    });
+    render(<firstRender.LazyComponent />);
+    await waitFor(() =>
+      expect(screen.getByText('Second mount')).toBeInTheDocument(),
+    );
     expect(mockFetchData).toHaveBeenCalledTimes(2);
     expect(mockResetDataFetchResult).toHaveBeenCalledTimes(2);
     expect(mockResetDataFetchResult).toHaveBeenNthCalledWith(
@@ -310,73 +263,58 @@ describe('createLazyComponent', () => {
         {errorType}: {error.message}
       </div>
     ));
-    const LazyComponent = createLazyComponent({
+    renderNoSSRLazy({
       loader: jest.fn().mockRejectedValue(new Error('Remote unavailable')),
-      instance: mockInstance,
-      loading: <LoadingComponent />,
       fallback,
-      noSSR: true,
     });
 
-    render(<LazyComponent />);
-
-    await waitFor(() => {
+    await waitFor(() =>
       expect(
         screen.getByText(
           `${ERROR_TYPE.LOAD_REMOTE}: Error: Remote unavailable`,
         ),
-      ).toBeInTheDocument();
-    });
+      ).toBeInTheDocument(),
+    );
     expect(fallback).toHaveBeenCalledWith(
-      expect.objectContaining({
-        errorType: ERROR_TYPE.LOAD_REMOTE,
-      }),
+      expect.objectContaining({ errorType: ERROR_TYPE.LOAD_REMOTE }),
     );
   });
 
   it('should render fallback component on data fetch error', async () => {
     mockFetchData.mockRejectedValue(new Error('Data fetch failed'));
-    const LazyComponentWithDataFetch = createLazyComponent({
-      loader: jest.fn().mockResolvedValue({
-        default: MockComponent,
-        [Symbol.for('mf_module_id')]: 'remoteApp/Component',
-      }),
-      instance: mockInstance,
-      loading: <LoadingComponent />,
-      fallback: <ErrorComponent />,
-    });
-
-    render(<LazyComponentWithDataFetch />);
-
-    await waitFor(() => {
-      expect(screen.getByText('Error!')).toBeInTheDocument();
-    });
-  });
-
-  it('should fetch data and pass it to the component', async () => {
-    const loader = jest.fn().mockResolvedValue({
-      default: (props: { mfData: any }) => (
-        <div>Data: {JSON.stringify(props.mfData)}</div>
-      ),
-      [Symbol.for('mf_module_id')]: 'remoteApp/Component',
-    });
-    const mockData = { message: 'Hello' };
-    mockFetchData.mockResolvedValue(mockData);
-
     const LazyComponent = createLazyComponent({
-      loader,
+      loader: jest.fn().mockResolvedValue(moduleWith()),
       instance: mockInstance,
       loading: <LoadingComponent />,
       fallback: <ErrorComponent />,
     });
 
     render(<LazyComponent />);
+    await waitFor(() => expect(screen.getByText('Error!')).toBeInTheDocument());
+  });
 
-    await waitFor(() => {
+  it('should fetch data and pass it to the component', async () => {
+    const mockData = { message: 'Hello' };
+    mockFetchData.mockResolvedValue(mockData);
+    const LazyComponent = createLazyComponent({
+      loader: jest
+        .fn()
+        .mockResolvedValue(
+          moduleWith((props: { mfData: any }) => (
+            <div>Data: {JSON.stringify(props.mfData)}</div>
+          )),
+        ),
+      instance: mockInstance,
+      loading: <LoadingComponent />,
+      fallback: <ErrorComponent />,
+    });
+
+    render(<LazyComponent />);
+    await waitFor(() =>
       expect(
         screen.getByText(`Data: ${JSON.stringify(mockData)}`),
-      ).toBeInTheDocument();
-    });
+      ).toBeInTheDocument(),
+    );
   });
 
   it('should suppress automatic SSR stylesheets owned by document head', async () => {
@@ -408,10 +346,7 @@ describe('createLazyComponent', () => {
     });
 
     const LazyComponent = createLazyComponent({
-      loader: jest.fn().mockResolvedValue({
-        default: MockComponent,
-        [Symbol.for('mf_module_id')]: 'remoteApp/Component',
-      }),
+      loader: jest.fn().mockResolvedValue(moduleWith()),
       instance: mockInstance,
       loading: <LoadingComponent />,
       fallback: <ErrorComponent />,
@@ -420,12 +355,11 @@ describe('createLazyComponent', () => {
 
     try {
       const rendered = render(<LazyComponent />);
-      const { container } = rendered;
       unmount = rendered.unmount;
 
       await waitFor(() => {
         expect(screen.getByText('Mock Component')).toBeInTheDocument();
-        expect(getStylesheetHrefs(container)).toEqual([]);
+        expect(getStylesheetHrefs(rendered.container)).toEqual([]);
       });
       expect(getStylesheetHrefs(document.head)).toEqual([
         'http://localhost:3001/main.css',
@@ -454,12 +388,7 @@ describe('collectSSRAssets', () => {
       snapshot: {
         publicPath: 'http://localhost:3001/',
         remoteEntry: 'remoteEntry.js',
-        modules: [
-          {
-            modulePath: './Component',
-            assets: { css, js },
-          },
-        ],
+        modules: [{ modulePath: './Component', assets: { css, js } }],
       },
     });
   };
@@ -468,36 +397,23 @@ describe('collectSSRAssets', () => {
     jest.clearAllMocks();
     document.head.innerHTML = '';
     document.body.innerHTML = '';
-    mockInstance = {
-      name: 'host-app',
-      options: { version: '1.0.0' },
-    };
+    mockInstance = { name: 'host-app', options: { version: '1.0.0' } };
     mockGetInstance.mockReturnValue(mockInstance);
   });
 
-  it('should return an empty array if instance is not available', () => {
-    const assets = collectSSRAssets({
-      id: 'test/expose',
-      instance: undefined as any,
-    });
-    expect(assets).toEqual([]);
-  });
-
-  it('should return an empty array if module info is not found', () => {
+  it('should return an empty array if instance or module info is not available', () => {
+    expect(
+      collectSSRAssets({ id: 'test/expose', instance: undefined as any }),
+    ).toEqual([]);
     mockGetLoadedRemoteInfos.mockReturnValue(undefined);
-    const assets = collectSSRAssets({
-      id: 'test/expose',
-      instance: mockInstance,
-    });
-    expect(assets).toEqual([]);
+    expect(
+      collectSSRAssets({ id: 'test/expose', instance: mockInstance }),
+    ).toEqual([]);
   });
 
   it('should collect CSS and JS assets for SSR', () => {
     mockRemoteAssets({
-      css: {
-        sync: ['main.css'],
-        async: ['extra.css', 'main.css'],
-      },
+      css: { sync: ['main.css'], async: ['extra.css', 'main.css'] },
       js: { sync: ['main.js'], async: [] },
     });
 
@@ -508,30 +424,8 @@ describe('collectSSRAssets', () => {
       injectLink: true,
     });
 
-    expect(assets).toHaveLength(4); // 2 links, 2 scripts
-
-    const links = assets.filter(
-      (asset): asset is React.ReactElement =>
-        React.isValidElement(asset) && asset.type === 'link',
-    );
-    const scripts = assets.filter(
-      (asset): asset is React.ReactElement =>
-        React.isValidElement(asset) && asset.type === 'script',
-    );
-
-    expect(links).toHaveLength(2);
-    expect(links.map((link) => link.props.href)).toEqual([
-      'http://localhost:3001/extra.css',
-      'http://localhost:3001/main.css',
-    ]);
-    expect(scripts).toHaveLength(2);
-    expect(scripts.map((script) => script.props.src)).toEqual([
-      'http://localhost:3001/remoteEntry.js',
-      'http://localhost:3001/main.js',
-    ]);
-
+    expect(assets).toHaveLength(4);
     const fragment = renderAssetsToFragment(assets);
-
     expect(getStylesheetHrefs(fragment)).toEqual([
       'http://localhost:3001/extra.css',
       'http://localhost:3001/main.css',
@@ -543,10 +437,7 @@ describe('collectSSRAssets', () => {
   });
 
   it('should preserve stylesheet nodes when inserting an earlier asset', () => {
-    mockRemoteAssets({
-      css: { sync: ['main.css'], async: [] },
-    });
-
+    mockRemoteAssets({ css: { sync: ['main.css'], async: [] } });
     const options = {
       id: 'remoteApp/Component',
       instance: mockInstance,
@@ -557,9 +448,7 @@ describe('collectSSRAssets', () => {
       'link[href="http://localhost:3001/main.css"]',
     );
 
-    mockRemoteAssets({
-      css: { sync: ['main.css'], async: ['extra.css'] },
-    });
+    mockRemoteAssets({ css: { sync: ['main.css'], async: ['extra.css'] } });
     rerender(<>{collectSSRAssets(options)}</>);
 
     expect(getStylesheetHrefs(container)).toEqual([

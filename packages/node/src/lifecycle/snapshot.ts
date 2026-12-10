@@ -24,6 +24,10 @@ function stable(value: unknown): unknown {
   return value;
 }
 
+export function stableStringify(value: unknown): string {
+  return JSON.stringify(stable(value));
+}
+
 export function isRawManifest(value: unknown): value is Manifest {
   return Boolean(
     value &&
@@ -83,6 +87,7 @@ export function moduleInfoFingerprint(
     'ssrPublicPath',
     'getPublicPath',
     'serviceBaseUrl',
+    'remotesInfo',
   ];
   const picked: Record<string, unknown> = Object.fromEntries(
     fields.map((key) => [key, record[key]]),
@@ -103,7 +108,7 @@ export function moduleInfoFingerprint(
       assets: item.assets,
     }))
     .sort((a, b) => String(a.sharedName).localeCompare(String(b.sharedName)));
-  return JSON.stringify(stable(picked));
+  return stableStringify(picked);
 }
 
 /** Fingerprint a raw mf-manifest.json document by normalizing it to a ProviderModuleInfo first. */
@@ -415,15 +420,13 @@ function rawSnapshotFingerprint(
 ): string {
   if (isResolvedProviderModuleInfo(entry)) return moduleInfoFingerprint(entry);
   const record = entry as unknown as Record<string, unknown>;
-  return JSON.stringify(
-    stable({
-      version: record.version,
-      buildVersion: record.buildVersion,
-      remoteEntry: record.remoteEntry,
-      ssrRemoteEntry: record.ssrRemoteEntry,
-      remotesInfo: record.remotesInfo,
-    }),
-  );
+  return stableStringify({
+    version: record.version,
+    buildVersion: record.buildVersion,
+    remoteEntry: record.remoteEntry,
+    ssrRemoteEntry: record.ssrRemoteEntry,
+    remotesInfo: record.remotesInfo,
+  });
 }
 
 /**
@@ -613,10 +616,66 @@ export function applyNodeGlobalModuleInfo(
 
   const registered = collectRegisteredRemotes(instances, options.remotes);
   const retainedKeys = new Set<string>();
+  const transitiveManagedPrefixes = new Set<string>();
+
+  const recordRemotesInfoPrefixes = (entry: unknown) => {
+    if (!entry || typeof entry !== 'object' || !('remotesInfo' in entry))
+      return;
+    const remotesInfo = (
+      entry as { remotesInfo?: Record<string, { matchedVersion?: string }> }
+    ).remotesInfo;
+    if (!remotesInfo || typeof remotesInfo !== 'object') return;
+    for (const remoteKey of Object.keys(remotesInfo)) {
+      const bare = remoteKey.includes(':')
+        ? remoteKey.slice(remoteKey.indexOf(':') + 1)
+        : remoteKey;
+      if (bare) transitiveManagedPrefixes.add(bare);
+    }
+  };
+
+  const copyReachableTransitiveSnapshots = (
+    entry: unknown,
+    seen = new Set<string>(),
+  ) => {
+    if (!entry || typeof entry !== 'object' || !('remotesInfo' in entry))
+      return;
+    const remotesInfo = (
+      entry as { remotesInfo?: Record<string, { matchedVersion?: string }> }
+    ).remotesInfo;
+    if (!remotesInfo || typeof remotesInfo !== 'object') return;
+    for (const [rawName, info] of Object.entries(remotesInfo)) {
+      const bare = rawName.includes(':')
+        ? rawName.slice(rawName.indexOf(':') + 1)
+        : rawName;
+      if (!bare) continue;
+      transitiveManagedPrefixes.add(bare);
+      const ver = info?.matchedVersion;
+      const targetKey = ver ? `${bare}:${ver}` : bare;
+      if (seen.has(targetKey)) continue;
+      seen.add(targetKey);
+      const found = getInfoWithoutType(nextGlobalModuleInfo, targetKey);
+      if (found.value) {
+        globalSnapshot[found.key] = structuredClone(found.value);
+        retainedKeys.add(found.key);
+        if (ver) {
+          globalSnapshot[targetKey] = structuredClone(found.value);
+          retainedKeys.add(targetKey);
+        }
+        copyReachableTransitiveSnapshots(found.value, seen);
+      }
+    }
+  };
 
   if (!filterSet) {
+    for (const existing of Object.values(globalSnapshot)) {
+      recordRemotesInfoPrefixes(existing);
+    }
     for (const [key, value] of Object.entries(nextGlobalModuleInfo)) {
       if (!value) continue;
+      if (key.includes(':')) {
+        transitiveManagedPrefixes.add(key.slice(0, key.indexOf(':')));
+      }
+      recordRemotesInfoPrefixes(value);
       globalSnapshot[key] = structuredClone(value);
       retainedKeys.add(key);
     }
@@ -697,8 +756,12 @@ export function applyNodeGlobalModuleInfo(
           (name) => existingKey === name || existingKey.startsWith(`${name}:`),
         )
       ) {
+        recordRemotesInfoPrefixes(globalSnapshot[existingKey]);
         delete globalSnapshot[existingKey];
       }
+    }
+    if (filterSet) {
+      copyReachableTransitiveSnapshots(cloned);
     }
 
     for (const instance of instances) {
@@ -736,6 +799,53 @@ export function applyNodeGlobalModuleInfo(
             }
           }
         }
+      }
+    }
+  }
+
+  if (transitiveManagedPrefixes.size > 0) {
+    const activeReferencedKeys = new Set<string>(retainedKeys);
+    for (const entry of Object.values(globalSnapshot)) {
+      if (!entry || typeof entry !== 'object' || !('remotesInfo' in entry))
+        continue;
+      const remotesInfo = (
+        entry as { remotesInfo?: Record<string, { matchedVersion?: string }> }
+      ).remotesInfo;
+      if (!remotesInfo || typeof remotesInfo !== 'object') continue;
+      for (const [rawName, info] of Object.entries(remotesInfo)) {
+        const bare = rawName.includes(':')
+          ? rawName.slice(rawName.indexOf(':') + 1)
+          : rawName;
+        if (info?.matchedVersion) {
+          activeReferencedKeys.add(`${bare}:${info.matchedVersion}`);
+          activeReferencedKeys.add(`${rawName}:${info.matchedVersion}`);
+        } else {
+          activeReferencedKeys.add(bare);
+          activeReferencedKeys.add(rawName);
+        }
+      }
+    }
+    for (const instance of instances) {
+      for (const mod of instance.moduleCache?.values() || []) {
+        const rInfo = mod?.remoteInfo;
+        if (!rInfo) continue;
+        if (rInfo.version)
+          activeReferencedKeys.add(`${rInfo.name}:${rInfo.version}`);
+        if (rInfo.entry)
+          activeReferencedKeys.add(`${rInfo.name}:${rInfo.entry}`);
+      }
+    }
+    const registeredNames = new Set(
+      registered.flatMap((r) => [r.name, r.alias].filter(Boolean) as string[]),
+    );
+    for (const existingKey of Object.keys(globalSnapshot)) {
+      if (activeReferencedKeys.has(existingKey)) continue;
+      const colonIdx = existingKey.indexOf(':');
+      if (colonIdx <= 0) continue;
+      const prefix = existingKey.slice(0, colonIdx);
+      if (filterSet && registeredNames.has(prefix)) continue;
+      if (transitiveManagedPrefixes.has(prefix)) {
+        delete globalSnapshot[existingKey];
       }
     }
   }

@@ -35,7 +35,6 @@ const writeEntry = (value) =>
   );
 writeEntry('first');
 let custom = false;
-let coordinatedVersion;
 const options = {
   mode: 'development',
   context: directory,
@@ -52,13 +51,6 @@ const options = {
   plugins: [
     {
       apply(compiler) {
-        compiler.hooks.thisCompilation.tap(
-          { name: 'FrameworkBuildVersion', stage: -Infinity },
-          (compilation) => {
-            if (coordinatedVersion)
-              setCompilationBuildVersion(compilation, coordinatedVersion);
-          },
-        );
         new compiler.webpack.DefinePlugin({
           FEDERATION_BUILD_IDENTIFIER: getFederationBuildIdentifier(
             compiler,
@@ -152,19 +144,6 @@ async function runBuild(mode = 'production', target = 'node') {
     if (watcher) await new Promise((resolve) => watcher.close(resolve));
     await new Promise((resolve) => compiler.close(resolve));
   }
-  const coordinated = [];
-  for (const version of ['shared-round-1', 'shared-round-2']) {
-    coordinatedVersion = version;
-    for (const target of ['web', 'node']) {
-      const info = await runBuild('development', target);
-      coordinated.push({
-        target,
-        buildVersion: info.buildVersion,
-        identity: output().id,
-      });
-    }
-  }
-  coordinatedVersion = undefined;
   const sharedBuilds = createBuildVersionCoordinator();
   const sharedCompiler = build(
     ['web', 'node'].map((target) => ({
@@ -239,7 +218,6 @@ async function runBuild(mode = 'production', target = 'node') {
       versions,
       identities,
       outputs,
-      coordinated,
       shared,
       production,
       explicit,

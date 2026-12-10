@@ -6,14 +6,18 @@ import {
   createReactRemote as createUnifiedBase,
 } from '../src/base';
 import {
+  createBridgeComponent as createLegacyBridgeComponent,
   createRemoteAppComponent,
   createReactRemote,
   ReactRemote,
 } from '../src';
 import { createBridgeComponent } from '../src/v18';
+import { createBridgeComponent as createReact19BridgeComponent } from '../src/v19';
 import { useBridgeRouter } from '../src/provider/context';
-import { remoteRuntime } from './reactRemote-utils';
+import { federationRuntime } from '../src/provider/plugin';
+import { registerBridgeServiceIngress } from '../src/service/config';
 import type { BridgeNavigation } from '../src/types';
+import { createContainer, getHtml, remoteRuntime } from './helpers';
 
 function consumer(
   legacy: boolean,
@@ -74,22 +78,69 @@ describe.each([true, false])('shared Bridge renderer (legacy=%s)', (legacy) => {
     await act(async () => view.unmount());
   });
 
-  it('does not leak the navigation adapter to an older provider', async () => {
+  it('does not leak the navigation adapter or non-enumerable signal/service into legacy <=2.9.x compiled producers', async () => {
     const received: any[] = [];
+    const leakedBusinessProps: Record<string, unknown>[] = [];
     const navigation = {
       getLocation: () => '/app',
       subscribe: () => () => {},
       navigate: jest.fn(),
     };
-    const { Remote } = consumer(
-      legacy,
-      () => ({ render: (info: any) => received.push(info), destroy() {} }),
-      navigation,
+    const legacyCompiledProducer = () => ({
+      render(info: any) {
+        received.push(info);
+        const {
+          moduleName: _m,
+          dom,
+          basename: _b,
+          memoryRoute: _mr,
+          rootOptions: _ro,
+          ...propsInfo
+        } = info;
+        leakedBusinessProps.push(propsInfo);
+        dom.textContent = `keys:${Object.keys(propsInfo).sort().join(',')}`;
+      },
+      destroy() {},
+    });
+    const runtime = remoteRuntime(
+      { default: legacyCompiledProducer },
+      'bridge',
+      true,
     );
-    const view = render(<Remote basename="/app" />);
+    registerBridgeServiceIngress(runtime.instance, '/_modern/mf/service/');
+    const Remote = legacy
+      ? createLegacyBase({
+          loader: async () => ({
+            default: legacyCompiledProducer,
+            [Symbol.for('mf_module_id')]: 'shop/Card',
+          }),
+          instance: runtime.instance,
+          navigation,
+          loading: null,
+          fallback: () => null,
+        })
+      : createUnifiedBase({
+          remote: runtime.remote,
+          instance: runtime.instance,
+          navigation,
+          noSSR: true,
+        });
+    const view = render(<Remote basename="/app" label="ok" />);
     await waitFor(() => expect(received).toHaveLength(1));
     expect(received[0].basename).toBe('/app');
     expect(received[0].navigation).toBeUndefined();
+    expect(received[0].signal).toBeInstanceOf(AbortSignal);
+    expect(received[0].service).toMatchObject({
+      url: '/_modern/mf/service/alias%2FCard',
+    });
+    expect(
+      Object.prototype.propertyIsEnumerable.call(received[0], 'signal'),
+    ).toBe(false);
+    expect(
+      Object.prototype.propertyIsEnumerable.call(received[0], 'service'),
+    ).toBe(false);
+    expect(leakedBusinessProps[0]).not.toHaveProperty('signal');
+    expect(leakedBusinessProps[0]).not.toHaveProperty('service');
     await act(async () => view.unmount());
   });
 
@@ -349,4 +400,315 @@ it('keeps the default-entry Root when navigation integration is enabled and disa
   await screen.findByText('count:1');
   expect(provider).toHaveBeenCalledTimes(1);
   await act(async () => view.unmount());
+});
+
+describe('React Bridge operation lifecycle & legacy component contract', () => {
+  const createLifecycleFixture = () => {
+    const events: Array<{ lifecycle: string; payload: Record<string, any> }> =
+      [];
+    const eventHook = (lifecycle: string, result?: Record<string, any>) => ({
+      emit: jest.fn(
+        (
+          payload: Record<string, any>,
+          detail?: Record<string, any>,
+        ): Record<string, any> | undefined => {
+          events.push({ lifecycle, payload: detail || payload });
+          return result;
+        },
+      ),
+    });
+    const lifecycle = {
+      beforeBridgeRender: eventHook('beforeBridgeRender', {}),
+      afterBridgeRender: eventHook('afterBridgeRender'),
+      beforeBridgeDestroy: eventHook('beforeBridgeDestroy'),
+      afterBridgeDestroy: eventHook('afterBridgeDestroy'),
+      afterBridgeRouteSync: eventHook('afterBridgeRouteSync'),
+    };
+    federationRuntime.instance = { bridgeHook: { lifecycle } } as any;
+    return { events, lifecycle };
+  };
+
+  const getContext = (event: { payload: Record<string, any> }) =>
+    event.payload.context || event.payload;
+
+  afterEach(() => {
+    federationRuntime.instance = null;
+    document.body.innerHTML = '';
+  });
+
+  it.each([
+    ['legacy', createLegacyBridgeComponent],
+    ['react18', createBridgeComponent],
+    ['react19', createReact19BridgeComponent],
+  ])(
+    'records render and destroy for the %s provider path',
+    async (_, factory) => {
+      const { events } = createLifecycleFixture();
+      const containerInfo = createContainer();
+      const bridge = factory({
+        rootComponent: () => <div>committed</div>,
+      })();
+
+      await act(async () => {
+        await bridge.render({
+          dom: containerInfo.container,
+          moduleName: 'remote/App',
+          basename: '/safe?token=private#hash',
+        });
+      });
+
+      const renderEvents = events.filter(
+        (event) => getContext(event).operation === 'render',
+      );
+      expect(renderEvents.map((event) => event.lifecycle)).toEqual([
+        'beforeBridgeRender',
+        'afterBridgeRender',
+      ]);
+      expect(new Set(renderEvents.map((event) => getContext(event))).size).toBe(
+        1,
+      );
+
+      bridge.destroy({
+        dom: containerInfo.container,
+        moduleName: 'remote/App',
+      });
+      bridge.destroy({
+        dom: containerInfo.container,
+        moduleName: 'remote/App',
+      });
+      const destroyResults = events.filter(
+        (event) =>
+          event.lifecycle === 'afterBridgeDestroy' &&
+          getContext(event).operation === 'destroy',
+      );
+      expect(destroyResults).toHaveLength(2);
+      containerInfo.clean();
+    },
+  );
+
+  it('distinguishes updates and correlates consumer and producer operations', async () => {
+    const { events } = createLifecycleFixture();
+    const BridgeProvider = createBridgeComponent({
+      rootComponent: ({ value }: { value?: string }) => <div>{value}</div>,
+    });
+    const remoteModule: Record<PropertyKey, unknown> = {
+      default: BridgeProvider,
+      [Symbol.for('mf_module_id')]: 'remote/App',
+    };
+    const RemoteComponent = createRemoteAppComponent({
+      loader: async () => remoteModule,
+      fallback: () => null,
+      loading: null,
+    });
+    const result = render(<RemoteComponent value="first" />);
+
+    await waitFor(() =>
+      expect(result.container.textContent).toContain('first'),
+    );
+    const firstStarts = events.filter(
+      (event) =>
+        event.lifecycle === 'beforeBridgeRender' &&
+        getContext(event).operation === 'render',
+    );
+    expect(firstStarts.map((event) => getContext(event).side).sort()).toEqual([
+      'consumer',
+      'producer',
+    ]);
+
+    result.rerender(<RemoteComponent value="second" />);
+    await waitFor(() =>
+      expect(result.container.textContent).toContain('second'),
+    );
+    expect(
+      events.some(
+        (event) =>
+          event.lifecycle === 'beforeBridgeRender' &&
+          getContext(event).operation === 'update' &&
+          getContext(event).side === 'producer' &&
+          getContext(event).reason === 'direct',
+      ),
+    ).toBe(true);
+    result.unmount();
+  });
+
+  it.each([
+    [
+      'throw',
+      () => {
+        throw new Error('sync render failed token=secret');
+      },
+    ],
+    [
+      'reject',
+      () => Promise.reject(new Error('async render failed token=secret')),
+    ],
+  ])(
+    'preserves a custom render %s without reporting a completion',
+    async (_, customRender) => {
+      const { events } = createLifecycleFixture();
+      const containerInfo = createContainer();
+      const bridge = createLegacyBridgeComponent({
+        rootComponent: () => <div />,
+        render: customRender as any,
+      })();
+
+      await expect(
+        bridge.render({
+          dom: containerInfo.container,
+          moduleName: 'remote/App',
+        }),
+      ).rejects.toThrow('render failed');
+      expect(
+        events.some(
+          (event) =>
+            event.lifecycle === 'afterBridgeRender' &&
+            getContext(event).operation === 'render',
+        ),
+      ).toBe(false);
+      containerInfo.clean();
+    },
+  );
+
+  it('preserves destroy errors without reporting a completion', async () => {
+    const { events } = createLifecycleFixture();
+    const containerInfo = createContainer();
+    const bridge = createLegacyBridgeComponent({
+      rootComponent: () => <div />,
+      createRoot: () => ({
+        render: jest.fn(),
+        unmount: () => {
+          throw new Error('destroy failed');
+        },
+      }),
+    })();
+    await bridge.render({
+      dom: containerInfo.container,
+      moduleName: 'remote/App',
+    });
+    expect(() =>
+      bridge.destroy({
+        dom: containerInfo.container,
+        moduleName: 'remote/App',
+      }),
+    ).toThrow('destroy failed');
+    expect(
+      events.some(
+        (event) =>
+          event.lifecycle === 'afterBridgeDestroy' &&
+          getContext(event).operation === 'destroy',
+      ),
+    ).toBe(false);
+    containerInfo.clean();
+  });
+
+  it('records host-to-remote popstate route synchronization', async () => {
+    const { events } = createLifecycleFixture();
+    const BridgeProvider = createBridgeComponent({
+      rootComponent: () => <div>remote</div>,
+    });
+    const remoteModule: Record<PropertyKey, unknown> = {
+      default: BridgeProvider,
+      [Symbol.for('mf_module_id')]: 'remote/App',
+    };
+    const RemoteComponent = createRemoteAppComponent({
+      loader: async () => remoteModule,
+      fallback: () => null,
+      loading: null,
+    });
+    let navigate!: ReturnType<typeof useNavigate>;
+    const Host = () => {
+      navigate = useNavigate();
+      return <RemoteComponent />;
+    };
+    const result = render(
+      <MemoryRouter initialEntries={['/first']}>
+        <Host />
+      </MemoryRouter>,
+    );
+    await waitFor(() =>
+      expect(result.container.textContent).toContain('remote'),
+    );
+
+    act(() => navigate('/second'));
+    await waitFor(() => {
+      expect(
+        events.some(
+          (event) =>
+            event.lifecycle === 'afterBridgeRouteSync' &&
+            getContext(event).operation === 'route-sync' &&
+            getContext(event).side === 'consumer' &&
+            getContext(event).route.action === 'host-to-remote' &&
+            getContext(event).route.mechanism === 'popstate' &&
+            event.payload.error === undefined,
+        ),
+      ).toBe(true);
+    });
+    result.unmount();
+  });
+
+  it('does not render host fallback inside the remote root and supports ref & custom createRoot', async () => {
+    const consoleError = jest
+      .spyOn(console, 'error')
+      .mockImplementation(() => {});
+    const containerInfo = createContainer();
+    try {
+      const HostFallback = jest.fn(() => <div>host fallback</div>);
+      const lifeCycle = createLegacyBridgeComponent({
+        rootComponent: () => {
+          throw new Error('remote render failed');
+        },
+      })();
+      lifeCycle.render({
+        dom: containerInfo.container,
+        fallback: HostFallback,
+      });
+      await waitFor(() => {
+        expect(getHtml(containerInfo.container)).toMatch(
+          'Something went wrong',
+        );
+        expect(getHtml(containerInfo.container)).not.toMatch('host fallback');
+      });
+      expect(HostFallback).not.toHaveBeenCalled();
+      lifeCycle.destroy({ dom: containerInfo.container, moduleName: 'test' });
+    } finally {
+      containerInfo.clean();
+      consoleError.mockRestore();
+    }
+
+    const ref = { current: null as HTMLDivElement | null };
+    const renderMock = jest.fn();
+    const RefRemote = createRemoteAppComponent({
+      loader: async () => ({
+        default: createLegacyBridgeComponent({
+          rootComponent: ({ props }: { props?: Record<string, any> }) => (
+            <div>life cycle render {props?.msg}</div>
+          ),
+        }),
+      }),
+      fallback: () => <div />,
+      loading: <div>loading</div>,
+    });
+    const view = render(<RefRemote ref={ref} props={{ msg: 'hello world' }} />);
+    await waitFor(() => {
+      expect(view.container.textContent).toContain(
+        'life cycle render hello world',
+      );
+      expect(ref.current).not.toBeNull();
+    });
+    view.unmount();
+
+    const CustomRootRemote = createRemoteAppComponent({
+      loader: async () => ({
+        default: createLegacyBridgeComponent({
+          rootComponent: () => <div />,
+          createRoot: () => ({ render: renderMock, unmount: jest.fn() }),
+        }),
+      }),
+      fallback: () => <div />,
+      loading: <div>loading</div>,
+    });
+    const customView = render(<CustomRootRemote />);
+    await waitFor(() => expect(renderMock).toHaveBeenCalledTimes(1));
+    customView.unmount();
+  });
 });

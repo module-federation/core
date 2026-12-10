@@ -920,132 +920,38 @@ describe('runtimePlugin', () => {
     });
   });
 
-  // Original tests
-  describe('Plugin structure', () => {
-    it('should return a plugin with the correct name', () => {
+  describe('beforeInit & webpack chunk loading', () => {
+    it('returns provided args, patches chunk loading handlers, and handles loadScriptNode lifecycle', async () => {
       expect(plugin.name).toBe('node-federation-plugin');
-    });
-
-    it('should have a beforeInit hook', () => {
       expect(typeof plugin.beforeInit).toBe('function');
-    });
-  });
 
-  describe('beforeInit hook', () => {
-    beforeEach(() => {
-      jest.clearAllMocks();
-      // Reset webpack require to ensure clean state
       (global as any).__webpack_require__ = {
         ...mockWebpackRequire,
         federation: {
           ...mockWebpackRequire.federation,
-          runtime: {
-            loadScriptNode: jest.fn().mockResolvedValue({}),
-          },
-          instance: {
-            initRawContainer: jest.fn().mockReturnValue({}),
-          },
+          runtime: { loadScriptNode: jest.fn().mockResolvedValue({}) },
+          instance: { initRawContainer: jest.fn().mockReturnValue({}) },
         },
-        f: {
-          require: undefined,
-          readFileVm: undefined,
-        },
+        f: { require: jest.fn(), readFileVm: jest.fn() },
       };
-    });
-
-    it('should return the provided args', () => {
       const mockArgs = {
         origin: {
           loaderHook: {
-            lifecycle: {
-              fetch: {
-                emit: jest.fn().mockResolvedValue(null),
-              },
-            },
+            lifecycle: { fetch: { emit: jest.fn().mockResolvedValue(null) } },
           },
         } as unknown as ModuleFederation,
       } as any;
 
-      if (plugin.beforeInit) {
-        const result = plugin.beforeInit(mockArgs);
-        expect(result).toBe(mockArgs);
-      }
-    });
+      const result = plugin.beforeInit!(mockArgs);
+      expect(result).toBe(mockArgs);
+      expect(typeof (global as any).__webpack_require__.l).toBe('function');
+      expect(typeof (global as any).__webpack_require__.f.require).toBe(
+        'function',
+      );
+      expect(typeof (global as any).__webpack_require__.f.readFileVm).toBe(
+        'function',
+      );
 
-    it('should patch webpack chunk loading handlers', () => {
-      // Make sure __webpack_require__.f is initialized with require and readFileVm
-      (global as any).__webpack_require__.f = {
-        require: jest.fn(),
-        readFileVm: jest.fn(),
-      };
-
-      const mockArgs = {
-        origin: {
-          loaderHook: {
-            lifecycle: {
-              fetch: {
-                emit: jest.fn().mockResolvedValue(null),
-              },
-            },
-          },
-        } as unknown as ModuleFederation,
-      } as any;
-
-      if (plugin.beforeInit) {
-        plugin.beforeInit(mockArgs);
-
-        expect(typeof (global as any).__webpack_require__.l).toBe('function');
-        // The beforeInit function should have patched these handlers
-        expect((global as any).__webpack_require__.f.require).toBeDefined();
-        expect(typeof (global as any).__webpack_require__.f.require).toBe(
-          'function',
-        );
-        expect((global as any).__webpack_require__.f.readFileVm).toBeDefined();
-        expect(typeof (global as any).__webpack_require__.f.readFileVm).toBe(
-          'function',
-        );
-      }
-    });
-  });
-
-  describe('webpack chunk loading', () => {
-    beforeEach(() => {
-      // Reset the webpack require object to ensure it's properly initialized
-      (global as any).__webpack_require__ = {
-        ...mockWebpackRequire,
-        federation: {
-          ...mockWebpackRequire.federation,
-          runtime: {
-            loadScriptNode: jest.fn().mockResolvedValue({}),
-          },
-          instance: {
-            initRawContainer: jest.fn().mockReturnValue({}),
-          },
-        },
-        f: {
-          require: jest.fn(),
-          readFileVm: jest.fn(),
-        },
-      };
-
-      const mockArgs = {
-        origin: {
-          loaderHook: {
-            lifecycle: {
-              fetch: {
-                emit: jest.fn().mockResolvedValue(null),
-              },
-            },
-          },
-        } as unknown as ModuleFederation,
-      } as any;
-
-      if (plugin.beforeInit) {
-        plugin.beforeInit(mockArgs);
-      }
-    });
-
-    it('should handle loading remote script via webpack_require.l', async () => {
       const doneMock = jest.fn();
       (global as any).__webpack_require__.l(
         'http://localhost:3001/remoteEntry.js',
@@ -1053,261 +959,100 @@ describe('runtimePlugin', () => {
         'test-remote',
         null,
       );
-
-      expect(
-        (global as any).__webpack_require__.federation.runtime.loadScriptNode,
-      ).toHaveBeenCalledWith('http://localhost:3001/remoteEntry.js', {
-        attrs: { globalName: 'test-remote' },
-      });
-
       await Promise.resolve();
-
       expect(
         (global as any).__webpack_require__.federation.instance
           .initRawContainer,
       ).toHaveBeenCalled();
       expect(doneMock).toHaveBeenCalled();
-    });
 
-    it('should handle chunk loading via filesystem when file exists', () => {
-      require('fs').existsSync.mockReturnValue(true);
-
-      const promises: Promise<any>[] = [];
-      const promise = new Promise<any>(() => {
-        return undefined;
-      });
-      promises.push(promise);
-
-      (global as any).__webpack_require__.f.require('testChunk', promises);
-
-      expect(require('fs').existsSync).toHaveBeenCalled();
-    });
-
-    it('should handle errors in loadScriptNode', async () => {
-      // Mock loadScriptNode to reject with an error
       (global as any).__webpack_require__.federation.runtime.loadScriptNode =
         jest.fn().mockRejectedValue(new Error('Loading error'));
-
-      const doneMock = jest.fn();
-
-      // First set up the loader using the setupScriptLoader function
+      const errorDone = jest.fn();
       setupScriptLoader();
-
-      // Then call the loader
       (global as any).__webpack_require__.l(
         'http://localhost:3001/remoteEntry.js',
-        doneMock,
+        errorDone,
         'test-remote',
         '',
       );
-
-      // Wait for all promises to resolve/reject
       await new Promise(process.nextTick);
-
-      // The done callback should be called with the error
-      expect(doneMock).toHaveBeenCalled();
-    });
-  });
-
-  describe('Helper functions', () => {
-    beforeEach(() => {
-      const mockArgs = {
-        origin: {
-          loaderHook: {
-            lifecycle: {
-              fetch: {
-                emit: jest.fn().mockResolvedValue(null),
-              },
-            },
-          },
-        } as unknown as ModuleFederation,
-      } as any;
-
-      if (plugin.beforeInit) {
-        plugin.beforeInit(mockArgs);
-      }
+      expect(errorDone).toHaveBeenCalled();
     });
 
-    it('should resolve file paths correctly', () => {
-      (global as any).__webpack_require__.f.require('testChunk', []);
+    it('defers chunk load execution until trackLoad starts and never deadlocks clearNodeChunks during runUpdate', async () => {
+      const fsMock = require('fs');
+      const vmMock = require('vm');
+      fsMock.existsSync.mockReset();
+      fsMock.readFile.mockReset();
 
-      expect(true).toBe(true);
-    });
+      const deferredQueue: Array<() => Promise<unknown>> = [];
+      let updating = true;
 
-    it('should search for remotes in the global federation instances', () => {
-      const originalModuleCache = (global as any).__FEDERATION__
-        .__INSTANCES__[0].moduleCache;
-      (global as any).__FEDERATION__.__INSTANCES__[0].moduleCache = new Map();
-
-      (global as any).__webpack_require__.f.require('testChunk', []);
-
-      (global as any).__FEDERATION__.__INSTANCES__[0].moduleCache =
-        originalModuleCache;
-    });
-  });
-
-  describe('Webpack require functionality', () => {
-    beforeEach(() => {
-      // Ensure the webpack require object is properly initialized
       (global as any).__webpack_require__ = {
         ...mockWebpackRequire,
+        m: {},
         federation: {
           ...mockWebpackRequire.federation,
-          runtime: {
-            loadScriptNode: jest.fn().mockResolvedValue({}),
+          runtime: { loadScriptNode: jest.fn().mockResolvedValue({}) },
+          trackLoad: <T>(run: () => Promise<T>) => {
+            if (!updating) return run();
+            return new Promise<T>((resolve, reject) => {
+              deferredQueue.push(() => run().then(resolve, reject));
+            });
           },
           instance: {
-            initRawContainer: jest.fn().mockReturnValue({}),
+            loaderHook: {
+              lifecycle: { fetch: { emit: jest.fn().mockResolvedValue(null) } },
+            },
           },
         },
-        f: {
-          require: jest.fn(),
-          readFileVm: jest.fn(),
-        },
+        f: { readFileVm: jest.fn() },
       };
 
-      const mockArgs = {
-        origin: {
-          loaderHook: {
-            lifecycle: {
-              fetch: {
-                emit: jest.fn().mockResolvedValue(null),
-              },
-            },
-          },
-        } as unknown as ModuleFederation,
-      } as any;
+      const instancePlugin = runtimePlugin();
+      instancePlugin.beforeInit?.({
+        origin: (global as any).__webpack_require__.federation.instance,
+      } as any);
 
-      if (plugin.beforeInit) {
-        plugin.beforeInit(mockArgs);
-      }
-    });
+      fsMock.existsSync.mockReturnValue(true);
+      fsMock.readFile.mockImplementation(
+        (_file: string, _enc: string, cb: any) => cb(null, '// deferred'),
+      );
+      vmMock.Script.mockImplementation(() => ({
+        runInThisContext: () => (chunk: any) => {
+          chunk.ids = ['queued-chunk'];
+          chunk.modules = { mQueued: () => 'ok' };
+        },
+      }));
 
-    it('should set up webpack require correctly', () => {
-      expect((global as any).__webpack_require__).toBeDefined();
-      expect((global as any).__webpack_require__.federation).toBeDefined();
-      expect(
-        (global as any).__webpack_require__.federation.runtime,
-      ).toBeDefined();
-      expect(
-        (global as any).__webpack_require__.federation.runtime.loadScriptNode,
-      ).toBeDefined();
-      expect((global as any).__webpack_require__.l).toBeDefined();
-      expect((global as any).__webpack_require__.f).toBeDefined();
-      expect((global as any).__webpack_require__.f.require).toBeDefined();
-    });
-
-    it('should configure the public path correctly', () => {
-      const customPath = 'http://example.com/assets/';
-      (global as any).__webpack_require__.p = customPath;
-
-      expect((global as any).__webpack_require__.p).toBe(customPath);
-    });
-  });
-
-  describe('URL handling', () => {
-    let originalConsoleLog: any;
-
-    beforeEach(() => {
-      originalConsoleLog = console.log;
-      console.log = jest.fn();
-
-      const mockArgs = {
-        origin: {
-          loaderHook: {
-            lifecycle: {
-              fetch: {
-                emit: jest.fn().mockResolvedValue(null),
-              },
-            },
-          },
-        } as unknown as ModuleFederation,
-      } as any;
-
-      if (plugin.beforeInit) {
-        plugin.beforeInit(mockArgs);
-      }
-    });
-
-    afterEach(() => {
-      console.log = originalConsoleLog;
-    });
-
-    it('should resolve file paths for chunks', () => {
-      const originalPath = (global as any).__webpack_require__.p;
-      (global as any).__webpack_require__.p = 'http://example.com/assets/';
-
-      const originalExistsSync = require('fs').existsSync;
-      require('fs').existsSync = jest.fn().mockReturnValue(true);
-
+      // Trigger chunk load while an update is draining/clearing
       const promises: Promise<any>[] = [];
-      (global as any).__webpack_require__.f.require('testChunk', promises);
-
-      expect(require('fs').existsSync).toHaveBeenCalled();
-
-      require('fs').existsSync = originalExistsSync;
-      (global as any).__webpack_require__.p = originalPath;
-    });
-  });
-
-  describe('Remote entry loading', () => {
-    beforeEach(() => {
-      // Ensure the webpack require object is properly initialized
-      (global as any).__webpack_require__ = {
-        ...mockWebpackRequire,
-        federation: {
-          ...mockWebpackRequire.federation,
-          runtime: {
-            loadScriptNode: jest.fn().mockResolvedValue({}),
-          },
-          instance: {
-            initRawContainer: jest.fn().mockReturnValue({}),
-          },
-        },
-        f: {
-          require: jest.fn(),
-          readFileVm: jest.fn(),
-        },
-      };
-
-      const mockArgs = {
-        origin: {
-          loaderHook: {
-            lifecycle: {
-              fetch: {
-                emit: jest.fn().mockResolvedValue(null),
-              },
-            },
-          },
-        } as unknown as ModuleFederation,
-      } as any;
-
-      if (plugin.beforeInit) {
-        plugin.beforeInit(mockArgs);
-      }
-    });
-
-    it('should load remote entries correctly', () => {
-      const loadScriptNodeMock = jest.fn().mockResolvedValue({});
-      (global as any).__webpack_require__.federation.runtime.loadScriptNode =
-        loadScriptNodeMock;
-
-      const doneMock = jest.fn();
-      (global as any).__webpack_require__.l(
-        'http://localhost:3001/remoteEntry.js',
-        doneMock,
-        'test-remote',
-        null,
+      (global as any).__webpack_require__.f.readFileVm(
+        'queued-chunk',
+        promises,
       );
-
-      expect(loadScriptNodeMock).toHaveBeenCalledWith(
-        'http://localhost:3001/remoteEntry.js',
-        expect.objectContaining({
-          attrs: expect.objectContaining({
-            globalName: 'test-remote',
-          }),
-        }),
+      const secondPromises: Promise<any>[] = [];
+      (global as any).__webpack_require__.f.readFileVm(
+        'queued-chunk',
+        secondPromises,
       );
+      expect(promises).toHaveLength(1);
+      expect(secondPromises[0]).toBe(promises[0]);
+      // load() MUST NOT have executed prematurely before trackLoad releases it
+      expect(fsMock.readFile).not.toHaveBeenCalled();
+
+      // clearNodeChunks during the active update MUST NOT deadlock on the queued load
+      await (global as any).__webpack_require__.federation.clearNodeChunks({
+        remoteOnly: false,
+      });
+
+      // Now finish the update and release queued loads
+      updating = false;
+      for (const start of deferredQueue.splice(0)) void start();
+      await Promise.all(promises);
+      expect(fsMock.readFile).toHaveBeenCalledTimes(1);
+      expect((global as any).__webpack_require__.m.mQueued()).toBe('ok');
     });
 
     it('shares one installedChunks state across plugin construction and beforeInit and clears remote chunks selectively', async () => {

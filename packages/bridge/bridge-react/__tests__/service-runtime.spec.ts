@@ -1,6 +1,7 @@
 /** @jest-environment node */
 import { createInstance, helpers } from '@module-federation/enhanced/runtime';
 import bridgeServicePlugin from '../src/service/runtime-plugin.node';
+import { getBridgeLoadedRemoteInfo } from '../src/remote/provenance';
 import {
   getBridgeService,
   getBridgeServiceIngress,
@@ -119,8 +120,8 @@ it('loads only a reusable Service description, preserves deferred factories and 
     expect(requests).toHaveBeenCalledTimes(1);
 
     expect(
-      instance.remoteHandler.getLoadedRemoteInfo(module!.default)
-        ?.remoteMatchInfo?.expose,
+      getBridgeLoadedRemoteInfo(instance, module!.default)?.remoteMatchInfo
+        ?.expose,
     ).toBe('./App');
     await expect(instance.loadRemote('weather/Card')).rejects.toThrow(
       'blocked Node entry',
@@ -637,8 +638,7 @@ it.each([
         default: () => BridgeProviderInstance;
       }>(requestId);
       expect(
-        instance.remoteHandler.getLoadedRemoteInfo(service)?.remoteMatchInfo
-          ?.expose,
+        getBridgeLoadedRemoteInfo(instance, service)?.remoteMatchInfo?.expose,
       ).toBe('.');
       registerBridgeServiceIngress(instance, '/_modern/mf/service/');
       const policy = getBridgeService(instance, requestId);
