@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, rs } from '@rstest/core';
 import { validateOptions } from '../../src/plugin/validate-options';
+import { ConfigError } from '../../src/utils';
 
 function getValidConfig() {
   return {
@@ -21,6 +22,17 @@ function getValidConfig() {
       },
     },
   };
+}
+
+function withReactStrictVersion(strictVersion: unknown) {
+  const config = getValidConfig();
+  return {
+    ...config,
+    shared: {
+      ...config.shared,
+      react: { ...config.shared.react, strictVersion },
+    },
+  } as any;
 }
 
 describe('validateOptions', () => {
@@ -165,5 +177,24 @@ describe('validateOptions', () => {
         },
       } as any),
     ).toThrow('Absolute paths are not supported');
+  });
+
+  it.each([true, false, undefined])(
+    'accepts shared.strictVersion %s without a warning',
+    (strictVersion) => {
+      const warnSpy = rs
+        .spyOn(console, 'warn')
+        .mockImplementation(() => undefined);
+
+      validateOptions(withReactStrictVersion(strictVersion));
+
+      expect(warnSpy).not.toHaveBeenCalled();
+    },
+  );
+
+  it('rejects a shared.strictVersion that is not a boolean', () => {
+    expect(() => validateOptions(withReactStrictVersion('true'))).toThrow(
+      ConfigError,
+    );
   });
 });
