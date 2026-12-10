@@ -2,6 +2,10 @@ import React, { forwardRef, memo, useState } from 'react';
 import { act, render, screen, waitFor } from '@testing-library/react';
 import { helpers } from '@module-federation/enhanced/runtime';
 import { ReactRemote, createReactRemote } from '../src/reactRemote';
+import {
+  bridgeProvenancePlugin,
+  hasBridgeProvenance,
+} from '../src/remote/provenance';
 import bridgeServicePlugin from '../src/service/runtime-plugin';
 import { BRIDGE_PRODUCER_PROTOCOL } from '../src/service/protocol';
 import { loadServiceClient } from '../src/service/client';
@@ -586,6 +590,154 @@ describe('React remote runtime snapshot resolution', () => {
       await act(async () => view.unmount());
       await waitFor(() => expect(destroy).toHaveBeenCalledTimes(1));
     } finally {
+      global.fetch = originalFetch;
+      delete window.__MF_BRIDGE_SSR__;
+    }
+  });
+
+  it('supports MF 2.x / Vmok v1 runtimes lacking afterLoadRemote and beforeLoadRemote with mixed Service (./App) and ordinary (.) exposes', async () => {
+    delete window.__MF_BRIDGE_SSR__;
+    const hydrate = jest.fn();
+    const destroy = jest.fn();
+    const localRender = jest.fn();
+    const runtime = snapshotRuntime({
+      module: { default: () => ({ hydrate, destroy, render: localRender }) },
+      render: 'bridge',
+      servicePath: '_modern/mf/service/App',
+    });
+    // Configure mixed exposes: Service `./App` + non-Service root `.` descriptor
+    runtime.snapshot.modules = [
+      {
+        moduleName: 'App',
+        modulePath: './App',
+        render: 'bridge',
+        servicePath: '_modern/mf/service/App',
+        assets: { js: { sync: [], async: [] }, css: { sync: [], async: [] } },
+      },
+      {
+        moduleName: '.',
+        modulePath: '.',
+        assets: { js: { sync: [], async: [] }, css: { sync: [], async: [] } },
+      },
+    ];
+
+    // Simulate a legacy MF 2.x / Vmok v1 instance that has NEITHER `afterLoadRemote`
+    // NOR `beforeLoadRemote` on `remoteHandler.hooks.lifecycle`, even when
+    // `bridgeProvenancePlugin().apply(instance)` ran via `registerGlobalPlugins`.
+    delete (runtime.instance.remoteHandler.hooks.lifecycle as any)
+      .afterLoadRemote;
+    delete (runtime.instance.remoteHandler.hooks.lifecycle as any)
+      .beforeLoadRemote;
+    runtime.instance.remoteHandler.hooks.lifecycle.loadEntry.removeAll();
+
+    // Explicitly simulate `ensureGlobalBridgeProvenance()` applying to the legacy instance:
+    const appliedHooks = bridgeProvenancePlugin().apply!(runtime.instance);
+    expect(appliedHooks).toEqual({});
+    expect(hasBridgeProvenance(runtime.instance)).toBe(false);
+
+    runtime.instance.registerPlugins([
+      bridgeServicePlugin({
+        direct: true,
+        credentials: 'include',
+      }),
+    ]);
+
+    // Stub inert v3 lifecycle emitters so RemoteHandler.loadRemote executes like MF 2.x.
+    (runtime.instance.remoteHandler.hooks.lifecycle as any).beforeLoadRemote = {
+      emit: async () => undefined,
+    };
+    (runtime.instance.remoteHandler.hooks.lifecycle as any).afterLoadRemote = {
+      emit: async () => undefined,
+    };
+
+    const loadScriptSpy = jest
+      .spyOn(require('@module-federation/sdk'), 'loadScript')
+      .mockImplementation(async () => {
+        (globalThis as any)[runtime.name] = {
+          init: jest.fn(),
+          get: jest.fn(async (expose: string) => {
+            expect(expose).toBe('.');
+            return () => ({ descriptor: 'root-descriptor' });
+          }),
+        };
+      });
+
+    const customFetch = jest.fn(
+      async (url: RequestInfo | URL, init?: RequestInit) => {
+        expect(String(url)).toBe('https://service.test/_modern/mf/service/App');
+        expect(init?.credentials).toBe('include');
+        const body = JSON.parse(init!.body as string);
+        const frames = [
+          {
+            type: 'meta',
+            protocol: BRIDGE_PRODUCER_PROTOCOL,
+            buildVersion: 'mixed-legacy-build',
+            client: {
+              name: runtime.name,
+              expose: './App',
+              snapshot: {
+                ...runtime.snapshot,
+                buildVersion: 'mixed-legacy-build',
+              },
+            },
+            identifierPrefix: body.request.identifierPrefix,
+            hydration: 'progressive',
+          },
+          { type: 'html', html: '<p>mixed legacy streaming HTML</p>' },
+          { type: 'ready', snapshot: {} },
+          { type: 'done' },
+        ];
+        return {
+          status: 200,
+          headers: { get: () => 'application/x-ndjson' },
+          body: new ReadableStream({
+            start(controller) {
+              controller.enqueue(
+                new TextEncoder().encode(
+                  frames.map((frame) => JSON.stringify(frame)).join('\n') +
+                    '\n',
+                ),
+              );
+              controller.close();
+            },
+          }),
+        } as unknown as Response;
+      },
+    );
+    const originalFetch = global.fetch;
+    global.fetch = customFetch as unknown as typeof fetch;
+    jest.mocked(loadServiceClient).mockResolvedValue({
+      factory: () => ({ hydrate, destroy, render: localRender }),
+      release: jest.fn(),
+    });
+    try {
+      // 1. Service expose `./App` on mixed remote must NOT download remoteEntry.js
+      //    and must resolve identity via `Symbol.for('mf_module_id')`!
+      const view = render(
+        <ReactRemote
+          remote={() => runtime.instance.loadRemote('alias/App')}
+          instance={runtime.instance}
+        />,
+      );
+      await screen.findByText('mixed legacy streaming HTML');
+      await waitFor(() => expect(hydrate).toHaveBeenCalledTimes(1));
+      expect(loadScriptSpy).not.toHaveBeenCalled();
+      expect(runtime.loadEntry).not.toHaveBeenCalled();
+      expect(customFetch).toHaveBeenCalledTimes(1);
+
+      // 2. Subsequent load of non-Service root expose `.` lazily falls back to real entry!
+      const rootMod = await runtime.instance.loadRemote<{
+        descriptor: string;
+      }>('alias');
+      expect(rootMod).toMatchObject({ descriptor: 'root-descriptor' });
+      expect(loadScriptSpy).toHaveBeenCalledTimes(1);
+      expect((globalThis as any)[runtime.name].init).toHaveBeenCalledTimes(1);
+
+      await act(async () => view.unmount());
+      await waitFor(() => expect(destroy).toHaveBeenCalledTimes(1));
+    } finally {
+      loadScriptSpy.mockRestore();
+      delete (globalThis as any)[runtime.name];
       global.fetch = originalFetch;
       delete window.__MF_BRIDGE_SSR__;
     }

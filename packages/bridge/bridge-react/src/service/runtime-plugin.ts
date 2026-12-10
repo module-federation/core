@@ -4,7 +4,11 @@ import type {
   ModuleFederation,
   ModuleFederationRuntimePlugin,
 } from '@module-federation/enhanced/runtime';
-import type { Manifest, ModuleInfo } from '@module-federation/sdk';
+import {
+  loadScript,
+  type Manifest,
+  type ModuleInfo,
+} from '@module-federation/sdk';
 import { installBridgeProvenance } from '../remote/provenance';
 import {
   registerBridgeServices,
@@ -149,7 +153,15 @@ function createServiceLazyModule(
       }
     },
   };
+  const normalizedExpose = normalizeExposeKey(expose);
+  const moduleIdValue =
+    normalizedExpose === '.' ? name : `${name}/${normalizedExpose}`;
   Object.defineProperty(module, '__esModule', { value: true });
+  Object.defineProperty(module, Symbol.for('mf_module_id'), {
+    value: moduleIdValue,
+    enumerable: false,
+    configurable: true,
+  });
   return module;
 }
 
@@ -237,6 +249,7 @@ export default function bridgeServicePlugin(
       // Intercept Service exposes via `loadEntry` / `getModuleFactory` so
       // `loadRemote(id)` resolves immediately from manifest metadata without
       // downloading `remoteEntry.js` or sync JS/CSS chunks ahead of Service POST.
+      const pendingExposes = new Map<string, string>();
       const lookupSnapshot = (remoteInfo: {
         name: string;
         version?: string;
@@ -250,8 +263,13 @@ export default function bridgeServicePlugin(
         loadRemoteSnapshot,
         generatePreloadAssets,
         afterResolve(match) {
-          if (match.remote?.name && match.remoteSnapshot) {
-            resolvedSnapshots.set(match.remote.name, match.remoteSnapshot);
+          if (match.remote?.name) {
+            if (match.remoteSnapshot) {
+              resolvedSnapshots.set(match.remote.name, match.remoteSnapshot);
+            }
+            if (match.expose) {
+              pendingExposes.set(match.remote.name, match.expose);
+            }
           }
           return match;
         },
@@ -262,20 +280,75 @@ export default function bridgeServicePlugin(
             !('modules' in snapshot) ||
             !Array.isArray(snapshot.modules) ||
             !snapshot.modules.length ||
-            !snapshot.modules.every(hasServicePath)
+            !snapshot.modules.some(hasServicePath)
           ) {
             return;
           }
+          const requestedExpose = pendingExposes.get(remoteInfo.name);
+          if (
+            requestedExpose &&
+            !hasServicePath(findSnapshotModule(snapshot, requestedExpose))
+          ) {
+            // Current request targets a non-Service expose on a mixed remote:
+            // let MF 2.x load the real remoteEntry natively.
+            return;
+          }
+          let savedInitArgs: unknown[] | undefined;
+          let realContainerPromise: Promise<any> | undefined;
+          const loadRealContainer = () => {
+            if (!realContainerPromise) {
+              realContainerPromise = (async () => {
+                const key = remoteInfo.entryGlobalName || remoteInfo.name;
+                let container = (globalThis as Record<string, any>)[key];
+                if (!container) {
+                  await loadScript(remoteInfo.entry, {
+                    attrs: {},
+                    createScriptHook(url, attrs) {
+                      return instance.loaderHook?.lifecycle?.createScript?.emit(
+                        {
+                          url,
+                          attrs,
+                          remoteInfo,
+                        },
+                      ) as any;
+                    },
+                  });
+                  container = (globalThis as Record<string, any>)[key];
+                }
+                if (!container) {
+                  throw new Error(
+                    `Remote entry '${remoteInfo.entry}' did not publish ${key}`,
+                  );
+                }
+                if (savedInitArgs && typeof container.init === 'function') {
+                  await container.init(...savedInitArgs);
+                }
+                return container;
+              })().catch((error) => {
+                realContainerPromise = undefined;
+                throw error;
+              });
+            }
+            return realContainerPromise;
+          };
           return {
-            init() {},
+            init(...args: unknown[]) {
+              savedInitArgs = args;
+            },
             async get(expose: string) {
-              const module = createServiceLazyModule(
-                remoteInfo.name,
-                expose,
-                snapshot,
-                instance,
-              );
-              return () => module;
+              const currentSnapshot = lookupSnapshot(remoteInfo) || snapshot;
+              const metadata = findSnapshotModule(currentSnapshot, expose);
+              if (hasServicePath(metadata)) {
+                const module = createServiceLazyModule(
+                  remoteInfo.name,
+                  expose,
+                  currentSnapshot,
+                  instance,
+                );
+                return () => module;
+              }
+              const realContainer = await loadRealContainer();
+              return realContainer.get(expose);
             },
           } as any;
         },
