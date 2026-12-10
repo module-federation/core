@@ -135,16 +135,36 @@ export const setupChunkHandler = (
                 );
               }
             });
-          const rawPromise = load();
-          const promise = tracking?.trackLoad
-            ? tracking.trackLoad(() => rawPromise)
-            : rawPromise;
-          if (tracking?.inflight) {
-            tracking.inflight.add(promise);
-            const done = () => tracking.inflight!.delete(promise);
-            void promise.then(done, done);
+          const runTrackedLoad = () => {
+            const activePromise = load();
+            if (tracking?.inflight) {
+              tracking.inflight.add(activePromise);
+              const done = () => tracking.inflight!.delete(activePromise);
+              void activePromise.then(done, done);
+            }
+            return activePromise;
+          };
+          if (tracking?.trackLoad) {
+            let promise: Promise<unknown> | undefined;
+            promise = tracking.trackLoad(() => {
+              const activePromise = runTrackedLoad();
+              const current = installedChunks[chunkId];
+              if (promise && Array.isArray(current)) current[2] = promise;
+              return activePromise;
+            });
+            if (installedChunks[chunkId] === undefined) {
+              installedChunks[chunkId] = [() => {}, () => {}, promise];
+            } else if (Array.isArray(installedChunks[chunkId])) {
+              installedChunks[chunkId][2] = promise;
+            }
+            promises.push(promise);
+          } else {
+            const promise = runTrackedLoad();
+            if (Array.isArray(installedChunkData)) {
+              installedChunkData[2] = promise;
+            }
+            promises.push(promise);
           }
-          promises.push((installedChunkData[2] = promise));
         } else {
           installedChunks[chunkId] = 0;
         }

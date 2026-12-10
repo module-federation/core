@@ -1,5 +1,8 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
-import type { ModuleFederationRuntimePlugin } from '@module-federation/runtime';
+import type {
+  ModuleFederation,
+  ModuleFederationRuntimePlugin,
+} from '@module-federation/runtime';
 import type { Remote } from '@module-federation/runtime/types';
 import { clearBoundCaches } from '@module-federation/webpack-bundler-runtime/clear-cache';
 import { disposeInstance } from './dispose';
@@ -122,15 +125,22 @@ export function nodeRuntimeLifecycle(): ModuleFederationRuntimePlugin {
         return result;
       };
 
-      const removeRemoteInternal = async (input: Remote | string) => {
+      const removeRemoteInternal = async (
+        input: Remote | string,
+        retiring?: ReadonlySet<ModuleFederation>,
+      ) => {
         const target: Remote =
           typeof input === 'string'
             ? host.options.remotes.find(
                 (item) => item.name === input || item.alias === input,
               ) || ({ name: input, alias: input } as Remote)
             : input;
-        const { info, commit } = captureNodeRemoteRemoval(host, target);
-        await Promise.all([
+        const { info, commit } = captureNodeRemoteRemoval(
+          host,
+          target,
+          retiring,
+        );
+        const settled = await Promise.allSettled([
           clearBoundCaches(host, target.alias || target.name),
           host.remoteHandler.hooks.lifecycle.removeRemote.emit({
             remote: target,
@@ -138,6 +148,8 @@ export function nodeRuntimeLifecycle(): ModuleFederationRuntimePlugin {
             remoteInfo: info ? { ...info } : undefined,
           }),
         ]);
+        const failure = settled.find((item) => item.status === 'rejected');
+        if (failure?.status === 'rejected') throw failure.reason;
         commit();
       };
 
@@ -207,17 +219,31 @@ export function nodeRuntimeLifecycle(): ModuleFederationRuntimePlugin {
       host.removeRemote = (remote: Remote | string) =>
         runUpdate(() => removeRemoteInternal(remote));
 
-      const destroy = () => {
+      let drainPromise: Promise<void> | undefined;
+      const closeAndDrain = () => {
+        closed = true;
+        if (!activeAll.size) return Promise.resolve();
+        drainPromise ||= withTimeout(
+          Promise.allSettled([...activeAll]).then(() => undefined),
+          15_000,
+          'MF instance disposal timed out',
+        ).catch((error) => {
+          drainPromise = undefined;
+          throw error;
+        });
+        return drainPromise;
+      };
+
+      const destroyWithBatch = (retiring?: ReadonlySet<ModuleFederation>) => {
         if (disposal) return disposal;
         closed = true;
         disposal = (async () => {
-          if (activeAll.size)
-            await withTimeout(
-              Promise.allSettled([...activeAll]),
-              15_000,
-              'MF instance disposal timed out',
-            );
-          await disposeInstance(host, removeRemoteInternal);
+          await closeAndDrain();
+          await disposeInstance(
+            host,
+            (remote) => removeRemoteInternal(remote, retiring),
+            retiring,
+          );
         })().catch((error) => {
           disposal = undefined;
           throw error;
@@ -225,11 +251,15 @@ export function nodeRuntimeLifecycle(): ModuleFederationRuntimePlugin {
         return disposal;
       };
 
+      const destroy = () => destroyWithBatch();
+
       const lifecycle: NodeInstanceLifecycle = {
         get closed() {
           return closed;
         },
         destroy,
+        closeAndDrain,
+        destroyWithBatch,
         updateRemotes: (remotes) => host.updateRemotes(remotes),
         removeRemote: (remote) => host.removeRemote(remote),
       };
