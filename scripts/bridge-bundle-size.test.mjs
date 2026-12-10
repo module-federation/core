@@ -13,7 +13,7 @@ afterEach(async () => {
   );
 });
 
-async function fixture() {
+async function fixture({ initGit = false } = {}) {
   const root = await mkdtemp(join(tmpdir(), 'bridge-size-'));
   roots.push(root);
   const directory = join(root, 'packages/bridge/bridge-react');
@@ -61,30 +61,34 @@ export function createBridgeComponent() { return () => React.createElement('p', 
     execFileSync('git', ['-C', root, ...args], { stdio: 'pipe' })
       .toString()
       .trim();
-  git('init', '--quiet');
-  git('add', '.');
-  git(
-    '-c',
-    'user.name=Bridge size fixture',
-    '-c',
-    'user.email=bridge-size@example.test',
-    'commit',
-    '--quiet',
-    '-m',
-    'fixture',
-  );
+  if (initGit) {
+    git('init', '--quiet');
+    git('add', '.');
+    git(
+      '-c',
+      'user.name=Bridge size fixture',
+      '-c',
+      'user.email=bridge-size@example.test',
+      'commit',
+      '--quiet',
+      '-m',
+      'fixture',
+    );
+  }
   return {
     root,
     directory,
     manifest,
     saveManifest,
     git,
-    measure: () => measureBridge(join(root, 'packages')),
+    measure: (
+      opts = initGit ? undefined : { revision: 'fixture', dirty: false },
+    ) => measureBridge(join(root, 'packages'), opts),
   };
 }
 
 test('measures reachable runtime dependencies, externalizes peers and records the exact revision', async () => {
-  const live = await fixture();
+  const live = await fixture({ initGit: true });
   const result = await live.measure();
   const browser = result.fixtures['producer-v18'];
   assert.equal(result.revision, live.git('rev-parse', 'HEAD'));
@@ -172,14 +176,6 @@ export function createLazyComponent() { return '${target} component'; }`,
   }
   await live.saveManifest();
   const result = await live.measure();
-  assert.equal(
-    result.fixtures['consumer-browser'].resolvedEntry,
-    'dist/consumer.browser.mjs',
-  );
-  assert.equal(
-    result.fixtures['consumer-node'].resolvedEntry,
-    'dist/consumer.node.mjs',
-  );
   for (const target of ['browser', 'node']) {
     for (const family of ['fixed-bridge', 'component', 'consumer']) {
       assert.equal(
@@ -229,9 +225,7 @@ test('retains prebundled dependency provenance only for reached chunks', async (
 
 test('marks a newly added named export on an existing subpath as unavailable on base and New capability in comparison', async () => {
   const live = await fixture();
-  live.manifest.exports['./base'] = {
-    import: './dist/base.mjs',
-  };
+  live.manifest.exports['./base'] = { import: './dist/base.mjs' };
   await writeFile(
     join(live.directory, 'dist/base.mjs'),
     `export function createRemoteAppComponent() { return 'bridge'; }

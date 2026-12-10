@@ -1,5 +1,6 @@
 import type { BridgeSSRBrowserSession } from '../ssr';
 import type { BridgeProviderInstance, RenderParams } from '../types';
+import { defineNonEnumerableRenderMeta } from '../utils';
 
 export function hasRemoteSSRSession(instanceId: string | undefined): boolean {
   return (
@@ -44,25 +45,31 @@ export async function hydrateRemoteRoot(
   const { snapshot, identifierPrefix, updates, flight } =
     await (session.ready || session.done);
   if (!isActive()) return false;
-  await provider.hydrate({
-    ...initialParams,
-    snapshot,
-    updates,
-    ...(flight ? { flight } : {}),
-    rootOptions: {
-      ...initialParams.rootOptions,
-      identifierPrefix,
-      onRecoverableError(error) {
-        // Releasing a session rejects pending loader updates. Its abandoned
-        // hydration work must not recover a document that has already moved on.
-        if (!isActive()) return;
-        try {
-          initialParams.rootOptions?.onRecoverableError?.(error);
-        } finally {
-          onRecoverableError(error);
-        }
+  await provider.hydrate(
+    defineNonEnumerableRenderMeta(
+      {
+        ...initialParams,
+        snapshot,
+        updates,
+        ...(flight ? { flight } : {}),
+        rootOptions: {
+          ...initialParams.rootOptions,
+          identifierPrefix,
+          onRecoverableError(error) {
+            // Releasing a session rejects pending loader updates. Its abandoned
+            // hydration work must not recover a document that has already moved on.
+            if (!isActive()) return;
+            try {
+              initialParams.rootOptions?.onRecoverableError?.(error, undefined);
+            } finally {
+              onRecoverableError(error);
+            }
+          },
+        },
       },
-    },
-  });
+      initialParams.signal,
+      initialParams.service,
+    ),
+  );
   return true;
 }

@@ -1,6 +1,5 @@
 import {
-  getBridgeService,
-  getBridgeServiceIngress,
+  resolveBrowserService,
   type BrowserServiceRequest,
 } from './service/config';
 import { getServiceUrl } from '@module-federation/sdk';
@@ -9,6 +8,7 @@ import {
   getInstance,
   type ModuleFederation,
 } from '@module-federation/enhanced/runtime';
+import { asError } from './utils';
 import type {
   CreateReactRemoteOptions,
   ReactRemoteProps,
@@ -38,8 +38,6 @@ type Namespace = Record<string, any> & { [key: symbol]: unknown };
 const configured = new WeakSet<ModuleFederation>();
 const moduleId = Symbol.for('mf_module_id');
 
-const asError = (error: unknown) =>
-  error instanceof Error ? error : new Error(String(error));
 function namespace(
   value: unknown,
   id?: string,
@@ -103,7 +101,10 @@ function selectProtocol(
       `Remote '${id}' render hint conflicts with its manifest protocol.`,
     );
   }
-  return metadata?.render || hint || 'component';
+  return {
+    protocol: metadata?.render || hint || 'component',
+    metadata,
+  };
 }
 
 class RemoteBoundary extends React.Component<
@@ -256,10 +257,13 @@ function createConsumer<P extends object>(
                 await instance.remoteHandler.getRemoteModuleAndOptions({ id })
               ).remoteMatchInfo;
             }
-            const protocol =
+            const { protocol, metadata } =
               match && !recovered
                 ? selectProtocol(match, id, options.render)
-                : options.render || 'component';
+                : {
+                    protocol: options.render || 'component',
+                    metadata: undefined,
+                  };
             if (protocol !== 'bridge' && environment.target === 'server')
               environment.skip();
             if (recovered && protocol === 'component') {
@@ -273,14 +277,6 @@ function createConsumer<P extends object>(
             }
             const load = () => Promise.resolve(module);
             if (protocol === 'bridge') {
-              const metadata =
-                match?.remoteSnapshot && 'modules' in match.remoteSnapshot
-                  ? match.remoteSnapshot.modules.find(
-                      (item) =>
-                        item.modulePath === match.expose ||
-                        item.moduleName === match.expose.replace(/^\.\//, ''),
-                    )
-                  : undefined;
               let service: BrowserServiceRequest | undefined;
               if (
                 environment.target === 'browser' &&
@@ -290,35 +286,15 @@ function createConsumer<P extends object>(
                 !new URLSearchParams(location.search).get('csr')
               ) {
                 const snapshot = match?.remoteSnapshot;
-                const directUrl = getServiceUrl(
-                  snapshot && 'serviceBaseUrl' in snapshot
-                    ? snapshot.serviceBaseUrl
-                    : undefined,
-                  metadata.servicePath!,
-                );
-                const binding = getBridgeService(instance, id);
-                if (binding.direct) {
-                  service = {
-                    moduleName: binding.moduleName,
-                    url: directUrl,
-                    direct: true,
-                    timeoutMs: binding.timeoutMs,
-                  };
-                } else {
-                  const ingressUrl = getBridgeServiceIngress(
-                    instance,
-                    binding.moduleName,
-                  );
-                  if (!ingressUrl)
-                    throw Error(
-                      `Service '${id}' requires an ingress binding (or opt into 'direct: true' for pure static CSR hosts with Producer CORS).`,
-                    );
-                  service = {
-                    moduleName: binding.moduleName,
-                    url: ingressUrl,
-                    timeoutMs: binding.timeoutMs,
-                  };
-                }
+                service = resolveBrowserService(instance, id, {
+                  directUrl: getServiceUrl(
+                    snapshot && 'serviceBaseUrl' in snapshot
+                      ? snapshot.serviceBaseUrl
+                      : undefined,
+                    metadata.servicePath!,
+                  ),
+                  requireIngress: true,
+                });
               }
               if (options.exportName && options.exportName !== 'default')
                 throw new Error(

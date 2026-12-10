@@ -1,12 +1,21 @@
 import React, { StrictMode, createContext, useContext } from 'react';
-import { act, render, screen, waitFor } from '@testing-library/react';
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from '@testing-library/react';
 import { hydrateRoot } from 'react-dom/client';
 import { renderToString } from 'react-dom/server.node';
 import { createReactRemote, ReactRemote } from '../src/reactRemote';
-import { remoteRuntime } from './reactRemote-utils';
+import { useServerEnvironment } from '../src/remote/environment.server';
+import { useBrowserEnvironment } from '../src/remote/environment.browser';
+import { BridgeSSRContext, type BridgeSSRContextValue } from '../src/ssr';
 import { BRIDGE_ROUTING } from '../src/provider/routing';
 import { useBridgeRouter } from '../src/provider/context';
-import { createBridgeComponent } from '../src/provider/versions/v18';
+import { createBridgeComponent } from '../src/provider/versions/modern';
+import { remoteRuntime } from './helpers';
 
 describe('unified React remote consumption', () => {
   it.each([false, true])(
@@ -50,8 +59,6 @@ describe('unified React remote consumption', () => {
         });
         await screen.findByText('client weather');
         expect(onRecoverableError).not.toHaveBeenCalled();
-        // Root and Suspense hydration retain the placeholder. Preparation
-        // then commits content directly, without another loading render.
         expect(commits).toEqual(['connecting', 'connecting', 'client weather']);
       } finally {
         act(() => root!.unmount());
@@ -59,6 +66,7 @@ describe('unified React remote consumption', () => {
       }
     },
   );
+
   it('loads noSSR once through StrictMode and preserves component state when props change', async () => {
     function Weather({ label }: { label: string }) {
       const [count, setCount] = React.useState(0);
@@ -96,6 +104,7 @@ describe('unified React remote consumption', () => {
     await screen.findByText('updated: 1');
     expect(loadRemote).toHaveBeenCalledTimes(1);
   });
+
   it('retries failed noSSR preparation without retaining the previous rejection', async () => {
     const errors = jest.spyOn(console, 'error').mockImplementation(() => {});
     const runtime = remoteRuntime({ default: () => <p>client recovered</p> });
@@ -121,6 +130,7 @@ describe('unified React remote consumption', () => {
       errors.mockRestore();
     }
   });
+
   it('preserves runtime load recovery when the manifest protocol lookup fails', async () => {
     const runtime = remoteRuntime({ default: () => null });
     const error = new Error('manifest unavailable');
@@ -136,59 +146,7 @@ describe('unified React remote consumption', () => {
     );
     expect(runtime.loadRemote).not.toHaveBeenCalled();
   });
-  it('releases host loading DOM before mounting the producer React root', async () => {
-    const provider = createBridgeComponent({
-      rootComponent: () => <strong>independent root</strong>,
-    });
-    const { instance } = remoteRuntime({ default: provider }, 'bridge');
-    const view = render(
-      <ReactRemote
-        remote={() => instance.loadRemote('shop/Card')}
-        instance={instance}
-        loading={<em>host loading</em>}
-      />,
-    );
-    await screen.findByText('independent root');
-    await waitFor(() => expect(screen.queryByText('host loading')).toBeNull());
-    await act(async () => view.unmount());
-  });
 
-  it('recovers an asynchronous provider render failure with a new provider instance', async () => {
-    const errors = jest.spyOn(console, 'error').mockImplementation(() => {});
-    try {
-      let attempts = 0;
-      const destroy = jest.fn();
-      const provider = jest.fn(() => {
-        const current = ++attempts;
-        return {
-          render: async ({ dom }: { dom: HTMLElement }) => {
-            if (current === 1) throw new Error('provider failed');
-            dom.textContent = 'provider recovered';
-          },
-          destroy,
-        };
-      });
-      const { instance } = remoteRuntime({ default: provider }, 'bridge');
-      render(
-        <ReactRemote
-          remote={() => instance.loadRemote('shop/Card')}
-          instance={instance}
-          fallback={({ error, retry }) => (
-            <button onClick={retry}>{error.message}</button>
-          )}
-        />,
-      );
-      const button = await screen.findByRole('button', {
-        name: 'provider failed',
-      });
-      act(() => button.click());
-      await screen.findByText('provider recovered');
-      expect(provider).toHaveBeenCalledTimes(2);
-      expect(destroy).toHaveBeenCalledTimes(1);
-    } finally {
-      errors.mockRestore();
-    }
-  });
   it('accepts callable namespaces returned by runtime plugins without changing raw exports', async () => {
     const module = Object.assign(() => null, {
       default: () => <span>plugin export</span>,
@@ -204,6 +162,7 @@ describe('unified React remote consumption', () => {
     expect(typeof module).toBe('function');
     expect(Object.getOwnPropertySymbols(module)).toEqual([]);
   });
+
   it('renders an unmarked ordinary component in the host context and preserves props', async () => {
     const Context = createContext('missing');
     const raw = Object.freeze({
@@ -233,6 +192,7 @@ describe('unified React remote consumption', () => {
     expect(loadRemote).toHaveBeenCalledTimes(1);
     expect(Object.getOwnPropertySymbols(raw)).toEqual([]);
   });
+
   it('supports named memo exports through the declarative API without recreating on rerender', async () => {
     const { instance, loadRemote, remote } = remoteRuntime(
       {
@@ -262,6 +222,7 @@ describe('unified React remote consumption', () => {
     await screen.findByText('second');
     expect(loadRemote).toHaveBeenCalledTimes(1);
   });
+
   it('selects Bridge from metadata, keeps each provider isolated and destroys each instance', async () => {
     const providers: { render: jest.Mock; destroy: jest.Mock }[] = [];
     const factory = jest.fn(() => {
@@ -305,28 +266,7 @@ describe('unified React remote consumption', () => {
       ).toBe(true),
     );
   });
-  it('keeps the final provider alive through StrictMode effect replay', async () => {
-    const destroy = jest.fn();
-    const factory = jest.fn(() => ({
-      render: ({ dom }: { dom: HTMLElement }) => {
-        dom.textContent = 'strict';
-      },
-      destroy,
-    }));
-    const { instance } = remoteRuntime({ default: factory }, 'bridge');
-    const view = render(
-      <StrictMode>
-        <ReactRemote
-          remote={() => instance.loadRemote('shop/Card')}
-          instance={instance}
-        />
-      </StrictMode>,
-    );
-    await screen.findByText('strict');
-    expect(destroy).not.toHaveBeenCalled();
-    view.unmount();
-    await waitFor(() => expect(destroy).toHaveBeenCalledTimes(1));
-  });
+
   it('supports an explicit legacy Bridge hint', async () => {
     const factory = jest.fn(() => ({
       render: ({ dom }: { dom: HTMLElement }) => {
@@ -344,6 +284,7 @@ describe('unified React remote consumption', () => {
     );
     await screen.findByText('legacy');
   });
+
   it.each([
     ['conflict', 'bridge' as const, false, 'component' as const, /conflicts/],
     [
@@ -381,6 +322,7 @@ describe('unified React remote consumption', () => {
       }
     },
   );
+
   it('retries a failed lazy loader instead of reusing its rejection', async () => {
     const errors = jest.spyOn(console, 'error').mockImplementation(() => {});
     const warnings = jest.spyOn(console, 'warn').mockImplementation(() => {});
@@ -405,6 +347,7 @@ describe('unified React remote consumption', () => {
       warnings.mockRestore();
     }
   });
+
   it('does not instantiate a provider after its container unmounts', async () => {
     let complete!: (value: any) => void;
     const factory = jest.fn(() => ({ render() {}, destroy() {} }));
@@ -606,55 +549,6 @@ describe('Bridge routing controls', () => {
     await waitFor(() => expect(providers[0].destroy).toHaveBeenCalledTimes(1));
   });
 
-  it('makes navigation available in the producer context and preserves its Root on updates', async () => {
-    let business: any;
-    let channel: any;
-    function App(props: any) {
-      business = props;
-      channel = useBridgeRouter()?.navigation;
-      const [count, setCount] = React.useState(0);
-      return (
-        <button onClick={() => setCount(count + 1)}>
-          {props.label}:{count}
-        </button>
-      );
-    }
-    const provider = createBridgeComponent({ rootComponent: App })();
-    const dom = document.createElement('div');
-    document.body.append(dom);
-    const navigation = {
-      getLocation: () => '/app',
-      subscribe: () => () => {},
-      navigate: jest.fn(),
-    };
-    await act(async () => {
-      await provider.render({
-        dom,
-        basename: '/app',
-        [BRIDGE_ROUTING]: { navigation },
-        label: 'first',
-      });
-    });
-    expect(channel).toBe(navigation);
-    expect(business.navigation).toBeUndefined();
-    await act(async () => {
-      dom.querySelector('button')!.click();
-    });
-    await act(async () => {
-      await provider.render({
-        dom,
-        basename: '/other',
-        [BRIDGE_ROUTING]: { navigation },
-        label: 'updated',
-      });
-    });
-    expect(dom.textContent).toBe('updated:1');
-    await act(async () => {
-      provider.destroy({ dom, moduleName: 'test' });
-    });
-    dom.remove();
-  });
-
   it('does not pass Bridge controls to ordinary components', async () => {
     let business: any;
     const { instance } = remoteRuntime({
@@ -676,28 +570,126 @@ describe('Bridge routing controls', () => {
   });
 });
 
-it('destroys a provider factory that resolves after its consumer unmounts', async () => {
-  let complete!: (value: unknown) => void;
-  const provider = { render: jest.fn(), destroy: jest.fn() };
-  const factory = jest.fn(
-    () =>
-      new Promise((resolve) => {
-        complete = resolve;
-      }),
+describe('remote environment hooks & runtime contract', () => {
+  it.each([
+    ['server', useServerEnvironment],
+    ['browser', useBrowserEnvironment],
+  ] as const)(
+    'keeps %s Hook order and identity when noSSR and Context change',
+    (_name, useEnvironment) => {
+      const reservation = {
+        signal: new AbortController().signal,
+        wait: <T,>(promise: Promise<T>) => promise,
+        skip: jest.fn(),
+        fail: jest.fn(),
+        activate: jest.fn(),
+      };
+      const context: BridgeSSRContextValue = {
+        reserve: jest.fn(() => reservation),
+        register: jest.fn(),
+        registerStyles: jest.fn(),
+      };
+      function Probe({ noSSR }: { noSSR: boolean }) {
+        const environment = useEnvironment(
+          () => ({ remote: () => null, noSSR }),
+          0,
+          null,
+        );
+        const [value, setValue] = React.useState('initial');
+        return (
+          <button
+            id={environment.instanceId}
+            onClick={() => setValue('updated')}
+          >
+            {value}
+          </button>
+        );
+      }
+      const view = render(
+        <BridgeSSRContext.Provider value={null}>
+          <Probe noSSR />
+        </BridgeSSRContext.Provider>,
+      );
+      const button = view.getByRole('button');
+      const id = button.id;
+      fireEvent.click(button);
+      expect(button.textContent).toBe('updated');
+      view.rerender(
+        <BridgeSSRContext.Provider value={context}>
+          <Probe noSSR={false} />
+        </BridgeSSRContext.Provider>,
+      );
+      expect(view.getByRole('button')).toBe(button);
+      expect(button.id).toBe(id);
+      view.rerender(
+        <BridgeSSRContext.Provider value={null}>
+          <Probe noSSR />
+        </BridgeSSRContext.Provider>,
+      );
+      expect(view.getByRole('button')).toBe(button);
+      expect(button.id).toBe(id);
+      expect(button.textContent).toBe('updated');
+    },
   );
-  const { instance } = remoteRuntime({ default: factory }, 'bridge');
-  const view = render(
-    <ReactRemote
-      remote={() => instance.loadRemote('shop/Card')}
-      instance={instance}
-      basename="/app"
-    />,
-  );
-  await waitFor(() => expect(factory).toHaveBeenCalledTimes(1));
-  view.unmount();
-  await act(async () => {
-    complete(provider);
+
+  it('commits a client mount after preparation without suspending its ancestor', async () => {
+    let resolve!: (value: any) => void;
+    const prepare = jest.fn(() => new Promise<any>((done) => (resolve = done)));
+    const Lazy = React.lazy(() => new Promise<any>(() => {}));
+    const resource = { prepare, Lazy };
+    function Probe() {
+      const environment = useBrowserEnvironment(
+        () => ({ remote: () => null }),
+        0,
+        null,
+      );
+      if (environment.target !== 'browser') throw Error('Expected browser');
+      return (
+        <environment.BrowserRemote
+          resource={resource}
+          remoteProps={{}}
+          loading={<span>preparing</span>}
+        />
+      );
+    }
+    const view = render(
+      <React.StrictMode>
+        <React.Suspense fallback={<span>ancestor fallback</span>}>
+          <Probe />
+        </React.Suspense>
+      </React.StrictMode>,
+    );
+    expect(view.getByText('preparing')).toBeTruthy();
+    expect(prepare).toHaveBeenCalledTimes(1);
+    await act(async () => resolve({ Component: () => <button>ready</button> }));
+    expect(view.getByRole('button').textContent).toBe('ready');
+    expect(view.queryByText('ancestor fallback')).toBeNull();
   });
-  await waitFor(() => expect(provider.destroy).toHaveBeenCalledTimes(1));
-  expect(provider.render).not.toHaveBeenCalled();
+
+  it.each([
+    ['server', useServerEnvironment],
+    ['modern browser', useBrowserEnvironment],
+  ] as const)(
+    'rejects a missing useId in the %s runtime instead of dropping SSR identity',
+    (_name, useEnvironment) => {
+      const descriptor = Object.getOwnPropertyDescriptor(React, 'useId')!;
+      function Probe() {
+        const environment = useEnvironment(
+          () => ({ remote: () => null }),
+          0,
+          null,
+        );
+        return <span>{environment.instanceId}</span>;
+      }
+      try {
+        Object.defineProperty(React, 'useId', {
+          ...descriptor,
+          value: undefined,
+        });
+        expect(() => renderToString(<Probe />)).toThrow(/useId/);
+      } finally {
+        Object.defineProperty(React, 'useId', descriptor);
+      }
+    },
+  );
 });

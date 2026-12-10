@@ -180,7 +180,7 @@ function ResolveAwait<T>({
                 dangerouslySetInnerHTML={{
                   __html: String.raw`
                   globalThis['${DATA_FETCH_FUNCTION}'] = globalThis['${DATA_FETCH_FUNCTION}']  || []
-                  globalThis['${DATA_FETCH_FUNCTION}'].push([${transformedError.dataFetchMapKey ? `'${transformedError.dataFetchMapKey}'` : ''},${params ? JSON.stringify(params) : null},true]);`,
+                  globalThis['${DATA_FETCH_FUNCTION}'].push([${transformedError.dataFetchMapKey ? JSON.stringify(transformedError.dataFetchMapKey) : ''},${params ? JSON.stringify(params) : null},true]);`,
                 }}
               ></script>
             )}

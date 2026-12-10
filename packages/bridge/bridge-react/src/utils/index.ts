@@ -1,8 +1,35 @@
+import type { CSSProperties } from 'react';
 import { createLogger } from '@module-federation/sdk';
+import type { RenderParams } from '../types';
 
 export const LoggerInstance = createLogger(
   '[ Module Federation Bridge React ]',
 );
+
+export const asError = (error: unknown): Error =>
+  error instanceof Error ? error : new Error(String(error));
+
+export function defineNonEnumerableRenderMeta<T extends object>(
+  target: T,
+  signal?: AbortSignal,
+  service?: RenderParams['service'],
+): T {
+  if (signal !== undefined) {
+    Object.defineProperty(target, 'signal', {
+      value: signal,
+      configurable: true,
+      writable: true,
+    });
+  }
+  if (service !== undefined) {
+    Object.defineProperty(target, 'service', {
+      value: service,
+      configurable: true,
+      writable: true,
+    });
+  }
+  return target;
+}
 
 export function pathJoin(...args: string[]) {
   const res = args.reduce((res, path: string) => {
@@ -42,3 +69,27 @@ export const getRootDomDefaultClassName = (moduleName: string) => {
   const name = getModuleName(moduleName).replace(/\@/, '').replace(/\//, '-');
   return `bridge-root-component-${name}`;
 };
+
+export const getBridgeContainerAttrs = ({
+  moduleName,
+  instanceId,
+  ssr,
+  hasFallback,
+  className,
+  style,
+}: {
+  moduleName: string;
+  instanceId?: string;
+  ssr?: boolean;
+  hasFallback?: boolean;
+  className?: string;
+  style?: CSSProperties;
+}) => ({
+  'data-mf-bridge': moduleName,
+  id: instanceId,
+  'data-mf-bridge-root': instanceId,
+  'data-mf-bridge-ssr': ssr ? '' : undefined,
+  'data-mf-bridge-fallback': hasFallback ? '' : undefined,
+  className: `${getRootDomDefaultClassName(moduleName)} ${className || ''}`,
+  style,
+});

@@ -3,8 +3,6 @@ import { act, render, waitFor, fireEvent } from '@testing-library/react';
 import { renderToString } from 'react-dom/server';
 import { hydrateRoot, type Root } from 'react-dom/client';
 import { RemoteAppWrapper } from '../src/remote/RemoteAppWrapper';
-import { ReadableStream } from 'node:stream/web';
-global.ReadableStream = ReadableStream as typeof global.ReadableStream;
 import { BRIDGE_PRODUCER_PROTOCOL } from '../src/service/protocol';
 import type { BridgeProviderInstance } from '../src/types';
 import { loadServiceClient } from '../src/service/client';

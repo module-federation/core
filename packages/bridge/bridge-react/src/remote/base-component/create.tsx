@@ -1,4 +1,4 @@
-import RemoteApp from './component';
+import { RemoteAppWrapper as RemoteApp } from '../RemoteAppWrapper';
 import {
   createLazyRemoteComponentFactory,
   createRemoteAppComponentFactory,
