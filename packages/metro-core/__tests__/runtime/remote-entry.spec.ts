@@ -122,16 +122,16 @@ function createRemote(
 }
 
 // The remote's entry as the plugin generates it from the `shared` option, in
-// a project whose package.json has `dependencies`. `packages` are the remote's
-// own copies of the shared packages.
+// a project with `packageJson`. `packages` are the remote's own copies of the
+// shared packages.
 function createConfiguredRemote({
   shared,
-  dependencies = {},
+  packageJson = {},
   packages,
   early,
 }: {
   shared: ModuleFederationConfig['shared'];
-  dependencies?: Record<string, string>;
+  packageJson?: Record<string, unknown>;
   packages: Record<string, unknown>;
   early: string[];
 }) {
@@ -140,7 +140,7 @@ function createConfiguredRemote({
   try {
     writeFileSync(
       path.join(projectRoot, 'package.json'),
-      JSON.stringify({ dependencies }),
+      JSON.stringify(packageJson),
     );
     const options = normalizeOptions(
       { name, exposes: { './App': './App' }, shared },
@@ -284,7 +284,7 @@ describe('remote entry', () => {
     function load(
       config: { requiredVersion?: string | false; strictVersion?: boolean },
       hostVersion: string,
-      dependencies?: Record<string, string>,
+      packageJson?: Record<string, unknown>,
     ) {
       const shared: Record<string, Record<string, unknown>> = {
         react: { version: '19.0.0', requiredVersion: '19.0.0' },
@@ -307,7 +307,7 @@ describe('remote entry', () => {
             { singleton: true, eager: false, ...entry },
           ]),
         ),
-        dependencies,
+        packageJson,
         packages: Object.fromEntries(
           Object.keys(hostVersions).map((id) => [id, { name: 'remote copy' }]),
         ),
@@ -365,17 +365,39 @@ describe('remote entry', () => {
       const { loading, provider } = load(
         { requiredVersion: false, strictVersion: true },
         '1.0.0',
-        { [pkg]: '^2.0.0' },
+        { dependencies: { [pkg]: '^2.0.0' } },
       );
 
       await expect(loading).resolves.toMatchObject({ default: 'remote app' });
       expect(provider()).toEqual(hostCopy);
     });
 
-    it('requires the range in package.json when requiredVersion is not set', async () => {
-      const dependencies = { [pkg]: '>=1.0.0' };
-      const accepted = load({ strictVersion: true }, '1.5.0', dependencies);
-      const rejected = load({ strictVersion: true }, '0.9.0', dependencies);
+    it.each([
+      'dependencies',
+      'devDependencies',
+      'peerDependencies',
+      'optionalDependencies',
+    ])(
+      'requires the range in package.json %s when requiredVersion is not set',
+      async (field) => {
+        const packageJson = { [field]: { [pkg]: '>=1.0.0' } };
+        const accepted = load({ strictVersion: true }, '1.5.0', packageJson);
+        const rejected = load({ strictVersion: true }, '0.9.0', packageJson);
+
+        await expect(accepted.loading).resolves.toMatchObject({
+          default: 'remote app',
+        });
+        expect(accepted.provider()).toEqual(hostCopy);
+        await expect(rejected.loading).rejects.toThrow();
+      },
+    );
+
+    it('requires the semver range of a git dependency in package.json', async () => {
+      const packageJson = {
+        dependencies: { [pkg]: 'github:org/repo#semver:^2.0.0' },
+      };
+      const accepted = load({ strictVersion: true }, '2.1.0', packageJson);
+      const rejected = load({ strictVersion: true }, '1.0.0', packageJson);
 
       await expect(accepted.loading).resolves.toMatchObject({
         default: 'remote app',
@@ -383,5 +405,18 @@ describe('remote entry', () => {
       expect(accepted.provider()).toEqual(hostCopy);
       await expect(rejected.loading).rejects.toThrow();
     });
+
+    // a range that is not semver, as in webpack, accepts any version
+    it.each(['workspace:*', 'workspace:^2.0.0', 'npm:other@^2.0.0'])(
+      'uses any host version with strictVersion when package.json has %s',
+      async (range) => {
+        const { loading, provider } = load({ strictVersion: true }, '1.0.0', {
+          dependencies: { [pkg]: range },
+        });
+
+        await expect(loading).resolves.toMatchObject({ default: 'remote app' });
+        expect(provider()).toEqual(hostCopy);
+      },
+    );
   });
 });
