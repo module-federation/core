@@ -1,4 +1,5 @@
 import { loadServiceClient } from './client';
+import { adoptEarlyBridgeServicePrefetches } from './browser';
 import type {
   ModuleFederation,
   ModuleFederationRuntimePlugin,
@@ -221,6 +222,7 @@ export default function bridgeServicePlugin(
       if (typeof options.ingressPath === 'string' && options.ingressPath) {
         registerBridgeServiceIngress(instance, options.ingressPath);
       }
+      adoptEarlyBridgeServicePrefetches();
       const hasBeforeLoadRemote =
         typeof instance.remoteHandler?.hooks?.lifecycle?.beforeLoadRemote
           ?.on === 'function';

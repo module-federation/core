@@ -3,6 +3,12 @@ import { act, render, waitFor, fireEvent } from '@testing-library/react';
 import { renderToString } from 'react-dom/server';
 import { hydrateRoot, type Root } from 'react-dom/client';
 import { RemoteAppWrapper } from '../src/remote/RemoteAppWrapper';
+import {
+  clearPrefetchedBridgeServices,
+  prefetchBridgeService,
+  type EarlyBridgeServicePrefetchRecord,
+} from '../src/service/browser';
+import { bridgeIdentifierPrefix } from '../src/ssr-stream/identity';
 import { BRIDGE_PRODUCER_PROTOCOL } from '../src/service/protocol';
 import type { BridgeProviderInstance } from '../src/types';
 import { loadServiceClient } from '../src/service/client';
@@ -396,4 +402,338 @@ it('starts loadServiceClient immediately on meta in parallel with HTML/ready and
     global.fetch = originalFetch;
     delete window.__MF_BRIDGE_SSR__;
   }
+});
+
+describe('prefetchBridgeService & early CSR route claim', () => {
+  afterEach(() => {
+    clearPrefetchedBridgeServices();
+    document.head.innerHTML = '';
+    delete window.__MF_BRIDGE_SSR__;
+  });
+
+  it('prefetches and buffers NDJSON stream before React mounts, then claims buffered HTML in StrictMode with 0 extra POSTs', async () => {
+    const originalFetch = global.fetch;
+    const richClient: BridgeServiceClient = {
+      name: 'weather',
+      expose: './App',
+      snapshot: {
+        modules: [
+          {
+            moduleName: 'App',
+            modulePath: './App',
+            assets: {
+              js: { sync: ['static/js/expose-App.js'], async: [] },
+              css: { sync: [], async: [] },
+            },
+          },
+        ],
+        buildVersion: 'build-prefetch-1',
+        publicPath: 'https://cdn.weather.test/',
+        remoteEntry: 'vmok-remote-entry.js',
+        version: 'https://cdn.weather.test/vmok-manifest.json',
+      } as any,
+    };
+    const fetcher = jest.fn(async (_url, init) => {
+      expect(init?.credentials).toBe('include');
+      expect(init?.headers).toMatchObject({
+        'x-early-token': 'prefetched-1',
+        'content-type': 'application/json',
+      });
+      const input = JSON.parse(init!.body as string);
+      const encoder = new TextEncoder();
+      return {
+        status: 200,
+        headers: { get: () => 'application/x-ndjson' },
+        body: new ReadableStream<Uint8Array>({
+          start(controller) {
+            const send = (frame: unknown) =>
+              controller.enqueue(encoder.encode(JSON.stringify(frame) + '\n'));
+            send({
+              type: 'meta',
+              protocol: BRIDGE_PRODUCER_PROTOCOL,
+              buildVersion: 'build-prefetch-1',
+              client: richClient,
+              identifierPrefix: input.request.identifierPrefix,
+              hydration: 'progressive',
+            });
+            send({
+              type: 'html',
+              html: renderToString(
+                <Counter label={input.request.props.label} />,
+              ),
+            });
+            send({ type: 'ready', snapshot: { prefetched: true } });
+            send({ type: 'done' });
+            controller.close();
+          },
+        }),
+      } as unknown as Response;
+    });
+    global.fetch = fetcher;
+
+    let root: Root;
+    const provider: BridgeProviderInstance = {
+      hydrate: jest.fn((info) => {
+        expect(info.snapshot).toEqual({ prefetched: true });
+        root = hydrateRoot(info.dom, <Counter label={info.label as string} />);
+      }),
+      render: jest.fn((info) => {
+        root.render(<Counter label={info.label as string} />);
+      }),
+      destroy: jest.fn(() => {
+        root.unmount();
+      }),
+    };
+    const release = jest.fn();
+    jest.mocked(loadServiceClient).mockResolvedValue({
+      factory: () => provider,
+      release,
+    });
+
+    try {
+      // 1. Early route hit before React or MF runtime mounts!
+      const handle = prefetchBridgeService({
+        url: '/render',
+        moduleName: 'weather/App',
+        request: { url: location.href, basename: '/weather/' },
+        props: { label: 'early-ssr' },
+        credentials: 'include',
+        headers: { 'x-early-token': 'prefetched-1' },
+      });
+      await handle.done;
+      expect(fetcher).toHaveBeenCalledTimes(1);
+
+      // Client JS chunks from meta.client are already preloaded in <head> before mount!
+      const preloadedHrefs = Array.from(
+        document.head.querySelectorAll('link[rel="preload"]'),
+      ).map((el) => el.getAttribute('href'));
+      expect(preloadedHrefs).toEqual(
+        expect.arrayContaining([
+          'https://cdn.weather.test/vmok-remote-entry.js',
+          'https://cdn.weather.test/static/js/expose-App.js',
+        ]),
+      );
+
+      // 2. Host finishes 2s init and mounts <RemoteAppWrapper> under StrictMode
+      const view = render(
+        <React.StrictMode>
+          <RemoteAppWrapper
+            moduleName="weather/App"
+            instance={instance}
+            ssrInstanceId="claimed-prefetch"
+            service={{
+              moduleName: 'weather/App',
+              url: '/render',
+            }}
+            routing={{ basename: '/weather' }}
+            loadProvider={async () => () => provider}
+            remoteProps={{ label: 'early-ssr' }}
+            loading={<span data-testid="claimed-loading">Loading</span>}
+          />
+        </React.StrictMode>,
+      );
+
+      await waitFor(() =>
+        expect(
+          view.container.querySelector('[data-mf-bridge] button')?.textContent,
+        ).toBe('early-ssr: 0'),
+      );
+      expect(view.queryByTestId('claimed-loading')).toBeNull();
+      await waitFor(() => expect(provider.hydrate).toHaveBeenCalledTimes(1));
+      // Claimed the prefetched stream with ZERO duplicate POST requests!
+      expect(fetcher).toHaveBeenCalledTimes(1);
+
+      fireEvent.click(view.container.querySelector('button')!);
+      await waitFor(() =>
+        expect(view.container.querySelector('button')!.textContent).toBe(
+          'early-ssr: 1',
+        ),
+      );
+      view.unmount();
+      await waitFor(() => expect(provider.destroy).toHaveBeenCalledTimes(1));
+      expect(release).toHaveBeenCalledTimes(1);
+    } finally {
+      global.fetch = originalFetch;
+    }
+  });
+
+  it('falls back to a fresh POST when a prefetch expires past ttlMs or is aborted via AbortController', async () => {
+    const originalFetch = global.fetch;
+    let calls = 0;
+    global.fetch = jest.fn(async (_url, init) => {
+      const callIndex = ++calls;
+      const input = JSON.parse(init!.body as string);
+      const encoder = new TextEncoder();
+      return {
+        status: 200,
+        headers: { get: () => 'application/x-ndjson' },
+        body: new ReadableStream<Uint8Array>({
+          start(controller) {
+            const send = (frame: unknown) =>
+              controller.enqueue(encoder.encode(JSON.stringify(frame) + '\n'));
+            send({
+              type: 'meta',
+              protocol: BRIDGE_PRODUCER_PROTOCOL,
+              buildVersion: 'build-1',
+              client,
+              identifierPrefix: input.request.identifierPrefix,
+              hydration: 'progressive',
+            });
+            send({
+              type: 'html',
+              html: renderToString(<Counter label={`call-${callIndex}`} />),
+            });
+            send({ type: 'ready', snapshot: { callIndex } });
+            send({ type: 'done' });
+            controller.close();
+          },
+        }),
+      } as unknown as Response;
+    });
+
+    let root: Root;
+    const provider: BridgeProviderInstance = {
+      hydrate: jest.fn((info) => {
+        root = hydrateRoot(
+          info.dom,
+          <Counter label={`call-${(info.snapshot as any).callIndex}`} />,
+        );
+      }),
+      render: jest.fn(),
+      destroy: jest.fn(() => root.unmount()),
+    };
+    jest.mocked(loadServiceClient).mockResolvedValue({
+      factory: () => provider,
+      release: jest.fn(),
+    });
+
+    try {
+      // 1. Aborted prefetch is evicted
+      const aborter = new AbortController();
+      prefetchBridgeService({
+        url: '/render',
+        moduleName: 'weather/App',
+        props: { label: 'test' },
+        signal: aborter.signal,
+      });
+      aborter.abort();
+
+      // 2. Expired TTL prefetch is evicted
+      prefetchBridgeService({
+        url: '/render',
+        moduleName: 'weather/App',
+        props: { label: 'test' },
+        ttlMs: 15,
+      });
+      await new Promise((resolve) => setTimeout(resolve, 35));
+
+      const view = render(
+        <RemoteAppWrapper
+          moduleName="weather/App"
+          instance={instance}
+          ssrInstanceId="expired-fallback"
+          service={{ moduleName: 'weather/App', url: '/render' }}
+          loadProvider={async () => () => provider}
+          remoteProps={{ label: 'test' }}
+        />,
+      );
+      await waitFor(() => expect(provider.hydrate).toHaveBeenCalledTimes(1));
+      expect(calls).toBe(3);
+      expect(view.container.querySelector('button')?.textContent).toBe(
+        'call-3: 0',
+      );
+      view.unmount();
+    } finally {
+      global.fetch = originalFetch;
+    }
+  });
+
+  it('adopts an early HTML <head> inline window.__MF_BRIDGE_PREFETCH__ record and claims it seamlessly', async () => {
+    const originalFetch = global.fetch;
+    const renderId = 'mf-early-1';
+    const identifierPrefix = bridgeIdentifierPrefix(renderId, 'mf-client');
+    const controller = new AbortController();
+    const encoder = new TextEncoder();
+
+    const fetcher = jest.fn(async () => {
+      return {
+        status: 200,
+        headers: { get: () => 'application/x-ndjson' },
+        body: new ReadableStream<Uint8Array>({
+          start(stream) {
+            const send = (frame: unknown) =>
+              stream.enqueue(encoder.encode(JSON.stringify(frame) + '\n'));
+            send({
+              type: 'meta',
+              protocol: BRIDGE_PRODUCER_PROTOCOL,
+              buildVersion: 'build-early',
+              client,
+              identifierPrefix,
+              hydration: 'progressive',
+            });
+            send({
+              type: 'html',
+              html: renderToString(<Counter label="head-early" />),
+            });
+            send({ type: 'ready', snapshot: { fromHead: true } });
+            send({ type: 'done' });
+            stream.close();
+          },
+        }),
+      } as unknown as Response;
+    });
+    global.fetch = fetcher;
+
+    const earlyRecord: EarlyBridgeServicePrefetchRecord = {
+      url: `${location.origin}/render`,
+      moduleName: 'weather/App',
+      renderId,
+      identifierPrefix,
+      request: { url: location.href, props: { label: 'head-early' } },
+      controller,
+      response: fetcher(),
+      createdAt: Date.now(),
+      ttlMs: 15000,
+    };
+    (window as any).__MF_BRIDGE_PREFETCH__ = [earlyRecord];
+
+    let root: Root;
+    const provider: BridgeProviderInstance = {
+      hydrate: jest.fn((info) => {
+        expect(info.snapshot).toEqual({ fromHead: true });
+        expect(info.rootOptions?.identifierPrefix).toBe(identifierPrefix);
+        root = hydrateRoot(info.dom, <Counter label="head-early" />, {
+          identifierPrefix,
+        });
+      }),
+      render: jest.fn(),
+      destroy: jest.fn(() => root.unmount()),
+    };
+    jest.mocked(loadServiceClient).mockResolvedValue({
+      factory: () => provider,
+      release: jest.fn(),
+    });
+
+    try {
+      const view = render(
+        <RemoteAppWrapper
+          moduleName="weather/App"
+          instance={instance}
+          ssrInstanceId="head-adopted"
+          service={{ moduleName: 'weather/App', url: '/render' }}
+          loadProvider={async () => () => provider}
+          remoteProps={{ label: 'head-early' }}
+        />,
+      );
+      await waitFor(() => expect(provider.hydrate).toHaveBeenCalledTimes(1));
+      expect(fetcher).toHaveBeenCalledTimes(1);
+      expect(view.container.querySelector('button')?.textContent).toBe(
+        'head-early: 0',
+      );
+      view.unmount();
+    } finally {
+      global.fetch = originalFetch;
+      delete (window as any).__MF_BRIDGE_PREFETCH__;
+    }
+  });
 });

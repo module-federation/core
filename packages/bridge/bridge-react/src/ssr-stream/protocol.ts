@@ -58,7 +58,7 @@ export interface BridgeBrowserSession {
 export interface BridgeStreamBrowserRuntime {
   get(id: string): BridgeBrowserSession | undefined;
   claim(id: string, container: HTMLElement): BridgeBrowserSession | undefined;
-  release(id: string, container: HTMLElement): void;
+  release(id: string, container?: HTMLElement): void;
   expect(id: string, local?: boolean): void;
   accept(id: string, frame: BridgeStreamFrame): void;
   fallback(error?: unknown): void;
