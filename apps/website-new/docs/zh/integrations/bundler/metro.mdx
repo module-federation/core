@@ -264,10 +264,15 @@ export interface SharedConfig {
   singleton: boolean;
   eager: boolean;
   version: string;
-  requiredVersion: string;
+  requiredVersion?: string | false;
+  strictVersion?: boolean;
   import?: false;
 }
 ```
+
+`requiredVersion` 默认取 `package.json` 的 `dependencies` 或 `devDependencies` 中该包的版本范围。设为 `false` 时接受任意版本。
+
+`strictVersion` 只对单例生效。共享版本不满足 `requiredVersion` 时，若 `strictVersion` 为 `true`，加载远程模块会失败；否则运行时打印警告并使用该版本。
 
 #### 不支持选项告警
 

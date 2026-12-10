@@ -292,10 +292,15 @@ export interface SharedConfig {
   singleton: boolean;
   eager: boolean;
   version: string;
-  requiredVersion: string;
+  requiredVersion?: string | false;
+  strictVersion?: boolean;
   import?: false;
 }
 ```
+
+`requiredVersion` defaults to the version range of the package in the `dependencies` or `devDependencies` of your `package.json`. Set it to `false` to accept any version.
+
+`strictVersion` applies to singletons. When the shared version does not satisfy `requiredVersion` and `strictVersion` is `true`, loading the remote fails. Otherwise the runtime logs a warning and uses that version.
 
 #### Unsupported Option Warnings
 
