@@ -106,7 +106,7 @@ function getNormalizedRequiredVersion(
   pkg: Record<string, any>,
   sharedName: string,
 ): string | undefined {
-  const inferred = getRequiredVersionFromDescriptionFile(pkg, sharedName);
+  let inferred = getRequiredVersionFromDescriptionFile(pkg, sharedName);
   if (!inferred) return inferred;
 
   const field = [
@@ -118,8 +118,20 @@ function getNormalizedRequiredVersion(
     (field) =>
       pkg[field] && typeof pkg[field] === 'object' && sharedName in pkg[field],
   );
-  const request = field ? pkg[field][sharedName] : undefined;
-  if (typeof request !== 'string') return inferred;
+  const dependency = field ? pkg[field][sharedName] : undefined;
+  if (typeof dependency !== 'string') return inferred;
+  let request = dependency.trim();
+
+  // The SDK treats a leading "v" or digit as a range before parsing Git URLs.
+  // Give GitHub shorthand an explicit protocol so names such as vercel/next.js
+  // still reach its Git parser, without changing that shared SDK behavior.
+  if (
+    inferred === request &&
+    /^[a-z\d][a-z\d-]*\/[a-z\d_.-]+(?:#|$)/i.test(request)
+  ) {
+    request = `github:${request}`;
+    inferred = normalizeVersion(request);
+  }
 
   const hash = request.indexOf('#');
   if (hash === -1) return inferred;

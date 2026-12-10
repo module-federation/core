@@ -56,6 +56,12 @@ describe('normalizeOptions', () => {
   it.each([
     ['^2.0.0', '^2.0.0'],
     ['2.1.0-RC.1', '2.1.0-RC.1'],
+    ['vercel/next.js', ''],
+    ['vercel/next.js#canary', ''],
+    ['1org/repo#main', ''],
+    ['vuejs/core#v3.5.0', 'v3.5.0'],
+    ['vitejs/vite#semver:^7.0.0', '^7.0.0'],
+    ['vuejs/core#v3.5.0-RC.1', 'v3.5.0-RC.1'],
     ['github:org/repo#main', ''],
     ['github:org/repo#feature/metro', ''],
     [
@@ -97,7 +103,7 @@ describe('normalizeOptions', () => {
     },
   );
 
-  it.each([false, '', '^3.0.0', 'github:org/repo#main'])(
+  it.each([false, '', '^3.0.0', 'github:org/repo#main', 'vuejs/core#v3.5.0'])(
     'preserves an explicit requiredVersion %s instead of applying Git inference',
     (requiredVersion) => {
       const projectRoot = createProjectRoot({

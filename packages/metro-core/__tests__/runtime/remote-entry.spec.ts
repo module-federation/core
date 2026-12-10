@@ -222,6 +222,7 @@ const gitReferences = [
   'github:org/repo#feature/metro',
   'git+https://github.com/org/repo.git#abcdef1234567890abcdef1234567890abcdef12',
   'git+https://github.com/org/repo.git#1234567890abcdef1234567890abcdef12345678',
+  'vercel/next.js#canary',
 ];
 
 describe('remote entry', () => {
@@ -419,6 +420,7 @@ describe('remote entry', () => {
     it.each([
       ['github:org/repo#semver:^2.0.0', '2.1.0', '1.0.0'],
       ['github:org/repo#v2.1.0', '2.1.0', '2.2.0'],
+      ['vuejs/core#v2.1.0-RC.1', '2.1.0-RC.1', '2.1.0-rc.1'],
       ['github:org/repo#semver:2.1.0-RC.1', '2.1.0-RC.1', '2.1.0-rc.1'],
       [
         'git+https://github.com/org/repo.git#v2.1.0-RC.1',
@@ -516,7 +518,7 @@ describe('generated host entry', () => {
     },
   );
 
-  it.each([gitReferences[0], gitReferences[3]])(
+  it.each([gitReferences[0], gitReferences[3], gitReferences[4]])(
     'loads its own early React singleton synchronously for the git ref %s',
     async (dependency) => {
       const host = start(dependency, 'react');

@@ -7,6 +7,12 @@ describe('getRequiredVersionFromDescriptionFile', () => {
     ['github:org/repo#semver:^1.2.0', '^1.2.0'],
     ['git+https://github.com/org/repo.git#semver:~1.0.0', '~1.0.0'],
     ['org/repo#v1.2.0', 'v1.2.0'],
+    ['vercel/next.js', 'vercel/next.js'],
+    ['vercel/next.js#canary', 'vercel/next.js#canary'],
+    ['1org/repo#main', '1org/repo#main'],
+    ['vuejs/core#v3.5.0', 'vuejs/core#v3.5.0'],
+    ['vitejs/vite#semver:^7.0.0', 'vitejs/vite#semver:^7.0.0'],
+    ['vuejs/core#v3.5.0-RC.1', 'vuejs/core#v3.5.0-RC.1'],
     ['github:org/repo#main', 'main'],
     ['github:org/repo#feature/metro', 'feature/metro'],
     [

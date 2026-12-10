@@ -270,7 +270,7 @@ export interface SharedConfig {
 }
 ```
 
-`requiredVersion` 默认取 `package.json` 中该包的版本范围，与 webpack 一致，依次查找 `optionalDependencies`、`dependencies`、`peerDependencies` 和 `devDependencies`。git 依赖可以在 `#` 片段中指定版本标签或显式版本范围，例如 `#v1.2.0` 或 `#semver:^1.2.0`；预发布版本标识符保留大小写。该片段中的分支名称和提交哈希不表示包的版本，因此接受任意版本，`workspace:*` 和 `npm:other@^1.0.0` 也是如此。若要限制这些依赖的版本，请显式设置版本范围；将 `requiredVersion` 设为 `false` 时接受任意版本。通过路径推断版本的 Git URL（例如 GitHub 的 `/tree/` URL）保留现有解析行为；使用这类 URL 时，可按需显式设置 `requiredVersion`。
+`requiredVersion` 默认取 `package.json` 中该包的版本范围，与 webpack 一致，依次查找 `optionalDependencies`、`dependencies`、`peerDependencies` 和 `devDependencies`。git 依赖（包括 GitHub 的 `owner/repo` 简写）可以在 `#` 片段中指定版本标签或显式版本范围，例如 `#v1.2.0` 或 `#semver:^1.2.0`；预发布版本标识符保留大小写。该片段中的分支名称和提交哈希不表示包的版本，因此接受任意版本，不带片段的 GitHub 简写、`workspace:*` 和 `npm:other@^1.0.0` 也是如此。若要限制这些依赖的版本，请显式设置版本范围；将 `requiredVersion` 设为 `false` 时接受任意版本。通过路径推断版本的 Git URL（例如 GitHub 的 `/tree/` URL）保留现有解析行为；使用这类 URL 时，可按需显式设置 `requiredVersion`。
 
 如果这四个依赖字段都未声明该共享包，Metro 会保留未设置的 `requiredVersion`，运行时则根据共享包配置的版本默认使用 `^version`。这与 webpack 在缺少依赖声明时的回退行为不同。
 
