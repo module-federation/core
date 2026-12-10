@@ -1,41 +1,7 @@
-import {
-  ReadableStream,
-  TransformStream,
-  WritableStream,
-} from 'node:stream/web';
-import { TextEncoder, TextDecoder } from 'node:util';
-import { MessageChannel, MessagePort } from 'node:worker_threads';
-global.ReadableStream = ReadableStream as typeof global.ReadableStream;
-global.TransformStream = TransformStream as typeof global.TransformStream;
-global.WritableStream = WritableStream as typeof global.WritableStream;
-global.TextEncoder = TextEncoder as typeof global.TextEncoder;
-global.TextDecoder = TextDecoder as typeof global.TextDecoder;
-global.MessageChannel = (global.MessageChannel ||
-  MessageChannel) as typeof global.MessageChannel;
-global.MessagePort = (global.MessagePort ||
-  MessagePort) as typeof global.MessagePort;
-// eslint-disable-next-line @typescript-eslint/no-var-requires
-const undici = require('undici');
-if (
-  typeof AbortSignal !== 'undefined' &&
-  !AbortSignal.prototype.throwIfAborted
-) {
-  AbortSignal.prototype.throwIfAborted = function throwIfAborted() {
-    if (this.aborted) {
-      throw this.reason || new Error('Aborted');
-    }
-  };
-}
-global.Request = (global.Request || undici.Request) as typeof global.Request;
-global.Response = (global.Response ||
-  undici.Response) as typeof global.Response;
-global.Headers = (global.Headers || undici.Headers) as typeof global.Headers;
-
 import React, { Suspense, useState } from 'react';
 import { createRoot, hydrateRoot } from 'react-dom/client';
 import { renderToReadableStream } from 'react-dom/server';
-import { act, render as rtlRender } from '@testing-library/react';
-import { RemoteAppWrapper } from '../src/remote/RemoteAppWrapper';
+import { act } from '@testing-library/react';
 import { createBridgeRscServerComponent } from '../src/rsc-server';
 import { createBridgeRscClientComponent } from '../src/rsc-client';
 import { createBridgeServiceHandler } from '../src/service/http.server';
@@ -46,7 +12,6 @@ import type { BridgeStreamBrowserRuntime } from '../src/ssr-stream/protocol';
 
 const encoder = new TextEncoder();
 
-/** Simulated "use client" interactive counter component inside an RSC tree. */
 function ClientCounter({ label }: { label: string }) {
   const [count, setCount] = useState(0);
   return (
@@ -60,7 +25,6 @@ function ClientCounter({ label }: { label: string }) {
   );
 }
 
-/** Minimal Flight encoder/decoder fixture with client references & Suspense. */
 function encodeMockRscFlight(
   category: string,
   options: { delayMs?: number } = {},
@@ -143,6 +107,50 @@ function decodeMockRscFlight(stream: ReadableStream<Uint8Array>) {
   ));
 }
 
+function createMockRscService(
+  delayForCategory: (category: string) => number | undefined = () => undefined,
+) {
+  const htmlRenderCalls = jest.fn();
+  const serverProvider = createBridgeRscServerComponent({
+    renderRscStream(info) {
+      const category = String(info.props.category);
+      return encodeMockRscFlight(category, {
+        delayMs: delayForCategory(category),
+      });
+    },
+    decodeRscStream: (stream) => decodeMockRscFlight(stream),
+    async renderHtmlStream(element, info) {
+      htmlRenderCalls(info.props.category);
+      return {
+        stream: await renderToReadableStream(element, {
+          identifierPrefix: info.identifierPrefix,
+          signal: info.signal,
+        }),
+      };
+    },
+  });
+  const serviceHandler = createBridgeServiceHandler({
+    buildVersion: 'rsc-1',
+    render: (info: BridgeSSRRequest) => serverProvider().renderStream!(info),
+  });
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) =>
+    serviceHandler(new Request(input, init))) as typeof fetch;
+  const clientProvider = createBridgeRscClientComponent({
+    decodeRscStream: (stream) => decodeMockRscFlight(stream),
+    hydrateRoot,
+    createRoot,
+  })();
+  return {
+    htmlRenderCalls,
+    serverProvider,
+    clientProvider,
+    restoreFetch() {
+      globalThis.fetch = originalFetch;
+    },
+  };
+}
+
 describe('Bridge RSC Server + Client hydration & Flight-only refresh', () => {
   afterEach(() => {
     document.body.innerHTML = '';
@@ -151,39 +159,9 @@ describe('Bridge RSC Server + Client hydration & Flight-only refresh', () => {
   });
 
   it('hydrates SSR html+flight with zero mismatch, keeps client state across acceptMode=flight refresh, and cleans up on destroy', async () => {
-    const htmlRenderCalls = jest.fn();
-    const serverProvider = createBridgeRscServerComponent({
-      renderRscStream(info) {
-        return encodeMockRscFlight(String(info.props.category), {
-          delayMs: 15,
-        });
-      },
-      decodeRscStream(stream) {
-        return decodeMockRscFlight(stream);
-      },
-      async renderHtmlStream(element, info) {
-        htmlRenderCalls(info.props.category);
-        const stream = await renderToReadableStream(element, {
-          identifierPrefix: info.identifierPrefix,
-          signal: info.signal,
-        });
-        return { stream };
-      },
-    });
-
-    const serviceHandler = createBridgeServiceHandler({
-      buildVersion: 'rsc-1',
-      render(info: BridgeSSRRequest) {
-        return serverProvider().renderStream!(info);
-      },
-    });
-
-    const originalFetch = globalThis.fetch;
-    globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) =>
-      serviceHandler(new Request(input, init))) as typeof fetch;
-
+    const { htmlRenderCalls, clientProvider, restoreFetch } =
+      createMockRscService(() => 15);
     try {
-      // 1. Initial SSR render via Service HTTP handler (acceptMode = html+flight)
       const ssrResult = await fetchBridgeService(
         {
           instanceId: 'rsc-mount',
@@ -197,7 +175,6 @@ describe('Bridge RSC Server + Client hydration & Flight-only refresh', () => {
         { url: `${window.location.origin}/_modern/mf/service/catalog` },
       );
 
-      // Feed frames through bridgeStreamBootstrap into real DOM container
       const container = document.createElement('div');
       container.id = 'rsc-mount';
       document.body.appendChild(container);
@@ -228,14 +205,7 @@ describe('Bridge RSC Server + Client hydration & Flight-only refresh', () => {
       const ready = await session.ready!;
       await pumping;
 
-      // 2. Hydrate with createBridgeRscClientComponent
       const recoverableErrors: unknown[] = [];
-      const clientProvider = createBridgeRscClientComponent({
-        decodeRscStream: (stream) => decodeMockRscFlight(stream),
-        hydrateRoot,
-        createRoot,
-      })();
-
       await act(async () => {
         await clientProvider.hydrate!({
           dom: container,
@@ -265,7 +235,6 @@ describe('Bridge RSC Server + Client hydration & Flight-only refresh', () => {
         container.querySelector('[data-testid="detail"]')?.textContent,
       ).toBe('Streamed books detail');
 
-      // 3. Interact with "use client" button to mutate local React state
       const button = container.querySelector(
         '[data-testid="counter"]',
       ) as HTMLButtonElement;
@@ -275,7 +244,6 @@ describe('Bridge RSC Server + Client hydration & Flight-only refresh', () => {
       });
       expect(button.textContent).toBe('Clicks: 2');
 
-      // 4. Trigger client-side update (acceptMode: 'flight') -> updates server content WITHOUT losing client state!
       await act(async () => {
         await clientProvider.render({
           dom: container,
@@ -289,7 +257,6 @@ describe('Bridge RSC Server + Client hydration & Flight-only refresh', () => {
         await new Promise((r) => setTimeout(r, 40));
       });
 
-      // Producer MUST NOT have re-run HTML SSR for the flight-only update!
       expect(htmlRenderCalls).toHaveBeenCalledTimes(1);
       expect(
         container.querySelector('[data-testid="title"]')?.textContent,
@@ -297,55 +264,25 @@ describe('Bridge RSC Server + Client hydration & Flight-only refresh', () => {
       expect(
         container.querySelector('[data-testid="detail"]')?.textContent,
       ).toBe('Streamed music detail');
-      // Client state preserved across RSC Flight transition!
       expect(
         container.querySelector('[data-testid="counter"]')?.textContent,
       ).toBe('Clicks: 2');
 
-      // 5. Destroy cleanly unmounts root
       await act(async () => {
         clientProvider.destroy({ moduleName: 'catalog/List', dom: container });
       });
       expect(container.innerHTML).toBe('');
     } finally {
-      globalThis.fetch = originalFetch;
+      restoreFetch();
     }
   });
 
   it('supports fresh CSR mount via render() with acceptMode=flight when no SSR hydration exists', async () => {
-    const htmlRenderCalls = jest.fn();
-    const serverProvider = createBridgeRscServerComponent({
-      renderRscStream(info) {
-        return encodeMockRscFlight(String(info.props.category));
-      },
-      decodeRscStream: (stream) => decodeMockRscFlight(stream),
-      async renderHtmlStream(element, info) {
-        htmlRenderCalls();
-        return {
-          stream: await renderToReadableStream(element, {
-            identifierPrefix: info.identifierPrefix,
-            signal: info.signal,
-          }),
-        };
-      },
-    });
-    const serviceHandler = createBridgeServiceHandler({
-      buildVersion: 'rsc-1',
-      render: (info) => serverProvider().renderStream!(info),
-    });
-
-    const originalFetch = globalThis.fetch;
-    globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) =>
-      serviceHandler(new Request(input, init))) as typeof fetch;
-
+    const { htmlRenderCalls, clientProvider, restoreFetch } =
+      createMockRscService();
     try {
       const container = document.createElement('div');
       document.body.appendChild(container);
-      const clientProvider = createBridgeRscClientComponent({
-        decodeRscStream: (stream) => decodeMockRscFlight(stream),
-        hydrateRoot,
-        createRoot,
-      })();
 
       await act(async () => {
         await clientProvider.render({
@@ -372,7 +309,7 @@ describe('Bridge RSC Server + Client hydration & Flight-only refresh', () => {
         clientProvider.destroy({ moduleName: 'catalog/List', dom: container });
       });
     } finally {
-      globalThis.fetch = originalFetch;
+      restoreFetch();
     }
   });
 
@@ -380,7 +317,6 @@ describe('Bridge RSC Server + Client hydration & Flight-only refresh', () => {
     const hydrateRootSpy = jest.fn(hydrateRoot);
     const createRootSpy = jest.fn(createRoot);
 
-    // Helper: create a manually controlled Flight stream so row 0 can be delayed
     const createDeferredFlight = () => {
       let controller!: ReadableStreamDefaultController<Uint8Array>;
       const stream = new ReadableStream<Uint8Array>({
@@ -408,7 +344,6 @@ describe('Bridge RSC Server + Client hydration & Flight-only refresh', () => {
       };
     };
 
-    // Render SSR HTML for initial "books" payload so hydrateRoot matches DOM cleanly
     const ssrServer = createBridgeRscServerComponent({
       renderRscStream: () => encodeMockRscFlight('books'),
       decodeRscStream: (stream) => decodeMockRscFlight(stream),
@@ -430,9 +365,7 @@ describe('Bridge RSC Server + Client hydration & Flight-only refresh', () => {
       acceptMode: 'html+flight',
       signal: new AbortController().signal,
     });
-    if (!('messages' in ssrResult)) {
-      throw new Error('Expected message stream');
-    }
+    if (!('messages' in ssrResult)) throw new Error('Expected message stream');
     let ssrHtml = '';
     let shellMarker: string | undefined;
     const ssrReader = ssrResult.messages.getReader();
@@ -457,7 +390,6 @@ describe('Bridge RSC Server + Client hydration & Flight-only refresh', () => {
       },
     })();
 
-    // Case A: concurrent render() resolves WHILE hydrate() is still awaiting row 0
     const containerA = document.createElement('div');
     containerA.innerHTML = ssrHtml;
     document.body.appendChild(containerA);
@@ -477,7 +409,6 @@ describe('Bridge RSC Server + Client hydration & Flight-only refresh', () => {
       },
     });
 
-    // Fire render() while hydrate() is still awaiting row 0!
     await act(async () => {
       await clientProvider.render({
         dom: containerA,
@@ -486,11 +417,9 @@ describe('Bridge RSC Server + Client hydration & Flight-only refresh', () => {
       });
     });
 
-    // Must NOT have created a conflicting CSR root while hydration is pending
     expect(createRootSpy).toHaveBeenCalledTimes(0);
     expect(hydrateRootSpy).toHaveBeenCalledTimes(0);
 
-    // Now unblock the delayed initial hydration shell
     await act(async () => {
       deferredA.emitRow0('books');
       deferredA.emitRow1AndClose('books');
@@ -501,7 +430,6 @@ describe('Bridge RSC Server + Client hydration & Flight-only refresh', () => {
     expect(createRootSpy).toHaveBeenCalledTimes(0);
     expect(hydrateRootSpy).toHaveBeenCalledTimes(1);
     expect(recoverableErrors).toEqual([]);
-    // Queued render() update ("vinyl") must have been applied smoothly after hydration
     expect(containerA.querySelector('[data-testid="title"]')?.textContent).toBe(
       'Server vinyl',
     );
@@ -513,7 +441,6 @@ describe('Bridge RSC Server + Client hydration & Flight-only refresh', () => {
       clientProvider.destroy({ moduleName: 'catalog/List', dom: containerA });
     });
 
-    // Case B: concurrent destroy({ dom }) WITHOUT signal abort while hydrate() is awaiting row 0
     hydrateRootSpy.mockClear();
     createRootSpy.mockClear();
     const containerB = document.createElement('div');
@@ -529,10 +456,8 @@ describe('Bridge RSC Server + Client hydration & Flight-only refresh', () => {
       rootOptions: { identifierPrefix: 'mf-race-' },
     });
 
-    // Destroy before row 0 arrives (without aborting any signal)
     clientProvider.destroy({ moduleName: 'catalog/List', dom: containerB });
 
-    // Even if the delayed stream later resolves, hydrate() must exit cleanly without mounting an orphan root
     await act(async () => {
       try {
         deferredB.emitRow0('books');
@@ -549,50 +474,23 @@ describe('Bridge RSC Server + Client hydration & Flight-only refresh', () => {
   });
 
   it('does not crash or blank the DOM when a second render() arrives while the first render() inner Suspense stream is still pending', async () => {
-    const serverProvider = createBridgeRscServerComponent({
-      renderRscStream(info) {
-        const delayMs = info.props.category === 'slow' ? 80 : 15;
-        return encodeMockRscFlight(String(info.props.category), { delayMs });
-      },
-      decodeRscStream: (stream) => decodeMockRscFlight(stream),
-      async renderHtmlStream(element, info) {
-        return {
-          stream: await renderToReadableStream(element, {
-            identifierPrefix: info.identifierPrefix,
-            signal: info.signal,
-          }),
-        };
-      },
-    });
-
-    const serviceHandler = createBridgeServiceHandler({
-      buildVersion: 'rsc-1',
-      render: (info) => serverProvider().renderStream!(info),
-    });
-
-    const originalFetch = globalThis.fetch;
-    globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) =>
-      serviceHandler(new Request(input, init))) as typeof fetch;
-
+    const { clientProvider, restoreFetch } = createMockRscService((category) =>
+      category === 'slow' ? 80 : 15,
+    );
     try {
       const container = document.createElement('div');
       document.body.appendChild(container);
-      const clientProvider = createBridgeRscClientComponent({
-        decodeRscStream: (stream) => decodeMockRscFlight(stream),
-        hydrateRoot,
-        createRoot,
-      })();
+      const service = {
+        moduleName: 'catalog/List',
+        url: '/_modern/mf/service/catalog',
+      };
 
-      // 1. Initial CSR mount
       await act(async () => {
         await clientProvider.render({
           dom: container,
           moduleName: 'catalog/List',
           category: 'initial',
-          service: {
-            moduleName: 'catalog/List',
-            url: '/_modern/mf/service/catalog',
-          },
+          service,
         });
         await new Promise((r) => setTimeout(r, 40));
       });
@@ -607,32 +505,22 @@ describe('Bridge RSC Server + Client hydration & Flight-only refresh', () => {
       });
       expect(button.textContent).toBe('Clicks: 1');
 
-      // 2. Start slow render whose shell resolves immediately while inner Suspense
-      //    is still streaming (delayMs=80), then immediately issue a second render.
       await act(async () => {
         await clientProvider.render({
           dom: container,
           moduleName: 'catalog/List',
           category: 'slow',
-          service: {
-            moduleName: 'catalog/List',
-            url: '/_modern/mf/service/catalog',
-          },
+          service,
         });
-        // Second render fires BEFORE slow's row 1 (Suspense) finishes streaming!
         await clientProvider.render({
           dom: container,
           moduleName: 'catalog/List',
           category: 'fast',
-          service: {
-            moduleName: 'catalog/List',
-            url: '/_modern/mf/service/catalog',
-          },
+          service,
         });
         await new Promise((r) => setTimeout(r, 120));
       });
 
-      // DOM must never be blanked by a superseded Flight stream error
       expect(container.innerHTML.length).toBeGreaterThan(0);
       expect(
         container.querySelector('[data-testid="title"]')?.textContent,
@@ -648,102 +536,7 @@ describe('Bridge RSC Server + Client hydration & Flight-only refresh', () => {
         clientProvider.destroy({ moduleName: 'catalog/List', dom: container });
       });
     } finally {
-      globalThis.fetch = originalFetch;
+      restoreFetch();
     }
-  });
-
-  it('skips redundant provider.render() after SSR hydration when Host re-renders with shallowly equal remoteProps and routing', async () => {
-    const hydrateSpy = jest.fn(async () => {});
-    const renderSpy = jest.fn(async () => {});
-    const destroySpy = jest.fn(async () => {});
-    const providerFactory = () => ({
-      hydrate: hydrateSpy,
-      render: renderSpy,
-      destroy: destroySpy,
-    });
-
-    const instanceId = 'mf-bridge-shallow-test';
-    const hostRoot = document.createElement('div');
-    document.body.appendChild(hostRoot);
-
-    bridgeStreamBootstrap({ timeoutMs: 5000 });
-    const runtime = window.__MF_BRIDGE_SSR__ as BridgeStreamBrowserRuntime;
-    runtime.accept(instanceId, {
-      type: 'meta',
-      mode: 'rsc',
-      identifierPrefix: 'mf-shallow-',
-      hydration: 'progressive',
-    });
-    runtime.accept(instanceId, {
-      type: 'html',
-      html: '<div>ssr</div>',
-    });
-    runtime.accept(instanceId, {
-      type: 'ready',
-      snapshot: { shellMarker: 'm1' },
-    });
-    runtime.accept(instanceId, { type: 'done' });
-
-    const { rerender, unmount } = rtlRender(
-      <RemoteAppWrapper
-        moduleName="catalog/List"
-        providerInfo={providerFactory}
-        ssrInstanceId={instanceId}
-        remoteProps={{ category: 'all', delayMs: 0, showSeams: true }}
-        routing={{
-          basename: undefined,
-          memoryRoute: undefined,
-          navigation: undefined,
-        }}
-      />,
-      { container: hostRoot },
-    );
-
-    await act(async () => {
-      await new Promise((r) => setTimeout(r, 20));
-    });
-    expect(hydrateSpy).toHaveBeenCalledTimes(1);
-    expect(renderSpy).toHaveBeenCalledTimes(0);
-
-    // Re-render Host with fresh object references but identical field values
-    rerender(
-      <RemoteAppWrapper
-        moduleName="catalog/List"
-        providerInfo={providerFactory}
-        ssrInstanceId={instanceId}
-        remoteProps={{ category: 'all', delayMs: 0, showSeams: true }}
-        routing={{
-          basename: undefined,
-          memoryRoute: undefined,
-          navigation: undefined,
-        }}
-      />,
-    );
-
-    await act(async () => {
-      await new Promise((r) => setTimeout(r, 20));
-    });
-    expect(renderSpy).toHaveBeenCalledTimes(0);
-
-    // Changing an actual prop value MUST trigger provider.render()
-    rerender(
-      <RemoteAppWrapper
-        moduleName="catalog/List"
-        providerInfo={providerFactory}
-        ssrInstanceId={instanceId}
-        remoteProps={{ category: 'sports', delayMs: 0, showSeams: true }}
-        routing={{
-          basename: undefined,
-          memoryRoute: undefined,
-          navigation: undefined,
-        }}
-      />,
-    );
-
-    await act(async () => {
-      await new Promise((r) => setTimeout(r, 20));
-    });
-    expect(renderSpy).toHaveBeenCalledTimes(1);
-    unmount();
   });
 });

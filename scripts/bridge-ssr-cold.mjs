@@ -10,6 +10,10 @@ import { resolve } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { PassThrough, Readable } from 'node:stream';
 import { pathToFileURL } from 'node:url';
+import {
+  createMockBridgeInstance,
+  runStreamingSSRProbe,
+} from '../packages/bridge/bridge-react/scripts/ssr-probe-helper.mjs';
 
 const args = process.argv.slice(2);
 if (args[0] !== '--probe') {
@@ -26,8 +30,8 @@ if (args[0] !== '--probe') {
     'samples must be a positive integer',
   );
   const executable = option('--node', process.execPath);
-  const git = (...args) =>
-    spawnSync('git', ['-C', directory, ...args], {
+  const git = (...gitArgs) =>
+    spawnSync('git', ['-C', directory, ...gitArgs], {
       encoding: 'utf8',
     }).stdout.trim();
   const repository = git('rev-parse', '--show-toplevel');
@@ -61,7 +65,6 @@ if (args[0] !== '--probe') {
         throw new Error(
           result.error?.message || result.stderr || result.stdout,
         );
-      // Preserve all native-loader diagnostics, including baseline warnings.
       if (result.stderr) process.stderr.write(result.stderr);
       samples.push(JSON.parse(result.stdout));
     }
@@ -119,27 +122,17 @@ if (args[0] !== '--probe') {
   const React = require('react');
   const { renderToPipeableStream } = require('react-dom/server');
   const importedAt = performance.now();
-  const errors = [];
   let producerPrefix;
-  const controller = createBridgeSSRController({
-    request: new Request('https://host.test/inventory'),
-    shellEndMarker: '<template id="host-shell"></template>',
-    identifierPrefix: 'host-',
-    timeoutMs: 1000,
-    onError(error) {
-      errors.push(error.message);
-    },
-  });
   let renders = 0;
   let ready = false;
   let pending;
   function Content() {
     const id = React.useId();
     if (!ready) {
-      pending ??= new Promise((resolve) =>
+      pending ??= new Promise((resolveDone) =>
         setImmediate(() => {
           ready = true;
-          resolve();
+          resolveDone();
         }),
       );
       throw pending;
@@ -179,62 +172,27 @@ if (args[0] !== '--probe') {
       };
     },
   });
-  const instance = {
-    registerPlugins() {},
-    remoteHandler: {
-      idToRemoteMap: {},
-      getLoadedRemoteInfo(value) {
-        if (value !== factory) return;
-        return {
-          id: 'shop/App',
-          isModule: false,
-          recovered: false,
-          remoteMatchInfo: {
-            expose: './App',
-            remoteSnapshot: {
-              modules: [{ modulePath: './App', render: 'bridge' }],
-            },
-          },
-        };
-      },
-    },
-  };
   const Remote = createReactRemote({
     remote: () => factory,
-    instance,
+    instance: createMockBridgeInstance(factory),
     basename: '/inventory',
   });
-  const input = new PassThrough();
-  const output = controller.processStream(input);
   let firstChunkAt;
-  const result = (async () => {
-    let html = '';
-    for await (const chunk of output) {
+  const { html, errors } = await runStreamingSSRProbe({
+    React,
+    renderToPipeableStream,
+    BridgeSSRContext,
+    createBridgeSSRController,
+    Remote,
+    onFirstChunk() {
       firstChunkAt ??= performance.now();
-      html += chunk.toString();
-    }
-    return html;
-  })();
-  const render = renderToPipeableStream(
-    React.createElement(
-      BridgeSSRContext.Provider,
-      { value: controller.context },
-      React.createElement(Remote),
-      React.createElement('template', { id: 'host-shell' }),
-    ),
-    {
-      identifierPrefix: 'host-',
-      onShellReady() {
-        render.pipe(input);
-      },
-      onError(error) {
-        errors.push(error.message);
-      },
     },
-  );
-  const html = await result;
+  });
   const endedAt = performance.now();
-  assert.deepEqual(errors, []);
+  assert.deepEqual(
+    errors.map((e) => e.message),
+    [],
+  );
   assert.equal(renders, 1);
   assert.match(html, /actual producer content 世界/);
   assert(

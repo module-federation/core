@@ -1,17 +1,31 @@
-import React from 'react';
+import React, { Suspense } from 'react';
+import { PassThrough, Readable } from 'node:stream';
 import { act, fireEvent } from '@testing-library/react';
 import { createRoot, hydrateRoot, type Root } from 'react-dom/client';
 import { renderToString } from 'react-dom/server';
 import { createBridgeComponent } from '../src/v18';
 import { createBridgeComponent as createServerBridgeComponent } from '../src/server';
-import { ReadableStream as NodeReadableStream } from 'node:stream/web';
-import { TextEncoder } from 'node:util';
 import { federationRuntime } from '../src/provider/plugin';
 import type {
+  BridgeSSRMessageResult,
   BridgeSSRRequest,
   BridgeSSRResult,
   RenderParams,
 } from '../src/types';
+
+const { renderToPipeableStream } = jest.requireActual<
+  typeof import('react-dom/server')
+>('react-dom/server.node');
+
+const request = (props: Record<string, unknown> = {}): BridgeSSRRequest => ({
+  moduleName: 'inventory/App',
+  instanceId: 'inventory-1',
+  identifierPrefix: 'inventory-1-',
+  basename: '/inventory',
+  url: 'http://localhost/inventory?delay=2000',
+  props,
+  signal: new AbortController().signal,
+});
 
 afterEach(() => {
   federationRuntime.instance = null;
@@ -58,17 +72,16 @@ it('hydrates exactly the streamed producer tree and keeps its root through updat
     roots.set(dom, root);
     return root;
   });
-  global.ReadableStream = NodeReadableStream as typeof ReadableStream;
   let html = '';
   const renderStream = jest.fn(async (app, info): Promise<BridgeSSRResult> => {
     html = renderToString(app, { identifierPrefix: info.identifierPrefix });
     return {
-      stream: new NodeReadableStream({
+      stream: new ReadableStream({
         start(controller) {
           controller.enqueue(new TextEncoder().encode(html));
           controller.close();
         },
-      }) as ReadableStream<Uint8Array>,
+      }),
       snapshot: Promise.resolve({}),
       abort() {},
     };
@@ -78,7 +91,7 @@ it('hydrates exactly the streamed producer tree and keeps its root through updat
     render,
     hydrate,
   })();
-  const request: BridgeSSRRequest = {
+  const req: BridgeSSRRequest = {
     instanceId: 'inventory-1',
     identifierPrefix: 'inventory-1-',
     url: 'http://localhost/inventory',
@@ -90,7 +103,7 @@ it('hydrates exactly the streamed producer tree and keeps its root through updat
     rootComponent: App,
     renderStream,
   })();
-  const result = await serverProvider.renderStream!(request);
+  const result = await serverProvider.renderStream!(req);
   if (!('messages' in result)) throw Error('Expected normalized Node messages');
   const reader = result.messages.getReader();
   while (!(await reader.read()).done) {}
@@ -108,11 +121,11 @@ it('hydrates exactly the streamed producer tree and keeps its root through updat
     updates: {},
     url: '/business-url',
     rootOptions: {
-      identifierPrefix: request.identifierPrefix,
+      identifierPrefix: req.identifierPrefix,
       onRecoverableError: recover,
     },
   };
-  await act(async () => provider.hydrate(hydrationInfo as any));
+  await act(async () => provider.hydrate!(hydrationInfo as any));
   expect(dom.firstChild).toBe(serverButton);
   expect(provider.renderStream).toBeUndefined();
   expect(hydrate.mock.calls[0][2]).toEqual({
@@ -169,4 +182,157 @@ it('continues calling the custom renderer on every render and forwards its conte
   expect(root.render).not.toHaveBeenCalled();
   provider.destroy({ dom, moduleName: 'inventory/App' });
   expect(root.unmount).toHaveBeenCalledTimes(1);
+});
+
+describe('server provider stream normalization', () => {
+  it('never evaluates react-dom/client when loading the server entry', () => {
+    jest.isolateModules(() => {
+      jest.doMock('react-dom/client', () => {
+        throw new Error('The Node provider imported react-dom/client');
+      });
+      // eslint-disable-next-line @typescript-eslint/no-var-requires
+      const serverEntry = require('../src/server');
+      expect(typeof serverEntry.createBridgeComponent).toBe('function');
+    });
+  });
+
+  it('renders the supplied root as a real stream without a DOM and retains the framework protocol', async () => {
+    let release!: () => void;
+    let ready = false;
+    const pending = new Promise<void>((resolve) => {
+      release = () => {
+        ready = true;
+        resolve();
+      };
+    });
+    const Detail = () => {
+      if (!ready) throw pending;
+      return <button>late inventory</button>;
+    };
+    const RootComp = ({
+      title,
+      injected,
+    }: {
+      title: string;
+      injected?: string;
+    }) => (
+      <main>
+        <h1 id={React.useId()}>{title + injected}</h1>
+        <Suspense fallback={<p>loading inventory</p>}>
+          <Detail />
+        </Suspense>
+      </main>
+    );
+    const before = jest.fn(() => ({
+      extraProps: { injected: ' from plugin' },
+    }));
+    const after = jest.fn();
+    federationRuntime.instance = {
+      bridgeHook: {
+        lifecycle: {
+          beforeBridgeRender: { emit: before },
+          afterBridgeRender: { emit: after },
+        },
+      },
+    } as any;
+
+    const snapshot = pending.then(() => ({ loaderData: 'complete' }));
+    const renderStream = jest.fn(
+      async (app, info): Promise<BridgeSSRResult> => {
+        const output = new PassThrough();
+        const react = renderToPipeableStream(app, {
+          identifierPrefix: info.identifierPrefix,
+          onShellReady() {
+            react.pipe(output);
+          },
+        });
+        return {
+          stream: Readable.toWeb(output) as ReadableStream<Uint8Array>,
+          snapshot,
+          abort: react.abort,
+          stylesheets: ['/inventory.css'],
+        };
+      },
+    );
+    const provider = createServerBridgeComponent({
+      rootComponent: RootComp,
+      renderStream,
+    })();
+    const info = request({ title: 'Stock' });
+    const result = (await provider.renderStream!(
+      info,
+    )) as BridgeSSRMessageResult;
+    expect(result.protocol).toBe('module-federation/bridge-ssr/producer/v1');
+    expect(renderStream.mock.calls[0][1]).toEqual({
+      ...info,
+      rootComponent: RootComp,
+    });
+    expect(before).toHaveBeenCalledWith(
+      info,
+      expect.objectContaining({ side: 'producer' }),
+    );
+    expect(after.mock.calls[0][1].context).toBe(before.mock.calls[0][1]);
+
+    const reader = result.messages.getReader();
+    const first = (await reader.read()).value!;
+    expect(first.type).toBe('html');
+    const shell = first.type === 'html' ? first.html : '';
+    expect(shell).toContain('Stock from plugin');
+    expect(shell).toContain('inventory-1-');
+    expect(shell).toContain('loading inventory');
+    expect(shell).not.toContain('late inventory');
+    expect(ready).toBe(false);
+
+    release();
+    let rest = '';
+    let restored: unknown;
+    for (
+      let frame = await reader.read();
+      !frame.done;
+      frame = await reader.read()
+    ) {
+      if (frame.value.type === 'html') rest += frame.value.html;
+      if (frame.value.type === 'data') restored = frame.value.snapshot;
+    }
+    expect(rest).toContain('late inventory');
+    expect(restored).toEqual({ loaderData: 'complete' });
+  });
+
+  it('does not advertise stream support for an existing CSR provider', () => {
+    const provider = createServerBridgeComponent({
+      rootComponent: () => <div />,
+    })();
+    expect('renderStream' in provider).toBe(false);
+  });
+
+  it('does not start rendering an already cancelled request', async () => {
+    const renderStream = jest.fn();
+    const provider = createServerBridgeComponent({
+      rootComponent: () => <div />,
+      renderStream,
+    })();
+    const controller = new AbortController();
+    const reason = new Error('host disconnected');
+    controller.abort(reason);
+    await expect(
+      provider.renderStream!({ ...request(), signal: controller.signal }),
+    ).rejects.toBe(reason);
+    expect(renderStream).not.toHaveBeenCalled();
+  });
+
+  it('propagates a renderer failure without a completion event', async () => {
+    const after = jest.fn();
+    federationRuntime.instance = {
+      bridgeHook: { lifecycle: { afterBridgeRender: { emit: after } } },
+    } as any;
+    const error = new Error('loader failed');
+    const provider = createServerBridgeComponent({
+      rootComponent: () => <div />,
+      renderStream: async () => {
+        throw error;
+      },
+    })();
+    await expect(provider.renderStream!(request())).rejects.toBe(error);
+    expect(after).not.toHaveBeenCalled();
+  });
 });

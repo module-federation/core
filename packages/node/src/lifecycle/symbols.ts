@@ -10,6 +10,10 @@ export interface NodeInstanceLifecycle {
   destroy(): Promise<void>;
   updateRemotes(remotes: Remote[]): Promise<void>;
   removeRemote(remote: Remote | string): Promise<void>;
+  /** @internal */
+  closeAndDrain?(): Promise<void>;
+  /** @internal */
+  destroyWithBatch?(retiring: ReadonlySet<ModuleFederation>): Promise<void>;
 }
 
 export type NodeFederation = ModuleFederation & {

@@ -10,8 +10,14 @@ import {
 
 export {
   clearContainerCache,
+  hasCompiledRemote,
   planRemoteCache,
 } from '@module-federation/webpack-bundler-runtime/clear-cache';
+export {
+  collectNodeRuntimeGraph,
+  destroyNodeInstances,
+  type CollectNodeRuntimeGraphOptions,
+} from './lifecycle/dispose';
 export {
   applyNodeGlobalModuleInfo,
   diffNodeGlobalModuleInfo,
@@ -23,6 +29,7 @@ export {
   moduleInfoFingerprint,
   resolveProviderEntryUrl,
   resolveTargetModuleInfo,
+  stableStringify,
   type GlobalModuleInfoDiffResult,
   type GlobalModuleInfoRemoteDiff,
   type RegisteredRemoteDescriptor,

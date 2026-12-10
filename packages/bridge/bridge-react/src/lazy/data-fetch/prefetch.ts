@@ -1,6 +1,7 @@
 import type { getInstance } from '@module-federation/enhanced/runtime';
 import {
   getDataFetchInfo,
+  getDataFetchItem,
   getDataFetchMap,
   getDataFetchMapKey,
 } from '../utils';
@@ -76,16 +77,21 @@ export async function prefetch(options: PrefetchOptions) {
     remoteSnapshot,
   });
 
-  const dataFetchMapKey = getDataFetchMapKey(dataFetchInfo, {
-    name: instance.name,
-    version: instance.options.version,
-  });
+  const dataFetchMapKey = getDataFetchMapKey(
+    dataFetchInfo,
+    {
+      name: instance.name,
+      version: instance.options.version,
+    },
+    dataFetchParams,
+  );
 
   if (!dataFetchMapKey) {
     return;
   }
 
-  const dataFetchItem = dataFetchMap[dataFetchMapKey];
+  const dataFetchItem =
+    dataFetchMap[dataFetchMapKey] || getDataFetchItem(dataFetchMapKey);
   if (!dataFetchItem) {
     return;
   }

@@ -18,7 +18,11 @@ import {
   setPreloaded,
   Global,
 } from './global';
-import { getRegisteredShare, getGlobalShareScope } from './utils/share';
+import {
+  getAllSharedVersions,
+  getRegisteredShare,
+  getGlobalShareScope,
+} from './utils/share';
 import {
   getRemoteInfo,
   getRemoteEntryUniqueKey,
@@ -27,10 +31,12 @@ import {
 import { preloadAssets } from './utils/preload';
 import { notifyDispose } from './utils/dispose';
 interface IShareUtils {
+  getAllSharedVersions: typeof getAllSharedVersions;
   getRegisteredShare: typeof getRegisteredShare;
   getGlobalShareScope: typeof getGlobalShareScope;
 }
 const ShareUtils: IShareUtils = {
+  getAllSharedVersions,
   getRegisteredShare,
   getGlobalShareScope,
 };

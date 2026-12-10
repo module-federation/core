@@ -209,3 +209,44 @@ export interface BrowserServiceRequest {
   buildVersion?: string;
   timeoutMs?: number;
 }
+
+export function resolveBrowserService(
+  instance: ModuleFederation | null | undefined,
+  id: string,
+  options?: {
+    directUrl?: string;
+    requireIngress?: boolean;
+  },
+): BrowserServiceRequest | undefined {
+  if (!id || !instance || !instance.options?.remotes) return undefined;
+  const binding = getBridgeService(instance, id);
+  if (binding.direct) {
+    const directUrl =
+      options?.directUrl ||
+      getDirectBridgeServiceUrl(instance, id) ||
+      (binding.moduleName !== id
+        ? getDirectBridgeServiceUrl(instance, binding.moduleName)
+        : undefined);
+    if (!directUrl) return undefined;
+    return {
+      moduleName: binding.moduleName,
+      url: directUrl,
+      direct: true,
+      timeoutMs: binding.timeoutMs,
+    };
+  }
+  const ingressUrl = getBridgeServiceIngress(instance, binding.moduleName);
+  if (!ingressUrl) {
+    if (options?.requireIngress) {
+      throw Error(
+        `Service '${id}' requires an ingress binding (or opt into 'direct: true' for pure static CSR hosts with Producer CORS).`,
+      );
+    }
+    return undefined;
+  }
+  return {
+    moduleName: binding.moduleName,
+    url: ingressUrl,
+    timeoutMs: binding.timeoutMs,
+  };
+}

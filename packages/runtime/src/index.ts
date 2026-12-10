@@ -8,7 +8,11 @@ import {
   setGlobalFederationConstructor,
 } from '@module-federation/runtime-core';
 import { runtimeDescMap, RUNTIME_009 } from '@module-federation/error-codes';
-import { getBuilderId, getGlobalFederationInstance } from './utils';
+import {
+  getBuilderId,
+  getGlobalFederationInstance,
+  isCompilerBuildIdForName,
+} from './utils';
 
 export {
   loadScript,
@@ -51,9 +55,15 @@ export function init(options: UserOptions): ModuleFederation {
     options.version,
     options.id,
   );
+  const compilerBuildId = getBuilderId();
   const normalizedOptions = {
     ...options,
-    id: options.id || getBuilderId(),
+    id:
+      options.id !== undefined
+        ? options.id
+        : isCompilerBuildIdForName(compilerBuildId, options.name)
+          ? compilerBuildId
+          : '',
   };
   if (!instance) {
     const created = createInstance(normalizedOptions);

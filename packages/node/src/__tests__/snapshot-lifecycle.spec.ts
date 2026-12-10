@@ -4,15 +4,17 @@ import type {
   Manifest,
   ProviderModuleInfo,
 } from '@module-federation/sdk';
-import { ModuleFederation } from './runtimeTestUtils';
+import { ModuleFederation, createMockBundlerRuntime } from './runtimeTestUtils';
 import { Module, helpers } from '../../../runtime-core/src';
 import { installClearCache } from '../../../webpack-bundler-runtime/src/clearCache';
 import {
   applyNodeGlobalModuleInfo,
   diffNodeGlobalModuleInfo,
+  hasCompiledRemote,
   manifestFingerprint,
   moduleInfoFingerprint,
   resolveTargetModuleInfo,
+  stableStringify,
 } from '../lifecycle';
 
 function makeManifest(version: string): Manifest {
@@ -246,33 +248,15 @@ describe('Node snapshot fingerprinting and GlobalModuleInfo diffing', () => {
         },
       ],
     });
-    const runtime: any = {
-      federation: {
-        instance: host,
-        bundlerRuntimeOptions: {
-          remotes: {
-            remoteInfos: {},
-            idToRemoteMap: {},
-            idToExternalAndNameMapping: {},
-          },
-        },
+    const runtime = createMockBundlerRuntime(host, {
+      modules: { 101: { exports: 'evaluated' } },
+      moduleIdToRemoteDataMapping: {
+        101: { remoteName: 'providerA', externalModuleId: 201 },
+        102: { remoteName: 'providerB', externalModuleId: 202 },
       },
-      m: {},
-      // Only module 101 (providerA) has been evaluated in runtime.c; 102 (providerB) is not in runtime.c.
-      c: { 101: { exports: 'evaluated' } },
-      remotesLoadingData: {
-        moduleIdToRemoteDataMapping: {
-          101: { remoteName: 'providerA', externalModuleId: 201 },
-          102: { remoteName: 'providerB', externalModuleId: 202 },
-        },
-        cache: {
-          moduleIdToParentModuleIds: {},
-          modules: undefined,
-          factories: {},
-        },
-      },
-    };
-    runtime.remotesLoadingData.cache.modules = runtime.c;
+    });
+    expect(hasCompiledRemote(runtime, 'providerA')).toBe(true);
+    expect(hasCompiledRemote(runtime, 'unknown')).toBe(false);
     const dispose = installClearCache({ webpackRequire: runtime })!;
     try {
       const v1: GlobalModuleInfo = {
@@ -294,5 +278,63 @@ describe('Node snapshot fingerprinting and GlobalModuleInfo diffing', () => {
     } finally {
       dispose();
     }
+  });
+
+  it('detects nested remotesInfo matchedVersion updates and prunes superseded transitive versioned keys', () => {
+    helpers.global.resetFederationGlobalInfo();
+    expect(stableStringify({ b: 2, a: 1, c: undefined })).toBe('{"a":1,"b":2}');
+
+    const p1 = makeProviderInfo('provider_a', '1.0.0', {
+      remotesInfo: { transitive_c: { matchedVersion: '1.0.0' } },
+    });
+    const p2 = makeProviderInfo('provider_a', '1.0.0', {
+      remotesInfo: { transitive_c: { matchedVersion: '2.0.0' } },
+    });
+    expect(moduleInfoFingerprint(p1)).not.toBe(moduleInfoFingerprint(p2));
+
+    const host = new ModuleFederation({
+      name: 'transitive_host',
+      remotes: [
+        {
+          name: 'provider_a',
+          entry: 'https://cdn.example.test/provider_a/mf-manifest.json',
+        },
+      ],
+    });
+
+    const initialGlobal: GlobalModuleInfo = {
+      transitive_host: {
+        version: '1.0.0',
+        remotesInfo: { provider_a: { matchedVersion: '1.0.0' } },
+      } as any,
+      'provider_a:1.0.0': p1,
+      'transitive_c:1.0.0': makeProviderInfo('transitive_c', '1.0.0'),
+    };
+    applyNodeGlobalModuleInfo(initialGlobal, { instances: [host] });
+    expect(
+      globalThis.__FEDERATION__.moduleInfo['transitive_c:1.0.0'],
+    ).toBeDefined();
+
+    const nextGlobal: GlobalModuleInfo = {
+      transitive_host: {
+        version: '1.0.0',
+        remotesInfo: { provider_a: { matchedVersion: '1.0.0' } },
+      } as any,
+      'provider_a:1.0.0': p2,
+      'transitive_c:2.0.0': makeProviderInfo('transitive_c', '2.0.0'),
+    };
+    const diff = diffNodeGlobalModuleInfo(nextGlobal, { instances: [host] });
+    expect(diff.changed).toBe(true);
+    expect(diff.unloadedRemotes.map((item) => item.name)).toEqual([
+      'provider_a',
+    ]);
+
+    applyNodeGlobalModuleInfo(nextGlobal, { instances: [host] });
+    expect(
+      globalThis.__FEDERATION__.moduleInfo['transitive_c:2.0.0'],
+    ).toBeDefined();
+    expect(
+      globalThis.__FEDERATION__.moduleInfo['transitive_c:1.0.0'],
+    ).toBeUndefined();
   });
 });

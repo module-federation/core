@@ -1,6 +1,5 @@
 import {
-  getBridgeService,
-  getBridgeServiceIngress,
+  resolveBrowserService,
   type BrowserServiceRequest,
 } from './service/config';
 import { getServiceUrl } from '@module-federation/sdk';
@@ -9,6 +8,7 @@ import {
   getInstance,
   type ModuleFederation,
 } from '@module-federation/enhanced/runtime';
+import { asError } from './utils';
 import type {
   CreateReactRemoteOptions,
   ReactRemoteProps,
@@ -24,14 +24,20 @@ import type { RemoteAppWrapperProps } from './remote/RemoteAppWrapper';
 import { createLazyComponentResource } from './lazy/createLazyComponent';
 import { autoFetchDataPlugin } from './lazy';
 import { initializeRemoteDataFetch } from './lazy/data-fetch/runtime-plugin';
+import {
+  ensureGlobalBridgeProvenance,
+  getBridgeLoadedRemoteInfo,
+  hasBridgeProvenance,
+  installBridgeProvenance,
+} from './remote/provenance';
 import type { BridgeProviderInstance } from './types';
+
+ensureGlobalBridgeProvenance();
 
 type Namespace = Record<string, any> & { [key: symbol]: unknown };
 const configured = new WeakSet<ModuleFederation>();
 const moduleId = Symbol.for('mf_module_id');
 
-const asError = (error: unknown) =>
-  error instanceof Error ? error : new Error(String(error));
 function namespace(
   value: unknown,
   id?: string,
@@ -95,7 +101,10 @@ function selectProtocol(
       `Remote '${id}' render hint conflicts with its manifest protocol.`,
     );
   }
-  return metadata?.render || hint || 'component';
+  return {
+    protocol: metadata?.render || hint || 'component',
+    metadata,
+  };
 }
 
 class RemoteBoundary extends React.Component<
@@ -197,6 +206,7 @@ function createConsumer<P extends object>(
               throw new Error(
                 'An initialized MF runtime instance is required.',
               );
+            installBridgeProvenance(instance);
             if (!configured.has(instance)) {
               instance.registerPlugins([autoFetchDataPlugin()]);
               configured.add(instance);
@@ -208,21 +218,12 @@ function createConsumer<P extends object>(
             // The loader executes the module before protocol discovery. SSR
             // reserves this work before it starts, including late Bridge jobs.
             const value = await options.remote();
-            const handler = instance.remoteHandler as {
-              getLoadedRemoteInfo?: (value: unknown) =>
-                | {
-                    remoteMatchInfo?: RemoteMatch;
-                    id: string;
-                    recovered: boolean;
-                    isModule: boolean;
-                  }
-                | undefined;
-            };
-            let source = handler.getLoadedRemoteInfo?.(value);
+            const provenanceAvailable = hasBridgeProvenance(instance);
+            let source = getBridgeLoadedRemoteInfo(instance, value);
             let selectedNamespace: Namespace | undefined;
             if (
               !source &&
-              handler.getLoadedRemoteInfo &&
+              provenanceAvailable &&
               value &&
               typeof value === 'object'
             ) {
@@ -230,7 +231,7 @@ function createConsumer<P extends object>(
               // returns. Identify only the export actually requested here.
               const exportName = options.exportName || 'default';
               const selected = (value as Namespace)[exportName];
-              source = handler.getLoadedRemoteInfo(selected);
+              source = getBridgeLoadedRemoteInfo(instance, selected);
               if (source) selectedNamespace = { [exportName]: selected };
             }
             if (source) {
@@ -246,7 +247,7 @@ function createConsumer<P extends object>(
               // Older runtimes only identify module namespaces. Never guess
               // the source of a default export or another runtime's object.
               module = namespace(value);
-              const identity = !handler.getLoadedRemoteInfo && module[moduleId];
+              const identity = !provenanceAvailable && module[moduleId];
               if (typeof identity !== 'string')
                 throw new Error(
                   'The remote loader returned no MF module identity for this runtime instance. Load the value with the same updated runtime instance.',
@@ -256,10 +257,13 @@ function createConsumer<P extends object>(
                 await instance.remoteHandler.getRemoteModuleAndOptions({ id })
               ).remoteMatchInfo;
             }
-            const protocol =
+            const { protocol, metadata } =
               match && !recovered
                 ? selectProtocol(match, id, options.render)
-                : options.render || 'component';
+                : {
+                    protocol: options.render || 'component',
+                    metadata: undefined,
+                  };
             if (protocol !== 'bridge' && environment.target === 'server')
               environment.skip();
             if (recovered && protocol === 'component') {
@@ -273,14 +277,6 @@ function createConsumer<P extends object>(
             }
             const load = () => Promise.resolve(module);
             if (protocol === 'bridge') {
-              const metadata =
-                match?.remoteSnapshot && 'modules' in match.remoteSnapshot
-                  ? match.remoteSnapshot.modules.find(
-                      (item) =>
-                        item.modulePath === match.expose ||
-                        item.moduleName === match.expose.replace(/^\.\//, ''),
-                    )
-                  : undefined;
               let service: BrowserServiceRequest | undefined;
               if (
                 environment.target === 'browser' &&
@@ -290,35 +286,15 @@ function createConsumer<P extends object>(
                 !new URLSearchParams(location.search).get('csr')
               ) {
                 const snapshot = match?.remoteSnapshot;
-                const directUrl = getServiceUrl(
-                  snapshot && 'serviceBaseUrl' in snapshot
-                    ? snapshot.serviceBaseUrl
-                    : undefined,
-                  metadata.servicePath!,
-                );
-                const binding = getBridgeService(instance, id);
-                if (binding.direct) {
-                  service = {
-                    moduleName: binding.moduleName,
-                    url: directUrl,
-                    direct: true,
-                    timeoutMs: binding.timeoutMs,
-                  };
-                } else {
-                  const ingressUrl = getBridgeServiceIngress(
-                    instance,
-                    binding.moduleName,
-                  );
-                  if (!ingressUrl)
-                    throw Error(
-                      `Service '${id}' requires an ingress binding (or opt into 'direct: true' for pure static CSR hosts with Producer CORS).`,
-                    );
-                  service = {
-                    moduleName: binding.moduleName,
-                    url: ingressUrl,
-                    timeoutMs: binding.timeoutMs,
-                  };
-                }
+                service = resolveBrowserService(instance, id, {
+                  directUrl: getServiceUrl(
+                    snapshot && 'serviceBaseUrl' in snapshot
+                      ? snapshot.serviceBaseUrl
+                      : undefined,
+                    metadata.servicePath!,
+                  ),
+                  requireIngress: true,
+                });
               }
               if (options.exportName && options.exportName !== 'default')
                 throw new Error(
@@ -488,6 +464,8 @@ export function createReactRemoteFactory(
   return function createReactRemote<P extends object = Record<string, unknown>>(
     options: CreateReactRemoteOptions,
   ): React.ComponentType<P> {
+    ensureGlobalBridgeProvenance();
+    installBridgeProvenance(options.instance);
     return createConsumer<P>(() => options, RemoteApp, useEnvironment);
   } as CreateReactRemote;
 }

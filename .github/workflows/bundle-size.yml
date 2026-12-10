@@ -2,7 +2,7 @@ name: Bundle Size
 
 on:
   pull_request:
-    branches: [main, feat/enhanced-runtime-unification, feat/bridge-ssr-engine]
+    branches: [main]
     paths-ignore:
       - 'apps/website-new/docs/**'
   workflow_call:

@@ -105,7 +105,7 @@ function isMissingNamedExportError(error, api) {
   );
 }
 
-export async function measureBridge(packagesDirectory) {
+export async function measureBridge(packagesDirectory, options = {}) {
   const root = resolve(packagesDirectory, '..');
   const directory = resolve(packagesDirectory, 'bridge/bridge-react');
   const manifestPath = join(directory, 'package.json');
@@ -121,8 +121,10 @@ export async function measureBridge(packagesDirectory) {
     execFileSync('git', ['-C', root, ...args], { encoding: 'utf8' }).trim();
   const peers = Object.keys(manifest.peerDependencies || {}).sort();
   const report = {
-    revision: git('rev-parse', 'HEAD'),
-    dirty: Boolean(git('status', '--porcelain', '--untracked-files=no')),
+    revision: options.revision ?? git('rev-parse', 'HEAD'),
+    dirty:
+      options.dirty ??
+      Boolean(git('status', '--porcelain', '--untracked-files=no')),
     lockfileSha256: createHash('sha256').update(lock).digest('hex'),
     node: process.version,
     esbuild: esbuildVersion,

@@ -1,5 +1,5 @@
 import { describe, expect, it, rs } from '@rstest/core';
-import { ModuleFederation } from './runtimeTestUtils';
+import { ModuleFederation, createMockBundlerRuntime } from './runtimeTestUtils';
 import { Module, helpers } from '../../../runtime-core/src';
 import {
   installClearCache,
@@ -36,30 +36,14 @@ function createHost() {
   const module = new Module({ host, remoteInfo });
   module.remoteEntryExports = container;
   host.moduleCache.set('provider', module);
-  const runtime: any = {
-    federation: {
-      instance: host,
-      bundlerRuntimeOptions: {
-        remotes: {
-          remoteInfos: { registered: [remoteInfo] },
-          idToRemoteMap: {},
-          idToExternalAndNameMapping: {},
-        },
-      },
-    },
-    m: { 101: () => {} },
-    c: { 101: { exports: 'cached' }, 201: { exports: container } },
-  };
-  runtime.remotesLoadingData = {
+  const runtime = createMockBundlerRuntime(host, {
+    remoteInfos: { registered: [remoteInfo] },
+    factories: { 101: () => {} },
+    modules: { 101: { exports: 'cached' }, 201: { exports: container } },
     moduleIdToRemoteDataMapping: {
       101: { remoteName: 'registered', externalModuleId: 201 },
     },
-    cache: {
-      moduleIdToParentModuleIds: {},
-      modules: runtime.c,
-      factories: runtime.m,
-    },
-  };
+  });
   const dispose = installClearCache({ webpackRequire: runtime })!;
   return {
     host,

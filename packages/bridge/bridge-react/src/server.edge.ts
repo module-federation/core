@@ -7,30 +7,4 @@ export const createBridgeComponent = createServerBridgeComponentFactory(
   createNormalizeBridgeSSR(edgePlatform),
 );
 
-export type {
-  BridgeProvider,
-  BridgeProviderInstance,
-  BridgeRendererContext,
-  ProviderFnParams,
-  HydrateParams,
-  BridgeSSRRequest,
-  BridgeSSRResult,
-  BridgeSSRMessage,
-  BridgeSSRMessageResult,
-  ProviderParams,
-  RootType,
-  DestroyParams,
-  RenderParams,
-  CreateRootOptions,
-  Root,
-  BridgeNavigation,
-} from './types';
-export { useBridgeRouter } from './provider/context';
-export { createBridgeRouterConnector } from './bridgeRouter';
-export type {
-  BridgeRouterAdapter,
-  BridgeRouterConnector,
-  BridgeRouterConnectorOptions,
-  BridgeRouterLocation,
-  BridgeRouterSnapshot,
-} from './bridgeRouter';
+export * from './provider-exports';

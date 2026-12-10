@@ -88,7 +88,23 @@ export function initDataFetchMap() {
 }
 
 export function getDataFetchItem(id: string) {
-  return (globalThis.__MF_DATA_FETCH_MAP__ as MF_DATA_FETCH_MAP)?.[id];
+  const map = globalThis.__MF_DATA_FETCH_MAP__ as MF_DATA_FETCH_MAP | undefined;
+  if (!map) return undefined;
+  if (map[id]) return map[id];
+  let matchedKey: string | undefined;
+  for (const key of Object.keys(map)) {
+    if (
+      id.startsWith(`${key}:`) &&
+      (!matchedKey || key.length > matchedKey.length)
+    ) {
+      matchedKey = key;
+    }
+  }
+  if (matchedKey) {
+    map[id] = [map[matchedKey][0], undefined, MF_DATA_FETCH_STATUS.AWAIT];
+    return map[id];
+  }
+  return undefined;
 }
 
 export function getDataFetchMap() {
@@ -211,6 +227,7 @@ export async function fetchData(
 export function getDataFetchMapKey(
   dataFetchInfo?: ReturnType<typeof getDataFetchInfo>,
   hostInfo?: { name: string; version?: string },
+  params?: DataFetchParams,
 ) {
   if (!dataFetchInfo || !hostInfo) {
     return;
@@ -218,7 +235,12 @@ export function getDataFetchMapKey(
 
   const { dataFetchKey } = dataFetchInfo;
 
-  return composeKeyWithSeparator(dataFetchKey, hostInfo.name, hostInfo.version);
+  return composeKeyWithSeparator(
+    dataFetchKey,
+    hostInfo.name,
+    hostInfo.version,
+    params !== undefined ? JSON.stringify(params) : undefined,
+  );
 }
 
 export async function loadDataFetchModule(

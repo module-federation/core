@@ -1,6 +1,9 @@
 /** @jest-environment node */
+import { transformSync } from '@swc/core';
 import type { Compilation, Module, Dependency } from 'webpack';
+import type NormalModuleFactory from 'webpack/lib/NormalModuleFactory';
 import {
+  collectBridgeMetadata,
   createBridgeMetadataReader,
   annotateBridgeExposes,
 } from '../src/bridgeMetadata';
@@ -12,6 +15,9 @@ describe('Bridge built module metadata', () => {
   beforeEach(() => {
     modules = new Map();
     read = createBridgeMetadataReader({
+      compiler: {
+        webpack: { experiments: { swc: { transformSync } } },
+      },
       moduleGraph: {
         getModule: (dependency: Dependency & { request: string }) =>
           modules.get(dependency.request) || null,
@@ -106,6 +112,102 @@ describe('Bridge built module metadata', () => {
   it('terminates cyclic re-exports', async () => {
     source("export {default} from './entry';", 'barrel.ts');
     expect(await read(source("export {default} from './barrel';"))).toBe(false);
+  });
+  it('follows export * barrels, enforces local shadowing/non-default rules, and terminates cyclic export *', async () => {
+    source('export const ordinary = () => null;', 'ordinary.ts');
+    source(
+      "import {createBridgeComponent} from '@module-federation/bridge-react'; export const Service = createBridgeComponent({rootComponent: App, isService: true}); export default createBridgeComponent({rootComponent: App});",
+      'sub.ts',
+    );
+    source("export * from './ordinary'; export * from './sub';", 'star.ts');
+    expect(
+      await read(source("export {Service as default} from './star';")),
+    ).toEqual({ isService: true });
+    // ESM export * never forwards default exports.
+    expect(await read(source("export * from './sub';", 'no-default.ts'))).toBe(
+      false,
+    );
+    // Own non-bridge export shadows export * of the same name.
+    source(
+      "export * from './sub'; export const Service = () => null;",
+      'shadow.ts',
+    );
+    expect(
+      await read(
+        source("export {Service as default} from './shadow';", 'use-shadow.ts'),
+      ),
+    ).toBe(false);
+    // Cyclic export * terminates cleanly.
+    source("export * from './cycle-b';", 'cycle-a.ts');
+    source("export * from './cycle-a';", 'cycle-b.ts');
+    expect(
+      await read(
+        source("export {Missing as default} from './cycle-a';", 'use-cycle.ts'),
+      ),
+    ).toBe(false);
+  });
+  it('inspects the last request of array exposes in collectBridgeMetadata', async () => {
+    const setup = source('export const init = true;', 'setup.js');
+    const app = source(
+      'const createBridgeComponent = x => x; export default createBridgeComponent({rootComponent: () => null, isService: true});',
+      'app.js',
+    );
+    const card = source('export default () => null;', 'card.js');
+    let finishCallback!: (mods: Iterable<Module>) => Promise<void>;
+    const targets = new Map<string, Module>([
+      ['./setup.js', setup],
+      ['./app.js', app],
+      ['./card.js', card],
+    ]);
+    const containerEntry = {
+      identifier: () => 'container entry remote',
+      libIdent: () => 'webpack/container/entry/remote',
+      blocks: [
+        {
+          dependencies: [
+            { type: 'container exposed', request: './setup.js' },
+            { type: 'container exposed', request: './app.js' },
+          ],
+        },
+        {
+          dependencies: [
+            { type: 'container exposed', request: './app.js' },
+            { type: 'container exposed', request: './card.js' },
+          ],
+        },
+      ],
+    } as unknown as Module;
+    const compilation = {
+      compiler: { context: '/' },
+      hooks: {
+        finishModules: {
+          tapPromise: (_name: string, fn: typeof finishCallback) => {
+            finishCallback = fn;
+          },
+        },
+      },
+      moduleGraph: {
+        getModule: (dep: { request: string }) =>
+          targets.get(dep.request) || null,
+      },
+    } as unknown as Compilation;
+    const metadata = collectBridgeMetadata(
+      compilation,
+      { hooks: {} } as unknown as NormalModuleFactory,
+      {
+        name: 'remote',
+        exposes: {
+          './ArrayService': ['./setup.js', './app.js'],
+          './ArrayOrdinary': { import: ['./app.js', './card.js'] },
+          './Empty': { import: [] },
+        },
+        manifest: { collectBridgeMetadata: true },
+      },
+    );
+    await finishCallback([containerEntry, setup, app, card]);
+    expect(metadata.get('./ArrayService')).toEqual({ isService: true });
+    expect(metadata.get('./ArrayOrdinary')).toBe(false);
+    expect(metadata.has('./Empty')).toBe(false);
   });
   it('reuses parser metadata without reading the module source', async () => {
     const originalSource = jest.fn(() => {

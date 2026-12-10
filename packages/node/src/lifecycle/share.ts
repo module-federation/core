@@ -8,9 +8,15 @@ import type {
 import helpers from '@module-federation/runtime/helpers';
 import { composeKeyWithSeparator } from '@module-federation/sdk';
 
+const LAYERED_SHARES = Symbol.for('module-federation.share-scope.layers');
+
 export const sharedRecords = (scopes: ShareScopeMap | undefined): Shared[] =>
-  Object.values(scopes || {}).flatMap((packages) =>
-    Object.values(packages).flatMap((versions) => Object.values(versions)),
+  Object.values(scopes || {}).flatMap((scope) =>
+    scope
+      ? helpers.share
+          .getAllSharedVersions(scope)
+          .flatMap(({ versions }) => Object.values(versions || {}))
+      : [],
   );
 
 export function forEachSharedRecord(
@@ -21,18 +27,42 @@ export function forEachSharedRecord(
     version: string,
     instanceId: string,
     pkgName: string,
+    cleanupEmpty?: () => void,
   ) => void,
 ): void {
   for (const [id, scopes] of Object.entries(globalScopes || {}))
-    for (const packages of Object.values(scopes || {}))
-      for (const [pkgName, versions] of Object.entries(packages || {}))
-        for (const [version, shared] of Object.entries(versions || {}))
-          visitor(shared, versions, version, id, pkgName);
+    for (const scope of Object.values(scopes || {})) {
+      if (!scope) continue;
+      for (const {
+        pkgName,
+        layer,
+        versions,
+      } of helpers.share.getAllSharedVersions(scope)) {
+        if (!versions) continue;
+        const cleanupEmpty = () => {
+          if (Object.keys(versions).length) return;
+          if (layer === undefined) {
+            delete scope[pkgName];
+            return;
+          }
+          const packages = (scope as any)[LAYERED_SHARES] as
+            | Map<string, Map<string, Record<string, Shared>>>
+            | undefined;
+          const layers = packages?.get(pkgName);
+          layers?.delete(layer);
+          if (layers && !layers.size) packages?.delete(pkgName);
+          if (packages && !packages.size) delete (scope as any)[LAYERED_SHARES];
+        };
+        for (const [version, shared] of Object.entries(versions))
+          visitor(shared, versions, version, id, pkgName, cleanupEmpty);
+      }
+    }
 }
 
 export function getRemoteSharedOwnership(
   remoteInfo: RemoteInfo,
   provider: ModuleFederation | undefined,
+  retiring?: ReadonlySet<ModuleFederation>,
 ) {
   const id =
     provider?.options.id ||
@@ -42,7 +72,10 @@ export function getRemoteSharedOwnership(
     ...sharedRecords(helpers.share.getGlobalShareScope()[id]),
   ]);
   const peers = globalThis.__FEDERATION__.__INSTANCES__.filter(
-    (instance) => instance !== provider && instance.name === remoteInfo.name,
+    (instance) =>
+      instance !== provider &&
+      !retiring?.has(instance) &&
+      instance.name === remoteInfo.name,
   );
   const peerRecords = new Set(
     peers.flatMap((instance) => sharedRecords(instance.shareScopeMap)),

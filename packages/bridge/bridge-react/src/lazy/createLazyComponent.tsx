@@ -373,6 +373,7 @@ export function createLazyComponentResource<T, E extends keyof T>(
           remoteSnapshot: loadedRemoteInfo.snapshot,
         }),
         { name: instance.name, version: instance.options.version },
+        options.dataFetchParams,
       );
       logger.debug('getData dataFetchMapKey: ', dataFetchMapKey);
       if (!dataFetchMapKey) {
@@ -419,6 +420,7 @@ export function createLazyComponentResource<T, E extends keyof T>(
             remoteSnapshot: loadedRemoteInfo.snapshot,
           }),
           { name: instance.name, version: instance?.options.version },
+          options.dataFetchParams,
         )
       : undefined;
     logger.debug('LazyComponent dataFetchMapKey: ', dataFetchMapKey);
@@ -457,7 +459,7 @@ export function createLazyComponentResource<T, E extends keyof T>(
               dangerouslySetInnerHTML={{
                 __html: String.raw`
                   globalThis['${DATA_FETCH_FUNCTION}'] = globalThis['${DATA_FETCH_FUNCTION}'] || [];
-                  globalThis['${DATA_FETCH_FUNCTION}'].push(['${dataFetchMapKey}',${JSON.stringify(props.mfData)}]);
+                  globalThis['${DATA_FETCH_FUNCTION}'].push([${JSON.stringify(dataFetchMapKey)},${JSON.stringify(props.mfData)}]);
                   `,
               }}
             ></script>

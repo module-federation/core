@@ -1,6 +1,6 @@
 import React, { forwardRef, useContext } from 'react';
 import { BridgeSSRContext } from '../ssr';
-import { getRootDomDefaultClassName } from '../utils';
+import { getBridgeContainerAttrs } from '../utils';
 import type { RemoteAppWrapperProps } from './RemoteAppWrapper';
 export const RemoteAppWrapper = forwardRef<
   HTMLDivElement,
@@ -18,13 +18,14 @@ export const RemoteAppWrapper = forwardRef<
   return (
     <div
       ref={ref}
-      data-mf-bridge={props.moduleName}
-      id={id}
-      data-mf-bridge-root={id}
-      data-mf-bridge-ssr={props.ssrProvider ? '' : undefined}
-      data-mf-bridge-fallback={props.hasFallback ? '' : undefined}
-      className={`${getRootDomDefaultClassName(props.moduleName)} ${props.className || ''}`}
-      style={props.style}
+      {...getBridgeContainerAttrs({
+        moduleName: props.moduleName,
+        instanceId: id,
+        ssr: Boolean(props.ssrProvider),
+        hasFallback: props.hasFallback,
+        className: props.className,
+        style: props.style,
+      })}
     >
       {props.loading}
     </div>

@@ -1,15 +1,17 @@
 /** Shared Bridge lifecycle used by legacy and unified consumers. */
 import type { receiveBridgeService } from '../service/browser';
 import {
-  getBridgeService,
-  getBridgeServiceIngress,
-  getDirectBridgeServiceUrl,
+  resolveBrowserService,
   type BrowserServiceRequest,
 } from '../service/config';
 import React, { forwardRef, useEffect, useRef, useState } from 'react';
 import type { ModuleFederation } from '@module-federation/enhanced/runtime';
 import type { BridgeOperationContext } from '@module-federation/bridge-shared';
-import { getRootDomDefaultClassName } from '../utils';
+import {
+  asError,
+  defineNonEnumerableRenderMeta,
+  getBridgeContainerAttrs,
+} from '../utils';
 import { federationRuntime } from '../provider/plugin';
 import { BRIDGE_ROUTING, type BridgeRouting } from '../provider/routing';
 import type {
@@ -47,9 +49,6 @@ export interface RemoteAppWrapperProps {
   /** Resolve discovery while retaining an already streamed SSR container. */
   loadService?: () => Promise<BrowserServiceRequest | undefined>;
 }
-
-const asError = (error: unknown) =>
-  error instanceof Error ? error : new Error(String(error));
 
 const shallowEqualRecord = (
   a: Record<string, unknown> | undefined,
@@ -135,43 +134,20 @@ export const RemoteAppWrapper = forwardRef<
       else if (!localRecovery) hydration?.runtime.fallback?.(failure);
       setError(asError(failure));
     };
-    const resolveFallbackService = (): BrowserServiceRequest | undefined => {
-      if (resolvedService) return resolvedService;
-      if (!moduleName || !instance || !instance.options?.remotes)
-        return undefined;
-      const binding = getBridgeService(instance, moduleName);
-      if (binding.direct) {
-        const directUrl =
-          getDirectBridgeServiceUrl(instance, moduleName) ||
-          (binding.moduleName !== moduleName
-            ? getDirectBridgeServiceUrl(instance, binding.moduleName)
-            : undefined);
-        if (!directUrl) return undefined;
-        return {
-          moduleName: binding.moduleName,
-          url: directUrl,
-          direct: true,
-          timeoutMs: binding.timeoutMs,
-        };
-      }
-      const ingressUrl = getBridgeServiceIngress(instance, binding.moduleName);
-      if (!ingressUrl) return undefined;
-      return {
-        moduleName: binding.moduleName,
-        url: ingressUrl,
-        timeoutMs: binding.timeoutMs,
-      };
-    };
+    const resolveFallbackService = (): BrowserServiceRequest | undefined =>
+      resolvedService || resolveBrowserService(instance, moduleName);
     const getRenderInfo = () => {
       const { remoteProps, routing, fallback } = latest.current;
       const activeService = resolveFallbackService();
-      const info: RenderParams = {
-        ...remoteProps,
-        moduleName,
-        dom: element,
-        signal: controller.signal,
-      };
-      if (activeService) info.service = activeService;
+      const info: RenderParams = defineNonEnumerableRenderMeta(
+        {
+          ...remoteProps,
+          moduleName,
+          dom: element,
+        },
+        controller.signal,
+        activeService,
+      );
       if (fallback) info.fallback = fallback;
       // Keep the legacy flat mount fields for existing provider artifacts.
       if (routing?.basename !== undefined) info.basename = routing.basename;
@@ -212,10 +188,16 @@ export const RemoteAppWrapper = forwardRef<
                 info,
                 context,
               );
-            await owner.provider.render({
-              ...info,
-              ...(extra as any)?.extraProps,
-            });
+            await owner.provider.render(
+              defineNonEnumerableRenderMeta(
+                {
+                  ...info,
+                  ...(extra as any)?.extraProps,
+                },
+                info.signal,
+                info.service,
+              ),
+            );
             renderedProps = current;
             instance?.bridgeHook?.lifecycle.afterBridgeRender.emit(info, {
               context,
@@ -324,7 +306,11 @@ export const RemoteAppWrapper = forwardRef<
             provider,
             claimed.session,
             activeService
-              ? { ...initialParams, service: activeService }
+              ? defineNonEnumerableRenderMeta(
+                  { ...initialParams },
+                  initialParams.signal,
+                  activeService,
+                )
               : initialParams,
             () => owner.active,
             (failure) => {
@@ -370,13 +356,14 @@ export const RemoteAppWrapper = forwardRef<
           if (typeof ref === 'function') ref(element);
           else if (ref) ref.current = element;
         }}
-        data-mf-bridge={moduleName}
-        id={instanceId}
-        data-mf-bridge-root={instanceId}
-        data-mf-bridge-ssr={serverHTML ? '' : undefined}
-        data-mf-bridge-fallback={props.hasFallback ? '' : undefined}
-        className={`${getRootDomDefaultClassName(moduleName)} ${className || ''}`}
-        style={style}
+        {...getBridgeContainerAttrs({
+          moduleName,
+          instanceId,
+          ssr: Boolean(serverHTML),
+          hasFallback: props.hasFallback,
+          className,
+          style,
+        })}
         suppressHydrationWarning={Boolean(serverHTML)}
         {...(serverHTML
           ? { dangerouslySetInnerHTML: serverHTML }

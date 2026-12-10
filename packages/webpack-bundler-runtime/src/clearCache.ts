@@ -86,6 +86,15 @@ function targetFor(runtime: WebpackRequire, name: string, key = name) {
   return { key, remoteIds: [...remoteIds] };
 }
 
+export function hasCompiledRemote(
+  webpackRequire: WebpackRequire,
+  name: string,
+  remoteKey?: string,
+): boolean {
+  if (!name) return false;
+  return targetFor(webpackRequire, name, remoteKey).remoteIds.length > 0;
+}
+
 /** The same read-only graph plan drives framework selection and cache eviction. */
 export function planRemoteCache({
   webpackRequire: runtime,
@@ -204,11 +213,9 @@ export async function clearCache(
   options: ClearCacheRuntimeOptions,
 ): Promise<ClearCacheResult> {
   const runtime = options.webpackRequire;
+  if (!options.name) throw new Error('clearCache requires a remote name');
   const plan = planRemoteCache(options);
-  if (
-    !plan &&
-    targetFor(runtime, options.name, options.remoteKey).remoteIds.length
-  )
+  if (!plan && hasCompiledRemote(runtime, options.name, options.remoteKey))
     throw new Error(
       'SSR remote invalidation requires a compiled dependency graph and module tables',
     );

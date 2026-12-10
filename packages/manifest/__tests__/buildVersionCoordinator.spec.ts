@@ -120,3 +120,30 @@ it('preserves production identity assignment', () => {
   expect(version(stats)).toBe('release-42');
   expect(builds.isCurrent(stats)).toBe(false);
 });
+
+it('ignores extra untracked compilations such as serviceWorker in MultiStats while validating all tracked ones', () => {
+  const browser = compiler();
+  const node = compiler();
+  const serviceWorker = compiler();
+  const builds = createBuildVersionCoordinator();
+  builds.apply(browser);
+  builds.apply(node);
+  const browserStats = browser.build();
+  const nodeStats = node.build();
+  const swStats = serviceWorker.build();
+  expect(builds.isCurrent({ stats: [browserStats, swStats] })).toBe(false);
+  expect(builds.isCurrent({ stats: [browserStats, nodeStats, swStats] })).toBe(
+    true,
+  );
+  expect(builds.isCurrent({ stats: [nodeStats, nodeStats, swStats] })).toBe(
+    false,
+  );
+  browser.watching.invalidate();
+  const nextBrowser = browser.build();
+  expect(builds.isCurrent({ stats: [nextBrowser, nodeStats, swStats] })).toBe(
+    false,
+  );
+  expect(
+    builds.isCurrent({ stats: [nextBrowser, node.build(), swStats] }),
+  ).toBe(true);
+});

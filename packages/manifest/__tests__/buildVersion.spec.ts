@@ -21,7 +21,6 @@ it.each(['webpack', 'rspack'])(
         versions,
         identities,
         outputs,
-        coordinated,
         shared,
         explicit,
         custom,
@@ -32,15 +31,6 @@ it.each(['webpack', 'rspack'])(
       expect(Number(versions[2])).toBeGreaterThan(Number(versions[1]));
       expect(identities).toEqual(
         versions.map((version) => `provider:${version}`),
-      );
-      expect(coordinated).toEqual(
-        ['shared-round-1', 'shared-round-2'].flatMap((buildVersion) =>
-          ['web', 'node'].map((target) => ({
-            target,
-            buildVersion,
-            identity: `provider:${buildVersion}`,
-          })),
-        ),
       );
       expect(shared).toHaveLength(2);
       for (const round of shared) {

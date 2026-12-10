@@ -1,11 +1,10 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { transformError, DelayedLoading } from '../lazy/AwaitDataFetch';
+import { asError } from '../utils';
 import type {
   RemoteResource,
   UseRemoteEnvironment,
 } from '../reactRemote.shared';
-const asError = (error: unknown) =>
-  error instanceof Error ? error : new Error(String(error));
 function ClientOnlyRemote<P extends object>({
   resource,
   loading,

@@ -84,12 +84,14 @@ describe('resolved module factories', () => {
         { loadFactory: false },
       );
       expect(factory!()).toBe(service);
-      const identity = instance.remoteHandler.getLoadedRemoteInfo(
-        service.default,
-      )!;
-      expect(identity.recovered).toBe(false);
-      expect(identity.isModule).toBe(false);
-      expect(identity.remoteMatchInfo?.expose).toBe('./App');
+      expect(
+        afterLoadRemote.mock.calls.some(
+          ([event]) =>
+            event.expose === './App' &&
+            event.result === service &&
+            event.remoteMatchInfo?.expose === './App',
+        ),
+      ).toBe(true);
       expect(instance.remoteHandler.idToRemoteMap['forecast/App']).toEqual({
         name: 'weather',
         expose: './App',
@@ -114,51 +116,3 @@ describe('resolved module factories', () => {
     },
   );
 });
-
-it.each(['serviceBaseUrl', 'servicePath'])(
-  'keeps Service provenance unambiguous when a platform changes %s',
-  async (field) => {
-    resetFederationGlobalInfo();
-    const service = { default: () => ({}) };
-    let revision = 0;
-    const instance = new ModuleFederation({
-      name: 'service-identity',
-      inBrowser: false,
-      shareStrategy: 'loaded-first',
-      remotes: [{ name: 'weather', entry: 'https://cdn.test/entry.js' }],
-      plugins: [
-        {
-          name: 'selected-deployment',
-          afterResolve: (args) => ({
-            ...args,
-            remoteSnapshot: {
-              version: '1',
-              buildVersion: '1',
-              serviceBaseUrl:
-                field === 'serviceBaseUrl'
-                  ? `https://service-${revision}.test/`
-                  : 'https://service.test/',
-              modules: [
-                {
-                  moduleName: 'App',
-                  modulePath: './App',
-                  render: 'bridge',
-                  servicePath:
-                    field === 'servicePath' ? `render-${revision}` : 'render',
-                },
-              ],
-            } as ModuleInfo,
-          }),
-          beforeLoadRemote: () => ({ factory: () => service }),
-        },
-      ],
-    });
-    await instance.loadRemote('weather/App');
-    expect(instance.remoteHandler.getLoadedRemoteInfo(service)).toBeDefined();
-    revision++;
-    await instance.loadRemote('weather/App');
-    expect(() => instance.remoteHandler.getLoadedRemoteInfo(service)).toThrow(
-      'multiple expose or version identities',
-    );
-  },
-);

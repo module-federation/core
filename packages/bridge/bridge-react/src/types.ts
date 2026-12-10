@@ -37,7 +37,7 @@ export interface BridgeNavigation {
  */
 export interface CreateRootOptions {
   identifierPrefix?: string;
-  onRecoverableError?: (error: unknown) => void;
+  onRecoverableError?: (error: unknown, errorInfo: unknown) => void;
   transitionCallbacks?: unknown;
 }
 

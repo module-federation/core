@@ -118,7 +118,11 @@ export function clearNodeRemoteSnapshotCache(
   }
 }
 
-export function captureNodeRemoteRemoval(host: NodeFederation, target: Remote) {
+export function captureNodeRemoteRemoval(
+  host: NodeFederation,
+  target: Remote,
+  retiring?: ReadonlySet<ModuleFederation>,
+) {
   const module = host.moduleCache.get(target.name);
   const info = module?.remoteInfo;
   const instances = globalThis.__FEDERATION__.__INSTANCES__;
@@ -128,7 +132,9 @@ export function captureNodeRemoteRemoval(host: NodeFederation, target: Remote) {
         ...host.retainedProviders,
       ])
     : undefined;
-  const ownership = info ? getRemoteSharedOwnership(info, provider) : undefined;
+  const ownership = info
+    ? getRemoteSharedOwnership(info, provider, retiring)
+    : undefined;
   const entries = new Set(
     [module?.remoteEntryExports, module?.lib].filter(Boolean),
   );
@@ -167,18 +173,32 @@ export function captureNodeRemoteRemoval(host: NodeFederation, target: Remote) {
                 provider,
               ])),
         );
-      const usedElsewhere = instances.some(holdsTarget);
-      if (usedElsewhere) {
+      const externalHolders = instances.filter(
+        (other) => !retiring?.has(other) && holdsTarget(other),
+      );
+      if (externalHolders.length > 0) {
         debugNodeLifecycle(() => {
           const holders = [
-            ...new Set(
-              instances.filter(holdsTarget).map((other) => other.name),
-            ),
+            ...new Set(externalHolders.map((other) => other.name)),
           ];
           return `retain remote=${target.name} host=${host.name} reason=usedElsewhere holders=${holders.join(',')}`;
         });
         return releaseLocal();
       }
+      if (
+        retiring &&
+        instances.some((other) => retiring.has(other) && holdsTarget(other))
+      ) {
+        return releaseLocal();
+      }
+
+      const externalNames = retiring
+        ? new Set(
+            instances
+              .filter((other) => !retiring.has(other))
+              .map((other) => other.name),
+          )
+        : undefined;
 
       const scopes = helpers.share.getGlobalShareScope();
       let preserveShared = false;
@@ -186,29 +206,41 @@ export function captureNodeRemoteRemoval(host: NodeFederation, target: Remote) {
         ? ([] as string[])
         : undefined;
       const releaseShared: Array<() => void> = [];
-      forEachSharedRecord(scopes, (shared, versions, version, _id, pkgName) => {
-        if (!ownership.owns(shared)) return;
-        if (ownership.sharedWithPeer(shared)) {
-          preserveShared = true;
-          if (retainedShared)
-            retainedShared.push(`${pkgName}@${version}(peer)`);
-          return;
-        }
-        const useIn = shared.useIn.filter((name) => name !== shared.from);
-        if (useIn.length || (shared.loading && !shared.loaded)) {
-          preserveShared = true;
-          if (retainedShared) {
-            const detail = useIn.length
-              ? `useIn=${useIn.join(',')}`
-              : 'loading';
-            retainedShared.push(`${pkgName}@${version}(${detail})`);
+      forEachSharedRecord(
+        scopes,
+        (shared, versions, version, _id, pkgName, cleanupEmpty) => {
+          if (!ownership.owns(shared)) return;
+          if (ownership.sharedWithPeer(shared)) {
+            preserveShared = true;
+            if (retainedShared)
+              retainedShared.push(`${pkgName}@${version}(peer)`);
+            return;
           }
-          releaseShared.push(() => {
-            shared.useIn = useIn;
-            shared.providerState = 1;
-          });
-        } else releaseShared.push(() => delete versions[version]);
-      });
+          const useIn = shared.useIn.filter(
+            (name) =>
+              name !== shared.from &&
+              (!externalNames || externalNames.has(name)),
+          );
+          if (useIn.length || (shared.loading && !shared.loaded)) {
+            preserveShared = true;
+            if (retainedShared) {
+              const detail = useIn.length
+                ? `useIn=${useIn.join(',')}`
+                : 'loading';
+              retainedShared.push(`${pkgName}@${version}(${detail})`);
+            }
+            releaseShared.push(() => {
+              shared.useIn = useIn;
+              shared.providerState = 1;
+            });
+          } else {
+            releaseShared.push(() => {
+              delete versions[version];
+              cleanupEmpty?.();
+            });
+          }
+        },
+      );
 
       const key = info.entryGlobalName;
       const globalEntry = key ? (globalThis as any)[key] : undefined;

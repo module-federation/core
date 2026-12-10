@@ -1,6 +1,7 @@
 import type { ModuleFederationRuntimePlugin } from '@module-federation/enhanced/runtime';
 import type { BridgeProviderInstance } from '../types';
 import { getServiceUrl } from '@module-federation/sdk';
+import { installBridgeProvenance } from '../remote/provenance';
 import {
   getBridgeService,
   registerBridgeServices,
@@ -106,6 +107,7 @@ export default function bridgeServicePlugin(
   return {
     name: 'bridge-service',
     apply(instance) {
+      installBridgeProvenance(instance);
       registerBridgeServices(instance, services, defaults);
     },
     afterResolve(match) {

@@ -3,6 +3,7 @@ import {
   clearCache,
   clearContainerCache,
   ensureRemoteChunks,
+  hasCompiledRemote,
   planRemoteCache,
   createClearCacheRuntimePlugin,
   installClearCache,
@@ -234,6 +235,11 @@ describe('optional bundler cache runtime', () => {
     const record = options.idToExternalAndNameMapping[101];
     record.p = 1;
     delete runtime.remotesLoadingData!.cache;
+    expect(hasCompiledRemote(runtime, 'remoteA')).toBe(true);
+    expect(hasCompiledRemote(runtime, 'aliasA')).toBe(true);
+    expect(hasCompiledRemote(runtime, 'aliasA/Button')).toBe(true);
+    expect(hasCompiledRemote(runtime, 'unknown')).toBe(false);
+    expect(hasCompiledRemote(runtime, '')).toBe(false);
     await expect(
       clearCache({ webpackRequire: runtime, name: 'remoteA' }),
     ).rejects.toThrow('compiled dependency graph and module tables');
@@ -242,6 +248,7 @@ describe('optional bundler cache runtime', () => {
     expect(runtime.m[101]).toBeDefined();
     delete runtime.remotesLoadingData;
     options.idToRemoteMap = {};
+    expect(hasCompiledRemote(runtime, 'remoteA')).toBe(false);
     await expect(
       clearCache({ webpackRequire: runtime, name: 'remoteA' }),
     ).resolves.toEqual({ name: 'remoteA', cleared: true });
@@ -273,8 +280,8 @@ describe('cache adapter lifecycle', () => {
     }
     try {
       const next = { ...remote, entry: 'https://example.test/new.js' };
-      await plugin().removeRemote({ origin: instance, remote });
       instance.registerRemotes([next], { force: true });
+      await new Promise((resolve) => setTimeout(resolve, 0));
       for (const runtime of runtimes) {
         expect(runtime.m[101]).toBeUndefined();
         expect(

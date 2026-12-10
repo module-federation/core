@@ -8,13 +8,16 @@ import { fileURLToPath } from 'node:url';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { PassThrough, Readable } from 'node:stream';
 import { build } from 'esbuild';
+import {
+  createMockBridgeInstance,
+  runStreamingSSRProbe,
+} from './ssr-probe-helper.mjs';
 
 const directory = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const { exports: packageExports } = JSON.parse(
   await readFile(resolve(directory, 'package.json'), 'utf8'),
 );
-// Follow conditional-export key order, enabling only this runtime and import.
-// The browser path deliberately excludes node even though the harness is Node.
+
 function runtimeEntry(subpath, runtime) {
   const conditions = new Set([runtime, 'import']);
   const select = (entry) => {
@@ -34,6 +37,7 @@ function runtimeEntry(subpath, runtime) {
   );
   return JSON.stringify(resolve(directory, target));
 }
+
 const fixture = resolve(process.argv[2] || directory);
 const require = createRequire(resolve(fixture, 'package.json'));
 const React = require('react');
@@ -96,26 +100,6 @@ try {
   const browserProvider = bridge.createBridgeComponent({
     rootComponent: Counter,
   });
-  const instanceFor = (factory) => ({
-    registerPlugins() {},
-    remoteHandler: {
-      idToRemoteMap: {},
-      getLoadedRemoteInfo(value) {
-        if (value !== factory) return;
-        return {
-          id: 'shop/App',
-          isModule: false,
-          recovered: false,
-          remoteMatchInfo: {
-            expose: './App',
-            remoteSnapshot: {
-              modules: [{ modulePath: './App', render: 'bridge' }],
-            },
-          },
-        };
-      },
-    },
-  });
   let markup = '';
   let bootstrap = '';
   const errors = [];
@@ -142,40 +126,23 @@ try {
         };
       },
     });
-    const controller = bridge.createBridgeSSRController({
-      request: new Request('https://host.test/app'),
-      shellEndMarker: '<template id="shell-end"></template>',
-      identifierPrefix: 'host-',
-      onError: (error) => errors.push(error),
-    });
-    const input = new PassThrough();
-    const response = (async () => {
-      let body = '';
-      for await (const chunk of controller.processStream(input))
-        body += chunk.toString();
-      return body;
-    })();
     const Remote = bridge.createServerReactRemote({
       remote: () => serverProvider,
-      instance: instanceFor(serverProvider),
+      instance: createMockBridgeInstance(serverProvider),
     });
-    const render = renderToPipeableStream(
-      h(
-        bridge.BridgeSSRContext.Provider,
-        { value: controller.context },
-        h(Remote, { title: 'initial' }),
-        h('template', { id: 'shell-end' }),
-      ),
-      {
-        identifierPrefix: 'host-',
-        onShellReady() {
-          render.pipe(input);
-        },
-        onError: (error) => errors.push(error),
-      },
-    );
-    markup = await response;
-    bootstrap = controller.getBootstrap();
+    const probed = await runStreamingSSRProbe({
+      React,
+      renderToPipeableStream,
+      BridgeSSRContext: bridge.BridgeSSRContext,
+      createBridgeSSRController: bridge.createBridgeSSRController,
+      Remote,
+      remoteProps: { title: 'initial' },
+      requestUrl: 'https://host.test/app',
+      markerId: 'shell-end',
+    });
+    markup = probed.html;
+    bootstrap = probed.bootstrap;
+    errors.push(...probed.errors);
     assert.match(markup, /initial/);
     assert.match(markup, /"type":"done"/);
     assert.deepEqual(errors, []);
@@ -197,7 +164,7 @@ try {
   });
   const container = document.getElementById('host');
   const originalButton = container.querySelector('button');
-  const instance = instanceFor(browserProvider);
+  const instance = createMockBridgeInstance(browserProvider);
   const remote = () => browserProvider;
   const content = (title) =>
     h(
@@ -217,7 +184,6 @@ try {
     await until(
       () => container.querySelector('button')?.textContent === 'initial:0',
     );
-    // The independent provider root must have committed before interaction.
     await mounted;
     assert.equal(container.querySelector('button'), originalButton);
   } else {
@@ -234,20 +200,12 @@ try {
     () => container.querySelector('button').textContent === 'updated:1',
   );
   assert.deepEqual(errors, []);
+  const { renderToString } = require('react-dom/server');
+  const serverRemote = bridge.createServerReactRemote({ remote, instance });
   if (major < 18) {
-    const { renderToString } = require('react-dom/server');
-    const Remote = bridge.createServerReactRemote({
-      remote,
-      instance,
-    });
-    assert.throws(() => renderToString(h(Remote)), /useId/);
+    assert.throws(() => renderToString(h(serverRemote)), /useId/);
   } else {
-    const { renderToString } = require('react-dom/server');
     const descriptor = Object.getOwnPropertyDescriptor(React, 'useId');
-    const serverRemote = bridge.createServerReactRemote({
-      remote,
-      instance,
-    });
     try {
       Object.defineProperty(React, 'useId', {
         ...descriptor,

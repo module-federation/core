@@ -10,12 +10,10 @@ import { createBridgeComponent as createServerBridgeComponent } from '../src/ser
 import { createBridgeComponent } from '../src/v18';
 import { BridgeSSRContext } from '../src/ssr';
 import { createBridgeSSRController } from '../src/ssr-node';
-import { remoteRuntime } from './reactRemote-utils';
+import { remoteRuntime, tick } from './helpers';
 import { loadServiceClient } from '../src/service/client';
 import { registerBridgeServiceIngress } from '../src/service/config';
 jest.mock('../src/service/client', () => ({ loadServiceClient: jest.fn() }));
-
-const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 it.each([false, true])(
   'keeps the streamed Bridge subtree while a parent updates before the browser provider loads (Service=%s)',

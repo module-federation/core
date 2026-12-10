@@ -1,5 +1,6 @@
 import { loadServiceClient } from './client';
 import type { ModuleFederationRuntimePlugin } from '@module-federation/enhanced/runtime';
+import { installBridgeProvenance } from '../remote/provenance';
 import {
   registerBridgeServices,
   registerBridgeServiceIngress,
@@ -78,6 +79,7 @@ export default function bridgeServicePlugin(
       return { factory: () => module };
     },
     apply(instance) {
+      installBridgeProvenance(instance);
       const configuredServices = options.services || {};
       const mergedServices = options.direct
         ? {
