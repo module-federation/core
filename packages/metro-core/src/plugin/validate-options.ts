@@ -135,6 +135,16 @@ function validateShared(shared: ModuleFederationConfig['shared']) {
     }
 
     if (
+      sharedConfig.requiredVersion !== undefined &&
+      sharedConfig.requiredVersion !== false &&
+      typeof sharedConfig.requiredVersion !== 'string'
+    ) {
+      throw new ConfigError(
+        `Unsupported shared.requiredVersion value for '${sharedName}'. Use a version range or false.`,
+      );
+    }
+
+    if (
       sharedConfig.strictVersion !== undefined &&
       typeof sharedConfig.strictVersion !== 'boolean'
     ) {

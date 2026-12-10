@@ -298,7 +298,7 @@ export interface SharedConfig {
 }
 ```
 
-`requiredVersion` defaults to the version range of the package in the `dependencies` or `devDependencies` of your `package.json`. Set it to `false` to accept any version.
+`requiredVersion` defaults to the version range of the package in your `package.json`, read from `optionalDependencies`, `dependencies`, `peerDependencies` or `devDependencies` in that order, as webpack does. A git dependency uses the version after its `#`, such as `#semver:^1.2.0`. A range that is not a version, such as `workspace:*` or `npm:other@^1.0.0`, accepts any version. Set `requiredVersion` to `false` to accept any version.
 
 `strictVersion` applies to singletons. When the shared version does not satisfy `requiredVersion` and `strictVersion` is `true`, loading the remote fails. Otherwise the runtime logs a warning and uses that version.
 

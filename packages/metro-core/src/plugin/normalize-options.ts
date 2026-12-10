@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { getRequiredVersionFromDescriptionFile } from '@module-federation/sdk';
 import type {
   ModuleFederationConfig,
   ModuleFederationConfigNormalized,
@@ -76,11 +77,11 @@ function getNormalizedShared(
     }
   }
 
-  // default requiredVersion
+  // default requiredVersion, read from package.json the way webpack does
   for (const sharedName of Object.keys(shared)) {
     if (shared[sharedName].requiredVersion === undefined) {
       shared[sharedName].requiredVersion =
-        pkg.dependencies?.[sharedName] || pkg.devDependencies?.[sharedName];
+        getRequiredVersionFromDescriptionFile(pkg, sharedName);
     }
   }
 
@@ -164,10 +165,7 @@ function getNormalizedRuntimePlugins(
   return normalizedRuntimePlugins;
 }
 
-function getProjectPackageJson(projectRoot: string): {
-  dependencies?: Record<string, string>;
-  devDependencies?: Record<string, string>;
-} {
+function getProjectPackageJson(projectRoot: string): Record<string, any> {
   const packageJsonPath = path.join(projectRoot, 'package.json');
   return JSON.parse(fs.readFileSync(packageJsonPath, 'utf-8'));
 }

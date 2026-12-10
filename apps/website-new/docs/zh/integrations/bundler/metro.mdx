@@ -270,7 +270,7 @@ export interface SharedConfig {
 }
 ```
 
-`requiredVersion` 默认取 `package.json` 的 `dependencies` 或 `devDependencies` 中该包的版本范围。设为 `false` 时接受任意版本。
+`requiredVersion` 默认取 `package.json` 中该包的版本范围，与 webpack 一致，依次查找 `optionalDependencies`、`dependencies`、`peerDependencies` 和 `devDependencies`。git 依赖取 `#` 之后的版本，例如 `#semver:^1.2.0`。不是版本号的范围（如 `workspace:*` 或 `npm:other@^1.0.0`）接受任意版本。将 `requiredVersion` 设为 `false` 时接受任意版本。
 
 `strictVersion` 只对单例生效。共享版本不满足 `requiredVersion` 时，若 `strictVersion` 为 `true`，加载远程模块会失败；否则运行时打印警告并使用该版本。
 
