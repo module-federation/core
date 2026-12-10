@@ -45,6 +45,12 @@ export interface BridgeBrowserSnapshot {
 }
 
 export interface BridgeBrowserSession {
+  /** Resolves when initial `meta` arrives so hydration client loading can run in parallel with HTML/CSS streaming. */
+  clientReady?: Promise<
+    import('../service/protocol').BridgeServiceClient | undefined
+  >;
+  /** Resolves when the first styled HTML chunk is painted into the claimed container. */
+  painted?: Promise<void>;
   ready?: Promise<BridgeBrowserSnapshot>;
   done: Promise<BridgeBrowserSnapshot>;
 }
@@ -52,7 +58,7 @@ export interface BridgeBrowserSession {
 export interface BridgeStreamBrowserRuntime {
   get(id: string): BridgeBrowserSession | undefined;
   claim(id: string, container: HTMLElement): BridgeBrowserSession | undefined;
-  release(id: string, container: HTMLElement): void;
+  release(id: string, container?: HTMLElement): void;
   expect(id: string, local?: boolean): void;
   accept(id: string, frame: BridgeStreamFrame): void;
   fallback(error?: unknown): void;

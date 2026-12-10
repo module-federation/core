@@ -35,6 +35,14 @@ export type {
 
 export { lazyLoadComponentPlugin } from './plugins/lazy-load-component-plugin';
 
+export {
+  prefetchBridgeService,
+  clearPrefetchedBridgeServices,
+  type BridgeServicePrefetchRequest,
+  type BridgeServicePrefetchOptions,
+  type BridgeServicePrefetchHandle,
+} from './service/browser';
+
 export type {
   CreateReactRemoteOptions,
   ReactRemoteProps,

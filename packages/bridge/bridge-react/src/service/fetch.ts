@@ -23,6 +23,8 @@ export interface BridgeServiceFetchOptions {
   buildVersion?: string;
   timeoutMs?: number;
   fetch?: typeof fetch;
+  credentials?: RequestCredentials;
+  headers?: Record<string, string>;
   serviceHeaders?: Record<string, string>;
   maxFrameBytes?: number;
   maxBufferedBytes?: number;
@@ -76,9 +78,13 @@ export async function fetchBridgeService(
       if (settled) return;
       const response = await (options.fetch ?? fetch)(endpoint, {
         method: 'POST',
+        ...(options.credentials !== undefined
+          ? { credentials: options.credentials }
+          : {}),
         // Application headers stay inside the body; never forward Host cookies
-        // or credentials as service HTTP request headers.
+        // or credentials as service HTTP request headers unless explicitly configured.
         headers: {
+          ...options.headers,
           ...options.serviceHeaders,
           'content-type': 'application/json',
           accept: CONTENT_TYPE,

@@ -216,6 +216,13 @@ export function bridgeProvenancePlugin(): ModuleFederationRuntimePlugin {
     apply(instance) {
       const state = getOrCreateProvenance(instance);
       state.disposed = false;
+      if (
+        typeof instance.remoteHandler?.hooks?.lifecycle?.afterLoadRemote?.on !==
+        'function'
+      ) {
+        state.legacy = true;
+        return {};
+      }
       return {
         afterLoadRemote(args) {
           const payload = args as typeof args & {
