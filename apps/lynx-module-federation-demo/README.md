@@ -11,12 +11,12 @@ It includes:
 - a Lynx for Web host mounted in the official `<lynx-view>` custom element;
 - compile-time `import ... from 'catalog/Card'`, dynamic
   `import('catalog/Details')`, and runtime `loadRemote()` consumers;
-- three lazy remote screens plus a nested remote chunk loaded over HTTP from
-  `mf-manifest.json`;
-- host, Card, Details, and ActivityFeed consumers of one shared singleton;
-- independent background and main-thread layer scopes.
+- two independently compiled providers, each with its own manifest and container;
+- three lazy exposures and ActivityFeed's nested chunk loaded over HTTP;
+- one background singleton shared by the host and both providers;
+- a remote main-thread tap that updates the Activity filter on the background thread.
 
-The remote uses the default split transport:
+Both providers use the default split transport:
 
 ```mermaid
 flowchart LR
@@ -24,20 +24,21 @@ flowchart LR
   S --> E["Federation exposes"]
   A -->|"direct imports"| X["Card + Details + ActivityFeed"]
   E --> X
-  H["Orbit Control host"] -->|"GET"| M["mf-manifest.json"]
+  H["Orbit Control host"] -->|"GET"| M["Catalog manifest"]
+  H -->|"GET"| AM["Activity manifest"]
   H -->|"asyncStartup"| T["host startup lazy .bundle"]
   M -->|"remoteEntry"| C["catalog.*.lynx.bundle"]
-  C --> R["container only"]
-  R -->|"on demand"| F["ActivityFeed .bundle"]
+  AM -->|"remoteEntry"| F0["activity.*.lynx.bundle"]
+  F0 -->|"on demand"| F["ActivityFeed .bundle"]
   F -->|"dynamic import"| N["activity-metadata .bundle"]
-  R -->|"on demand"| G["Card .bundle"]
-  R -->|"on demand"| D["Details .bundle"]
+  C -->|"on demand"| G["Card .bundle"]
+  C -->|"on demand"| D["Details .bundle"]
 ```
 
 The host never addresses a generated `remoteEntry.js` directly. Both import
-styles resolve the manifest, whose `metaData.remoteEntry` names the public
+styles resolve a manifest, whose `metaData.remoteEntry` names the public
 `.lynx.bundle` container. Lazy expose bundles are fetched separately. The Web
-remote uses `publicPath: 'auto'`; Module Federation resolves its container and
+providers use `publicPath: 'auto'`. Module Federation resolves their containers and
 split assets from the fetched manifest URL instead of Lynx Web's internal
 `document.currentScript`. Native remotes use the explicit
 `LYNX_REMOTE_ORIGIN` because they have no browser script URL. Native host assets
@@ -79,14 +80,12 @@ The native command prints a QR code for Lynx Explorer on port 3001. Production
 builds emit regular root apps at `dist/catalog-native/main.lynx.bundle` and
 `dist/catalog-web/main.web.bundle`.
 
-Catalog app and federation transport are separate Rspeedy builds by design.
+The Catalog app, Catalog provider, and Activity provider are separate Rspeedy builds.
 ReactLynx's `experimental_isLazyBundle` mode applies to the whole compilation
-and emits `DynamicComponent` bundles, so the provider build contains only the
-manifest, container, three lazy expose roots, and ActivityFeed's nested lazy
-chunk. The regular Catalog build bundles
-its local shared-state implementation; the provider marks that implementation
-`import: false`, so Orbit supplies the negotiated singleton and does not
-download Catalog's standalone app or duplicate shared state.
+and emits `DynamicComponent` bundles. Each provider ships its own manifest,
+container, and lazy exposure bundles. Activity also ships a nested lazy chunk.
+The standalone Catalog bundles its local shared-state implementation. Both
+providers set `import: false`, so Orbit supplies the background singleton.
 
 The federation configs enable `experiments.asyncStartup`. Shared
 modules do not use `eager: true`: the host waits for share-scope initialization
@@ -188,15 +187,16 @@ LYNX_REMOTE_ORIGIN=http://<your-lan-ip>:3000 \
 The configured official `pluginQRCode()` prints the app QR code. Open Lynx
 Explorer on the device and scan it. The phone must be able to reach
 `<your-lan-ip>:3000`; `127.0.0.1` refers to the phone itself and will not work.
-Set `CATALOG_NATIVE_MANIFEST_URL` when the remote manifest is hosted elsewhere.
+Override `CATALOG_NATIVE_MANIFEST_URL` or `ACTIVITY_NATIVE_MANIFEST_URL`
+when you host the corresponding manifest elsewhere.
 
 `e2e:native` validates artifacts and HTTP loading. It compiles the Rspeedy
-host, Catalog app, and remote, verifies the regular standalone root bundle, two
+host, Catalog app, and both providers. It verifies the standalone root bundle, two
 separately transported host lazy bundles (including the async-startup
-singleton), the background container, three independently loadable remote UI
-roots, and ActivityFeed's nested dynamic-import bundle; checks the manifest's
-public background expose/share metadata; then fetches every artifact over HTTP.
-The macOS CI job runs those artifacts in iOS Simulator.
+singleton), both paired containers, three lazy UI roots, and ActivityFeed's
+nested dynamic-import bundle. It checks public expose and share metadata and
+fetches the artifacts over HTTP. The macOS CI job loads those artifacts in iOS
+Simulator and taps the runtime filter in the federated ActivityFeed.
 
 ## Run the Lynx Web E2E
 
@@ -207,21 +207,23 @@ pnpm exec playwright install chromium
 pnpm e2e:web
 ```
 
-The test builds the official Rspeedy web host, Catalog app, and remote; starts
-an ephemeral HTTP server; and mounts both `dist/host-web/main.web.bundle` and
+The test builds the Rspeedy host, Catalog app, and both providers. It starts
+an HTTP server and mounts both `dist/host-web/main.web.bundle` and
 `dist/catalog-web/main.web.bundle` through
 `@lynx-js/web-core`'s public `<lynx-view>`. Playwright uses a mobile viewport
 and touch input. The test verifies:
 
 - manifest, container, lazy expose, and nested remote chunk requests over HTTP;
+- an HTTP 503 from Activity's container and a successful same-page retry;
 - async-startup share initialization over its host lazy-bundle request;
 - static import, dynamic `import()`, and runtime `loadRemote()` results;
 - rendering and navigation through the ReactLynx UI, including output from the
   nested dynamic import;
-- shared-state identity and mutations across host and remote consumers;
+- background singleton identity across both providers, with no duplicate startup mutations on retry;
+- a main-thread tap in ActivityFeed that changes the selected filter;
 - direct local composition and shared state in the standalone Catalog;
 - no federation requests while Catalog runs through direct imports;
-- no Lynx, page, or console errors.
+- no unexpected Lynx, page, or console errors.
 
 A failed run writes `test/real-web/artifacts/failure.png`. Override artifact
 paths with `LYNX_HOST_WEB_BUNDLE`, `LYNX_REMOTE_MANIFEST`,
@@ -239,8 +241,7 @@ paths with `LYNX_HOST_WEB_BUNDLE`, `LYNX_REMOTE_MANIFEST`,
 | `pnpm test:ci-policy`   | Wrapper ownership and Android emulator partition policy          |
 | `pnpm test`             | Cross-platform native artifact and Lynx Web checks               |
 
-The web remote enables `mainThread: true`, so each exposure has background and
-main-thread variants. The demo scopes `orbit-shared-state` to
-the semantic `background` realm; E2E proves singleton identity across the host
-and all remotes in that realm. It does not claim cross-thread identity because
-Lynx cannot share JavaScript objects between realms.
+The Web and iOS tests prove that a remote worklet runs on the main thread and
+can call back to the background thread. They do not prove main-thread sharing.
+The demo shares `orbit-shared-state` only in the background realm. Native
+main-thread sharing is unsupported, and object identity does not cross realms.

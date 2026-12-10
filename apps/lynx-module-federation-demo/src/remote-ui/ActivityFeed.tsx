@@ -1,4 +1,9 @@
-import { useCallback, useEffect, useState } from '@lynx-js/react';
+import {
+  runOnBackground,
+  useCallback,
+  useEffect,
+  useState,
+} from '@lynx-js/react';
 import { instanceId, snapshot, token } from 'orbit-shared-state';
 
 import type { ActivityFeedProps, ActivityFilter } from './contracts';
@@ -79,7 +84,17 @@ export function ActivityFeed({
             }
             data-testid={`filter-${item.id}`}
             key={item.id}
-            bindtap={() => selectFilter(item.id)}
+            accessibility-element
+            accessibility-label={
+              item.id === filter ? `${item.label}, selected` : item.label
+            }
+            ios-platform-accessibility-id={`filter-${item.id}`}
+            aria-selected={item.id === filter}
+            data-active={item.id === filter ? 'true' : 'false'}
+            main-thread:bindtap={() => {
+              'main thread';
+              void runOnBackground(selectFilter)(item.id);
+            }}
           >
             <text
               className={

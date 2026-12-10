@@ -51,9 +51,14 @@ const createFederationOptions = (remotes) => ({
   shared: createAppSharedConfig(),
 });
 
-export const createWebHostFederationPlugin = (manifestUrl) =>
+const hostRemotes = (catalog, activity) => ({
+  catalog: `catalog@${catalog}`,
+  activity: `activity@${activity}`,
+});
+
+export const createWebHostFederationPlugin = (catalog, activity) =>
   pluginLynxModuleFederation(
-    createFederationOptions({ catalog: `catalog@${manifestUrl}` }),
+    createFederationOptions(hostRemotes(catalog, activity)),
     {
       environment: 'web',
       mainThread: true,
@@ -61,45 +66,49 @@ export const createWebHostFederationPlugin = (manifestUrl) =>
     },
   );
 
-export const createNativeHostFederationPlugin = (manifestUrl) =>
+export const createNativeHostFederationPlugin = (catalog, activity) =>
   pluginLynxModuleFederation(
-    createFederationOptions({ catalog: `catalog@${manifestUrl}` }),
+    createFederationOptions(hostRemotes(catalog, activity)),
     {
       environment: 'lynx',
       runtimePluginOptions: { timeout: 15_000 },
     },
   );
 
-const createRemoteOptions = () => ({
-  name: 'catalog',
-  implementation,
-  experiments: { asyncStartup: true },
-  shareStrategy: 'loaded-first',
-  exposes: {
-    './ActivityFeed': './src/remote-ui/ActivityFeed.tsx',
+const remoteExposes = {
+  catalog: {
     './Card': './src/remote-ui/Card.tsx',
     './Details': './src/remote-ui/Details.tsx',
   },
+  activity: { './ActivityFeed': './src/remote-ui/ActivityFeed.tsx' },
+};
+
+const createRemoteOptions = (name) => ({
+  name,
+  implementation,
+  experiments: { asyncStartup: true },
+  shareStrategy: 'loaded-first',
+  exposes: remoteExposes[name],
   shared: createRemoteSharedConfig(),
 });
 
-export const createWebRemoteFederationPlugin = () =>
-  pluginLynxModuleFederation(createRemoteOptions(), {
+export const createWebRemoteFederationPlugin = (name) =>
+  pluginLynxModuleFederation(createRemoteOptions(name), {
     environment: 'web',
     remoteBundle: {
       target: 'web',
-      filename: 'catalog.web.lynx.bundle',
+      filename: `${name}.web.lynx.bundle`,
       preserveSourceEntryBundles: false,
     },
   });
 
-export const createNativeRemoteFederationPlugin = () =>
-  pluginLynxModuleFederation(createRemoteOptions(), {
+export const createNativeRemoteFederationPlugin = (name) =>
+  pluginLynxModuleFederation(createRemoteOptions(name), {
     environment: 'lynx',
     remoteBundle: {
       engineVersion: '3.9',
       target: 'lynx',
-      filename: 'catalog.native.lynx.bundle',
+      filename: `${name}.native.lynx.bundle`,
       preserveSourceEntryBundles: false,
     },
   });

@@ -298,6 +298,7 @@ const createRemoteAssetsPlugin = (
   stateStore: ReturnType<typeof createRemoteBundleCompilationStateStore>,
   backgroundEntry: string,
   mainThreadEntry: string | undefined,
+  mainThreadSection: string | null,
   backgroundChunkPrefix: string,
   mainThreadLayer: string,
 ) => ({
@@ -314,13 +315,32 @@ const createRemoteAssetsPlugin = (
             compiler.webpack.Compilation.PROCESS_ASSETS_STAGE_ADDITIONS + 1,
         },
         () => {
+          const entryAsset = compilation.getAsset(backgroundEntry);
+          if (!entryAsset) {
+            throw new Error(
+              '@module-federation/lynx could not find generated container asset "' +
+                backgroundEntry +
+                '".',
+            );
+          }
+          compilation.updateAsset(
+            backgroundEntry,
+            new compiler.webpack.sources.ConcatSource(
+              entryAsset.source,
+              '\n(function () {\n',
+              '  function declareEntry(container) {\n',
+              '    container.__lynx_main_thread_entry__ = ' +
+                JSON.stringify(mainThreadSection) +
+                ';\n',
+              '    return container;\n',
+              '  }\n',
+              '  module.exports = module.exports && typeof module.exports.then === "function"\n',
+              '    ? module.exports.then(declareEntry) : declareEntry(module.exports);\n',
+              '})();\n',
+            ),
+            entryAsset.info,
+          );
           if (mainThreadEntry) {
-            const entryAsset = compilation.getAsset(backgroundEntry);
-            if (!entryAsset) {
-              throw new Error(
-                `@module-federation/lynx could not find generated container asset "${backgroundEntry}".`,
-              );
-            }
             compilation.emitAsset(
               mainThreadEntry,
               new compiler.webpack.sources.ConcatSource(
@@ -339,6 +359,8 @@ const createRemoteAssetsPlugin = (
             );
             state.pairedBundleChunks.add(mainThreadEntry);
           }
+
+          if (!mainThreadEntry) return;
 
           const backgroundRemoteChunks = getBackgroundRemoteChunks(
             compilation.chunks,
@@ -390,6 +412,8 @@ const createRemoteAssetsPlugin = (
           }
         },
       );
+
+      if (!mainThreadEntry) return;
 
       compilation.hooks.processAssets.tap(
         {
@@ -630,17 +654,18 @@ export const configureRemoteBundle = async (
       stateStore,
     }),
   );
-  if (pairedPlan) {
-    config.plugins.push(
-      createRemoteAssetsPlugin(
-        stateStore,
-        plan.backgroundEntry,
-        plan.mainThreadEntry,
-        plan.backgroundChunkPrefix,
-        layers.MAIN_THREAD,
-      ),
-    );
-  }
+  config.plugins.push(
+    createRemoteAssetsPlugin(
+      stateStore,
+      plan.backgroundEntry,
+      plan.mainThreadEntry,
+      plan.mainThreadEntry
+        ? entrySectionNames.get(plan.mainThreadEntry)!
+        : null,
+      plan.backgroundChunkPrefix,
+      layers.MAIN_THREAD,
+    ),
+  );
   config.plugins.push(
     createLynxExternalBundlePlugin({
       bundleFileName: plan.bundleFileName,

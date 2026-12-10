@@ -9,8 +9,8 @@
     "build:catalog:web": "node rspack-canary-rspeedy.mjs build -c lynx.catalog.web.config.mjs",
     "build:host:native": "node rspack-canary-rspeedy.mjs build -c lynx.config.mjs",
     "build:host:web": "node rspack-canary-rspeedy.mjs build -c lynx.web.config.mjs",
-    "build:remote:native": "node rspack-canary-rspeedy.mjs build -c lynx.remote.native.config.mjs",
-    "build:remote:web": "node rspack-canary-rspeedy.mjs build -c lynx.remote.web.config.mjs",
+    "build:remote:native": "node rspack-canary-rspeedy.mjs build -c lynx.remote.native.config.mjs && node rspack-canary-rspeedy.mjs build -c lynx.activity.native.config.mjs",
+    "build:remote:web": "node rspack-canary-rspeedy.mjs build -c lynx.remote.web.config.mjs && node rspack-canary-rspeedy.mjs build -c lynx.activity.web.config.mjs",
     "clean:dist": "node --eval \"require('node:fs').rmSync('dist',{recursive:true,force:true})\"",
     "build:native": "pnpm run clean:dist && pnpm run build:adapter && pnpm run build:catalog:native && pnpm run build:remote:native && pnpm run build:host:native",
     "build:native:ci": "pnpm run clean:dist && pnpm run build:catalog:native && pnpm run build:remote:native && pnpm run build:host:native",
@@ -42,16 +42,16 @@
     "test:native-dev-server": "node test/native-dev-server.mjs"
   },
   "dependencies": {
-    "@lynx-js/react": "https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/react@15e28841e6cfa9b2c13534addbabb83e2387d5b0",
+    "@lynx-js/react": "https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/react@13a3a7af709b0635b9fe2012738fa7556aec2607",
     "@module-federation/runtime": "workspace:*"
   },
   "devDependencies": {
-    "@lynx-js/lynx-bundle-rslib-config": "https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/lynx-bundle-rslib-config@15e28841e6cfa9b2c13534addbabb83e2387d5b0",
+    "@lynx-js/lynx-bundle-rslib-config": "https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/lynx-bundle-rslib-config@13a3a7af709b0635b9fe2012738fa7556aec2607",
     "@lynx-js/qrcode-rsbuild-plugin": "0.6.0",
-    "@lynx-js/react-rsbuild-plugin": "https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/react-rsbuild-plugin@15e28841e6cfa9b2c13534addbabb83e2387d5b0",
-    "@lynx-js/rspeedy": "https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/rspeedy@15e28841e6cfa9b2c13534addbabb83e2387d5b0",
+    "@lynx-js/react-rsbuild-plugin": "https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/react-rsbuild-plugin@13a3a7af709b0635b9fe2012738fa7556aec2607",
+    "@lynx-js/rspeedy": "https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/rspeedy@13a3a7af709b0635b9fe2012738fa7556aec2607",
     "@lynx-js/types": "4.0.0",
-    "@lynx-js/web-core": "https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/web-core@15e28841e6cfa9b2c13534addbabb83e2387d5b0",
+    "@lynx-js/web-core": "https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/web-core@13a3a7af709b0635b9fe2012738fa7556aec2607",
     "@lynx-js/web-elements": "0.12.14",
     "@module-federation/lynx": "workspace:*",
     "@module-federation/runtime-tools": "workspace:*",

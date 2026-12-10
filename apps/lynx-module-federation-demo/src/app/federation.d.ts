@@ -41,7 +41,7 @@ declare module 'catalog/Details' {
   export default Details;
 }
 
-declare module 'catalog/ActivityFeed' {
+declare module 'activity/ActivityFeed' {
   const ActivityFeed: import('@lynx-js/react').ComponentType<
     import('../remote-ui/contracts.js').ActivityFeedProps
   >;

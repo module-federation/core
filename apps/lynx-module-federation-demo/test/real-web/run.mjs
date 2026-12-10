@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { access, mkdir } from 'node:fs/promises';
+import { access, mkdir, readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -40,6 +40,11 @@ const remoteBundlePath = fromAppRoot(
 );
 const hostOutputRoot = path.dirname(hostBundlePath);
 const remoteOutputRoot = path.dirname(remoteManifestPath);
+const activityEntryRoute = '/remote-web/activity/activity.web.lynx.bundle';
+const activityBundlePath = path.join(
+  remoteOutputRoot,
+  'activity/activity.web.lynx.bundle',
+);
 const standaloneOutputRoot = path.dirname(standaloneBundlePath);
 const screenshotPath = fromAppRoot(
   process.env.LYNX_WEB_E2E_SCREENSHOT,
@@ -52,6 +57,11 @@ const requiredArtifacts = [
   ['standalone Catalog web bundle', standaloneBundlePath],
   ['federation manifest', remoteManifestPath],
   ['federated Lynx web bundle', remoteBundlePath],
+  [
+    'Activity federation manifest',
+    path.join(remoteOutputRoot, 'activity/mf-manifest.json'),
+  ],
+  ['Activity federation bundle', activityBundlePath],
 ];
 for (const [name, file] of requiredArtifacts) {
   await assert.doesNotReject(
@@ -60,9 +70,20 @@ for (const [name, file] of requiredArtifacts) {
   );
 }
 
+let rejectActivityEntry = true;
 const artifactServer = await createArtifactServer({
   root: testRoot,
   routes: {
+    [activityEntryRoute]: async (_request, response) => {
+      response.setHeader('Cache-Control', 'no-store');
+      if (rejectActivityEntry) {
+        rejectActivityEntry = false;
+        response.writeHead(503).end('Activity is temporarily unavailable');
+        return;
+      }
+      response.writeHead(200, { 'Content-Type': 'application/octet-stream' });
+      response.end(await readFile(activityBundlePath));
+    },
     '/dist/catalog-web/': standaloneOutputRoot,
     '/dist/host-web/': hostOutputRoot,
     '/dist/remote-web/': remoteOutputRoot,
@@ -195,21 +216,29 @@ try {
     `remote UI loaded before Lynx initialized its DynamicComponent runtime: ${JSON.stringify(initialRemoteLazyBundleRequests)}`,
   );
 
-  await tap(activePage.getByTestId('load-remotes'));
+  const loadRemotes = activePage.getByTestId('load-remotes');
+  await tap(loadRemotes);
+  await activePage.getByTestId('load-error').waitFor({
+    state: 'visible',
+    timeout: readinessTimeout,
+  });
+  assert.deepEqual(
+    requests
+      .filter(({ path }) => path === activityEntryRoute)
+      .map(({ status }) => status),
+    [503],
+  );
+  await tap(loadRemotes);
   const ready = /ready|loaded|passed|success/i;
-  for (const testId of ['import-status', 'runtime-status']) {
-    const locator = activePage.getByTestId(testId);
-    const status = await poll(
-      () => text(locator),
-      (value) => ready.test(value ?? '') || /error/i.test(value ?? ''),
-      `${testId} evidence`,
-    );
-    if (/error/i.test(status ?? '')) {
-      assert.fail(
-        `${testId} failed: ${await text(activePage.getByTestId('load-error'))}`,
-      );
-    }
-  }
+  await poll(
+    async () => ({
+      compiled: await text(activePage.getByTestId('import-status')),
+      runtime: await text(activePage.getByTestId('runtime-status')),
+      error: await activePage.getByTestId('load-error').allTextContents(),
+    }),
+    ({ compiled, runtime }) => ready.test(compiled) && ready.test(runtime),
+    'federation retry',
+  );
 
   const remoteCard = activePage.getByTestId('remote-card');
   await remoteCard.waitFor({ state: 'visible', timeout: readinessTimeout });
@@ -259,6 +288,11 @@ try {
     allEqual,
     'singleton counts',
   );
+  assert.equal(
+    baseline[0],
+    3,
+    'retry must apply the two startup mutations once',
+  );
 
   await tap(activePage.getByTestId('increment-shared'));
   const incremented = await poll(
@@ -273,6 +307,14 @@ try {
     'remote singleton mutation source',
   );
 
+  const filter = activePage.getByTestId('filter-runtime');
+  assert.equal(await filter.getAttribute('data-active'), 'false');
+  await tap(filter);
+  await poll(
+    () => filter.getAttribute('data-active'),
+    (value) => value === 'true',
+    'remote main-thread tap reached the background filter state',
+  );
   await tap(activePage.getByTestId('nav-activity'));
   await tap(activePage.getByTestId('reset-feed'));
   await tap(activePage.getByTestId('nav-overview'));
@@ -310,7 +352,22 @@ try {
   );
   const lazyBundleRequests = requestedPaths().filter(
     (value) =>
-      value.includes('/remote-web/lazy-bundle/') && value.endsWith('.bundle'),
+      value.includes('/remote-web/') &&
+      value.includes('/lazy-bundle/') &&
+      value.endsWith('.bundle'),
+  );
+  assert.ok(requestedPaths().includes('/remote-web/activity/mf-manifest.json'));
+  assert.deepEqual(
+    requests
+      .filter(({ path }) => path === activityEntryRoute)
+      .map(({ status }) => status),
+    [503, 200],
+  );
+  assert.equal(
+    lazyBundleRequests.filter((value) =>
+      value.includes('/remote-web/activity/'),
+    ).length,
+    2,
   );
   assert.equal(
     lazyBundleRequests.length,
@@ -432,7 +489,15 @@ try {
   );
   assert.deepEqual(pageErrors, [], `page errors: ${pageErrors.join('\n')}`);
   assert.deepEqual(
-    consoleErrors,
+    consoleErrors.filter((message) => {
+      const prefix = `Orbit: Error decoding bundle ${baseUrl}${activityEntryRoute}: `;
+      return !(
+        message.startsWith(prefix) &&
+        /^(?:Error: )?Failed to fetch template: Service Unavailable(?:\n|$)/.test(
+          message.slice(prefix.length),
+        )
+      );
+    }),
     [],
     `console errors: ${consoleErrors.join('\n')}`,
   );

@@ -49,11 +49,11 @@ export async function loadRuntimeActivityFeed() {
   }
 
   const activityFeed = await instance.loadRemote<ActivityFeedRemoteModule>(
-    'catalog/ActivityFeed',
+    'activity/ActivityFeed',
   );
 
   if (!activityFeed) {
-    throw new Error('catalog/ActivityFeed returned no module.');
+    throw new Error('activity/ActivityFeed returned no module.');
   }
 
   return activityFeed;

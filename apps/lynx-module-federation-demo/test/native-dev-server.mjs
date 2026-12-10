@@ -68,6 +68,7 @@ const build = (config, label) => {
 
 try {
   build('lynx.remote.native.config.mjs', 'Native remote rebuild');
+  build('lynx.activity.native.config.mjs', 'Native Activity rebuild');
   build('lynx.catalog.native.config.mjs', 'Native Catalog rebuild');
   child = spawn(
     process.execPath,
@@ -122,17 +123,22 @@ try {
     new URL(`${remoteEntry.path}${remoteEntry.name}`, remoteBase),
   );
 
-  const lazyFiles = await readdir(
-    path.join(outputRoot, 'remote-native/lazy-bundle'),
+  await fetchReady(`${origin}/remote-native/activity/mf-manifest.json`);
+  await fetchReady(
+    `${origin}/remote-native/activity/activity.native.lynx.bundle`,
   );
-  const lazyBundles = lazyFiles.filter((name) => name.endsWith('.bundle'));
+  const lazyBundles = (
+    await Promise.all(
+      ['remote-native', 'remote-native/activity'].map(async (directory) =>
+        (await readdir(path.join(outputRoot, directory, 'lazy-bundle')))
+          .filter((name) => name.endsWith('.bundle'))
+          .map((name) => `/${directory}/lazy-bundle/${name}`),
+      ),
+    )
+  ).flat();
   assert.equal(lazyBundles.length, 4);
   assert.ok(lazyBundles.some((name) => name.includes('activity-metadata')));
-  await Promise.all(
-    lazyBundles.map((name) =>
-      fetchReady(`${origin}/remote-native/lazy-bundle/${name}`),
-    ),
-  );
+  await Promise.all(lazyBundles.map((name) => fetchReady(`${origin}${name}`)));
   process.stdout.write(
     `Native Rspeedy dev server served host, ${hostLazyBundles.length} host lazy bundles, standalone Catalog with its nested bundle, manifest, container, and ${lazyBundles.length} remote lazy bundles.\n`,
   );

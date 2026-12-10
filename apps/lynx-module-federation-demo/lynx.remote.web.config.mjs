@@ -7,33 +7,36 @@ import {
   resolveOutputRoot,
 } from './federation.config.mjs';
 
-export default defineConfig({
-  plugins: [
-    pluginReactLynx({
-      defaultDisplayLinear: false,
-      engineVersion: '3.9',
-      experimental_isLazyBundle: true,
-    }),
-    createWebRemoteFederationPlugin(),
-  ],
-  source: {
-    entry: {
-      bootstrap: './src/remote-ui/bootstrap.ts',
+export const createWebRemote = (name, directory) =>
+  defineConfig({
+    plugins: [
+      pluginReactLynx({
+        defaultDisplayLinear: false,
+        engineVersion: '3.9',
+        experimental_isLazyBundle: true,
+      }),
+      createWebRemoteFederationPlugin(name),
+    ],
+    source: {
+      entry: {
+        bootstrap: './src/remote-ui/bootstrap.ts',
+      },
     },
-  },
-  environments: {
-    web: {},
-  },
-  output: {
-    assetPrefix: 'auto',
-    cleanDistPath: false,
-    distPath: {
-      root: resolveOutputRoot('remote-web'),
+    environments: {
+      web: {},
     },
-    minify: false,
-  },
-  resolve: {
-    alias: resolveAliases,
-  },
-  splitChunks: false,
-});
+    output: {
+      assetPrefix: 'auto',
+      cleanDistPath: false,
+      distPath: {
+        root: resolveOutputRoot(directory),
+      },
+      minify: false,
+    },
+    resolve: {
+      alias: resolveAliases,
+    },
+    splitChunks: false,
+  });
+
+export default createWebRemote('catalog', 'remote-web');

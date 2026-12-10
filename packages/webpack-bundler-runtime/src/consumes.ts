@@ -20,7 +20,9 @@ export function consumes(options: ConsumesOptions) {
   if (webpackRequire.o(chunkMapping, chunkId)) {
     chunkMapping[chunkId].forEach((id) => {
       if (webpackRequire.o(installedModules, id)) {
-        return promises.push(installedModules[id] as Promise<any>);
+        const pending = installedModules[id];
+        if (pending) promises.push(pending);
+        return;
       }
       const onFactory = (factory: () => any) => {
         installedModules[id] = 0;

@@ -17,6 +17,9 @@ const devPort = Number(process.env.LYNX_DEV_PORT ?? 3000);
 const nativeManifestUrl =
   process.env.CATALOG_NATIVE_MANIFEST_URL ??
   `${nativeRemoteOrigin}/remote-native/mf-manifest.json`;
+const activityManifestUrl =
+  process.env.ACTIVITY_NATIVE_MANIFEST_URL ??
+  `${nativeRemoteOrigin}/remote-native/activity/mf-manifest.json`;
 const pluginNativeRemoteAssets = {
   name: 'demo:native-remote-assets',
   setup(api) {
@@ -41,7 +44,7 @@ export default defineConfig({
       engineVersion: '3.9',
       firstScreenSyncTiming: 'jsReady',
     }),
-    createNativeHostFederationPlugin(nativeManifestUrl),
+    createNativeHostFederationPlugin(nativeManifestUrl, activityManifestUrl),
     pluginNativeRemoteAssets,
     pluginQRCode({ fullscreen: true }),
   ],

@@ -31,7 +31,7 @@ const INITIAL_ACTIVITY: ActivityEntry[] = [
 const EXPOSES = [
   { name: 'Card', path: 'catalog/Card' },
   { name: 'Details', path: 'catalog/Details' },
-  { name: 'ActivityFeed', path: 'catalog/ActivityFeed' },
+  { name: 'ActivityFeed', path: 'activity/ActivityFeed' },
 ];
 
 export function CatalogApp() {

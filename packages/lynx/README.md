@@ -206,11 +206,14 @@ configs do not hard-code layer names.
 
 A singleton is unique within one JavaScript realm, share scope, and share key.
 The host, compiled imports, runtime API consumers, and remotes can therefore
-share one stateful instance inside the background realm. On Lynx for Web,
-main-thread sharing negotiates independently of the background realm. The adapter
-does not negotiate host/remote shared dependencies on the native main thread and
-provides no federation singleton guarantee there. Lynx does not transfer
+share one stateful instance inside the background realm. Lynx does not transfer
 JavaScript object identity across its thread boundary.
+
+On Lynx for Web, the compiler can emit a separate main-thread share scope.
+Do not rely on that scope for shared dependencies in split ReactLynx snapshots:
+the background-driven paired preparation installs the main-thread chunk but
+does not negotiate the host's main-thread share scope first. A remote worklet
+can execute without negotiating any main-thread shared dependencies.
 
 Prefer the official ReactLynx lazy-runtime bridge for UI bundles. An exact
 `@lynx-js/react` share does not cover `/internal`, JSX-runtime, Lepus, and lazy

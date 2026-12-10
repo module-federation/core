@@ -80,6 +80,21 @@ final class OrbitControlUITests: XCTestCase {
     XCTAssertTrue(metadata.waitForExistence(timeout: 30))
     XCTAssertEqual(metadata.label, "Nested federated module ready")
 
+    let runtimeFilter = app.descendants(matching: .any)
+      .matching(identifier: "filter-runtime")
+      .firstMatch
+    XCTAssertTrue(runtimeFilter.waitForExistence(timeout: 10))
+    XCTAssertEqual(runtimeFilter.label, "Runtime")
+    for _ in 0..<4 where !runtimeFilter.isHittable {
+      app.swipeUp()
+    }
+    runtimeFilter.tap()
+    expectation(
+      for: NSPredicate(format: "label == %@", "Runtime, selected"),
+      evaluatedWith: runtimeFilter
+    )
+    waitForExpectations(timeout: 10)
+
     attachScreenshot(named: "Orbit Control federation loaded")
   }
 

@@ -294,6 +294,57 @@ describe('lynxRuntimePlugin entry loading', () => {
     ).toBe('lynx-cache://remote');
   });
 
+  it.each([null, 'custom-section', undefined])(
+    'loads a container with declared main-thread section %s',
+    async (declaration) => {
+      const container = {
+        ...createContainer(),
+        __lynx_main_thread_entry__: declaration,
+      };
+      const callLepusMethod = rs.fn((_name, _payload, callback) =>
+        callback(true),
+      );
+      setLynx({
+        fetchBundle: async () => ({ code: 0, url: 'lynx-cache://remote' }),
+        loadScript: async () => container,
+        getNativeApp: () => ({ callLepusMethod }),
+      });
+      const loaded = await loadEntry(lynxRuntimePlugin(), bundleRemoteInfo);
+      loaded.get('./Card');
+      expect(container.get).toHaveBeenCalledWith('./Card');
+      if (declaration === null) {
+        expect(callLepusMethod).not.toHaveBeenCalled();
+      } else {
+        expect(callLepusMethod).toHaveBeenCalledWith(
+          PREPARE_REMOTE_ENTRY_MTS,
+          expect.objectContaining({
+            sectionPath: declaration ?? 'remote__main-thread',
+          }),
+          expect.any(Function),
+        );
+      }
+    },
+  );
+
+  it.each([false, 42, '', ' ', {}])(
+    'rejects malformed main-thread declaration %s',
+    async (declaration) => {
+      const callLepusMethod = rs.fn();
+      setLynx({
+        fetchBundle: async () => ({ code: 0, url: 'lynx-cache://remote' }),
+        loadScript: () => ({
+          ...createContainer(),
+          __lynx_main_thread_entry__: declaration,
+        }),
+        getNativeApp: () => ({ callLepusMethod }),
+      });
+      await expect(
+        loadEntry(lynxRuntimePlugin(), bundleRemoteInfo),
+      ).rejects.toThrow('Invalid Lynx main-thread entry declaration');
+      expect(callLepusMethod).not.toHaveBeenCalled();
+    },
+  );
+
   it('prepares paired remote containers in the main-thread realm', () => {
     const container = createContainer();
     const globalRecord = globalThis as unknown as Record<string, unknown>;

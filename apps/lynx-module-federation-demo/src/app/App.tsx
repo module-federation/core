@@ -16,7 +16,7 @@ const NAVIGATION: Array<{ id: Screen; label: string }> = [
 const MODULES = [
   { name: 'Card', path: "import * as card from 'catalog/Card'" },
   { name: 'Details', path: "import('catalog/Details')" },
-  { name: 'ActivityFeed', path: "loadRemote('catalog/ActivityFeed')" },
+  { name: 'ActivityFeed', path: "loadRemote('activity/ActivityFeed')" },
 ];
 
 function LoadButton({

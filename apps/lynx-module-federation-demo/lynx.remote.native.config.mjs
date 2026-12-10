@@ -11,33 +11,36 @@ const nativeRemoteOrigin =
   process.env.LYNX_REMOTE_ORIGIN?.replace(/\/+$/, '') ??
   'http://127.0.0.1:3000';
 
-export default defineConfig({
-  plugins: [
-    pluginReactLynx({
-      defaultDisplayLinear: false,
-      engineVersion: '3.9',
-      experimental_isLazyBundle: true,
-    }),
-    createNativeRemoteFederationPlugin(),
-  ],
-  source: {
-    entry: {
-      bootstrap: './src/remote-ui/bootstrap.ts',
+export const createNativeRemote = (name, directory) =>
+  defineConfig({
+    plugins: [
+      pluginReactLynx({
+        defaultDisplayLinear: false,
+        engineVersion: '3.9',
+        experimental_isLazyBundle: true,
+      }),
+      createNativeRemoteFederationPlugin(name),
+    ],
+    source: {
+      entry: {
+        bootstrap: './src/remote-ui/bootstrap.ts',
+      },
     },
-  },
-  environments: {
-    lynx: {},
-  },
-  output: {
-    assetPrefix: `${nativeRemoteOrigin}/remote-native/`,
-    cleanDistPath: false,
-    distPath: {
-      root: resolveOutputRoot('remote-native'),
+    environments: {
+      lynx: {},
     },
-    minify: true,
-  },
-  resolve: {
-    alias: resolveAliases,
-  },
-  splitChunks: false,
-});
+    output: {
+      assetPrefix: `${nativeRemoteOrigin}/${directory}/`,
+      cleanDistPath: false,
+      distPath: {
+        root: resolveOutputRoot(directory),
+      },
+      minify: true,
+    },
+    resolve: {
+      alias: resolveAliases,
+    },
+    splitChunks: false,
+  });
+
+export default createNativeRemote('catalog', 'remote-native');

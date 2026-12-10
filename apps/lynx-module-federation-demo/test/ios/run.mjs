@@ -175,12 +175,18 @@ try {
     ...hostLazyFiles.map((file) => `/host-native/lazy-bundle/${file}`),
     '/remote-native/mf-manifest.json',
     new URL(`${remoteEntry.path}${remoteEntry.name}`, serverURL).pathname,
+    '/remote-native/activity/mf-manifest.json',
+    '/remote-native/activity/activity.native.lynx.bundle',
   ];
   const lazyFiles = (
-    await readdir(path.join(distRoot, 'remote-native/lazy-bundle'))
-  )
-    .filter((file) => file.endsWith('.bundle'))
-    .map((file) => `/remote-native/lazy-bundle/${file}`);
+    await Promise.all(
+      ['remote-native', 'remote-native/activity'].map(async (directory) =>
+        (await readdir(path.join(distRoot, directory, 'lazy-bundle')))
+          .filter((name) => name.endsWith('.bundle'))
+          .map((name) => `/${directory}/lazy-bundle/${name}`),
+      ),
+    )
+  ).flat();
   assert.equal(lazyFiles.length, 4);
   assert.ok(lazyFiles.some((file) => file.includes('activity-metadata')));
   expected.push(...lazyFiles);

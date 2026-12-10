@@ -51,6 +51,7 @@ const preparePairedMainThreadEntry = (
   entry: string,
   entryGlobalName: string,
   bundleName: string,
+  sectionPath: string,
 ): Promise<void> => {
   const nativeApp = lynx.getNativeApp?.();
   if (!isRecord(nativeApp)) {
@@ -69,7 +70,7 @@ const preparePairedMainThreadEntry = (
         {
           bundleName,
           entry,
-          sectionPath: `${entryGlobalName}__main-thread`,
+          sectionPath,
         },
         (result: unknown) => {
           if (result === false) {
@@ -348,12 +349,30 @@ export const loadBundleEntry = (
                 }
                 try {
                   if (realm === 'background') {
-                    await preparePairedMainThreadEntry(
-                      lynx,
-                      entry,
-                      entryGlobalName,
-                      response.url,
-                    );
+                    const declaredEntry = (
+                      exports as RemoteEntryExports & {
+                        __lynx_main_thread_entry__?: unknown;
+                      }
+                    ).__lynx_main_thread_entry__;
+                    if (
+                      declaredEntry !== undefined &&
+                      declaredEntry !== null &&
+                      (typeof declaredEntry !== 'string' ||
+                        !declaredEntry.trim())
+                    ) {
+                      throw new Error(
+                        'Invalid Lynx main-thread entry declaration.',
+                      );
+                    }
+                    if (declaredEntry !== null) {
+                      await preparePairedMainThreadEntry(
+                        lynx,
+                        entry,
+                        entryGlobalName,
+                        response.url,
+                        declaredEntry ?? entryGlobalName + '__main-thread',
+                      );
+                    }
                   }
                 } catch (error) {
                   reject(

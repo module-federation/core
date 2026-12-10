@@ -96,7 +96,7 @@ export function useFederatedCatalog() {
               id: 'runtime-feed',
               category: 'runtime',
               detail:
-                "Runtime API resolved loadRemote('catalog/ActivityFeed').",
+                "Runtime API resolved loadRemote('activity/ActivityFeed').",
               time: 'NOW',
               title: 'Activity feed mounted',
             },

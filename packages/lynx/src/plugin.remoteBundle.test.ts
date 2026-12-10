@@ -1,10 +1,107 @@
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { LynxCacheEventsPlugin } from '@lynx-js/cache-events-webpack-plugin';
+import { decode_napi } from '@lynx-js/tasm';
+import { rspack } from '@rspack/core';
 import { describe, expect, it, rs } from '@rstest/core';
 
 import type { LynxModuleFederationAdapterOptions } from './plugin';
 import { federationOptions, LAYERS, setupPlugin } from './plugin.testUtils';
+import lynxRuntimePlugin, { LYNX_BUNDLE_REGISTRY } from './runtimePlugin';
 
 describe('pluginLynxModuleFederation remote bundles', () => {
+  it('loads a compiled native single bundle without a main-thread section', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'lynx-single-container-'));
+    const globals = globalThis as Record<PropertyKey, unknown>;
+    const previousLynx = globals.lynx;
+    const previousRegistry = globals[LYNX_BUNDLE_REGISTRY];
+    try {
+      const exposed = join(directory, 'value.cjs');
+      await writeFile(exposed, 'module.exports = 42;');
+      const { modifyRspackConfig } = setupPlugin(
+        {
+          name: 'onlyBackground',
+          exposes: { './value': exposed },
+          implementation: require.resolve('@module-federation/runtime-tools'),
+          experiments: { asyncStartup: true },
+        },
+        { remoteBundle: { target: 'lynx', chunking: 'single' } },
+      );
+      const compiler = rspack(
+        await modifyRspackConfig({
+          mode: 'development',
+          devtool: false,
+          target: 'node',
+          entry: {},
+          output: { path: directory, publicPath: '', chunkLoading: 'require' },
+        }),
+      );
+      try {
+        const stats = await new Promise<import('@rspack/core').Stats>(
+          (resolve, reject) =>
+            compiler.run((error, result) =>
+              error ? reject(error) : resolve(result!),
+            ),
+        );
+        expect(stats.toJson({ all: false, errors: true }).errors).toEqual([]);
+      } finally {
+        await new Promise<void>((resolve, reject) =>
+          compiler.close((error) => (error ? reject(error) : resolve())),
+        );
+      }
+      const bundle = decode_napi(
+        await readFile(join(directory, 'onlyBackground.lynx.bundle')),
+      );
+      const sections = bundle['custom-sections'] as Record<string, string>;
+      expect(Object.keys(sections)).toContain('onlyBackground');
+      expect(Object.keys(sections)).not.toContain(
+        'onlyBackground__main-thread',
+      );
+
+      const callLepusMethod = rs.fn((_name, _payload, callback) =>
+        callback(false),
+      );
+      globals.lynx = {
+        fetchBundle: async () => ({
+          code: 0,
+          url: 'lynx-cache://onlyBackground',
+        }),
+        getNativeApp: () => ({ callLepusMethod }),
+        loadScript(sectionPath: string) {
+          const module = { exports: {} };
+          new Function('module', 'exports', 'require', sections[sectionPath])(
+            module,
+            module.exports,
+            require,
+          );
+          return module.exports;
+        },
+      };
+      const plugin = lynxRuntimePlugin();
+      const container = await plugin.loadEntry!({
+        remoteInfo: {
+          name: 'onlyBackground',
+          entryGlobalName: 'onlyBackground',
+          entry: 'https://example.test/onlyBackground.lynx.bundle',
+          type: 'lynx',
+          shareScope: 'default',
+        },
+      } as Parameters<NonNullable<typeof plugin.loadEntry>>[0]);
+      expect(callLepusMethod).not.toHaveBeenCalled();
+      expect(container).toBeDefined();
+      if (!container) throw new Error('No container');
+      await container.init({}, []);
+      expect((await container.get('./value'))()).toBe(42);
+    } finally {
+      if (previousLynx === undefined) delete globals.lynx;
+      else globals.lynx = previousLynx;
+      if (previousRegistry === undefined) delete globals[LYNX_BUNDLE_REGISTRY];
+      else globals[LYNX_BUNDLE_REGISTRY] = previousRegistry;
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
+
   it('requires the ReactLynx lazy export condition for split remotes', async () => {
     const resolve = rs.fn(async (request: string) =>
       request === '@lynx-js/react'
@@ -505,7 +602,7 @@ describe('pluginLynxModuleFederation remote bundles', () => {
     const config = await modifyRspackConfig({ plugins: [] });
     const remoteOptions = federationOptions(config.plugins[0]);
 
-    expect(config.plugins).toHaveLength(4);
+    expect(config.plugins).toHaveLength(5);
     expect(remoteOptions.shareScope).toEqual([`default:${LAYERS.BACKGROUND}`]);
     expect(remoteOptions.exposes).toEqual({
       './data': {

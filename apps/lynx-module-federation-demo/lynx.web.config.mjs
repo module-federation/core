@@ -9,6 +9,9 @@ import {
 
 const manifestUrl =
   process.env.CATALOG_WEB_MANIFEST_URL ?? '/remote-web/mf-manifest.json';
+const activityManifestUrl =
+  process.env.ACTIVITY_WEB_MANIFEST_URL ??
+  '/remote-web/activity/mf-manifest.json';
 
 export default defineConfig({
   plugins: [
@@ -17,7 +20,7 @@ export default defineConfig({
       engineVersion: '3.9',
       firstScreenSyncTiming: 'jsReady',
     }),
-    createWebHostFederationPlugin(manifestUrl),
+    createWebHostFederationPlugin(manifestUrl, activityManifestUrl),
   ],
   source: {
     entry: {

@@ -32,6 +32,27 @@ const remoteManifestPath = path.join(
   'dist/remote-native/mf-manifest.json',
 );
 const remoteStatsPath = path.join(appRoot, 'dist/remote-native/mf-stats.json');
+const activityRoot = path.join(appRoot, 'dist/remote-native/activity');
+const activityManifest = JSON.parse(
+  await readFile(path.join(activityRoot, 'mf-manifest.json'), 'utf8'),
+);
+const activityTemplate = decodeTemplate(
+  await readFile(path.join(activityRoot, 'activity.native.lynx.bundle')),
+);
+const activityLazyFiles = await readdir(path.join(activityRoot, 'lazy-bundle'));
+assert.equal(activityManifest.metaData.name, 'activity');
+assert.equal(
+  activityManifest.metaData.publicPath,
+  `${nativeRemoteOrigin}/remote-native/activity/`,
+);
+assert.deepEqual(
+  activityManifest.exposes.map(({ name }) => name),
+  ['ActivityFeed'],
+);
+assert.deepEqual(Object.keys(activityTemplate['custom-sections']).sort(), [
+  'activity',
+  'activity__main-thread',
+]);
 
 const [
   hostBundle,
@@ -68,8 +89,12 @@ assert.ok(!remoteFiles.includes('main.lynx.bundle'));
 assert.equal(catalogLazyFiles.length, 1);
 assert.ok(catalogLazyFiles[0].includes('activity-metadata'));
 const remoteLazyBundles = lazyFiles.filter((name) => name.endsWith('.bundle'));
-assert.equal(remoteLazyBundles.length, 4);
-const nestedLazyBundle = remoteLazyBundles.find((name) =>
+assert.equal(remoteLazyBundles.length, 2);
+assert.equal(
+  activityLazyFiles.filter((name) => name.endsWith('.bundle')).length,
+  2,
+);
+const nestedLazyBundle = activityLazyFiles.find((name) =>
   name.includes('activity-metadata'),
 );
 assert.ok(nestedLazyBundle, 'nested activity lazy bundle is missing');
@@ -162,7 +187,6 @@ assert.deepEqual(manifest.metaData?.remoteEntry, {
 
 assert.ok(Array.isArray(manifest.exposes));
 assert.deepEqual(manifest.exposes.map(({ name }) => name).sort(), [
-  'ActivityFeed',
   'Card',
   'Details',
 ]);
@@ -170,55 +194,61 @@ assert.deepEqual(
   stats.exposes.map(({ name }) => name).sort(),
   manifest.exposes.map(({ name }) => name).sort(),
 );
-for (const exposed of manifest.exposes) {
-  assert.equal(exposed.layer, 'react:background', exposed.name);
-  assert.equal(exposed.path, `./${exposed.name}`);
-  assert.deepEqual(exposed.assets?.js, { sync: [], async: [] });
-  assert.deepEqual(exposed.assets?.css, { sync: [], async: [] });
-  const lazyName = lazyFiles.find((name) =>
-    name.startsWith(`catalog__background_${exposed.name}.`),
-  );
-  assert.ok(lazyName, `${exposed.name} lazy bundle is missing`);
-  const lazyPath = path.join(
-    appRoot,
-    'dist/remote-native/lazy-bundle',
-    lazyName,
-  );
-  const lazyStat = await stat(lazyPath);
-  assert.ok(lazyStat.isFile() && lazyStat.size > 1_000, lazyPath);
-  const lazyTemplate = decodeTemplate(await readFile(lazyPath));
-  assert.equal(lazyTemplate['app-type'], 'DynamicComponent', lazyName);
-  assert.equal(
-    typeof lazyTemplate['custom-sections']?.background,
-    'string',
-    `${lazyName} has no background section`,
-  );
-  assert.ok(
-    !lazyTemplate['custom-sections'].background.includes(
-      "tt.define('/app-service.js'",
-    ),
-    `${lazyName} contains the app-service dispatcher instead of its executable chunk`,
-  );
-  assert.ok(
-    lazyTemplate['custom-sections']?.['main-thread']?.length > 100,
-    `${lazyName} has no main-thread snapshot section`,
-  );
-  assert.ok(
-    !Buffer.from(lazyTemplate['custom-sections']['main-thread']).includes(
-      Buffer.from('bundleSupportLoadScript'),
-    ),
-    `${lazyName} main-thread section retained the background runtime wrapper`,
-  );
-  assert.ok(
-    !JSON.stringify(exposed).includes('__main_thread'),
-    `${exposed.name} contains a main-thread alias`,
-  );
-}
+for (const [directory, providerManifest, files] of [
+  ['remote-native', manifest, lazyFiles],
+  ['remote-native/activity', activityManifest, activityLazyFiles],
+])
+  for (const exposed of providerManifest.exposes) {
+    assert.equal(exposed.layer, 'react:background', exposed.name);
+    assert.equal(exposed.path, `./${exposed.name}`);
+    assert.deepEqual(exposed.assets?.js, { sync: [], async: [] });
+    assert.deepEqual(exposed.assets?.css, { sync: [], async: [] });
+    const lazyName = files.find((name) =>
+      name.startsWith(
+        `${providerManifest.metaData.name}__background_${exposed.name}.`,
+      ),
+    );
+    assert.ok(lazyName, `${exposed.name} lazy bundle is missing`);
+    const lazyPath = path.join(
+      appRoot,
+      'dist',
+      directory,
+      'lazy-bundle',
+      lazyName,
+    );
+    const lazyStat = await stat(lazyPath);
+    assert.ok(lazyStat.isFile() && lazyStat.size > 1_000, lazyPath);
+    const lazyTemplate = decodeTemplate(await readFile(lazyPath));
+    assert.equal(lazyTemplate['app-type'], 'DynamicComponent', lazyName);
+    assert.equal(
+      typeof lazyTemplate['custom-sections']?.background,
+      'string',
+      `${lazyName} has no background section`,
+    );
+    assert.ok(
+      !lazyTemplate['custom-sections'].background.includes(
+        "tt.define('/app-service.js'",
+      ),
+      `${lazyName} contains the app-service dispatcher instead of its executable chunk`,
+    );
+    assert.ok(
+      lazyTemplate['custom-sections']?.['main-thread']?.length > 100,
+      `${lazyName} has no main-thread snapshot section`,
+    );
+    assert.ok(
+      !Buffer.from(lazyTemplate['custom-sections']['main-thread']).includes(
+        Buffer.from('bundleSupportLoadScript'),
+      ),
+      `${lazyName} main-thread section retained the background runtime wrapper`,
+    );
+    assert.ok(
+      !JSON.stringify(exposed).includes('__main_thread'),
+      `${exposed.name} contains a main-thread alias`,
+    );
+  }
 
 const nestedTemplate = decodeTemplate(
-  await readFile(
-    path.join(appRoot, 'dist/remote-native/lazy-bundle', nestedLazyBundle),
-  ),
+  await readFile(path.join(activityRoot, 'lazy-bundle', nestedLazyBundle)),
 );
 assert.equal(nestedTemplate['app-type'], 'DynamicComponent');
 const nestedBackgroundSource =
@@ -260,6 +290,13 @@ try {
     server.waitFor(`/catalog-native/lazy-bundle/${catalogLazyFiles[0]}`),
     server.waitFor('/remote-native/mf-manifest.json'),
     server.waitFor('/remote-native/catalog.native.lynx.bundle'),
+    server.waitFor('/remote-native/activity/mf-manifest.json'),
+    server.waitFor('/remote-native/activity/activity.native.lynx.bundle'),
+    ...activityLazyFiles
+      .filter((name) => name.endsWith('.bundle'))
+      .map((name) =>
+        server.waitFor(`/remote-native/activity/lazy-bundle/${name}`),
+      ),
     ...hostLazyBundles.map((name) =>
       server.waitFor(`/host-native/lazy-bundle/${name}`),
     ),
