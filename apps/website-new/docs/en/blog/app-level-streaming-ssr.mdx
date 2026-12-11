@@ -1,0 +1,315 @@
+import { Tab, Tabs } from '@rspress/core/theme';
+import BlogAuthor from '@components/BlogAuthor';
+import ThemeDiagram from '@components/ThemeDiagram';
+
+# Application-Level Streaming SSR, Service Apps, and RSC in Module Federation
+
+<BlogAuthor
+  authors={[
+    {
+      name: 'Hanric Zhang(@2heal1)',
+      github: '2heal1',
+      avatar: 'https://avatars.githubusercontent.com/u/41466093?v=4',
+    },
+  ]}
+  date="December 7, 2026"
+/>
+
+For years, most micro-frontend deployments followed a familiar pattern: a central shell owned navigation and top-level routing, while product teams shipped browser-side `remoteEntry.js` bundles that were fetched and mounted on the client.
+
+As Agentic Coding becomes part of everyday engineering, that equilibrium is shifting fast. When autonomous squads and AI agents can generate, test, and iterate on an entire vertical feature in hours rather than weeks, funneling every change back through a single monolithic repo and release train becomes an immediate bottleneck. **Dividing and shipping software at the granularity of complete, self-contained applications** is quickly becoming the default way high-velocity teams operate.
+
+The friction starts the moment all of those independently shipped applications meet on **a single user-facing page**. If you want application-level autonomy *without* giving up modern full-stack React capabilities—Streaming SSR, React Server Components (RSC), and Edge runtimes—the two traditional architectures force an uncomfortable compromise:
+
+<ThemeDiagram
+  light="/blog/app-federation/b1-dilemma-en-light.svg"
+  dark="/blog/app-federation/b1-dilemma-en-dark.svg"
+  alt="Client-only JS waterfall versus coupled in-process SSR"
+/>
+
+Take the left path (**client-only mounting**), and your release pipelines stay independent, but first paint degrades into a four-step browser waterfall: download host JS, fetch the remote manifest, download remote chunks, and only then fire business API calls. Even if your backend responds in 50 ms, users stare at blank space or layout-shifting skeletons.
+
+Take the right path (**coupled in-process SSR**), pulling every remote's server bundle directly into the host's Node.js process, and the client waterfall disappears—but the boundaries you worked hard to split collapse right back together on the server. Every sub-app shares one process heap, one Node runtime, and one failure domain. Worse, if your host is a five-year-old legacy client-side rendered (CSR) portal, adopting SSR for a single new sub-app means rewriting the entire host server first.
+
+That tension drove our redesign of application-level rendering in `@module-federation/bridge-react`. The central engineering question behind this post is simple: **Can each remote application keep full application-level autonomy—its own router, data loaders, isolated React root, and even its own server process, database pool, and secrets—while streaming into the user's browser as fast as a single full-stack monolith?**
+
+Every protocol and adapter below is framework-agnostic: you can wire the primitives directly into your own framework and bundler using our adapter guides, or use the built-in integration in Modern.js. Let's walk through a concrete product page and see how each layer of the design emerges from real constraints.
+
+## A Multi-Team Product Page Scenario
+
+To ground the discussion, picture an e-commerce product detail page built by two separate squads:
+
+- **The Portal Squad owns Host A**: global navigation, product gallery imagery, and a compute-heavy personalized recommendations rail at the bottom of the page that takes **600 ms** to resolve.
+- **The Fulfillment Squad independently ships App B**: the buy-box region on the right, containing live warehouse stock (**70 ms**) and regional shipping estimates (**150 ms**).
+
+Mapped onto the page, the ownership boundary looks like this:
+
+<ThemeDiagram
+  light="/blog/app-federation/b1-product-layout-en-light.svg"
+  dark="/blog/app-federation/b1-product-layout-en-dark.svg"
+  alt="Product page layout split between Host A (Portal Squad) and App B (Fulfillment Squad)"
+/>
+
+One detail matters above everything else here: **App B is not a dumb `<Button />` widget receiving props—it is a self-contained application slice.** It owns internal routes, route-level data loaders, error boundaries, and an isolated React root so the fulfillment squad can ship ten times a day without coordinating React tree internals with the portal team.
+
+In a traditional buffered SSR setup, the entire page is held hostage by Host A's slowest 600 ms query. What we actually want is the lower timeline below—flush the host shell immediately, **stream and hydrate App B's 70 ms inventory block so users can click "Buy" right away**, patch App B's 150 ms delivery strip next, and let Host A's 600 ms recommendations arrive last without blocking anything ahead of it:
+
+<ThemeDiagram
+  light="/blog/app-federation/b1-stream-timeline-en-light.svg"
+  dark="/blog/app-federation/b1-stream-timeline-en-dark.svg"
+  alt="Buffered SSR versus single-response multi-stream interleaving timeline"
+/>
+
+That timeline looks clean on a whiteboard. The moment you try to implement it with React's streaming APIs, you hit the first hard obstacle.
+
+## Multi-Stream SSR: Framing and Script Isolation Across Independent React Roots
+
+Engineers familiar with React 18/19 streaming often ask an obvious question first: **If Host A is React and App B is React, why not render `<Suspense><AppB /></Suspense>` inside Host A's single `renderToReadableStream()` tree instead of running two separate React roots?**
+
+Three practical constraints rule out a single shared Fiber tree once you operate at application granularity:
+
+1. **Independent router and loader lifecycles**: A full sub-application manages its own router instance and route data loaders, and expects to hydrate its own root (`hydrateRoot`) against its own serialized data snapshot rather than living inside a host Fiber tree.
+2. **Fault and hydration isolation**: Inside one shared React tree, a hydration mismatch or uncaught render error in App B bubbles up and tears down Host A. Isolated roots contain failures strictly inside App B's DOM container.
+3. **Out-of-process portability**: As soon as App B moves into its own HTTP microservice or Edge Worker (which we will do in the next section), Host A's server process has no access to App B's React components in memory—**the two sides can only communicate over a byte stream**.
+
+That leads straight to the next question: **If Host A calls `renderToReadableStream()` and App B calls `renderToReadableStream()`, why can't we just pipe App B's raw HTML byte chunks straight into Host A's HTTP response?**
+
+Try it in a prototype and the browser DOM corrupts immediately—because of how React's streaming wire format actually works under the hood.
+
+When React streams a tree with `<Suspense>`, it emits a fallback placeholder first and later appends an inline `<script>` tag that swaps the resolved DOM node into place. Raw output from App B's stream looks like this:
+
+```html
+<!-- Initial Suspense fallback emitted by App B -->
+<!--$?--><template id="B:0"></template><div>Checking delivery ETA...</div><!--/$-->
+
+<!-- 150 ms later: App B flushes the resolved chunk + React's global helper -->
+<div hidden id="S:0"><div>Ships from Shanghai · Arrives tomorrow</div></div>
+<script>
+  $RC = function(b, c) { /* React's built-in boundary replacement helper */ };
+  $RC("B:0", "S:0");
+</script>
+```
+
+Now remember that Host A *also* has a `<Suspense>` boundary (its 600 ms recommendations rail). Host A's React runtime emits its **own** `id="B:0"`, `id="S:0"`, and global `window.$RC` into the exact same document! Splicing raw bytes from two streams triggers two immediate collisions:
+
+- **Global helper and boundary ID clobbering**: Both React instances assume they own the entire `document`. Duplicate `B:0` and `S:0` IDs collide, causing App B's `$RC("B:0", "S:0")` script to inject shipping estimates right into Host A's recommendation slot (or vice versa).
+- **Mid-tag byte splits break dynamic slot insertion**: While the browser's main document parser can pause mid-tag on `<div class="sto` and wait for `ck">` in the next TCP packet, interleaved remote chunks arrive out of order and must be parsed via `<template>` elements before moving into App B's container. Feeding an unclosed HTML fragment into `<template>.innerHTML` truncates the markup and breaks the DOM tree.
+
+Once you see those two failure modes on the wire, the right abstraction becomes clear: instead of splicing raw byte streams, we normalize each producer stream into **self-contained, instance-scoped frames** (`module-federation/bridge-ssr/producer/v1`).
+
+<ThemeDiagram
+  light="/blog/app-federation/b1-framing-dom-en-light.svg"
+  dark="/blog/app-federation/b1-framing-dom-en-dark.svg"
+  alt="Producer HTML framing, instance-scoped Suspense IDs, and browser template slot injection"
+/>
+
+The pipeline divides cleanly into three stages:
+
+1. **Producer framing & namespace isolation**: The producer adapter scans App B's raw stream and cuts `html` frames only on syntactically closed boundaries that parse safely inside `<template>`. Along the way, paired with React's `identifierPrefix`, it scopes inline `$RC` helpers and Suspense IDs under a unique per-instance prefix (`b-B:0` / `$RC_b`), guaranteeing zero collisions even with ten independent React apps on one page.
+2. **Non-blocking host compositor**: On the host server, `createBridgeSSRController` listens to structured frames (`meta` → `html` → `ready` → `update` → `end`) from all active remotes and interleaves them into the main HTTP response the instant each frame resolves.
+3. **Progressive per-slot hydration**: In the browser, a tiny bootstrap receiver routes frames to `slot="b"`, waits for required stylesheets so content never flashes unstyled, calls `hydrateRoot` on App B's container as soon as `ready` and its route loader snapshot arrive (making the 70 ms inventory CTA live immediately), and applies the 150 ms delivery `update` frame in place without touching Host A.
+
+Normalizing the stream into self-contained frames unlocks an extra bonus: **because a producer's frame transcript has zero external side effects, the producer can cache the entire message sequence in memory and replay it on matching requests without re-running React at all.**
+
+## Service Apps: Decoupling Rendering and Data Boundaries into Standalone Services
+
+Look closely at what we just built in Obstacle 1: Host A and App B no longer share a React Fiber tree—they only exchange serializable `meta / html / ready / update / end` frames.
+
+That observation leads directly to the next architectural leap: **there is no reason for App B's server code to live inside Host A's Node.js process anymore.**
+
+Put that exact NDJSON frame stream over HTTP (or an internal Edge Worker binding), and App B becomes an independently deployed, independently scaled rendering service—owning its own server runtime, database connection pool, and private API secrets. We call this deployment model a **Service App**.
+
+<ThemeDiagram
+  light="/blog/app-federation/b1-service-topology-en-light.svg"
+  dark="/blog/app-federation/b1-service-topology-en-dark.svg"
+  alt="Service App request topology serving both SSR hosts and existing CSR hosts"
+/>
+
+Moving rendering across a service boundary solves more than backend isolation—it unlocks **incremental modernization for legacy apps**. Look at the **Host / Gateway** hub in the center of the diagram above. A single deployed Service App serves two completely different host architectures with zero changes to producer or consumer JSX:
+
+- **When the host already runs streaming SSR**: During page SSR, the host server calls Stock Service App over HTTP (or an Edge binding) and feeds the returned NDJSON stream straight into `createBridgeSSRController`, merging everything into one initial HTML response.
+- **When the host is a legacy pure CSR application**: You do not have to rewrite a five-year-old SPA into an SSR server just to get server-rendered micro-frontends. The host exposes a thin same-origin proxy route (`/_modern/mf/service/...`) that attaches private server-only credentials (`serviceHeaders`) and pipes the producer's NDJSON stream back to the browser. The receiver streams DOM straight into the CSR container and hydrates progressively—**giving your most latency-sensitive business modules streaming SSR today while the legacy shell stays untouched**.
+
+## RSC Service Apps: Cross-App Streaming and State Preservation
+
+Once domain squads own standalone Service Apps, the next question arrives almost immediately:
+
+*"If our database queries and rendering already run inside our own service, can we expose **React Server Components (RSC)** directly—so heavy formatting libraries, SDKs, and server logic never ship to the browser at all?"*
+
+Naively exposing an RSC across Module Federation boundaries runs straight into three subtle traps:
+
+1. **The double-request trap**: Classic SSR hydrates by downloading component JS and re-running render logic in the browser. Server Components do not exist in browser bundles—the client *must* receive a **React Flight stream** to reconcile the tree. If initial SSR only sends HTML, the browser has to fire a second network request for the Flight payload before the remote becomes interactive, doubling latency and risking stale mismatches if inventory changed between requests.
+2. **The lost-state trap**: Suppose a shopper types promo code `VIP20` into an interactive `<PromoInput />` Client Component inside the remote catalog, then clicks a category filter (`props.category` changes from `'featured'` to `'new'`). If prop updates re-fetch and swap raw HTML, replacing the container destroys the mounted React tree and wipes out `VIP20` instantly.
+3. **The bundler leakage trap**: Standard Module Federation builds a browser `remoteEntry.js` for exposed modules. Pointing `exposes` directly at an `async` Server Component that imports database drivers or secret env vars risks pulling server modules straight into the client bundle graph.
+
+**RSC Service App** (`@module-federation/bridge-react/rsc-server` and `/rsc-client`) extends the Service App NDJSON pipeline to close all three traps cleanly:
+
+<ThemeDiagram
+  light="/blog/app-federation/b1-rsc-state-en-light.svg"
+  dark="/blog/app-federation/b1-rsc-state-en-dark.svg"
+  alt="Single-connection html+flight first load and state-preserving pure flight prop refresh"
+/>
+
+Follow the top and bottom lanes in the diagram above:
+
+- **First load multiplexes `html+flight` over one connection (`acceptMode: 'html+flight'`)**: During host SSR, `/rsc-server` renders the Server Component into a Web `ReadableStream<Uint8Array>` Flight stream once and calls `flightStream.tee()`. Branch one feeds server HTML rendering for instant first paint; branch two encodes the exact same bytes into `flight` frames (supporting UTF-8 text and binary chunks, preserving UTF-8 BOM bytes via `ignoreBOM: true`, and slicing frames cleanly at 2 MiB character boundaries) **inside the very same NDJSON response**. The host streams HTML and inlines the Flight bootstrap payload together, so `/rsc-client` hydrates immediately with **zero second round-trip** while inner `<Suspense>` boundaries keep streaming in.
+- **Prop updates switch to pure `flight` to preserve client state (`acceptMode: 'flight'`)**: When `props.category` changes on an already-mounted instance (or when a CSR host mounts it), `/rsc-client` requests `acceptMode: 'flight'` through the same-origin ingress. The producer skips `decodeRscStream` and `renderHtmlStream` completely, streaming only lightweight Flight frames. On the client, `/rsc-client` reconciles the new Flight tree inside `React.startTransition` on the existing root—updating product rows smoothly while keeping `VIP20` inside `<PromoInput />` untouched, and automatically aborting superseded in-flight requests via `AbortController` during rapid clicks.
+
+That leaves the third trap—**preventing server code leakage at build time and running natively on Edge Workers without Node.js**:
+
+<ThemeDiagram
+  light="/blog/app-federation/b1-compile-edge-en-light.svg"
+  dark="/blog/app-federation/b1-compile-edge-en-dark.svg"
+  alt="Compile-time RSC dual split and Edge Worker zero-hop Service Binding"
+/>
+
+- **Compile-time dual split**: A single exposed `./ProductList.tsx` compiles into two distinct artifacts—a server bundle wrapping the real async Server Component (with full DB and secret access), and a tiny browser shell that references the module **strictly via `import type`**. Zero bytes of server implementation ever enter the browser dependency graph.
+- **Pure WinterTC & defensive Edge quotas**: To run identically on Cloudflare Workers, Deno Deploy, and Node.js, `/ssr-edge`, `/service-edge`, `/server-edge`, and `/rsc-server` use pure Web `Request`, `Response`, `ReadableStream`, and `Uint8Array` APIs with zero `node:*` or `Buffer` dependencies. When host and producer both run on Edge Workers, injecting a custom `fetch` / `resolveFetch` (such as Cloudflare Service Bindings) turns cross-app rendering into a **zero-public-hop internal call**. Every client request enforces `redirect: 'manual'` (rejecting `3xx` responses so private `serviceHeaders` never leak across redirects), bounds frames to 2 MiB and stream buffers to 4 MiB, and automatically tightens response cache defaults inside 128 MiB Edge isolates to **`64 entries / 4 MiB / 512 KiB`** (compared to `128 / 32 MiB / 1 MiB` on Node.js).
+
+## Using RSC Service Apps in MCP Apps and New UI Surfaces
+
+Beyond traditional web portals, this architecture also works well in emerging interactive UI surfaces such as **MCP Apps** (`@modelcontextprotocol/ext-apps`), which render UI cards directly inside AI assistants including Doubao Desktop, ChatGPT / Codex Desktop, Claude Desktop, and Cursor.
+
+Conventional MCP Apps bundle an entire React application and its data-formatting or visualization libraries into a single inline HTML payload returned by `resources/read` (`ui://`). As cards grow more complex, teams typically encounter three constraints:
+
+1. **UI updates coupled to the MCP Server build**: Because UI assets are embedded in the server artifact, styling or interaction changes often require rebuilding and restarting the MCP Server, interrupting active `stdio` or streaming HTTP sessions.
+2. **Bundle weight inside isolated sandboxes**: AI hosts mount tool cards inside sandboxed iframes, causing heavy client dependencies to re-parse on open.
+3. **Strict CSP and credential boundaries**: Sandboxed views lack host cookies and enforce explicit `_meta.ui.csp` domain allowlists, making direct access to internal data sources impractical.
+
+Replacing the monolithic inline UI with a **lightweight Module Federation MCP Shell** that streams a remote **RSC Service App** balances iteration speed and runtime efficiency:
+
+<ThemeDiagram
+  light="/blog/app-federation/b1-mcp-apps-en-light.svg"
+  dark="/blog/app-federation/b1-mcp-apps-en-dark.svg"
+  alt="Streaming a remote RSC Service App inside an AI host's sandboxed MCP Apps iframe"
+/>
+
+- **Decoupled UI iteration**: The MCP Server maintains a stable MF shell that listens for `ontoolresult` (`structuredContent`) via `useApp`. Upgrading the remote RSC card from `v1` to `v2` requires **no MCP Server rebuild or restart**.
+- **Server-side execution with stateful Flight updates**: SQL aggregation, heavy SDKs, and `<Suspense>` cohort tables run on the RSC Service App server (with zero server code in the `import type` client shell). Inside the sandbox, `/rsc-client` uses a custom `fetchFlight` transport to stream pure `acceptMode: 'flight'` frames (connecting directly to an HTTPS endpoint in `_meta.ui.csp.connectDomains` in production, or tunneling Flight frames through an app-only MCP tool during local loopback development inside cloud-hosted sandboxes), updating metrics via `React.startTransition` while preserving local `'use client'` input state.
+
+Reference repositories covering both scenarios are available in **[2heal1/mf-mcp-apps-rsc-demo](https://github.com/2heal1/mf-mcp-apps-rsc-demo)** (Codex / ChatGPT, Doubao Desktop STDIO, and an interactive browser `AppBridge` playground) and **[2heal1/mf-rsc-service-demo](https://github.com/2heal1/mf-rsc-service-demo)** (live Edge RSC Service Apps on Cloudflare Workers).
+
+## Integration: Custom Tech Stacks and Built-In Framework Support
+
+None of these protocols or runtime controllers are locked inside a single meta-framework. Everything lives in public subpaths of `@module-federation/bridge-react` and `@module-federation/manifest`, so you can integrate at whichever level fits your stack:
+
+<Tabs>
+<Tab label="Custom Framework / Tech Stack">
+
+If you run a custom stack built on Rsbuild, Rspack, Webpack, or Vite paired with React Router, Hono, Express, or Cloudflare Workers, wire the producer handler and host controller directly:
+
+```ts title="1. Producer Service: Mount an RSC or SSR Service Endpoint (Node or Edge)"
+import { createBridgeRscServerComponent } from '@module-federation/bridge-react/rsc-server';
+import { createBridgeServiceHandler } from '@module-federation/bridge-react/service-edge';
+
+const ProductListProvider = createBridgeRscServerComponent({
+  isService: true,
+  renderRscStream: (info) => renderServerComponentToFlight(info),
+  decodeRscStream: (stream, info) => decodeFlightForSSR(stream, info),
+  renderHtmlStream: (element, info) => renderReactToReadableStream(element, info),
+});
+
+// Standard Web Request -> Response handler for Workers, Hono, or Node HTTP adapters
+const rscProvider = ProductListProvider();
+export const handleServiceRequest = createBridgeServiceHandler({
+  buildVersion: '2026.12.07',
+  render: (info) => rscProvider.renderStream!(info),
+  cache: { maxAgeMs: 30_000 },
+});
+```
+
+```ts title="2. Host Server: Interleave Remote Streams into the Page Response"
+import {
+  BridgeSSRContext,
+  createBridgeSSRController,
+} from '@module-federation/bridge-react/ssr-edge';
+
+const controller = createBridgeSSRController({
+  hostOrigin: new URL(request.url).origin,
+  // Optional: use Edge Service Bindings for zero-hop internal calls
+  resolveFetch: ({ moduleName }) =>
+    moduleName === 'rsc_products'
+      ? env.PRODUCTS_WORKER.fetch.bind(env.PRODUCTS_WORKER)
+      : fetch,
+});
+
+// 1) Render your host React tree inside <BridgeSSRContext.Provider value={controller}>
+// 2) Pipe hostHtmlStream through controller.processReadableStream to interleave all remotes:
+return new Response(controller.processReadableStream(hostHtmlStream), {
+  headers: { 'content-type': 'text/html; charset=utf-8' },
+});
+```
+
+Our Framework Adapter Guides document every integration hook step by step:
+
+- [Framework Adapter Overview & Subpath Matrix](/guide/bridge/react/framework-adapter/overview.html)
+- [Wiring In-Process Multi-Stream SSR](/guide/bridge/react/framework-adapter/ssr.html)
+- [Wiring Node & Edge Service Apps](/guide/bridge/react/framework-adapter/service-app.html)
+- [Wiring RSC Service Apps](/guide/bridge/react/framework-adapter/rsc-service-app.html)
+
+</Tab>
+<Tab label="Modern.js (Built-In)">
+
+In Modern.js, the compile-time dual split, service endpoint mounting, same-origin ingress, and RSC shared dependency rules are wired automatically. Expose a plain async Server Component directly—no manual Bridge wrapper needed:
+
+```ts title="modern.config.ts (Producer)"
+import { appTools, defineConfig } from '@modern-js/app-tools';
+
+export default defineConfig({
+  server: { ssr: { mode: 'stream' }, rsc: true },
+  moduleFederation: {
+    // Shares client react & react-dom/client (~65 KB gzip saved per remote shell)
+    // while automatically excluding React from server/Worker RSC shared scopes
+    autoShared: true,
+    config: {
+      name: 'rsc_products',
+      exposes: { './ProductList': './src/exports/ProductList.tsx' },
+    },
+    serviceProvider: { origin: 'https://products.example.com' },
+  },
+  plugins: [appTools()],
+});
+```
+
+Because an RSC Server Component cannot pass unserializable function closures (`remote={() => loadRemote(...)}`) across a client boundary, `@modern-js/runtime/mf` marks `<ReactRemote>` with `'use client'` and accepts a plain string `id`—so **RSC hosts, classic streaming SSR hosts, and legacy CSR hosts all consume remotes with identical JSX**:
+
+```tsx title="src/routes/page.tsx (Works in RSC, SSR, and CSR Hosts)"
+import { ReactRemote } from '@modern-js/runtime/mf';
+
+export default async function ProductPage() {
+  return (
+    <ReactRemote
+      id="rsc_products/ProductList"
+      props={{ category: 'featured' }}
+    />
+  );
+}
+```
+
+See the [Modern.js Service App & RSC Guides](https://modernjs.dev/guides/advanced-features/module-federation/service-app/rsc.html) for complete Node.js and Cloudflare Workers configurations.
+
+</Tab>
+</Tabs>
+
+## Mode Selection and Architectural Boundaries
+
+Having a full spectrum from client mounting to RSC Service Apps means you can match rendering complexity to real team boundaries rather than over-engineering every widget:
+
+| Rendering Mode | Where Rendering Runs | Best Organizational & Technical Fit | Trade-offs & Scope |
+| :--- | :--- | :--- | :--- |
+| **Client-Only Bridge** | Browser only | Fine-grained shared widgets or auth-gated back-office tools without strict LCP targets | Simplest static hosting; incurs client JS & data waterfall |
+| **In-Process App SSR** | Inside host server process | Multi-repo apps deployed onto a shared Node/Edge platform wanting zero network hops | No inter-service RPC cost; shares process memory & runtime with host |
+| **Service App (SSR)** | Producer's Node / Edge service | Autonomous domain apps owning private DBs/secrets, or incremental SSR inside **legacy CSR hosts** | Adds one internal HTTP/Binding hop; gains full process isolation, independent scaling & response caching |
+| **RSC Service App** | Producer's Node / Edge service | Data-heavy panels, AI views, or heavy server SDKs needing zero server code in client bundles and stateful updates | Scoped to streaming reads and prop-driven Flight updates today (cross-origin Server Actions planned) |
+
+One boundary is worth stating explicitly: multi-stream SSR and Service Apps compose into a shared browser document (`window` / `document`). They are designed for **performance and deployment autonomy across trusted internal squads and Agentic Coding pipelines**—not as a security sandbox for untrusted third-party scripts.
+
+## Next: Dynamic Application Discovery
+
+At this point we have solved the first half of application-level division: **any squad or AI agent can split out a full application and stream it with near-monolith performance.**
+
+The moment you run this at high velocity, the second half of the problem surfaces immediately:
+
+> If an agent generates and deploys a brand-new application in five minutes—or an operator rolls a sub-app from `v2` back to `v1`—why should anyone still open a PR to edit the host's `remotes` config, wire a route table, and redeploy the host? And what if you are building a new **Agentic workspace or chat canvas** that doesn't even use browser URL routes to render applications?
+
+Continue to Part 2: **[Dynamic Application Discovery: Platform-Driven Routing and Agentic Clients](/blog/dynamic-app-discovery.html)**.

@@ -36,6 +36,8 @@ export const portalConfig: DeploymentConfig = {
   applications: [
     {
       route: 'shop/*',
+      title: '商城', // 可选：首屏轻量路由骨架（RouteSkeleton）展示标题
+      meta: { icon: 'shop' }, // 可选：骨架自定义展示元信息
       manifestUrl: 'https://cdn.example.com/shop/v1/mf-manifest.json',
       expose: './App',
       // 声明该子应用下还有动态子路由，指向独立的配置表 "shop-children"
@@ -44,6 +46,7 @@ export const portalConfig: DeploymentConfig = {
     },
     {
       route: 'billing/*',
+      title: '账单中心',
       manifestUrl: 'https://cdn.example.com/billing/v1/mf-manifest.json',
       expose: './App',
       children: false,
@@ -107,7 +110,7 @@ export async function publishAll() {
 
 ## 暴露 HTTP 发现接口
 
-`createDiscoveryHandler` 基于标准 Web `Request -> Response` 编写，可直接挂载到 Node HTTP Server、Modern.js BFF、Hono、Next.js Route Handler 或 Cloudflare Workers：
+`createDiscoveryHandler` 基于标准 Web `Request -> Response` 编写，可直接挂载到 Node HTTP Server、Modern.js BFF、Hono、Next.js Route Handler 或 Cloudflare Workers，并原生支持渐进发现阶段（`phase`）、瘦身快照投影（`projection`）、HTTP `409` 一致性校验与不可变 CDN 缓存：
 
 ```ts title="platform/server.ts"
 import { createDiscoveryHandler } from '@module-federation/sdk';
@@ -116,7 +119,10 @@ import { deploymentStore } from './publish';
 export const handleDiscovery = createDiscoveryHandler({
   rootSource: 'portal',
   readDeployment: input => deploymentStore.read(input),
+  // 可选：默认投影模式（渐进阶段默认 { assetsMode: 'sync', includeShared: false }）
+  projection: { assetsMode: 'sync', includeShared: false },
   // 可选：从请求头、Cookie 或租户信息动态决定灰度/环境 source
+  // 注意：配置 getConsumerContext 后，sid 绑定的 GET 缓存头会自动降级为 private 以防跨租户串缓存
   getConsumerContext: request => {
     const url = new URL(request.url);
     return {
@@ -126,7 +132,7 @@ export const handleDiscovery = createDiscoveryHandler({
 });
 ```
 
-## 下发策略与版本一致性
+## 下发策略、瘦身投影与版本一致性
 
 ### 全量下发与分层按需下发
 
@@ -144,6 +150,19 @@ const fullPortalSnap = {
   },
 };
 ```
+
+### 快照裁剪与渐进式发现阶段
+
+当单个宿主平级挂载大量子应用时，原始模块快照会包含所有未命中子应用的元信息、异步分包列表、类型产物路径与空共享数组。SDK 提供了可组合的投影纯函数（`projectDeploymentSnapshot`、`projectGlobalModuleInfo`、`projectModuleInfoEntry`、`toRouteSkeleton`、`matchDeploymentRoute`、`extractStaticPublicPath`），并在 `createDiscoveryHandler` 与 `createDeploymentClient` 中支持四种发现阶段（`phase`）：
+
+- **`'initial'`（首屏命中阶段）**：返回完整路由列表——命中路由保留完整的寻址信息，未命中同级路由裁剪为仅含路径、标题和展示元信息的轻量骨架；模块快照仅保留当前命中链及其传递静态依赖。
+- **`'completion'`（后台空闲补全阶段）**：返回同级路由的完整寻址信息与裁剪后的模块快照，供浏览器在空闲时一次性建立内存索引。
+- **`'route'`（单路由按需阶段）**：按目标路径仅返回命中的单条路由与对应依赖闭包，适合提前点击竞速或按需发现模式。
+- **`'eager'`（兼容全量阶段）**：一次性返回全部完整路由与模块快照。
+
+默认同步资源模式（`assetsMode: 'sync'`）仅保留同步 JS/CSS 资源清单、传递依赖与 Service App / SSR 协议字段，自动剥离异步分包、类型产物路径、默认入口类型与空共享数组，并将静态资源路径表达式归一化为静态 `publicPath`；可按需切换为 `'all'` / `'none'` 或开启 `includeShared: true`。
+
+对携带 `sid` 的 GET 补全与单路由响应，`createDiscoveryHandler` 会自动附带长期不可变缓存头（配置了 `getConsumerContext` 时默认切换为 `private` 以防跨租户串缓存，并支持通过 `immutableCacheControl` 自定义）。
 
 ### 固定子应用版本
 
@@ -218,18 +237,12 @@ export default defineConfig({
 ```
 
 ```ts title="src/discovery.ts"
-import { createDeploymentClient } from '@module-federation/sdk';
+import { createHttpDeploymentClient } from '@module-federation/sdk';
 import type { DiscoveryContext } from '@modern-js/runtime/mf';
 
-const client = createDeploymentClient({
-  rootSource: 'portal',
-  async readDeployment({ source, deploymentId, signal }) {
-    const query = new URLSearchParams({ source });
-    if (deploymentId) query.set('deploymentId', deploymentId);
-    const res = await fetch(`/api/deployments/discover?${query}`, { signal });
-    if (!res.ok) throw new Error(`Discovery failed: HTTP ${res.status}`);
-    return res.json();
-  },
+const client = createHttpDeploymentClient({
+  endpoint: '/api/deployments/discover',
+  source: 'portal',
 });
 
 export default function load(ctx: DiscoveryContext) {
@@ -239,24 +252,36 @@ export default function load(ctx: DiscoveryContext) {
 export const lifecycle = client.lifecycle;
 ```
 
-完整的多层嵌套路由、`useDiscovery()`、SSR 水合、Service App 联动与百级应用性能优化实践，请参阅 [Modern.js 动态应用发现与多层路由](https://modernjs.dev/zh/guides/advanced-features/module-federation/discovery.html)。
+（若宿主与快照存储同进程部署、无需经过 HTTP，可继续使用 `createDeploymentClient({ rootSource, readDeployment })`。）
+
+完整的多层嵌套路由、三阶段渐进发现、`useDiscovery()`、SSR 水合、Service App 联动与百级应用性能优化实践，请参阅 [Modern.js 动态应用发现与多层路由](https://modernjs.dev/zh/guides/advanced-features/module-federation/discovery.html)。
 
 ### 在其他框架中集成
 
-如果你正在基于 React Router、Next.js、Nuxt 或自研微前端基座集成 Deployment SDK，可直接以 [Modern.js 内置集成方案](https://modernjs.dev/zh/guides/advanced-features/module-federation/discovery.html) 为参考实现，核心围绕 `createDeploymentClient` 完成以下 4 步闭环：
+如果你正在基于 React Router、Next.js、Nuxt 或自研微前端基座集成 Deployment SDK，可直接以 [Modern.js 内置集成方案](https://modernjs.dev/zh/guides/advanced-features/module-federation/discovery.html) 为参考实现，核心围绕 `createHttpDeploymentClient` / `createDeploymentClient` 完成以下 4 步闭环：
 
-1. **按导航发起事务发现**：在首屏渲染与路由跳转拦截中生成唯一 `transactionId`，按当前 `pathname` 从根层（`consumer: null`, `mountId: 'root'`）开始调用 `client.getApplications(ctx)`；若命中的路由声明了 `discoverChildren: true`，则推进 `basename` 与 `mountId` 递归继续调用下一层。
-2. **注册快照并注入动态路由**：将收集到的所有层 `moduleInfo` 写入 `helpers.global.addGlobalSnapshot(...)` 并向 MF 实例执行 `registerRemotes(...)`，再将 `routes` 动态注入当前层的路由树（优先保留精确静态路由，动态路由置于通配 `*` 之前）。
+1. **按导航发起事务发现**：在首屏渲染与路由跳转拦截中生成唯一 `transactionId`，按当前 `pathname` 与 `phase` 从根层（`consumer: null`, `mountId: 'root'`）开始调用 `client.getApplications(ctx)`；若命中的路由声明了 `discoverChildren: true`，则推进 `basename` 与 `mountId` 递归继续调用下一层。
+2. **注册快照并注入动态路由**：将收集到的所有层 `moduleInfo` 写入 `helpers.global.addGlobalSnapshot(...)` 并按需向 MF 实例执行 `registerRemotes(...)`，再将 `routes` 动态注入当前层的路由树（优先保留精确静态路由，动态路由置于通配 `*` 之前）。
 3. **事务暂存与原子提交**：整条发现链校验成功并更新路由后，调用 `client.lifecycle.onCommit(transactionId)`；若导航被新跳转打断、超时或抛出 409，调用 `client.lifecycle.onDiscard(transactionId)` 清理未提交的暂存记录，避免污染当前页面。
 4. **SSR 脱水与浏览器注水**：若宿主支持 SSR，服务端渲染结束时调用 `client.lifecycle.dehydrate()` 将已接受的 `sid` 与挂载映射随 HTML 序列化下发；浏览器首屏启动时调用 `client.lifecycle.hydrate(state)` 恢复同代上下文，避免重复请求并保持 409 检测连续性。
+
+:::tip 在线端到端参考示例
+
+完整集成 Cloudflare Workers + KV 控制面（`computeDeploymentSnapshot`）、可视化发布切换控制台、Vercel 零静态 `remotes` 流式 SSR 宿主与多层嵌套远程应用的开源工程，请参阅 [2heal1/app-federation-demo](https://github.com/2heal1/app-federation-demo)。
+
+:::
 
 ## API
 
 | 导出符号 | 运行环境 | 职责说明 |
 | :--- | :--- | :--- |
 | `resolveManifest(url, options?)` | 服务端 / 通用 | 拉取并校验单个 `mf-manifest.json`，自动推导 `publicPath: 'auto'` 并生成 `ProviderModuleInfo` |
-| `computeDeploymentSnapshot(config, options?)` | 服务端 / 构建期 | 编译某层 `DeploymentConfig`（含静态依赖、overrides、fixedChildren）为标准 `DeploymentSnapshot` |
+| `computeDeploymentSnapshot(config, options?)` | 服务端 / 构建期 | 编译某层 `DeploymentConfig`（含静态依赖、overrides、fixedChildren 与骨架 `title`/`meta`）为标准 `DeploymentSnapshot` |
+| `projectDeploymentSnapshot(snapshot, options)` | 服务端 / 通用 | 按 `phase`（`initial`/`completion`/`route`/`eager`）与 `assetsMode` 将快照裁剪为轻量骨架路由与瘦身 `moduleInfo` |
+| `projectGlobalModuleInfo` / `projectModuleInfoEntry` | 服务端 / 通用 | 单独裁剪 `GlobalModuleInfo` 或单模块条目（去 `async`、归一化静态 `publicPath`、保留传递依赖与 Service App 协议字段） |
+| `matchDeploymentRoute` / `toRouteSkeleton` / `extractStaticPublicPath` | 服务端 / 通用 | 路径匹配、路由骨架投影与静态 `publicPath` 提取纯函数 |
 | `createMemoryDeploymentStore()` | 服务端 / 测试 | 内置原子内存版 `DeploymentStore`（`save` / `read` / `activate` / `list`），生产可按同接口替换为 DB/Redis |
-| `createDiscoveryHandler(options)` | BFF / Edge / Node | 标准 Web `Request -> Response` 发现接口封装，自动处理 409 `SNAPSHOT_EXPIRED_CODE` |
-| `createDeploymentClient(options)` | 浏览器 & SSR | 有状态消费端客户端，提供 `getApplications(ctx)` 及 `lifecycle`（`onCommit` / `onDiscard` / `dehydrate` / `hydrate`） |
+| `createDiscoveryHandler(options)` | BFF / Edge / Node | 标准 Web `Request -> Response` 发现接口封装，支持 `phase`、`projection`、`immutable` CDN 缓存与 HTTP `409` |
+| `createHttpDeploymentClient(options)` | 浏览器 & SSR | 面向 HTTP 发现端点的有状态客户端，自动透传 `phase`、`sid`、`priority`（`fetch` priority/signal）与 409 映射 |
+| `createDeploymentClient(options)` | 浏览器 & SSR | 面向自定义 `readDeployment` 的有状态客户端，提供 `getApplications(ctx)` 及 `lifecycle`（`onCommit` / `onDiscard` / `dehydrate` / `hydrate`） |
 | `DeploymentSnapshotExpiredError` / `SNAPSHOT_EXPIRED_CODE` | 通用 | 快照过期错误类与标准错误码 `'MF_DEPLOYMENT_SNAPSHOT_EXPIRED'` |

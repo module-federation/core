@@ -1,0 +1,62 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="980" height="284" viewBox="0 0 980 284" fill="none">
+  <rect x="0.5" y="0.5" width="979" height="283" rx="12" fill="#141417" stroke="#27272a" />
+  
+    <!-- Left Screen: Deployment Console -->
+    <path d="M23.9 26.1 L359.6 26.0 L360.7 257.0 L22.5 259.3" fill="#1c1c21" stroke="none" /><path d="M23.4 26.5 C93.7 25.4, 163.7 25.5, 360.2 25.5 M24.2 26.5 C118.4 24.9, 212.3 24.5, 359.8 25.7 M360.7 25.7 C361.4 108.0, 361.0 193.4, 361.3 258.1 M360.5 25.6 C360.4 76.3, 361.1 128.1, 359.6 258.0 M360.1 258.7 C238.2 258.8, 114.5 258.3, 24.2 258.8 M359.9 258.0 C244.4 258.9, 129.6 258.9, 24.2 258.0 M23.9 257.0 C23.4 173.3, 22.8 86.9, 23.5 26.1 M23.7 257.9 C25.3 179.6, 25.0 102.6, 24.4 26.1" fill="none" stroke="#4dabf7" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+  <path d="M23.5 56.1 C94.2 57.3, 166.1 57.9, 359.8 55.1 M23.6 55.7 C132.9 57.2, 241.4 57.5, 359.5 56.0" fill="none" stroke="#52525b" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" />
+  <circle cx="40" cy="41" r="3.8" fill="#ff8787" />
+  <circle cx="53" cy="41" r="3.8" fill="#ffd43b" />
+  <circle cx="66" cy="41" r="3.8" fill="#69db7c" />
+  <rect x="82" y="33" width="236" height="16" rx="4" fill="#18181c" stroke="#3f3f46" />
+  <text x="90" y="44.5" fill="#71717a" font-family="'SF Mono', 'JetBrains Mono', ui-monospace, Menlo, monospace" font-size="10">app-federation-demo.workers.dev</text>
+    <text x="44" y="80" fill="#74c0fc" font-family="'Inter', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif" font-size="13.5" font-weight="700">Deployment Console</text>
+
+    <path d="M43.7 96.5 L338.6 96.3 L341.4 158.5 L45.1 156.8" fill="#18181c" stroke="none" /><path d="M43.0 96.9 C106.9 95.5, 168.1 93.9, 340.7 96.7 M43.7 96.0 C135.3 95.0, 226.0 95.2, 340.3 95.7 M340.8 97.5 C339.9 113.0, 340.6 126.9, 339.0 157.5 M340.8 96.0 C339.6 120.4, 340.3 145.1, 340.5 157.8 M340.2 157.5 C258.7 157.1, 176.4 158.2, 44.1 157.3 M340.4 158.5 C270.3 157.9, 199.5 157.7, 44.0 157.9 M44.1 158.5 C45.3 136.6, 44.1 116.2, 44.8 95.7 M43.4 158.4 C44.5 133.5, 43.1 108.9, 43.6 95.2" fill="none" stroke="#d4d4d8" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
+    <text x="60" y="124" fill="#f4f4f5" font-family="'SF Mono', 'JetBrains Mono', ui-monospace, Menlo, monospace" font-size="11.5" font-weight="600">WeatherApplication</text>
+    <text x="60" y="144" fill="#71717a" font-family="'SF Mono', 'JetBrains Mono', ui-monospace, Menlo, monospace" font-size="10">/weather/*</text>
+    <!-- v1 -> v2 toggle UI -->
+    <rect x="246" y="112" width="78" height="28" rx="14" fill="#132a1c" stroke="#51cf66" stroke-width="1.5" />
+    <circle cx="308" cy="126" r="9" fill="#51cf66" />
+    <text x="274" y="130" text-anchor="middle" fill="#8ce99a" font-family="'SF Mono', 'JetBrains Mono', ui-monospace, Menlo, monospace" font-size="11" font-weight="700">v2</text>
+
+    <path d="M44.7 169.2 L338.5 168.7 L338.7 232.6 L45.3 233.8" fill="#18181c" stroke="none" /><path d="M44.4 169.2 C108.1 168.7, 170.7 168.8, 340.1 169.7 M44.1 169.5 C130.1 171.5, 216.8 171.0, 339.5 169.6 M338.7 169.6 C339.7 190.5, 339.4 213.0, 339.4 235.0 M340.0 169.6 C340.4 191.6, 340.2 212.5, 340.7 233.4 M339.6 234.8 C227.4 233.8, 112.9 232.6, 43.1 235.0 M339.6 234.1 C275.9 234.5, 212.2 234.5, 43.5 234.1 M45.2 235.0 C44.9 218.2, 45.3 203.7, 43.6 170.7 M43.5 234.7 C43.4 216.7, 43.4 199.8, 44.3 169.6" fill="none" stroke="#d4d4d8" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
+    <text x="60" y="198" fill="#f4f4f5" font-family="'SF Mono', 'JetBrains Mono', ui-monospace, Menlo, monospace" font-size="11.5" font-weight="600">WindApplication</text>
+    <text x="60" y="218" fill="#71717a" font-family="'SF Mono', 'JetBrains Mono', ui-monospace, Menlo, monospace" font-size="10">Layered | Full</text>
+    <rect x="246" y="186" width="78" height="28" rx="14" fill="#132742" stroke="#4dabf7" stroke-width="1.5" />
+    <circle cx="308" cy="200" r="9" fill="#4dabf7" />
+    <text x="274" y="204" text-anchor="middle" fill="#74c0fc" font-family="'SF Mono', 'JetBrains Mono', ui-monospace, Menlo, monospace" font-size="11" font-weight="700">v2</text>
+
+    <!-- Middle: Cloudflare KV Store -->
+    <path d="M368.2 143.1 C379.1 142.6, 391.1 140.7, 421.9 141.9 M368.7 142.5 C388.2 141.1, 408.4 142.0, 421.4 142.3" fill="none" stroke="#4dabf7" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" /><path d="M414.1 146.0 C416.3 144.9, 417.2 143.6, 421.5 142.5 M413.6 145.6 C416.9 144.3, 420.3 142.9, 421.9 142.1" fill="none" stroke="#4dabf7" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" /><path d="M414.3 138.7 C416.2 139.2, 416.9 140.3, 422.3 142.0 M413.5 138.1 C415.6 139.0, 418.2 139.9, 421.9 142.2" fill="none" stroke="#4dabf7" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+    <path d="M431.1 88.6 L548.9 88.5 L548.9 195.9 L429.9 196.9" fill="#2b2110" stroke="none" /><path d="M430.2 88.8 C456.6 86.8, 483.9 89.1, 548.4 87.5 M430.7 88.0 C464.7 87.7, 499.5 88.4, 550.4 88.4 M550.5 88.1 C551.4 120.1, 551.7 150.5, 550.9 195.9 M550.7 88.6 C549.7 122.8, 550.3 157.6, 549.7 195.3 M550.0 195.6 C521.9 197.0, 493.2 196.9, 428.5 196.7 M550.4 196.5 C518.5 196.3, 485.5 195.8, 430.6 196.3 M429.5 196.8 C431.4 172.3, 431.9 147.3, 431.0 87.6 M430.3 196.6 C429.2 161.0, 430.0 125.9, 430.1 87.7" fill="none" stroke="#fcc419" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+    <text x="490" y="128" text-anchor="middle" fill="#ffd43b" font-family="'Inter', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif" font-size="13" font-weight="700">Workers KV</text>
+    <text x="490" y="152" text-anchor="middle" fill="#a1a1aa" font-family="'SF Mono', 'JetBrains Mono', ui-monospace, Menlo, monospace" font-size="10.5">Snapshot</text>
+    <rect x="448" y="162" width="84" height="22" rx="11" fill="#18181c" stroke="#e67700" stroke-width="1.2" />
+  <text x="490" y="176.8" text-anchor="middle" fill="#ffd43b" font-family="'SF Mono', 'JetBrains Mono', monospace" font-size="10.8" font-weight="600">sid: #02</text>
+    <path d="M557.5 141.0 C570.9 142.6, 582.3 142.3, 613.1 142.1 M557.3 142.7 C570.4 142.4, 583.7 141.9, 612.7 142.5" fill="none" stroke="#51cf66" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" /><path d="M603.8 145.1 C605.6 144.9, 607.5 144.2, 612.1 142.6 M603.6 145.7 C605.7 145.1, 607.7 144.2, 611.9 142.2" fill="none" stroke="#51cf66" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" /><path d="M603.9 137.7 C605.6 139.2, 607.3 139.7, 611.5 142.1 M603.5 138.2 C606.1 139.4, 608.9 140.6, 611.9 142.2" fill="none" stroke="#51cf66" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+
+    <!-- Right Screen: Vercel Streaming SSR Consumer -->
+    <path d="M619.5 25.3 L957.2 25.7 L955.5 257.4 L619.6 257.4" fill="#1c1c21" stroke="none" /><path d="M619.6 25.1 C697.0 26.5, 771.9 25.0, 956.8 25.9 M620.1 26.5 C741.0 26.4, 862.4 25.7, 956.2 26.1 M956.1 26.6 C957.5 113.0, 957.8 201.6, 955.5 258.8 M956.4 26.6 C955.5 111.5, 956.3 196.3, 956.6 257.7 M956.3 257.4 C838.5 257.1, 720.2 256.8, 619.0 259.0 M955.9 258.2 C872.3 258.6, 787.2 258.3, 619.8 258.3 M621.0 258.2 C619.6 180.4, 619.2 100.9, 620.2 26.3 M620.6 258.3 C620.2 173.1, 620.7 86.8, 619.5 26.1" fill="none" stroke="#51cf66" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+  <path d="M619.2 56.0 C699.1 57.8, 777.2 56.8, 955.8 56.4 M620.1 56.4 C730.5 56.4, 841.2 56.6, 955.9 55.7" fill="none" stroke="#52525b" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" />
+  <circle cx="636" cy="41" r="3.8" fill="#ff8787" />
+  <circle cx="649" cy="41" r="3.8" fill="#ffd43b" />
+  <circle cx="662" cy="41" r="3.8" fill="#69db7c" />
+  <rect x="678" y="33" width="236" height="16" rx="4" fill="#18181c" stroke="#3f3f46" />
+  <text x="686" y="44.5" fill="#71717a" font-family="'SF Mono', 'JetBrains Mono', ui-monospace, Menlo, monospace" font-size="10">app-federation-consumer.vercel.app</text>
+    <text x="640" y="80" fill="#8ce99a" font-family="'Inter', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif" font-size="13.5" font-weight="700">Streaming SSR Host</text>
+    <rect x="824" y="63" width="114" height="22" rx="11" fill="#132a1c" stroke="#2f9e44" stroke-width="1.2" />
+  <text x="881" y="77.8" text-anchor="middle" fill="#8ce99a" font-family="'SF Mono', 'JetBrains Mono', monospace" font-size="10.8" font-weight="600">0 宿主重建</text>
+
+    <path d="M641.2 95.7 L935.7 97.3 L935.6 233.2 L640.9 234.3" fill="#132a1c" stroke="none" /><path d="M640.0 96.0 C707.3 95.2, 775.8 96.6, 934.9 95.9 M639.9 96.1 C701.8 95.4, 765.0 94.5, 935.5 95.7 M936.7 94.7 C936.4 124.4, 935.3 154.2, 937.4 232.7 M935.6 96.5 C935.1 143.4, 935.8 190.8, 935.3 234.0 M936.4 234.2 C862.3 233.6, 786.3 234.2, 640.8 234.3 M935.5 234.1 C842.9 234.6, 750.7 233.7, 640.4 233.8 M639.3 234.8 C640.5 190.7, 639.8 149.7, 639.2 96.1 M639.3 234.8 C639.5 196.0, 639.4 156.7, 639.8 96.1" fill="none" stroke="#51cf66" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
+    <text x="656" y="122" fill="#8ce99a" font-family="'SF Mono', 'JetBrains Mono', ui-monospace, Menlo, monospace" font-size="12" font-weight="700">WeatherApp</text>
+    <rect x="870" y="106" width="50" height="22" rx="11" fill="#18181c" stroke="#2f9e44" stroke-width="1.2" />
+  <text x="895" y="120.8" text-anchor="middle" fill="#8ce99a" font-family="'SF Mono', 'JetBrains Mono', monospace" font-size="10.8" font-weight="600">v2</text>
+    <rect x="656" y="136" width="160" height="8" rx="4" fill="#1e4d2b" />
+
+    <path d="M655.7 158.1 L919.7 158.6 L920.6 221.2 L655.7 219.7" fill="#18181c" stroke="none" /><path d="M655.7 157.5 C717.6 158.0, 780.1 158.0, 918.8 158.3 M656.0 157.7 C746.1 156.8, 835.7 156.5, 920.1 157.5 M919.4 159.0 C919.9 175.3, 918.7 191.2, 919.3 221.4 M919.7 158.3 C920.2 180.9, 920.6 203.5, 920.4 220.6 M918.8 220.7 C828.2 219.5, 738.0 221.7, 655.6 219.7 M919.6 219.4 C829.1 219.1, 738.4 219.1, 655.5 220.5 M657.1 219.2 C657.4 202.6, 656.4 186.5, 656.4 158.3 M655.7 219.7 C656.9 205.0, 656.5 188.8, 656.4 157.4" fill="none" stroke="#4dabf7" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
+    <text x="672" y="186" fill="#74c0fc" font-family="'SF Mono', 'JetBrains Mono', ui-monospace, Menlo, monospace" font-size="11.5" font-weight="700">Nested WindApp</text>
+    <rect x="856" y="170" width="50" height="22" rx="11" fill="#132742" stroke="#228be6" stroke-width="1.2" />
+  <text x="881" y="184.8" text-anchor="middle" fill="#74c0fc" font-family="'SF Mono', 'JetBrains Mono', monospace" font-size="10.8" font-weight="600">v2</text>
+    <rect x="672" y="198" width="132" height="8" rx="4" fill="#1c4b82" />
+  
+</svg>

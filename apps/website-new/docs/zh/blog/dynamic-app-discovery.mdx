@@ -1,0 +1,334 @@
+import { Tab, Tabs } from '@rspress/core/theme';
+import BlogAuthor from '@components/BlogAuthor';
+import ThemeDiagram from '@components/ThemeDiagram';
+
+# 面向 Agentic Coding 的动态应用发现：部署下发路由与新型客户端
+
+<BlogAuthor
+  authors={[
+    {
+      name: 'Hanric Zhang(@2heal1)',
+      github: '2heal1',
+      avatar: 'https://avatars.githubusercontent.com/u/41466093?v=4',
+    },
+  ]}
+  date="2026 年 12 月 7 日"
+/>
+
+在系列上一篇《[微前端的应用级流式渲染：App SSR、Service App 与 RSC](/blog/app-level-streaming-ssr.html)》中，我们解决了应用级分治的前半个难题：让自治小队或 AI Agent 独立拆出去的完整应用，依然能以单条流式响应直出到浏览器。
+
+但当团队真正以 Agentic Coding 的速度运转起来——比如一个 Agent 接到需求后，花五分钟生成、测试并发布了一个新的独立业务应用（或者把线上某个子应用从 `v1` 升级到了 `v2`）——你会发现研发流水线的瓶颈立刻转移到了**宿主（Host）仓库**：
+
+<ThemeDiagram
+  light="/blog/app-federation/b2-release-bottleneck-zh-light.svg"
+  dark="/blog/app-federation/b2-release-bottleneck-zh-dark.svg"
+  alt="传统编译期静态装配宿主瓶颈与部署平台动态下发对比"
+/>
+
+在传统的 Module Federation 工程配置里，远程模块清单和路由挂载关系都是在**宿主编译期**写死的：有人必须去宿主仓库提一个 PR，往 `module-federation.config.ts` 的 `remotes` 里填上新应用的 `mf-manifest.json` 地址，往宿主路由表里补一行 `<Route path="/weather/*" ... />`，然后排队重跑宿主的构建与发布流水线。如果第一层子应用内部还嵌套了另一个团队维护的第二层子应用（例如天气应用 `/weather/*` 内部嵌套了风力应用 `/weather/wind/*`），哪怕只是紧急回滚最里层的一个小版本，也往往要牵动上层仓库跟着重新发版。
+
+更进一步看，在 Agentic Coding 催生的新一代产品形态里，很多宿主甚至**根本不是靠浏览器地址栏驱动的传统网页门户**——它可能是一个 AI 对话工作台、一块自由拼装的 Agent 画布，或者一个桌面端/IDE 插件容器。在这类客户端里，根本不存在预先写死的静态路由表，客户端需要做的是：**直接读取部署平台当前有哪些可用应用，然后把它们即插即用地渲染在界面上。**
+
+这就是为什么我们需要把「应用装配」从宿主的构建期彻底剥离出来，交给运行时的**动态应用发现（Dynamic Application Discovery）**。整套方案由与框架解耦的 `@module-federation/sdk`（Deployment SDK）与 `@module-federation/bridge-react` 组成——你既可以按文档将它搭在自己的部署平台与任意 React 技术栈上，也可以直接使用 Modern.js 的内置集成，下文我们还会结合线上开源实例 [app-federation-demo](https://github.com/2heal1/app-federation-demo) 拆解完整闭环。
+
+## 部署控制面：从原始 Manifest 到预编译部署快照
+
+决定不在宿主构建期写死 `remotes` 后，一种常见的初步思路是在后端维护一张 JSON 列表，存放各子应用的 `mf-manifest.json` 地址，由浏览器启动时依次拉取并注册。
+
+在轻量单层示例中这种做法可以运行，但在多层嵌套与生产流量下会暴露出三个主要问题：
+
+1. **客户端串行解析瀑布流**：每个子应用的 `mf-manifest.json` 中可能继续声明静态 `remotes` 与共享依赖约束。若推迟到页面加载时由浏览器逐个拉取并递归解析分散在 CDN 上的多个 manifest，首屏渲染前会产生多轮串行网络往返。
+2. **发布期配置错误延迟到运行时暴露**：若新发布的远程产物缺少路由声明的 `expose` 名称，或同一消费端下存在不兼容的依赖版本冲突，缺少发布期校验会使错误直接暴露在用户侧。
+3. **缺少跨 SSR 与客户端的版本一致性锚点**：缺少归一化后的快照版本标识（Snapshot ID，`sid`）时，流式 SSR 服务端与随后启动的浏览器难以确认双方读取的是同一次发布拓扑。
+
+因此，`@module-federation/sdk` 将职责明确划分为**发布期控制面预编译**与**运行时轻量消费**两段：
+
+<ThemeDiagram
+  light="/blog/app-federation/b2-platform-topology-zh-light.svg"
+  dark="/blog/app-federation/b2-platform-topology-zh-dark.svg"
+  alt="部署控制面编译快照、零静态配置宿主与多层嵌套子应用拓扑"
+/>
+
+每当任何团队或 Agent 构建并上传了新的应用产物后，部署控制面调用 SDK 的 `computeDeploymentSnapshot(config)`。它在服务端一次性拉取并校验所有关联的 `mf-manifest.json`（核对 `expose` 是否存在、收敛静态依赖图、推导 `publicPath`），直接编译出一份开箱即用的标准化 `DeploymentSnapshot` 存入 KV、Redis 或数据库：
+
+```json
+{
+  "version": 1,
+  "consumer": "portal_host",
+  "sid": "rel-20261207-02",
+  "routes": [
+    {
+      "route": "weather/*",
+      "moduleName": "weather_provider",
+      "expose": "./WeatherApplication",
+      "versionOrUrl": "https://cdn.example.com/remotes/weather/v2/mf-manifest.json",
+      "discoverChildren": true
+    }
+  ],
+  "moduleInfo": {
+    "weather_provider:https://cdn.example.com/remotes/weather/v2/mf-manifest.json": {
+      "publicPath": "https://cdn.example.com/remotes/weather/v2/",
+      "remoteEntry": "remoteEntry.js"
+    }
+  },
+  "sources": {
+    "weather_provider::./WeatherApplication::https://...": {
+      "source": "weather-children"
+    }
+  }
+}
+```
+
+有了这份预编译快照，消费端宿主在构建时就可以保持**彻底的零静态 `remotes` 配置**（`remotes: {}`）。运行时只需读取这份快照，就能一次性拿到已经拍平的 `moduleInfo`（直接注入 MF 全局快照表，省去浏览器端二次拉取 manifest）以及当前层级的动态路由表。
+
+### 全量下发与分层按需下发
+
+观察上面 JSON 末尾的 `sources` 字段：`WeatherApplication` 声明了 `discoverChildren: true`，代表 `/weather/*` 内部还委托了由另一个团队独立发版的子路由源 `weather-children`（比如挂载在 `/weather/wind/*` 下的 `WindApplication`）。
+
+面对多层嵌套，不同规模的站点对网络往返和包体大小有截然不同的诉求，因此同一份 `DeploymentSnapshot` 原生支持两种下发策略：
+
+<ThemeDiagram
+  light="/blog/app-federation/b2-full-vs-layered-zh-light.svg"
+  dark="/blog/app-federation/b2-full-vs-layered-zh-dark.svg"
+  alt="Full 全量内嵌子快照与 Layered 按路径逐层懒加载对比"
+/>
+
+- **当子应用总数适中、追求极致跳转速度时，选 Full 全量下发**：控制面在返回根快照 `portal` 时，直接把当前激活的子层快照塞进 `bundledChildren` 字段一并下发。用户在前端从首页点进 `/weather/wind/today` 时，发现客户端直接从内存命中第二层拓扑，**客户端路由跳转零额外发现请求**。
+- **当平台接入了几十个业务团队的深层树时，选 Layered 按层下发**：首屏请求 `source=portal` 时仅返回第一层路由与百字节级的 `sources` 指针；如果用户今天只逛了 `/billing`，浏览器永远不会下载 `/weather` 下属各层子团队的模块快照；只有当请求路径真正命中 `/weather/*` 时，运行时才按需拉取 `source=weather-children`。
+
+### 渐进式发现与快照裁剪
+
+分层下发解决了纵向多层嵌套的体积问题，但当单个宿主横向挂载大量同级子应用时，如果将所有未命中应用的完整模块快照都脱水进首屏 HTML 并在启动时急切注册，首屏体积与初始化开销依然会随应用数量线性增长。
+
+为此，`@module-federation/sdk` 提供了快照投影原语（`projectDeploymentSnapshot`）与分阶段发现协议，配合运行时默认启用的 `matched-then-idle` 策略，将首屏加载与后台补全拆分为三个阶段：
+
+<ThemeDiagram
+  light="/blog/app-federation/b2-progressive-discovery-zh-light.svg"
+  dark="/blog/app-federation/b2-progressive-discovery-zh-dark.svg"
+  alt="首屏命中与骨架裁剪、空闲后台不可变缓存补全与即时跳转升优竞速三阶段架构"
+/>
+
+- **首屏命中与骨架裁剪**：首屏请求仅对当前命中路径返回完整的路由寻址信息与精简模块快照（仅保留同步 JS/CSS 资源、传递依赖及 Service App 协议字段，剥离异步分包列表、类型产物路径与空共享数组）；其余未命中同级路由则裁剪为仅含路径、标题和展示元信息的轻量骨架，首屏不提前注册远端。
+- **空闲后台补全与不可变缓存**：浏览器水合完成后，运行时通过空闲回调发起低优先级补全请求，将剩余同级路由的完整元信息写入内存索引。由于请求绑定了快照版本标识 `sid`，发现服务端默认返回长期不可变缓存头（配置了租户上下文时自动切换为私有缓存），可直接由 CDN 边缘承接。
+- **即时跳转与按需竞速**：用户点击任意骨架菜单时，地址栏与菜单状态立即切换并展示加载占位——内存已补全则零等待命中并懒注册；若空闲任务仍在排队则立即提升为高优先级；若低优补全已在途则并发起单路由高优请求竞速。同级应用极多的站点也可以切换为 `on-demand` 策略，配合导航悬停调用 `prefetch` 按需预热。
+
+## 基于内存路由的新型 Agentic 客户端
+
+前文默认消费端是通过浏览器 URL 路径映射子应用的传统网页门户（例如访问 `/weather/forecast/mon` 时渲染天气应用的周一预报页）。
+
+但在 Agentic Coding 催生的多种新客户端形态中，宿主往往**不希望将子应用绑定到浏览器的 `window.location.pathname`**：
+
+- **AI 协同工作台（Agent Workspace / Chat Canvas）**：用户提出复合分析需求（如“将上海周一的风力预报与空气质量监测站地图放在一起对比”）时，Agent 从部署平台下发的应用目录中选取 `WeatherApplication` 与 `AirQualityApp` 两个各自具备多页路由的完整应用，以可交互卡片的形式**并排挂载在同一个 `/workspace` 画布中**；
+- **研发预览控制台、桌面端容器（Electron / Tauri）、IDE 插件面板或对话流内的 MCP Apps 沙箱卡片**（见第一篇介绍的 [mf-mcp-apps-rsc-demo](https://github.com/2heal1/mf-mcp-apps-rsc-demo)）：支持按需动态渲染刚刚由 Agent 构建发布的微应用。
+
+如果 `WeatherApplication` 与 `AirQualityApp` 强依赖浏览器 History URL，同屏挂载两个多页应用就会在地址栏上产生路径冲突——在左侧卡片内跳转路由，会导致右侧卡片路径失配。
+
+这并不要求生产者为传统门户和 Agent 画布维护两套代码。
+
+<ThemeDiagram
+  light="/blog/app-federation/b2-agentic-canvas-zh-light.svg"
+  dark="/blog/app-federation/b2-agentic-canvas-zh-dark.svg"
+  alt="同一套部署下发数据同时驱动 URL 路由门户与免路由 memoryRoute Agentic 客户端"
+/>
+
+如上图左右两个窗口所示，`@module-federation/bridge-react` 在底层将子应用的内部路由器与宿主的挂载方式解耦成了两种可随时切换的运行形态——**生产者只需正常按多页应用开发构建一次，同一份远端产物就能同时服务两类客户端**：
+
+- **左窗（传统 URL 路由门户）**：宿主按 URL 匹配到 `/weather/*` 后，把 `basename="/weather"` 传给子应用。Bridge 自动打通宿主与子应用之间的双向 History 同步——子应用内部跳转到 `/forecast/mon`，浏览器地址栏同步变成 `/weather/forecast/mon`，刷新页面也能直接走流式 SSR 深层直达。
+- **右窗（免路由 Agentic 画布客户端）**：画布宿主的浏览器地址始终固定在 `/workspace` 不动。客户端拉取部署平台的快照目录后，直接给第一张卡片传入 `memoryRoute={{ entryPath: '/mon' }}`，给第二张卡片传入 `memoryRoute={{ entryPath: '/map' }}`（你甚至可以在同一屏并排挂载两个不同初始路径的 `WeatherApp` 实例对比两座城市）。此时每张卡片都在各自独立的内存路由栈中运行，**完整保留应用内部的多页跳转、路由 Loader 数据获取与局部状态**，彼此之间以及与外层宿主 URL 之间零干扰。
+
+## 版本一致性与 SSR 水合（可选）
+
+如果只需要纯客户端动态加载或静态 JSON 托管，配置中省略 `sid` 即可跳过本节。但当站点同时启用**流式 SSR** 与**在线版本切换（`v1` → `v2`）**时，直接将拉回的快照写入全局状态会触发三类典型的并发竞态：
+
+1. **快速切换路由的状态污染**：用户点击 `/weather/wind/today` 后，第一层快照已写入全局路由表，在第二层快照返回前用户切换至 `/air-quality`，未完成的发现状态可能残留在当前页面中。
+2. **SSR 与浏览器水合的版本撕裂**：服务端在 `12:00:00.100` 基于 `v1` 渲染了流式 HTML；`12:00:00.250` 控制台切换线上版本至 `v2`；`12:00:00.400` 浏览器启动若重新请求 `/api/discover`，会拿 `v2` 脚本去水合 `v1` DOM，引发水合异常。
+3. **长驻页面的跨版本漂移**：页面停留在 `v1` 期间平台发布了不兼容的 `v2`，后续按需加载子层路由时父子快照代次（`sid`）已不一致。
+
+针对这类高要求生产场景，`@module-federation/sdk` 的 `createDeploymentClient` 提供了可选的 **`DiscoveryLifecycle` 事务状态机**：
+
+<ThemeDiagram
+  light="/blog/app-federation/b2-ssr-transaction-zh-light.svg"
+  dark="/blog/app-federation/b2-ssr-transaction-zh-dark.svg"
+  alt="事务化暂存发现、原子提交、SSR 锁版本水合与 HTTP 409 会话保护"
+/>
+
+- **事务暂存与原子提交**：每次导航分配独立的 `transactionId`，整条路径链解析成功后通过 `onCommit(tx)` 一次性生效；取消或超时则调用 `onDiscard(tx)` 清理暂存区，不影响当前已挂载页面。
+- **SSR 脱水锁定版本**：服务端通过 `lifecycle.dehydrate()` 将本次锁定的 `sid` 与挂载映射内联到 HTML（如 `__MODERN_DISCOVERY_DATA__`），浏览器首屏调用 `lifecycle.hydrate(data)` 原样恢复，避免首屏重复请求与水合版本撕裂。
+- **会话期 `HTTP 409` 过期通知**：当旧会话请求子层接口携带的 `sid` 已过期时，`createDiscoveryHandler` 返回 `HTTP 409`（`MF_DEPLOYMENT_SNAPSHOT_EXPIRED`），宿主可根据是否存在未保存表单决定平滑刷新或延后切换。
+
+## 接入方式：自定义控制面与框架内置方案
+
+和上一篇的流式渲染协议一样，动态应用发现也刻意避免了「黑盒平台绑定」。从部署快照编译、HTTP 发现处理器到客户端状态机，全部由标准 npm 包提供公开接口。你可以按团队基建灵活组合：
+
+<Tabs>
+<Tab label="自定义部署平台与任意 React 客户端">
+
+无论你的控制面跑在 Cloudflare Workers + KV、Node.js BFF、Hono 还是自研发布系统上，也无论前端宿主用的是 Vite、Rsbuild、Rspack、Webpack 还是桌面容器，只需几十行代码就能搭起「部署下发 → 免路由画布渲染」的完整闭环：
+
+```ts title="1. 部署控制面：在应用发布时编译并激活快照（@module-federation/sdk）"
+import {
+  computeDeploymentSnapshot,
+  createDiscoveryHandler,
+  createMemoryDeploymentStore,
+} from '@module-federation/sdk';
+
+// 生产环境只需实现 save / read / activate 即可对接 Cloudflare KV、Redis 或 MySQL
+const store = createMemoryDeploymentStore();
+
+// 每当 Agent 或 CI 上传完新的子应用产物后调用：
+const snapshot = await computeDeploymentSnapshot({
+  consumer: 'agent_workspace',
+  sid: `rel-${Date.now()}`,
+  applications: [
+    {
+      route: 'weather/*',
+      manifestUrl: 'https://cdn.example.com/remotes/weather/v2/mf-manifest.json',
+      expose: './WeatherApplication',
+      children: false,
+    },
+    {
+      route: 'air-quality/*',
+      manifestUrl: 'https://cdn.example.com/remotes/aqi/v1/mf-manifest.json',
+      expose: './AirQualityApp',
+      children: false,
+    },
+  ],
+});
+const depId = await store.save('workspace', snapshot);
+await store.activate('workspace', depId);
+
+// 导出标准 Web Request -> Response 发现接口（自动处理 sid 比对与 HTTP 409）
+export const GET = createDiscoveryHandler({
+  rootSource: 'workspace',
+  readDeployment: (input) => store.read(input),
+});
+```
+
+```tsx title="2. 免路由 Agentic 客户端：直接读取部署平台并以 memoryRoute 多卡渲染"
+import { useEffect, useState } from 'react';
+import { registerRemotes } from '@module-federation/enhanced/runtime';
+import { helpers } from '@module-federation/runtime';
+import { ReactRemote } from '@module-federation/bridge-react';
+import type { DeploymentSnapshot } from '@module-federation/sdk';
+
+export function AgenticCanvas() {
+  const [snapshot, setSnapshot] = useState<DeploymentSnapshot | null>(null);
+
+  useEffect(() => {
+    fetch('/api/discover?source=workspace')
+      .then((res) => res.json())
+      .then((snap: DeploymentSnapshot) => {
+        // 一次性注入预编译好的模块快照并动态注册所有远程入口
+        helpers.global.addGlobalSnapshot(snap.moduleInfo);
+        registerRemotes(
+          snap.routes.map((r) => ({ name: r.moduleName, entry: r.versionOrUrl })),
+        );
+        setSnapshot(snap);
+      });
+  }, []);
+
+  if (!snapshot) return <p>正在同步部署平台应用目录...</p>;
+
+  return (
+    <div className="agent-grid">
+      {snapshot.routes.map((app) => (
+        <ReactRemote
+          key={`${app.moduleName}/${app.expose}`}
+          remote={() =>
+            import(
+              /* webpackIgnore: true */ `${app.moduleName}/${app.expose.replace(/^\.\//, '')}`
+            )
+          }
+          memoryRoute={{ entryPath: '/' }}
+        />
+      ))}
+    </div>
+  );
+}
+```
+
+如果你还希望在自研路由框架（如 React Router 或 Next.js / Nuxt）中接入 URL 多层动态挂载与 SSR 脱水锁版本，可以直接对照下面三篇指南逐步接线：
+
+- [使用 Deployment SDK 构建动态应用部署平台](/guide/deployment/deployment-sdk.html)
+- [加载远程应用与独立内存路由](/guide/bridge/react/load-app.html)
+- [元框架适配：生命周期与路由集成](/guide/bridge/react/framework-adapter/lifecycle-and-routing.html)
+
+</Tab>
+<Tab label="Modern.js 开箱即用">
+
+如果你使用 Modern.js 作为门户宿主，上面提到的三阶段渐进发现（`matched-then-idle` 与瘦身快照）、事务化递归发现、动态路由树注入、嵌套 `mountId` 传递与流式 SSR `__MODERN_DISCOVERY_DATA__` 脱水恢复均已内置在 `moduleFederation.discovery` 中。配合 `createHttpDeploymentClient`，整个宿主项目只需两个极简文件，保持**零静态 `remotes`**：
+
+```ts title="modern.config.ts（零静态 Remotes 的流式 SSR 宿主）"
+import { appTools, defineConfig } from '@modern-js/app-tools';
+
+export default defineConfig({
+  server: { ssr: { mode: 'stream' } },
+  moduleFederation: {
+    name: 'portal_host',
+    discovery: './src/discovery.ts',
+  },
+  plugins: [appTools()],
+});
+```
+
+```ts title="src/discovery.ts"
+import { createHttpDeploymentClient } from '@module-federation/sdk';
+import type { DiscoveryContext } from '@modern-js/runtime/mf';
+
+const client = createHttpDeploymentClient({
+  endpoint: 'https://control-plane.example.com/api/discover',
+  source: 'portal',
+});
+
+export default function load(ctx: DiscoveryContext) {
+  return client.getApplications(ctx);
+}
+
+export const lifecycle = client.lifecycle;
+```
+
+更多高阶用法（包括关闭自动路由挂载 `autoRoutes: false`、用 `useDiscovery()` 读取已发现列表配合 `memoryRoute` 做工作台画布等）详见 [Modern.js 动态应用发现与多层路由文档](https://modernjs.dev/zh/guides/advanced-features/module-federation/discovery.html)。
+
+</Tab>
+</Tabs>
+
+## 端到端参考示例
+
+为了在真实云环境中验证「部署控制面 + 零静态配置流式 SSR 宿主 + 多层嵌套子应用在线切换版本」的完整闭环，我们开源并部署了参考工程 **[2heal1/app-federation-demo](https://github.com/2heal1/app-federation-demo)**：
+
+<ThemeDiagram
+  light="/blog/app-federation/b2-live-demo-zh-light.svg"
+  dark="/blog/app-federation/b2-live-demo-zh-dark.svg"
+  alt="部署控制台在线切换版本、写入 Workers KV 快照与流式 SSR 消费端即时生效闭环"
+/>
+
+整个仓库由五个职责清晰的包协同工作：
+
+| 包路径 | 在真实链路中的角色 | 线上运行环境 |
+| :--- | :--- | :--- |
+| `packages/control-plane` | 调用 `@module-federation/sdk` 的 `computeDeploymentSnapshot` 编译快照并持久化到 KV，对外提供 `full` / `layered` 动态发现 API | Cloudflare Workers + KV |
+| `packages/shell` | 可视化部署控制台：支持随时上下线路由、一键切换各层应用的 `v1` ↔ `v2`、粘贴任意自定义 `mf-manifest.json` 实时预览，并观察发现链路 Telemetry | Cloudflare Workers Static Assets |
+| `packages/consumer` | **零静态 `remotes`**（仅配置 `discovery: './src/discovery.ts'`）的流式 SSR 宿主站点 | Vercel Node.js Streaming SSR |
+| `packages/remote` | 第一层业务应用，导出多页应用 `WeatherApplication` 与 `AirQualityApp`（同时预构建 `v1` 与 `v2` 两套产物） | Cloudflare Workers Static Assets |
+| `packages/nested-remote` | 嵌套在 `WeatherApplication` 内部的第二层子应用 `WindApplication`（同样预构建 `v1` 与 `v2` 两套产物） | Cloudflare Workers Static Assets |
+
+你可以现在就打开下面两个线上地址左右分屏体验，或者把仓库克隆到本地（`pnpm dev` 一键拉起本地 KV 控制面与 SSR 消费端）：
+
+- **源码仓库**：[github.com/2heal1/app-federation-demo](https://github.com/2heal1/app-federation-demo)
+- **在线部署控制台**：[app-federation-demo.hanric-zhang.workers.dev](https://app-federation-demo.hanric-zhang.workers.dev)
+- **在线流式 SSR 消费端**：[app-federation-consumer.vercel.app](https://app-federation-consumer.vercel.app)
+
+推荐你在控制台里做三个小实验，能非常直观地感受到整套机制的威力：
+
+1. **零构建秒切嵌套深层版本**：在消费端深层链接 `/weather/wind/...` 下查看当前渲染的 `WindApplication` 版本，然后切回控制台把第二层 `WindApplication` 从 `v1` 拨到 `v2`——无需触碰第一层 `WeatherApplication` 也无需重新构建 Vercel 上的宿主，刷新页面即可看到流式 SSR 直接输出了 `v2` 树且零水合警告。
+2. **对比 `Full` 与 `Layered` 的请求轨迹**：在控制台切换子层下发模式为 `Layered`，观察消费端访问首页时只拉取第一层快照，直到点击进入天气子路由时才按需触发第二层发现请求；切回 `Full` 后，客户端跨层跳转变为零发现请求的内存直读。
+3. **接入任意外部 Manifest**：甚至可以把你自己本地或 CDN 上构建好的任意 Bridge 应用 `mf-manifest.json` 地址粘进控制台注册一条新路由，看着这台早已构建完毕的 Vercel SSR 宿主当场长出一个全新的多页子应用。
+
+当**第一篇的应用级流式渲染（App SSR / Service App / RSC）**与**本文的部署平台动态应用发现 + `memoryRoute` 客户端**拼合在一起，Module Federation 在 Agentic Coding 时代的拼图就完整了：每一个子应用都可以由独立的团队或 AI Agent 高频构建、自带全栈流式渲染能力，并在发布完成的同一秒被门户网站或新型 Agentic 客户端动态发现与消费。
+
+:::tip 系列文章导航
+
+- **第一篇**：[微前端的应用级流式渲染：App SSR、Service App 与 RSC](/blog/app-level-streaming-ssr.html)
+- **第二篇**：面向 Agentic Coding 的动态应用发现：部署下发路由与新型客户端（本文）
+
+:::

@@ -12,5 +12,15 @@
     "type": "file",
     "name": "v2-stable-version",
     "label": "MF 2.0 Stable Release"
+  },
+  {
+    "type": "file",
+    "name": "app-level-streaming-ssr",
+    "label": "App-Level SSR, Service Apps & RSC"
+  },
+  {
+    "type": "file",
+    "name": "dynamic-app-discovery",
+    "label": "Dynamic App Discovery & Agentic Clients"
   }
 ]

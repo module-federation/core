@@ -114,13 +114,14 @@ const tree = (
 ### 核心方法与降级机制
 
 - **`getBootstrap()`**：产出浏览器端接收器脚本与当前已收集到的远程样式表，必须在任何 Bridge 数据帧之前写入 HTML。后续才动态发现的远程样式会随对应实例元数据自动注入。
-- **`processStream(rawHostStream)`**：接收尚未套用外层文档模板的原始 React 流（内含精确匹配的 `shellEndMarker`），保证宿主外壳先抵达浏览器，再合流所有已激活的远程应用流，并在全部远程任务结束前保持响应开启。
+- **`processStream` / `processReadableStream`**：接收尚未套用外层文档模板的原始宿主 React 流（内含精确匹配的 `shellEndMarker`），保证宿主外壳先抵达浏览器，再合流所有已激活的远程应用流，并在全部远程任务结束前保持响应开启。Node 环境使用 `processStream`（或 `processReadableStream`），Edge（WinterTC）环境从 `@module-federation/bridge-react/ssr-edge` 导入控制器并调用 `processReadableStream(readableStream)`。
 - **`csr=1` 自动降级恢复**：当远程流超时、渲染中断或客户端认领水合失败时，浏览器接收器会携带查询参数 `csr=1` 重新请求当前页面。**元框架服务端必须识别 `csr=1` 并直接返回纯 CSR 文档壳**，防止异常页面陷入无限重试循环。
 
 ## 运行环境与限制
 
 - **React / React DOM**：流式 SSR 与独立水合要求 **React 18 或 19**，宿主须使用支持 Suspense 的流式渲染器，且服务端与客户端水合须保持相同的 `identifierPrefix`。
-- **Node.js**：服务端适配器要求 **Node.js 20+**（原生支持 Web Streams、`Request`、`AbortSignal` 与 Node/Web 流互转）。
+- **Node.js 与 Edge（WinterTC）**：Node 端要求 **Node.js 20+**；纯 Edge Worker 环境（如 Cloudflare Workers）请使用 `/ssr-edge` 与 `/service-edge` 并仅通过 Service App 消费远端，详见 [接入 Service App](/guide/bridge/react/framework-adapter/service-app.html)。
+- **RSC 应用**：React Server Components 不走本页的同进程 Bridge SSR，请使用 [接入 RSC Service App](/guide/bridge/react/framework-adapter/rsc-service-app.html)。
 - **React 18.3.1 上游缺陷说明**：未打补丁的 React 18.3.1 `renderToPipeableStream` 在多字节 UTF-8 字符跨越内部缓冲区边界时可能混入 NUL 字节导致 HTML 属性损坏（参见 [React #26228](https://github.com/facebook/react/pull/26228) 与 [React #31134](https://github.com/facebook/react/issues/31134)），建议元框架以 **React 19** 作为应用级流式 SSR 的默认验证基线。
 
 下一步，请继续阅读 [接入 Service App](/guide/bridge/react/framework-adapter/service-app.html)。

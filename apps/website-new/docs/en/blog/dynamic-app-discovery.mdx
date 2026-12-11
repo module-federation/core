@@ -1,0 +1,334 @@
+import { Tab, Tabs } from '@rspress/core/theme';
+import BlogAuthor from '@components/BlogAuthor';
+import ThemeDiagram from '@components/ThemeDiagram';
+
+# Dynamic Application Discovery: Platform-Driven Routing and Agentic Clients
+
+<BlogAuthor
+  authors={[
+    {
+      name: 'Hanric Zhang(@2heal1)',
+      github: '2heal1',
+      avatar: 'https://avatars.githubusercontent.com/u/41466093?v=4',
+    },
+  ]}
+  date="December 7, 2026"
+/>
+
+In [Part 1 on Application-Level Streaming SSR and Service Apps](/blog/app-level-streaming-ssr.html), we tackled the first half of high-velocity application division: letting autonomous squads and AI agents split out full React applications and still stream them to the browser with near-monolith first-paint speed.
+
+As soon as teams actually start shipping whole applications at Agentic Coding speed, however, the bottleneck shifts straight to the **host repository**:
+
+<ThemeDiagram
+  light="/blog/app-federation/b2-release-bottleneck-en-light.svg"
+  dark="/blog/app-federation/b2-release-bottleneck-en-dark.svg"
+  alt="Build-time static host wiring bottleneck versus platform-driven dynamic discovery"
+/>
+
+In a traditional Module Federation setup, remote manifest URLs and route bindings are wired at **host build time**. Even if an AI agent generates, tests, and uploads a brand-new domain application in five minutes—or an on-call engineer needs to roll a sub-app back from `v2` to `v1`—someone still has to open a pull request against the host repo, update `remotes` in `module-federation.config.ts`, add a `<Route path="/weather/*" ... />` entry, and wait for the host's CI/CD pipeline to rebuild and redeploy. When remotes nest multiple layers deep (say, `/weather/*` delegates `/weather/wind/*` to another squad's `WindApplication`), rolling back an inner app can ripple rebuilds up the chain.
+
+Even more importantly, many of the new user interfaces emerging around Agentic Coding **are not URL-routed web portals at all**. Think of an AI chat workspace, a free-form Agent canvas, or a desktop/IDE workbench: there is no static route table mapping browser paths to pages. Instead, the client needs to **query the deployment platform for currently available applications and render them on demand inside cards or panels**.
+
+To break static host coupling for good, we moved application assembly out of host build configs and into runtime **Dynamic Application Discovery**—powered by the framework-agnostic `@module-federation/sdk` (Deployment SDK) alongside `@module-federation/bridge-react`. Below, we will walk through why naive runtime manifest loading breaks in production, how the control plane and transactional client close those gaps, how `memoryRoute` enables route-free Agentic clients, and how you can wire everything into your own stack or explore our live open-source reference deployment, [app-federation-demo](https://github.com/2heal1/app-federation-demo).
+
+## Deployment Control Plane: Pre-Compiled Snapshots Over Raw Manifest Lists
+
+Once a team decides to stop hardcoding `remotes` in the host build, the most tempting shortcut is obvious: *"Why don't we just store a JSON list of ten `mf-manifest.json` URLs in an API endpoint and let the browser fetch them on startup?"*
+
+That shortcut works in a toy SPA, and falls apart in production for three concrete reasons:
+
+1. **Client-side manifest waterfalls**: Every remote `mf-manifest.json` can declare its own transitive `remotes` and shared dependency constraints. Waiting until page load for the browser to fetch and recursively resolve a tree of CDN manifests burns multiple network round-trips before a single component renders.
+2. **Publish-time mistakes explode in user browsers**: If a newly published remote forgot to export the configured `expose` key—or introduced a conflicting module version within the same consumer—raw URL lists defer that failure until real users hit a blank screen.
+3. **No shared version anchor across SSR and hydration**: Without a compiled, immutable snapshot identifier (`sid`), a Streaming SSR server and a browser booting 300 ms later have no way to verify that they are looking at the exact same release topology.
+
+`@module-federation/sdk` solves all three by splitting work cleanly between **publish-time control-plane compilation** and **lightweight runtime consumption**:
+
+<ThemeDiagram
+  light="/blog/app-federation/b2-platform-topology-en-light.svg"
+  dark="/blog/app-federation/b2-platform-topology-en-dark.svg"
+  alt="Control plane snapshot compilation, zero-static-remote host, and nested Layer-1 and Layer-2 applications"
+/>
+
+Whenever an agent or squad uploads a new build artifact to CDN/object storage, your deployment control plane runs `computeDeploymentSnapshot(config)`. On the server, the SDK fetches every referenced `mf-manifest.json`, verifies that every routed `expose` exists, flattens transitive static dependencies, infers `publicPath`, and writes a single normalized `DeploymentSnapshot` into KV, Redis, or your database:
+
+```json
+{
+  "version": 1,
+  "consumer": "portal_host",
+  "sid": "rel-20261207-02",
+  "routes": [
+    {
+      "route": "weather/*",
+      "moduleName": "weather_provider",
+      "expose": "./WeatherApplication",
+      "versionOrUrl": "https://cdn.example.com/remotes/weather/v2/mf-manifest.json",
+      "discoverChildren": true
+    }
+  ],
+  "moduleInfo": {
+    "weather_provider:https://cdn.example.com/remotes/weather/v2/mf-manifest.json": {
+      "publicPath": "https://cdn.example.com/remotes/weather/v2/",
+      "remoteEntry": "remoteEntry.js"
+    }
+  },
+  "sources": {
+    "weather_provider::./WeatherApplication::https://...": {
+      "source": "weather-children"
+    }
+  }
+}
+```
+
+Because `moduleInfo` is pre-compiled, the consumer host builds with **zero static remotes** (`remotes: {}`). At runtime, a single snapshot read gives the host both the dynamic route table and the pre-validated module snapshot map—eliminating secondary manifest waterfalls in the browser.
+
+### Full vs. Layered Snapshot Delivery
+
+Notice `discoverChildren: true` and the `sources` pointer at the bottom of that JSON payload: `WeatherApplication` delegates nested routes under `/weather/*` to an independently managed child source (`weather-children`, which mounts `WindApplication` at `/weather/wind/*`).
+
+Because a three-app workspace and a forty-squad enterprise portal have very different payload constraints, the exact same compiled `DeploymentSnapshot` supports two delivery modes:
+
+<ThemeDiagram
+  light="/blog/app-federation/b2-full-vs-layered-en-light.svg"
+  dark="/blog/app-federation/b2-full-vs-layered-en-dark.svg"
+  alt="Full delivery embedding bundledChildren versus Layered on-demand child snapshot fetching"
+/>
+
+- **Full Delivery (`bundledChildren`)** embeds active child snapshots right inside the parent response. Navigating from `/` into `/weather/wind/today` resolves Layer 2 directly from memory with **zero additional discovery requests**.
+- **Layered Delivery** returns only Layer-1 routes and tiny `sources` pointers on initial load. Users visiting `/billing` never download `/weather`'s nested dependency graph; `source=weather-children` is fetched lazily only when navigation actually enters `/weather/*`.
+
+### Progressive Discovery and Snapshot Projection
+
+Layered Delivery addresses vertical nesting depth, while portals that mount many sibling applications at the same level face a separate horizontal payload problem: dehydrating full module snapshots for every unmatched sibling into initial SSR HTML and eagerly registering all remotes makes startup cost grow linearly with app count.
+
+To keep initial payloads lean across large sibling lists, `@module-federation/sdk` pairs snapshot projection helpers (`projectDeploymentSnapshot`) and phased discovery with the default `matched-then-idle` strategy:
+
+<ThemeDiagram
+  light="/blog/app-federation/b2-progressive-discovery-en-light.svg"
+  dark="/blog/app-federation/b2-progressive-discovery-en-dark.svg"
+  alt="Three-stage progressive discovery: initial matched slim snapshot and skeletons, idle immutable CDN completion, and instant fast-lane navigation"
+/>
+
+- **Initial match and skeleton projection**: Initial SSR and page loads return full route addressing and slim module snapshots only for the matched chain and its transitive static dependencies (retaining sync JS/CSS assets and Service App metadata while stripping async chunk lists, type artifact fields, and empty shared entries). Unmatched siblings are projected into lightweight navigation skeletons carrying only route, title, and display metadata, without eager remote registration.
+- **Idle completion and immutable caching**: After hydration, the runtime schedules a low-priority background completion request to index the remaining siblings in memory. Because the request is pinned to a snapshot ID (`sid`), the discovery handler defaults to long-lived immutable CDN caching (automatically switching to private caching when per-tenant context is configured).
+- **Immediate navigation and priority race**: Clicking a skeleton route updates the URL and active navigation immediately inside a Suspense fallback shell. If background completion has finished, resolution hits memory with zero wait and lazily registers that remote; if completion is still queued, its priority is escalated immediately; if a low-priority completion is already in flight, a high-priority single-route request races alongside it. Very large portals can also switch to the `on-demand` strategy paired with hover `prefetch`.
+
+## Memory-Routed Agentic Clients
+
+The sections above assumed the consumer is a classic web portal mapping browser URLs like `/weather/forecast/mon` to one active sub-application.
+
+In many new Agentic Coding interfaces, however, the host does not want to bind remote applications to `window.location.pathname`:
+
+- **AI Copilots and Chat Canvases**: A user asks to compare Monday's wind forecast with local air-quality monitoring stations, and the agent mounts `WeatherApplication` and `AirQualityApp`—two full multi-page apps—**side-by-side inside `/workspace`**.
+- **Operations workbenches, IDE extensions, desktop shells (Electron / Tauri), or inline MCP Apps cards** (like [mf-mcp-apps-rsc-demo](https://github.com/2heal1/mf-mcp-apps-rsc-demo) from Part 1): Users interact with newly published agent-built apps without touching host routes.
+
+If `WeatherApplication` and `AirQualityApp` both bound directly to browser History URLs, mounting them on the same screen would cause immediate path conflicts—navigating inside one card would break the other.
+
+Producers do not need separate builds for URL portals and Agentic canvases.
+
+<ThemeDiagram
+  light="/blog/app-federation/b2-agentic-canvas-en-light.svg"
+  dark="/blog/app-federation/b2-agentic-canvas-en-dark.svg"
+  alt="One deployment feed powering both a URL-routed web portal and a route-free memoryRoute Agentic client"
+/>
+
+Because `@module-federation/bridge-react` decouples an application's internal router from how the host mounts it, **a single producer build works seamlessly across both client paradigms**:
+
+- **URL-routed web portal (left window)**: The host passes the matched URL prefix (`basename="/weather"`). Bridge keeps the sub-app's router synchronized two-way with the browser's History API and deep-link Streaming SSR.
+- **Route-free Agentic client (right window)**: The browser URL stays fixed at `/workspace`. The client reads the deployment catalog and mounts each card with an isolated **`memoryRoute`** (`memoryRoute={{ entryPath: '/mon' }}` and `memoryRoute={{ entryPath: '/map' }}`), keeping each app's full internal multi-page router and loaders isolated in memory with zero URL collisions.
+
+## Version Consistency and SSR Hydration (Optional)
+
+If you only need client-side dynamic loading or static JSON hosting, omit `sid` from your configuration and skip this section. When a production host combines **Streaming SSR** with **live `v1 → v2` switches**, mutating global runtime state directly introduces three concurrency hazards:
+
+1. **Aborted nested navigations polluting active routes**: A user clicks `/weather/wind/today`, Layer 1 resolves, and before Layer 2 returns the user clicks `/air-quality`—leaving partially applied routes if writes are not staged.
+2. **SSR-to-client version tearing**: At `12:00:00.100`, SSR renders `/weather` with `v1`; at `12:00:00.250`, an operator switches the console to `v2`; at `12:00:00.400`, a browser fetching `/api/discover` fresh would attempt to hydrate `v1` HTML with `v2` client bundles.
+3. **Mid-session drift in long-lived tabs**: A tab sitting on `v1` later enters a lazy child route after an incompatible `v2` release has already changed `sid`.
+
+For those scenarios, `createDeploymentClient` in `@module-federation/sdk` provides an optional transactional **`DiscoveryLifecycle`**:
+
+<ThemeDiagram
+  light="/blog/app-federation/b2-ssr-transaction-en-light.svg"
+  dark="/blog/app-federation/b2-ssr-transaction-en-dark.svg"
+  alt="Four-stage transactional discovery lifecycle with SSR sid hydration and HTTP 409 version drift guard"
+/>
+
+- **Staged transactions & atomic commit/discard**: Each navigation allocates a `transactionId`. Discovered snapshots stay isolated until the entire path chain resolves and calls `onCommit(tx)`; cancellations or timeouts call `onDiscard(tx)` without mutating active routes.
+- **SSR dehydration lock**: During SSR, `lifecycle.dehydrate()` inlines accepted `sid` tokens and mounts into the HTML response (e.g., `__MODERN_DISCOVERY_DATA__`). Before first render, `lifecycle.hydrate(data)` locks browser hydration onto the exact server version with zero extra discovery fetches.
+- **Mid-session `HTTP 409` expiration**: When an older session sends an outdated `sid`, `createDiscoveryHandler` returns HTTP `409` (`MF_DEPLOYMENT_SNAPSHOT_EXPIRED`), letting the host reload cleanly or defer if the user has unsaved edits.
+
+## Integration: Custom Control Planes and Built-In Framework Support
+
+Just like our streaming SSR primitives in Part 1, Dynamic Application Discovery does not lock you into a proprietary deployment service or a single meta-framework. Every building block ships in `@module-federation/sdk`, `@module-federation/runtime`, and `@module-federation/bridge-react`:
+
+<Tabs>
+<Tab label="Custom Stack & Agentic Client">
+
+You can stand up a control plane on Cloudflare Workers + KV, Node.js, Hono, or Express, and consume it from any React application (Vite, Rsbuild, Rspack, Webpack, Electron, or a custom AI canvas) in a few dozen lines:
+
+```ts title="1. Deployment Control Plane: Compile & Serve Snapshots (@module-federation/sdk)"
+import {
+  computeDeploymentSnapshot,
+  createDiscoveryHandler,
+  createMemoryDeploymentStore,
+} from '@module-federation/sdk';
+
+// Implement save / read / activate against KV, Redis, or Postgres in production
+const store = createMemoryDeploymentStore();
+
+// Trigger whenever an Agent or CI pipeline uploads a new remote mf-manifest.json:
+const snapshot = await computeDeploymentSnapshot({
+  consumer: 'agent_workspace',
+  sid: `rel-${Date.now()}`,
+  applications: [
+    {
+      route: 'weather/*',
+      manifestUrl: 'https://cdn.example.com/remotes/weather/v2/mf-manifest.json',
+      expose: './WeatherApplication',
+      children: false,
+    },
+    {
+      route: 'air-quality/*',
+      manifestUrl: 'https://cdn.example.com/remotes/aqi/v1/mf-manifest.json',
+      expose: './AirQualityApp',
+      children: false,
+    },
+  ],
+});
+const depId = await store.save('workspace', snapshot);
+await store.activate('workspace', depId);
+
+// Standard Web Request -> Response handler (auto-enforces sid checks & HTTP 409)
+export const GET = createDiscoveryHandler({
+  rootSource: 'workspace',
+  readDeployment: (input) => store.read(input),
+});
+```
+
+```tsx title="2. Route-Free Agentic Client: Read Platform Catalog & Mount via memoryRoute"
+import { useEffect, useState } from 'react';
+import { registerRemotes } from '@module-federation/enhanced/runtime';
+import { helpers } from '@module-federation/runtime';
+import { ReactRemote } from '@module-federation/bridge-react';
+import type { DeploymentSnapshot } from '@module-federation/sdk';
+
+export function AgenticCanvas() {
+  const [snapshot, setSnapshot] = useState<DeploymentSnapshot | null>(null);
+
+  useEffect(() => {
+    fetch('/api/discover?source=workspace')
+      .then((res) => res.json())
+      .then((snap: DeploymentSnapshot) => {
+        // Inject pre-compiled module snapshots & register all discovered remotes at runtime
+        helpers.global.addGlobalSnapshot(snap.moduleInfo);
+        registerRemotes(
+          snap.routes.map((r) => ({ name: r.moduleName, entry: r.versionOrUrl })),
+        );
+        setSnapshot(snap);
+      });
+  }, []);
+
+  if (!snapshot) return <p>Syncing deployed application catalog...</p>;
+
+  return (
+    <div className="agent-grid">
+      {snapshot.routes.map((app) => (
+        <ReactRemote
+          key={`${app.moduleName}/${app.expose}`}
+          remote={() =>
+            import(
+              /* webpackIgnore: true */ `${app.moduleName}/${app.expose.replace(/^\.\//, '')}`
+            )
+          }
+          memoryRoute={{ entryPath: '/' }}
+        />
+      ))}
+    </div>
+  );
+}
+```
+
+To wire URL-synced multi-layer routing and SSR dehydration into your own router framework, follow our step-by-step guides:
+
+- [Build a Dynamic Deployment Platform with Deployment SDK](/guide/deployment/deployment-sdk.html)
+- [Load Remote Applications & Memory Routing](/guide/bridge/react/load-app.html)
+- [Framework Adapter: Lifecycle & Routing Integration](/guide/bridge/react/framework-adapter/lifecycle-and-routing.html)
+
+</Tab>
+<Tab label="Modern.js (Built-In)">
+
+If you build your host with Modern.js, 3-stage progressive discovery (`matched-then-idle` with slim snapshots), transactional recursive discovery, dynamic route patching, nested `mountId` propagation, and Streaming SSR `__MODERN_DISCOVERY_DATA__` hydration are built straight into `moduleFederation.discovery`. Paired with `createHttpDeploymentClient`, the host requires just two small files and **zero static `remotes`**:
+
+```ts title="modern.config.ts (Streaming SSR Host with Zero Static Remotes)"
+import { appTools, defineConfig } from '@modern-js/app-tools';
+
+export default defineConfig({
+  server: { ssr: { mode: 'stream' } },
+  moduleFederation: {
+    name: 'portal_host',
+    discovery: './src/discovery.ts',
+  },
+  plugins: [appTools()],
+});
+```
+
+```ts title="src/discovery.ts"
+import { createHttpDeploymentClient } from '@module-federation/sdk';
+import type { DiscoveryContext } from '@modern-js/runtime/mf';
+
+const client = createHttpDeploymentClient({
+  endpoint: 'https://control-plane.example.com/api/discover',
+  source: 'portal',
+});
+
+export default function load(ctx: DiscoveryContext) {
+  return client.getApplications(ctx);
+}
+
+export const lifecycle = client.lifecycle;
+```
+
+For advanced setups—including `autoRoutes: false` with `useDiscovery()` to build `memoryRoute` canvases—see [Modern.js Dynamic Application Discovery & Multi-Layer Routing](https://modernjs.dev/guides/advanced-features/module-federation/discovery.html).
+
+</Tab>
+</Tabs>
+
+## End-to-End Reference Demo
+
+Seeing a live version switch across cloud providers makes the architecture concrete in seconds. We built and deployed an open-source reference project—**[2heal1/app-federation-demo](https://github.com/2heal1/app-federation-demo)**—wiring a Cloudflare Workers + KV control plane to a zero-static-remote Streaming SSR consumer running on Vercel:
+
+<ThemeDiagram
+  light="/blog/app-federation/b2-live-demo-en-light.svg"
+  dark="/blog/app-federation/b2-live-demo-en-dark.svg"
+  alt="Interactive loop between Deployment Console, Cloudflare Workers KV snapshot store, and Streaming SSR host"
+/>
+
+Five focused packages power the live deployment:
+
+| Package | Role in the Architecture | Live Hosting |
+| :--- | :--- | :--- |
+| `packages/control-plane` | Runs `computeDeploymentSnapshot` from `@module-federation/sdk`, stores state in KV, and serves `full` / `layered` discovery | Cloudflare Workers + KV |
+| `packages/shell` | Interactive Deployment Console for toggling routes, flipping `v1` ↔ `v2`, registering custom `mf-manifest.json` URLs, and inspecting telemetry | Cloudflare Workers Static Assets |
+| `packages/consumer` | Streaming SSR host configured with **0 static remotes** (`discovery: './src/discovery.ts'`) | Vercel Node.js Streaming SSR |
+| `packages/remote` | Layer-1 remote exporting multi-page `WeatherApplication` and `AirQualityApp` (`v1` and `v2` builds) | Cloudflare Workers Static Assets |
+| `packages/nested-remote` | Layer-2 remote exporting `WindApplication` nested inside `WeatherApplication` (`v1` and `v2` builds) | Cloudflare Workers Static Assets |
+
+Open the console and consumer side-by-side in your browser (or clone the repo and run `pnpm dev` locally):
+
+- **Source Repository**: [github.com/2heal1/app-federation-demo](https://github.com/2heal1/app-federation-demo)
+- **Live Deployment Console**: [app-federation-demo.hanric-zhang.workers.dev](https://app-federation-demo.hanric-zhang.workers.dev)
+- **Live Streaming SSR Consumer**: [app-federation-consumer.vercel.app](https://app-federation-consumer.vercel.app)
+
+Three quick experiments show the full loop in action:
+
+1. **Zero-rebuild nested version flip**: Open a deep route like `/weather/wind/...` on the Vercel SSR consumer, then flip Layer-2 `WindApplication` from `v1` to `v2` in the Deployment Console. Without rebuilding Layer-1 `WeatherApplication` or the Vercel host, refresh the consumer and watch Streaming SSR output `v2` cleanly with zero hydration warnings.
+2. **Compare `Full` vs. `Layered` network traces**: Switch child delivery to `Layered` in the console and watch the initial `/` load skip Layer-2 snapshots until you navigate into `/weather/*`; switch back to `Full` and see nested client transitions resolve instantaneously from memory.
+3. **Mount your own external manifest**: Paste any public Bridge `mf-manifest.json` URL into the console to register a brand-new route on the prebuilt Vercel SSR host on the fly.
+
+Paired together, **Application-Level Streaming Rendering (Part 1)** and **Platform-Driven Dynamic Discovery (Part 2)** complete the loop for Agentic Coding: autonomous teams and AI agents can ship full-stack React applications at high frequency, stream them with first-class SSR and RSC performance, and surface them across both web portals and route-free Agentic clients the second a build finishes.
+
+:::tip Read the full series
+
+- **Part 1**: [Application-Level Streaming SSR, Service Apps, and RSC in Module Federation](/blog/app-level-streaming-ssr.html)
+- **Part 2**: Dynamic Application Discovery: Platform-Driven Routing and Agentic Clients (this post)
+
+:::

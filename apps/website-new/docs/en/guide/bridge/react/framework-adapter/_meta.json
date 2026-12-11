@@ -18,5 +18,10 @@
     "type": "file",
     "name": "service-app",
     "label": "Service App Integration"
+  },
+  {
+    "type": "file",
+    "name": "rsc-service-app",
+    "label": "RSC Service App Integration"
   }
 ]

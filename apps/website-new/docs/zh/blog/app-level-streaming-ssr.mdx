@@ -1,0 +1,313 @@
+import { Tab, Tabs } from '@rspress/core/theme';
+import BlogAuthor from '@components/BlogAuthor';
+import ThemeDiagram from '@components/ThemeDiagram';
+
+# 微前端的应用级流式渲染：App SSR、Service App 与 RSC
+
+<BlogAuthor
+  authors={[
+    {
+      name: 'Hanric Zhang(@2heal1)',
+      github: '2heal1',
+      avatar: 'https://avatars.githubusercontent.com/u/41466093?v=4',
+    },
+  ]}
+  date="2026 年 12 月 7 日"
+/>
+
+过去几年里，微前端在很多团队的落地形态其实很固定：一个中心化的宿主应用负责外层导航和路由分发，各业务团队把自己的模块打包成浏览器端 `remoteEntry.js`，到了客户端再动态拉取和挂载。
+
+但在最近一年，随着 Agentic Coding 深入日常研发，这种平衡开始被打破。当自治业务小队和 AI Agent 可以在几小时内独立生成、验证并演进一整块业务功能时，没人愿意再把所有代码塞回同一个巨石仓库排队等发版——**按「独立完整应用」的粒度进行分治开发与高频分发**，正在从少数大厂的特殊需求变成普遍的工程常态。
+
+问题恰恰出在所有这些独立应用重新汇合到**同一个用户页面**的那一刻。当你希望按应用彻底分治，却又不想放弃现代 React 的全栈渲染体验（Streaming SSR、React Server Components 与边缘运行时）时，传统的两条路都会迅速撞墙：
+
+<ThemeDiagram
+  light="/blog/app-federation/b1-dilemma-zh-light.svg"
+  dark="/blog/app-federation/b1-dilemma-zh-dark.svg"
+  alt="纯客户端挂载瀑布流与传统同进程 SSR 耦合对比"
+/>
+
+走左边这条路（**纯客户端挂载**），发版确实彻底解耦了，但首屏退化成了四段串行瀑布流：浏览器先下载执行宿主 JS，解析出远程 manifest，再去拉子应用 chunk，最后子应用在浏览器里发起业务 API 请求——哪怕后端接口 50 ms 就能返回，用户看到的依然是漫长的白屏与骨架屏闪烁。
+
+走右边这条路（**传统同进程 SSR**），把所有子应用的服务端产物直接 `require` 进宿主的同一个 Node.js 进程里渲染，首屏瀑布流是消除了，但之前辛苦拆开的分治边界又在服务端重新粘在了一起：所有子应用共享同一个进程内存、同一套 Node 运行时与环境变量，任何一个高频迭代的子应用发生内存泄漏或未捕获异常，都会把整台宿主服务拖挂；更现实的阻碍是，如果你手头维护的是一个已经跑了五年的大型存量纯 CSR 门户，想要享受某一个新子应用的 SSR，难道得先把整个老门户重写成 SSR 服务吗？
+
+这正是我们在 `@module-federation/bridge-react` 中系统重构应用级渲染的原因。我们想回答一个贯穿始终的工程问题：**能否让每个子应用保持完整的应用级自治（拥有自己的路由、数据加载器、React 根节点，乃至独立的服务端进程与数据库密钥），同时在用户浏览器里依然像同一个原生全栈应用那样单流直出？**
+
+整套底层协议与适配器均与具体元框架解耦——读完原理后，你既可以按我们的适配文档将它接入自己的框架与技术栈，也可以在 Modern.js 中零样板开箱使用。下面我们用一个贯穿全文的真实页面，一步步拆开这套机制是如何推演出来的。
+
+## 典型场景：多团队协作页面的流式交付
+
+为了将问题具象化，我们以一个典型的电商商品详情页为例。该页面由两个独立团队协作交付：
+
+- **门户团队维护宿主应用 A**：负责顶部导航栏、左侧商品基础图文，以及页面底部极其耗时的「猜你喜欢」个性化推荐区（需要调用推荐模型接口，耗时约 **600 ms**）。
+- **履约团队独立维护并高频发版子应用 B**：嵌入在页面右侧核心购买区，内部包含两块异步数据——**70 ms** 即可返回的实时现货库存与购买按钮，以及 **150 ms** 返回的仓库配送时效。
+
+反映在页面结构上，它的分工边界非常直观：
+
+<ThemeDiagram
+  light="/blog/app-federation/b1-product-layout-zh-light.svg"
+  dark="/blog/app-federation/b1-product-layout-zh-dark.svg"
+  alt="门户团队（宿主 A）与履约团队（子应用 B）协作的商品页布局"
+/>
+
+注意这里一个非常关键的前提：**子应用 B 不是一个单纯接收 Props 的无状态 `<Button />`，而是一个完整的应用切片**。它内部有自己的路由上下文、路由级数据 Loader、独立的错误边界，甚至在高频迭代中可能使用与宿主不同小版本的依赖。
+
+如果我们采用传统的整页缓冲拼接，整张页面的首屏输出就会被宿主 A 最慢的那条 600 ms 推荐查询死死卡住；而理想的状态显然是下面第二条时间轴——宿主外壳一发出，**70 ms 就绪的子应用 B 库存区立刻流式推到浏览器并率先水合为可点击状态**，150 ms 补齐配送时效，至于宿主自己那块 600 ms 的慢推荐栏，等它算完再流式填到底部即可：
+
+<ThemeDiagram
+  light="/blog/app-federation/b1-stream-timeline-zh-light.svg"
+  dark="/blog/app-federation/b1-stream-timeline-zh-dark.svg"
+  alt="整页等待拼接与单响应多流交错时间轴对比"
+/>
+
+目标虽然明确，但在工程落地时会立即遇到第一个底层约束。
+
+## 多流 SSR 组合：独立 React 树的分帧与脚本隔离
+
+看到上述时间轴，熟悉 React 18/19 Streaming SSR 的开发者通常会问：**既然宿主 A 与子应用 B 均基于 React，为何不将 B 直接作为 `<Suspense><AppB /></Suspense>` 放进宿主 A 的同一棵组件树中渲染，而要保留两棵独立的 React Root？**
+
+根本原因在于「应用级分治」的边界要求：
+
+1. **独立的生命周期与数据层**：完整子应用拥有自己的 Router 实例与路由 Loader 状态机，水合时需要在独立挂载点上运行自己的 `hydrateRoot` 并恢复专属数据快照，而不应耦合进宿主的 Fiber 树。
+2. **故障与水合隔离**：在共享 Fiber 树中，子应用 B 的水合不匹配（Hydration Mismatch）或渲染异常可能向上影响宿主整页恢复；保持独立 React Root 可将错误边界与重挂载严格收敛在子应用容器内部。
+3. **跨进程与独立部署演进**：当子应用 B 进一步演进为独立的远程 HTTP 或 Edge Worker 服务时，宿主进程内存中不存在子应用 B 的 React 组件实例，双方只能通过字节流协作。
+
+由此引出核心实现问题：**当宿主 A 与子应用 B 各自调用 `renderToReadableStream()` 后，能否直接将 B 输出的 HTML 字节块拼接到 A 的 HTTP 响应流中？**
+
+直接拼接会在浏览器端导致 DOM 结构异常，根源在于 React 流式 SSR 的底层传输格式（Wire Format）。
+
+当 React 流式渲染一个带 `<Suspense>` 的组件树时，它不仅会输出首屏占位 HTML，还会在异步数据就绪后往流末尾追加一段内联 `<script>` 来把新 DOM「塞回」占位符。在子应用 B 的原始流里，输出长这样：
+
+```html
+<!-- 子应用 B 首屏输出的占位标记 -->
+<!--$?--><template id="B:0"></template><div>加载配送时效...</div><!--/$-->
+
+<!-- 150 ms 后，子应用 B 吐出的异步补丁与全局辅助函数 -->
+<div hidden id="S:0"><div>上海仓发出 · 明日达</div></div>
+<script>
+  $RC = function(b, c) { /* React 内置的边界替换逻辑 */ };
+  $RC("B:0", "S:0");
+</script>
+```
+
+现在想象宿主 A 自己也有一个 `<Suspense>`（600 ms 的个性化推荐区）。宿主 A 的 React 实例**同样**在页面里输出了 `id="B:0"`、`id="S:0"` 和全局函数 `window.$RC`！两股流一旦直接混进同一个 HTML 文档，会立刻引爆两处冲突：
+
+- **全局符号与 DOM ID 互相踩踏**：两个独立的 React 实例都以为自己独占整份 `document`，两边生成的 `B:0` / `S:0` 边界 ID 完全重名，后执行的 `$RC("B:0", "S:0")` 会把商品配送信息直接插进宿主导航或推荐区的占位符里。
+- **半截 HTML 分片无法动态投递**：浏览器原生解析主文档流时可以容忍一个网络包停在 `<div class="sto` 半中间，等下一个包凑齐 `ck">`；但在多流交错场景下，子应用 B 的片段可能乱序穿插在宿主任意输出间隙中，客户端接收器必须借助 `<template>` 解析每一帧并投递到右侧专属容器——一旦某个字节块停在半截标签中间，`<template>.innerHTML` 就会直接截断出破损的 DOM 树。
+
+看清了这两个底层冲突，解法也就顺理成章了：我们不能裸拼原始字节流，而需要在生产者与宿主之间引入一层轻量的**分帧与作用域隔离协议**（`module-federation/bridge-ssr/producer/v1`）。
+
+<ThemeDiagram
+  light="/blog/app-federation/b1-framing-dom-zh-light.svg"
+  dark="/blog/app-federation/b1-framing-dom-zh-dark.svg"
+  alt="Producer 完整 HTML 分帧、实例前缀脚本隔离与浏览器 template 容器回填"
+/>
+
+在这条管线中，职责被切分得非常干净：
+
+1. **生产者侧分帧与前缀重写**：Producer 适配器实时扫描子应用 B 的原始流，确保每次切出的 `html` 帧都是标签完整闭合、可独立放进 `<template>` 解析的 HTML 单元；同时结合 `identifierPrefix` 将子应用 B 的内联 `$RC` 辅助函数和 Suspense 边界 ID 统一隔离到实例专属命名空间（如 `b-B:0` / `$RC_b`），从根源消除与宿主或其他子应用的全局冲突。
+2. **宿主侧无阻塞交错合流**：宿主的 `createBridgeSSRController` 不等待任何慢速流收尾，只要子应用 B 吐出结构化消息（`meta` → `html` → `ready` → `update` → `end`），立刻序列化为引导脚本帧交错刷入主文档 HTTP 流。
+3. **浏览器侧按槽位独立水合**：页面中的轻量引导接收器根据实例 ID 将 HTML 帧精准投递进 `slot="b"` 容器，确认关联样式表加载完毕后立即呈现界面；一旦收到携带子应用路由 Loader 快照的 `ready` 帧，立刻对该容器独立执行 `hydrateRoot`——此时 70 ms 的库存按钮已经完全可以点击交互，而 150 ms 到达的 `update` 帧则会原地补齐配送区块，全程不触碰宿主 A 的 React 树。
+
+这层归一化协议还带来了一个意想不到的红利：**因为子应用产出的消息序列已经完全自包含、无外部副作用，生产者可以直接把整段帧序列缓存在内存中，遇到相同请求直接零渲染回放。**
+
+## Service App：将渲染与数据边界独立为远端服务
+
+沿上述归一化机制继续推演：既然子应用 B 与宿主 A 之间不再共享内存中的 React Fiber 对象，而是完全通过可序列化的 NDJSON 消息帧（`meta` / `html` / `ready` / `update` / `end`）交互，**子应用 B 的服务端代码便不再需要驻留在宿主进程内**。
+
+将这条帧流迁移至 HTTP（或边缘运行时的内部服务绑定）之上，子应用 B 即可拥有独立的服务端进程、数据库连接池、内网密钥以及自主的扩缩容与发版节奏。我们将这种自带独立流式渲染服务的远程应用形态称为 **Service App**。
+
+<ThemeDiagram
+  light="/blog/app-federation/b1-service-topology-zh-light.svg"
+  dark="/blog/app-federation/b1-service-topology-zh-dark.svg"
+  alt="Service App 同时覆盖 SSR 宿主与存量 CSR 宿主的请求拓扑"
+/>
+
+把渲染边界彻底移交给子应用自己的服务后，最令人惊喜的是它**打通了存量系统的渐进式演进路径**。看上图中间的「宿主 / 同源网关」枢纽——同一个远程 Service App，不需要改一行生产者代码，就能同时服务两类截然不同的宿主：
+
+- **当宿主本身支持流式 SSR 时**：宿主服务端在渲染页面的同时，向 Stock Service App 发起内部流式请求，把返回的 NDJSON 帧直接交给上一节的 `createBridgeSSRController` 合入主文档 HTML 流，浏览器首屏一次连接全部拿到。
+- **当宿主是一个改不动的老旧纯 CSR 应用时**：你完全不需要为了接入新子应用的 SSR 而去重构老宿主。宿主只需挂载一个极薄的同源转发路由（如 `/_modern/mf/service/...`），在服务端安全地附上不对外暴露的内部认证头（`serviceHeaders`），然后把子应用的 NDJSON 流原样透传回浏览器。浏览器接收器在 CSR 页面容器内边收流边渲染 DOM 并完成渐进水合——**老门户一行架构没改，内嵌的核心业务区块却已经率先跑上了服务端流式直出**。
+
+## RSC Service App：跨应用流式渲染与状态保留
+
+当业务团队拥有独立的 Service App 服务端后，面对重数据展示、AI 生成视图或富文本解析等场景，自然会产生进一步诉求：能否直接使用 **React Server Components（RSC）** 编写远程模块，将数据格式化逻辑与重型服务端依赖彻底留在服务端，不随客户端代码下发？
+
+跨应用暴露 RSC 需要系统性解决三个核心工程问题：
+
+1. **首屏二次请求问题**：传统 SSR 通过客户端重新执行组件 JS 完成水合，而 RSC 的 Server Component 代码不会进入浏览器包，客户端必须拿到 **React Flight 流**才能协调组件树。如果首屏仅返回 HTML，浏览器就必须再次发起网络请求拉取 Flight 流，不仅增加首屏交互延迟，还可能因两次请求间隔期间的数据变化导致界面不一致。
+2. **局部更新的状态保留问题**：假设用户在远程商品目录的客户端输入框中填写了优惠码 `VIP20`，随后通过宿主切换了分类筛选（`props.category` 从 `'featured'` 变为 `'new'`）。如果像首屏那样直接重新拉取并替换容器 HTML，整棵子树会被销毁重建，用户已输入的 `VIP20` 与展开态会随之丢失。
+3. **编译期服务端代码隔离问题**：Module Federation 默认面向浏览器构建 `remoteEntry.js`。若 `exposes` 直接指向内部引入数据库驱动或服务端密钥的 Server Component 文件，客户端打包器沿依赖图遍历会引发构建失败，甚至造成服务端逻辑泄漏。
+
+为此，我们在同一套 Service App NDJSON 管道之上扩展了 **RSC Service App**（`@module-federation/bridge-react/rsc-server` 与 `/rsc-client`）：
+
+<ThemeDiagram
+  light="/blog/app-federation/b1-rsc-state-zh-light.svg"
+  dark="/blog/app-federation/b1-rsc-state-zh-dark.svg"
+  alt="RSC Service App 首屏单连接 html+flight 双出与切换 Props 保留输入框状态的纯 flight 刷新"
+/>
+
+对照上图上下两条链路，看看它是怎么在首屏与交互之间切换的：
+
+- **首屏用 `flightStream.tee()` 实现单连接双出（`acceptMode: 'html+flight'`）**：宿主 SSR 请求子应用时声明需要 `html+flight`。生产者服务渲染 Server Component 得到一份 Web `ReadableStream<Uint8Array>` Flight 流后，不跑两次渲染，而是直接调用原生 Web Streams 的 `flightStream.tee()` 将流一分为二——一条分支送入服务端 HTML 渲染器产出首屏可见标签，另一条分支直接编码为 `flight` 帧（完整支持 UTF-8 文本与二进制载荷，并通过 `ignoreBOM: true` 严格保留 UTF-8 BOM 字节，同时按 2 MiB 安全字符边界自动切片），**交错混入同一条 NDJSON 响应流发回宿主**。宿主输出 HTML 的同时把 Flight 引导载荷内联下发，浏览器端 `/rsc-client` 直接读取内联流完成同步水合，内部的异步 `<Suspense>` 节点继续随流补齐，**全程零二次请求**。
+- **Props 更新切纯 Flight 流保住本地状态（`acceptMode: 'flight'`）**：当宿主传入的 `category` 发生变化（或纯 CSR 宿主首次挂载该组件）时，客户端经同源网关发起 `acceptMode: 'flight'` 请求。生产者直接跳过 `decodeRscStream` 与 `renderHtmlStream` 两步 HTML 渲染开销，只返回极轻量的纯 Flight 帧；客户端在已有的 React Root 上通过 `React.startTransition` 协调更新——列表数据平滑刷新，而子组件内部输入框里的 `VIP20` 等本地状态完好无损。若用户快速连续点击切换，旧的未提交在途请求还会被 `AbortController` 自动中止，杜绝乱序回写。
+
+对于第三个问题——**如何在编译期防止服务端代码泄漏，并适配无 Node.js 环境的 Edge Workers**——底层构建与传输层同样做了严格隔离：
+
+<ThemeDiagram
+  light="/blog/app-federation/b1-compile-edge-zh-light.svg"
+  dark="/blog/app-federation/b1-compile-edge-zh-dark.svg"
+  alt="RSC 编译期双端拆分与 Edge Worker 零公网跳数绑定直连"
+/>
+
+- **编译期双端自动拆分**：构建插件看到同一个 `./ProductList.tsx` 暴露声明时，会在服务端产物中包装真实的异步 Server Component（保留数据库驱动、内网 SDK 与密钥），而在浏览器构建中自动生成一层极薄的 `/rsc-client` 桥接壳——壳文件对目标模块**只执行 `import type`**，任何服务端实现代码在物理上都不会进入浏览器依赖图。
+- **纯 WinterTC 边缘原生与防御性配额**：为了让这套服务不仅能跑在 Node.js 容器里，也能直接部署到 Cloudflare Workers、Deno Deploy 等 128 MiB 内存上限的边缘 Isolate 中，我们提供了零 `node:*` 与零 `Buffer` 依赖的 `/ssr-edge`、`/service-edge`、`/server-edge` 与 `/rsc-server` 入口。宿主与子应用同处边缘网络时，可通过自定义 `fetch` / `resolveFetch` 直接注入平台内部绑定（如 Service Binding）实现**零公网跳数直连**；同时客户端强制 `redirect: 'manual'` 拒绝一切 `3xx` 重定向（防止私有 `serviceHeaders` 随重定向泄漏到外部域名），并将边缘 Isolate 的内置结果缓存默认上限从 Node 端的 `128 条 / 32 MiB / 1 MiB` 自动收紧至 **`64 条 / 4 MiB / 512 KiB`**，配合单帧 2 MiB、流缓冲 4 MiB 的背压保护，确保高并发下内存水位绝对可控。
+
+## 在 MCP Apps 等新型 UI 载体中的应用
+
+除了传统的网页门户，这套能力同样可以很好地用于 **MCP Apps**（基于 `@modelcontextprotocol/ext-apps` 在豆包桌面端、ChatGPT、Claude Desktop、Cursor 等 AI 客户端对话流内嵌交互式界面的规范）等新型 UI 载体。
+
+在常规 MCP Apps 实现中，开发者通常将整张 React 交互卡片与数据解析库打包为单文件内联 HTML，静态返回给 `resources/read`（`ui://`）。当卡片功能逐渐复杂时，通常会面临三方面约束：
+
+1. **UI 更新与 MCP Server 强耦合**：界面资源内联在服务端产物中，调整样式或交互通常需要重新构建并重启 MCP Server，影响本地 `stdio` 或长连接会话体验；
+2. **隔离沙箱内的包体积开销**：AI 客户端为工具卡片创建独立沙箱 iframe，重型前端依赖会在卡片打开时重复解析执行；
+3. **沙箱安全与 CSP 约束**：沙箱环境无法携带宿主 Cookie，且受严格的 `_meta.ui.csp` 域名白名单限制，敏感数据与内部接口不便直接暴露给前端。
+
+通过将 MCP Server 注册的 `ui://` 资源收敛为一层**轻量的 Module Federation Shell**，并在打开卡片时按需加载远端 **RSC Service App**，可以较好地兼顾迭代效率与运行性能：
+
+<ThemeDiagram
+  light="/blog/app-federation/b1-mcp-apps-zh-light.svg"
+  dark="/blog/app-federation/b1-mcp-apps-zh-dark.svg"
+  alt="在 AI 客户端的 MCP Apps 沙箱 iframe 中流式加载远端 RSC Service App"
+/>
+
+- **UI 迭代与 MCP Server 解耦**：MCP Server 仅需维护一份稳定的轻量 MF 握手壳（通过 `useApp` 接收宿主 `postMessage` 推送的 `structuredContent`）。业务团队或 Agent 独立升级远端 RSC 卡片（如从 `v1` 切至 `v2`）时，**无需重新构建或重启 MCP Server**。
+- **服务端执行与沙箱状态保留**：SQL 聚合、重型数据格式化与 `<Suspense>` 异步明细均留在 RSC Service App 服务端执行（浏览器壳仅含 `import type`，实现服务端代码零泄漏）。当用户在卡片内的 `'use client'` 备注框中输入内容后，再次通过工具切换查询参数时，`/rsc-client` 可经自定义 `fetchFlight` 拉取纯 `acceptMode: 'flight'` 流（生产环境直连 `_meta.ui.csp.connectDomains` 中的 HTTPS 服务；本地开发在公网 HTTPS 沙箱受浏览器 loopback 策略限制时，亦可经 app-only MCP 工具透传 Flight 帧），在刷新服务端数据的同时完整保留客户端本地输入态。
+
+我们提供了完整的开源参考工程 **[2heal1/mf-mcp-apps-rsc-demo](https://github.com/2heal1/mf-mcp-apps-rsc-demo)**（支持 Codex / ChatGPT、豆包桌面端 STDIO 与浏览器沙箱演练台），以及部署在 Cloudflare Workers 上的跨宿主参考工程 **[2heal1/mf-rsc-service-demo](https://github.com/2heal1/mf-rsc-service-demo)**。
+
+## 接入方式：自定义技术栈与框架内置方案
+
+看到这里你可能会关心：这套从多流分帧到 RSC Service App 的管线，是不是深度绑定在某一个特定框架里？
+
+恰恰相反——上面拆解的所有协议控制器、分帧器与服务端/客户端工厂，全部作为公开子路径发布在 `@module-federation/bridge-react` 与 `@module-federation/manifest` 中。你可以根据团队现状自由选择接入深度：
+
+<Tabs>
+<Tab label="接入自定义框架 / 技术栈">
+
+如果你维护的是基于 Rsbuild、Rspack、Webpack、Vite 搭配 React Router、Hono、Express 或 Cloudflare Workers 的自研技术栈，可以直接调用底层原语完成接线：
+
+```ts title="1. 生产者服务：暴露 RSC 或经典 SSR Service 端点（Node / Edge 通用）"
+import { createBridgeRscServerComponent } from '@module-federation/bridge-react/rsc-server';
+import { createBridgeServiceHandler } from '@module-federation/bridge-react/service-edge';
+
+const ProductListProvider = createBridgeRscServerComponent({
+  isService: true,
+  renderRscStream: (info) => renderServerComponentToFlight(info),
+  decodeRscStream: (stream, info) => decodeFlightForSSR(stream, info),
+  renderHtmlStream: (element, info) => renderReactToReadableStream(element, info),
+});
+
+// 标准 Web Request -> Response 处理器，可直接挂载到 Worker fetch / Hono / Node HTTP
+const rscProvider = ProductListProvider();
+export const handleServiceRequest = createBridgeServiceHandler({
+  buildVersion: '2026.12.07',
+  render: (info) => rscProvider.renderStream!(info),
+  cache: { maxAgeMs: 30_000 },
+});
+```
+
+```ts title="2. 宿主服务：用 SSR 控制器合流多个远程子应用"
+import {
+  BridgeSSRContext,
+  createBridgeSSRController,
+} from '@module-federation/bridge-react/ssr-edge';
+
+const controller = createBridgeSSRController({
+  hostOrigin: new URL(request.url).origin,
+  // 可选：在 Edge 环境中注入 Service Binding 实现零公网跳数调用
+  resolveFetch: ({ moduleName }) =>
+    moduleName === 'rsc_products'
+      ? env.PRODUCTS_WORKER.fetch.bind(env.PRODUCTS_WORKER)
+      : fetch,
+});
+
+// 1) 用 <BridgeSSRContext.Provider value={controller}> 包裹宿主 React 树渲染出 hostHtmlStream
+// 2) 将宿主流交给 controller 无阻塞交错合入所有远程帧：
+return new Response(controller.processReadableStream(hostHtmlStream), {
+  headers: { 'content-type': 'text/html; charset=utf-8' },
+});
+```
+
+我们在《元框架适配指南》中整理了每一层原语的完整接线手册：
+
+- [元框架适配总览与子路径清单](/guide/bridge/react/framework-adapter/overview.html)
+- [接入进程内多流 SSR](/guide/bridge/react/framework-adapter/ssr.html)
+- [接入 Node 与 Edge Service App](/guide/bridge/react/framework-adapter/service-app.html)
+- [接入 RSC Service App](/guide/bridge/react/framework-adapter/rsc-service-app.html)
+
+</Tab>
+<Tab label="Modern.js 开箱即用">
+
+如果你使用 Modern.js，编译期双端拆分、Service 端点挂载、同源 Ingress 网关以及 RSC 共享依赖边界均已原生内置。生产者无需手写任何 Bridge 包装工厂，直接在 `exposes` 中指向一个异步 Server Component 文件即可：
+
+```ts title="modern.config.ts（生产者）"
+import { appTools, defineConfig } from '@modern-js/app-tools';
+
+export default defineConfig({
+  server: { ssr: { mode: 'stream' }, rsc: true },
+  moduleFederation: {
+    // 自动在客户端共享 react / react-dom/client（为每个远程壳省去约 65 KB gzip 重复体积），
+    // 并自动在服务端/Worker RSC 构建中排除 React 共享以免破坏 react-server 条件导出
+    autoShared: true,
+    config: {
+      name: 'rsc_products',
+      exposes: { './ProductList': './src/exports/ProductList.tsx' },
+    },
+    serviceProvider: { origin: 'https://products.example.com' },
+  },
+  plugins: [appTools()],
+});
+```
+
+在消费侧，由于 RSC 宿主的 Server Component 不能向 Client Component 传递不可序列化的函数（如 `remote={() => loadRemote(...)}`），`@modern-js/runtime/mf` 将 `<ReactRemote>` 标记为 `'use client'` 并支持纯字符串 `id` 属性——因此**无论宿主是新 RSC 应用、经典流式 SSR 应用还是存量纯 CSR 应用，消费代码完全一致**：
+
+```tsx title="src/routes/page.tsx（RSC、SSR 或 CSR 宿主通用）"
+import { ReactRemote } from '@modern-js/runtime/mf';
+
+export default async function ProductPage() {
+  return (
+    <ReactRemote
+      id="rsc_products/ProductList"
+      props={{ category: 'featured' }}
+    />
+  );
+}
+```
+
+完整的 Node.js 与纯 Cloudflare Workers 部署配置见 [Modern.js Service App 与 RSC 文档](https://modernjs.dev/zh/guides/advanced-features/module-federation/service-app/rsc.html)。
+
+</Tab>
+</Tabs>
+
+## 渲染模式选型与适用边界
+
+有了从客户端挂载到 RSC Service App 的完整光谱，实际架构选型时不必追求「全上最重的一档」，按团队分治边界对号入座最为稳妥：
+
+| 渲染模式 | 渲染执行位置 | 最匹配的团队与业务形态 | 边界与权衡 |
+| :--- | :--- | :--- | :--- |
+| **纯客户端组件 / Bridge** | 浏览器端 | 按钮/弹窗等细粒度共享组件，或对首屏耗时不敏感的登录态后台工具 | 静态托管即可，运维成本最低；首屏存在客户端串行瀑布流 |
+| **同进程 App SSR** | 宿主服务端进程内 | 共用同一套服务端基建与发布平台、追求零网络跳数的多仓同构子应用 | 无跨服务通信损耗；但与宿主共享进程内存与运行时版本 |
+| **Service App（SSR）** | 生产者独立 Node / Edge 服务 | 独立持有数据库与密钥的垂直业务域子应用，或需在**存量 CSR 宿主**中渐进引入局部 SSR | 增加一次内网 HTTP / Binding 调用；换取彻底的进程隔离、独立扩缩容与结果缓存 |
+| **RSC Service App** | 生产者独立 Node / Edge 服务 | 数据密集型面板、AI 视图或重依赖模块，要求浏览器零服务端代码泄漏且局部更新保留交互状态 | 当前聚焦流式渲染与 Props 驱动的 Flight 刷新；跨源 Server Actions 透传仍在后续演进中 |
+
+同时值得坦诚指出的安全边界是：无论是同进程多流 SSR 还是远程 Service App，最终产出的 HTML 与客户端交互脚本依然运行在宿主的同一个浏览器文档（`window` / `document`）中——它解决的是**组织内部多团队与 Agent 高频分治下的性能与工程隔离**，而不是用于隔离不可信第三方脚本的安全沙箱。
+
+## 延伸阅读：动态应用发现
+
+读到这里，我们已经解决了应用级分治的前半个问题：**任何业务小队或 AI Agent 拆出去独立开发的完整应用，都能以接近原生单体的性能流式渲染到页面上。**
+
+但只要真正在高频迭代的团队里跑起来，你马上就会撞上后半个问题：
+
+> 如果 Agent 用五分钟写好并独立部署了一个新的业务应用、或者运维在平台上把子应用从 `v2` 紧急回滚到 `v1`——为什么我们还要去改宿主仓库的 `remotes` 配置、手写路由挂载代码，再重新构建发布一次宿主？甚至如果我们要做一个像 AI 对话画布或桌面工作台那样**根本不用浏览器 URL 路由**的新型客户端，又该怎么直接消费这些已部署的应用？
+
+请继续阅读系列第二篇：**[面向 Agentic Coding 的动态应用发现：部署下发路由与新型客户端](/blog/dynamic-app-discovery.html)**。

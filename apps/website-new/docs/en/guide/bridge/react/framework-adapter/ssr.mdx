@@ -114,13 +114,14 @@ const tree = (
 ### Core Methods & Fallback
 
 - **`getBootstrap()`**: Emits the inline browser receiver script and any stylesheets already known at that point; stylesheets discovered later travel alongside their remote metadata.
-- **`processStream(rawHostStream)`**: Accepts the raw host React stream (containing the exact `shellEndMarker`) prior to document templating, flushes the host shell first, interleaves active remote streams, and keeps the HTTP response open until all registered tasks settle or time out.
+- **`processStream` / `processReadableStream`**: Accepts the raw host React stream (containing the exact `shellEndMarker`) prior to document templating, flushes the host shell first, interleaves active remote streams, and keeps the HTTP response open until all registered tasks settle or time out. Use `processStream` (or `processReadableStream`) on Node, and `processReadableStream(readableStream)` from `@module-federation/bridge-react/ssr-edge` on Edge (WinterTC) runtimes.
 - **`csr=1` fallback recovery**: On stream failure, timeout, or hydration failure, the browser receiver reloads the page with `csr=1`. **Your host server must detect `csr=1` and serve its pure CSR shell** so broken SSR responses are never retried in an infinite loop.
 
 ## Environment & Limits
 
 - **React / React DOM**: Requires **React 18 or 19**, a Suspense-capable host streaming renderer, and matching `identifierPrefix` values across server and client.
-- **Node.js**: Requires **Node.js 20+** (native Web Streams, `Request`, `AbortSignal`, and Node/Web stream interop).
+- **Node.js & Edge (WinterTC)**: Requires **Node.js 20+** for Node adapters; on Edge Workers (such as Cloudflare Workers), import `/ssr-edge` and `/service-edge` and consume remotes via Service Apps (see [Service App Integration](/guide/bridge/react/framework-adapter/service-app.html)).
+- **RSC applications**: React Server Components do not use in-process Bridge SSR — use [RSC Service App Integration](/guide/bridge/react/framework-adapter/rsc-service-app.html).
 - **React 18.3.1 upstream bug**: Unpatched React 18.3.1 `renderToPipeableStream` can emit NUL bytes and corrupt HTML attributes when multibyte UTF-8 characters cross buffer boundaries (see [React #26228](https://github.com/facebook/react/pull/26228) and [React #31134](https://github.com/facebook/react/issues/31134)). Prefer **React 19** as your primary validation baseline.
 
 Continue to [Service App Integration](/guide/bridge/react/framework-adapter/service-app.html).

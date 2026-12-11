@@ -4,7 +4,7 @@ import ThemeDiagram from '@components/ThemeDiagram';
 
 :::tip Built-in Reference Implementation
 
-Modern.js implements all build-plugin, server, and runtime pieces described on this page out of the box (end users only configure `isService: true` and `moduleFederation.serviceProvider` / `services`). See the [Modern.js Service App Guide](https://modernjs.dev/guides/advanced-features/module-federation/service-app.html).
+Modern.js implements all build-plugin, server, and runtime pieces described on this page out of the box (end users only configure `isService: true` and `moduleFederation.serviceProvider` / `services`). See the [Modern.js Service App Guide](https://modernjs.dev/guides/advanced-features/module-federation/service-app/basic.html).
 
 :::
 
@@ -35,7 +35,7 @@ export default createFrameworkBridgeComponent({
 
 At build time, Module Federation Core and your framework's build plugin collaborate to produce `mf-manifest.json`:
 
-1. **Automatic static detection in Core**: `@module-federation/manifest` inspects `exposes` ASTs during compilation. When it finds `createBridgeComponent({ isService: true })`, it sets `render: 'bridge'` and `isService: true` on `stats.exposes[i]`.
+1. **Static detection in Core (opt-in)**: When `manifest: { collectBridgeMetadata: true }` is enabled (defaults to `false` in Core to avoid overhead for non-Bridge projects; enabled by default for Modern.js producers with `exposes`), `@module-federation/manifest` inspects `exposes` ASTs during compilation and sets `render: 'bridge'` and `isService: true` on `stats.exposes[i]`.
 2. **Deployment URL metadata supplied by your framework plugin**: Because Core does not know which HTTP origin or route prefix your framework server uses, `ManifestManager` requires your build plugin (via `manifest.additionalData` or a stats hook) to populate two public fields whenever Service exposes exist:
    - `stats.metaData.serviceBaseUrl`: The public base URL of the producer HTTP service (for example combining your configured public `origin` and `server.baseUrl` into `'https://weather.example.com/weather/'`, independent of static asset CDN `publicPath`).
    - `stats.exposes[i].servicePath`: The relative HTTP path for that expose under `serviceBaseUrl` (for example `'_mf/service/WeatherApp'`).
@@ -146,13 +146,46 @@ bridgeServicePlugin({
 });
 ```
 
-2. **Host server same-origin ingress**: Mount a server route matching `/_mf/service/:encodedModuleId` that:
+2. **Host server same-origin ingress (recommended default)**: Mount a server route matching `/_mf/service/:encodedModuleId` that:
    - Validates request `Origin` / `Referer`, page URL, and bounded parameters (never trusting arbitrary upstream URLs from the browser POST body);
    - Resolves the target module's final Snapshot on the server from trusted `remotes` (and server `runtimePlugins`) to determine the upstream Service URL;
    - Attaches server-owned `serviceHeaders` and allowed `forwardHeaders` (optionally setting `forwardHttpErrors: true` on transparent proxies) and streams the response back to the browser receiver.
+
+3. **Pure static serverless CSR host (opt-in `direct: true` + `cors` mode)**: When a CSR host has no backend server, BFF, or Worker (pure CDN / OSS / S3 static hosting) and the producer endpoint is publicly reachable, enable `cors: ['https://csr-host.example.com']` (`boolean | string | string[]`, handling `OPTIONS` 204 preflight and Origin allowlist checks) on `createBridgeServiceHandler`, and opt into `direct: true` (globally or per service policy) on the browser `bridgeServicePlugin`. Browsers then POST directly to `serviceBaseUrl + servicePath` from the Snapshot without host cookies or server-only `serviceHeaders`. Whenever a server or Edge gateway is available, keep the default same-origin ingress mode.
+
+## Edge Runtimes and Custom Transport
+
+For pure WinterTC Edge runtimes such as Cloudflare Workers (zero `node:*`, `Buffer`, or `eval`/`vm`), use the dedicated Edge subpath entries together with `fetch` / `resolveFetch` for Service Bindings or Workers for Platforms:
+
+- **Build tree-shaking**: Set `experiments.optimization.target: 'webworker'` in your Rspack / Enhanced MF config to strip Node `eval` / `vm` entry loaders while preserving non-browser server semantics.
+- **Zero-Node subpaths**: Use `@module-federation/bridge-react/ssr-edge` (`controller.processReadableStream(readableStream)`), `@module-federation/bridge-react/service-edge`, and `@module-federation/bridge-react/server-edge` (or rely on `workerd` / `worker` / `edge-light` conditional exports).
+- **Custom transport (`fetch` and `resolveFetch`)**: `bridgeServicePlugin` supports static `fetch` and per-request `resolveFetch` at the plugin level, `'*'` default policy, remote container level, or module ID level (on both Node and Edge):
+
+```ts title="framework/runtime/service.edge.ts"
+import { bridgeServicePlugin } from '@module-federation/bridge-react/service-edge';
+
+bridgeServicePlugin({
+  // Wildcard default policy: route dynamically via Cloudflare Workers for Platforms
+  '*': {
+    resolveFetch: ({ remoteName }) => {
+      const worker = env.DISPATCHER.get(remoteName);
+      return (input, init) => worker.fetch(input, init);
+    },
+  },
+  // Exact module policy: bind directly to a Cloudflare Service Binding (zero public hop)
+  'weather/WeatherApp': {
+    timeoutMs: 15_000,
+    forwardHeaders: ['accept-language'],
+    fetch: (input, init) => env.WEATHER_SERVICE.fetch(input, init),
+  },
+});
+```
 
 ## Limits & Defaults
 
 - **JSON-serializable props**: Business props crossing HTTP must be JSON-serializable.
 - **`memoryRoute` validation**: `createBridgeServiceHandler` validates and forwards `/`-prefixed `entryPath`, `initialEntries` (up to 256 items with `/`-prefixed `pathname`), in-bounds integer `initialIndex`, JSON-serializable `initialState`, and `/`-prefixed `basename`.
-- **Caching & payload limits**: Caching is off by default; when enabled, `maxAgeMs` is required (defaults: 128 entries / 32 MiB / `min(1 MiB, maxBytes)` per entry), while HTTP responses always emit `Cache-Control: no-store`. Default limits are 3 MiB per request/message, 2 MiB per HTML frame, 4 MiB per pending queue, and a 30-second timeout through stream EOF.
+- **Caching & payload limits**: Caching is off by default; when enabled, `maxAgeMs` is required (Node defaults: 128 entries / 32 MiB / `min(1 MiB, maxBytes)` per entry; Edge isolate defaults: 64 entries / 4 MiB / `min(512 KiB, maxBytes)` per entry; configurable via `maxEntries`, `maxBytes`, `maxEntryBytes`, or `runtime: 'node' | 'edge'`), while HTTP responses always emit `Cache-Control: no-store`. Default limits are 3 MiB per request/message, 2 MiB per HTML frame, 4 MiB per pending queue, and a 30-second timeout through stream EOF.
+- **Redirect rejection**: `fetchBridgeService` sends `redirect: 'manual'` and explicitly rejects 3xx redirects for consistent `workerd` and Node behavior without following untrusted upstream redirects.
+
+Continue to [RSC Service App Integration](/guide/bridge/react/framework-adapter/rsc-service-app.html).

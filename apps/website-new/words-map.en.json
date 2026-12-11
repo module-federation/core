@@ -27,7 +27,7 @@
       {
         "kind": "resource",
         "title": "Modern.js Service App Guide",
-        "url": "https://modernjs.dev/guides/advanced-features/module-federation/service-app.html"
+        "url": "https://modernjs.dev/guides/advanced-features/module-federation/service-app/basic.html"
       }
     ]
   },
@@ -133,6 +133,33 @@
         "kind": "doc",
         "title": "Deployment SDK",
         "url": "/guide/deployment/deployment-sdk"
+      }
+    ]
+  },
+  "RSC Service App": {
+    "summary": "A React Server Components remote Service App that multiplexes first-screen HTML and Flight bytes over one NDJSON stream and skips HTML SSR on client prop updates via pure Flight refreshes.",
+    "references": [
+      {
+        "kind": "doc",
+        "title": "RSC Service App Integration",
+        "url": "/guide/bridge/react/framework-adapter/rsc-service-app"
+      },
+      {
+        "kind": "resource",
+        "title": "Modern.js RSC Service App Guide",
+        "url": "https://modernjs.dev/guides/advanced-features/module-federation/service-app/rsc.html"
+      }
+    ]
+  },
+  "Flight Stream": {
+    "summary": "The serialized streaming wire format emitted by React Server Components so browsers can hydrate or update component trees without executing server code.",
+    "aliases": ["Flight stream"],
+    "matchAliases": ["Flight stream"],
+    "references": [
+      {
+        "kind": "doc",
+        "title": "RSC Service App Integration",
+        "url": "/guide/bridge/react/framework-adapter/rsc-service-app"
       }
     ]
   }
