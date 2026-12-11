@@ -296,6 +296,7 @@ export class SnapshotHandler {
     manifestUrl: string,
     moduleInfo: Remote,
     clearLoading: () => void,
+    restoreLoading: () => void,
     resourceOptions?: {
       initiator: ResourceLoadInitiator;
       id: string;
@@ -348,6 +349,7 @@ export class SnapshotHandler {
         manifestJson = (await res.json()) as Manifest;
       } catch (err) {
         loadError = err;
+        clearLoading();
         manifestJson =
           (await this.HostInstance.remoteHandler.hooks.lifecycle.errorLoadRemote.emit(
             {
@@ -361,8 +363,6 @@ export class SnapshotHandler {
           )) as Manifest | undefined;
 
         if (!manifestJson) {
-          // Error observers may retry before this attempt has settled.
-          clearLoading();
           await this.hooks.lifecycle.afterLoadManifest.emit({
             manifestUrl,
             moduleInfo,
@@ -383,6 +383,7 @@ export class SnapshotHandler {
             optionsToMFContext(this.HostInstance.options),
           );
         }
+        restoreLoading();
         recovered = true;
       }
 
@@ -462,12 +463,18 @@ export class SnapshotHandler {
         delete this.manifestLoading[manifestUrl];
       }
     };
+    const restoreLoading = () => {
+      if (!this.manifestLoading[manifestUrl]) {
+        this.manifestLoading[manifestUrl] = loading;
+      }
+    };
 
     const asyncLoadProcess = async () => {
       const manifestJson = await this.getManifestJson(
         manifestUrl,
         moduleInfo,
         clearLoading,
+        restoreLoading,
         resourceOptions,
       );
       let remoteSnapshot: ModuleInfo;

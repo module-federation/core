@@ -280,6 +280,79 @@ describe('manifest loading retry', () => {
     expect(events[0].response?.status).toBe(503);
   });
 
+  it.each([
+    ['invalid JSON', { status: 200, body: 'invalid JSON' }],
+    ['network disconnect', 'disconnect'],
+  ] satisfies Array<[string, FirstResponse]>)(
+    'allows errorLoadRemote to await a retry after %s',
+    async (_failure, first) => {
+      const remote = await serveManifest(first);
+      let retried = false;
+      let recovered: unknown;
+      const host = createHost(remote.url, [
+        {
+          name: 'retry-error-observer',
+          async errorLoadRemote({ lifecycle, id, origin }) {
+            if (lifecycle === 'afterResolve' && id === remote.url && !retried) {
+              retried = true;
+              recovered = await origin.loadRemote(remoteId);
+            }
+          },
+        },
+      ]);
+
+      await expect(host.loadRemote(remoteId)).rejects.toThrow();
+      expect(recovered).toEqual(loaded);
+      await expect(host.loadRemote(remoteId)).resolves.toEqual(loaded);
+      expect(remote.requests()).toBe(2);
+    },
+    3000,
+  );
+
+  it('keeps a concurrent retry cached instead of a late error fallback', async () => {
+    const remote = await serveManifest({ status: 200, body: 'invalid JSON' });
+    const blocked = deferred();
+    const release = deferred();
+    const fallback = manifest();
+    fallback.metaData.remoteEntry.name = 'fallback-entry.js';
+    const host = createHost(remote.url, [
+      {
+        name: 'delayed-error-fallback',
+        async errorLoadRemote({ lifecycle, id }) {
+          if (lifecycle === 'afterResolve' && id === remote.url) {
+            blocked.resolve();
+            await release.promise;
+            return fallback;
+          }
+        },
+      },
+    ]);
+    const first = Promise.allSettled([host.loadRemote(remoteId)]);
+    try {
+      await Promise.race([
+        blocked.promise,
+        first.then(() => {
+          throw new Error('The first load settled before the error hook');
+        }),
+      ]);
+      await expect(host.loadRemote(remoteId)).resolves.toEqual(loaded);
+      release.resolve();
+      expect((await first)[0]).toEqual({
+        status: 'fulfilled',
+        value: loaded,
+      });
+
+      await expect(host.loadRemote(remoteId)).resolves.toEqual(loaded);
+      const observer = createHost(remote.url, [], 'fallbackObserverRemote');
+      await expect(
+        observer.loadRemote('fallbackObserverRemote/Card'),
+      ).resolves.toEqual(loaded);
+      expect(remote.requests()).toBe(2);
+    } finally {
+      release.resolve();
+    }
+  }, 3000);
+
   it.each(['invalid JSON', '{}'])(
     'allows a manifest error observer to await a retry after receiving %s',
     async (body) => {
