@@ -6,12 +6,12 @@ settings:
 
 overrides:
   '@changesets/assemble-release-plan': workspace:*
-  '@lynx-js/lynx-bundle-rslib-config': https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/lynx-bundle-rslib-config@f59b843536553ce0e723baebe3d736a765d98ea7
-  '@lynx-js/react': https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/react@f59b843536553ce0e723baebe3d736a765d98ea7
-  '@lynx-js/react-rsbuild-plugin': https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/react-rsbuild-plugin@f59b843536553ce0e723baebe3d736a765d98ea7
-  '@lynx-js/rspeedy': https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/rspeedy@f59b843536553ce0e723baebe3d736a765d98ea7
-  '@lynx-js/template-webpack-plugin': https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/template-webpack-plugin@f59b843536553ce0e723baebe3d736a765d98ea7
-  '@lynx-js/web-core': https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/web-core@f59b843536553ce0e723baebe3d736a765d98ea7
+  '@lynx-js/lynx-bundle-rslib-config': https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/lynx-bundle-rslib-config@e353aaa64c82018595c362a6c61d6b6c51a627fc
+  '@lynx-js/react': https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/react@e353aaa64c82018595c362a6c61d6b6c51a627fc
+  '@lynx-js/react-rsbuild-plugin': https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/react-rsbuild-plugin@e353aaa64c82018595c362a6c61d6b6c51a627fc
+  '@lynx-js/rspeedy': https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/rspeedy@e353aaa64c82018595c362a6c61d6b6c51a627fc
+  '@lynx-js/template-webpack-plugin': https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/template-webpack-plugin@e353aaa64c82018595c362a6c61d6b6c51a627fc
+  '@lynx-js/web-core': https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/web-core@e353aaa64c82018595c362a6c61d6b6c51a627fc
   ajv: 8.18.0
   eslint>ajv: 6.14.0
   '@eslint/eslintrc>ajv': 6.14.0
@@ -642,30 +642,30 @@ importers:
   apps/lynx-module-federation-demo:
     dependencies:
       '@lynx-js/react':
-        specifier: https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/react@f59b843536553ce0e723baebe3d736a765d98ea7
-        version: https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/react@f59b843536553ce0e723baebe3d736a765d98ea7(@lynx-js/types@4.0.0)(@types/react@18.3.28)
+        specifier: https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/react@e353aaa64c82018595c362a6c61d6b6c51a627fc
+        version: https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/react@e353aaa64c82018595c362a6c61d6b6c51a627fc(@lynx-js/types@4.0.0)(@types/react@18.3.28)
       '@module-federation/runtime':
         specifier: workspace:*
         version: link:../../packages/runtime
     devDependencies:
       '@lynx-js/lynx-bundle-rslib-config':
-        specifier: https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/lynx-bundle-rslib-config@f59b843536553ce0e723baebe3d736a765d98ea7
-        version: https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/lynx-bundle-rslib-config@f59b843536553ce0e723baebe3d736a765d98ea7(@rslib/core@1.0.7(@module-federation/runtime-tools@packages+runtime-tools)(core-js@3.51.0)(typescript@6.0.3))
+        specifier: https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/lynx-bundle-rslib-config@e353aaa64c82018595c362a6c61d6b6c51a627fc
+        version: https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/lynx-bundle-rslib-config@e353aaa64c82018595c362a6c61d6b6c51a627fc(@rslib/core@1.0.7(@module-federation/runtime-tools@packages+runtime-tools)(core-js@3.51.0)(typescript@6.0.3))
       '@lynx-js/qrcode-rsbuild-plugin':
         specifier: 0.6.0
-        version: 0.6.0(@lynx-js/rspeedy@https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/rspeedy@f59b843536553ce0e723baebe3d736a765d98ea7(@module-federation/runtime-tools@packages+runtime-tools)(@rspack/core@https://pkg.pr.new/web-infra-dev/rspack/@rspack/core@12d01ffff687dc14087ef875048249b4bb02c034(@module-federation/runtime-tools@packages+runtime-tools)(@swc/helpers@0.5.24))(@types/node@22.20.7)(core-js@3.51.0)(esbuild@0.28.1)(tslib@2.8.1)(typescript@6.0.3)(webpack@5.112.2(@swc/core@1.7.26(@swc/helpers@0.5.13))(esbuild@0.28.1)(postcss@8.5.34)(sharp@0.35.6(@types/node@20.19.5))(webpack-cli@5.1.4)))
+        version: 0.6.0(@lynx-js/rspeedy@https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/rspeedy@e353aaa64c82018595c362a6c61d6b6c51a627fc(@module-federation/runtime-tools@packages+runtime-tools)(@rspack/core@https://pkg.pr.new/web-infra-dev/rspack/@rspack/core@12d01ffff687dc14087ef875048249b4bb02c034(@module-federation/runtime-tools@packages+runtime-tools)(@swc/helpers@0.5.24))(@types/node@22.20.7)(core-js@3.51.0)(esbuild@0.28.1)(tslib@2.8.1)(typescript@6.0.3)(webpack@5.112.2(@swc/core@1.7.26(@swc/helpers@0.5.13))(esbuild@0.28.1)(postcss@8.5.34)(sharp@0.35.6(@types/node@20.19.5))(webpack-cli@5.1.4)))
       '@lynx-js/react-rsbuild-plugin':
-        specifier: https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/react-rsbuild-plugin@f59b843536553ce0e723baebe3d736a765d98ea7
-        version: https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/react-rsbuild-plugin@f59b843536553ce0e723baebe3d736a765d98ea7(4042819bbaec8a14eb03cd6b6b17bdde)
+        specifier: https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/react-rsbuild-plugin@e353aaa64c82018595c362a6c61d6b6c51a627fc
+        version: https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/react-rsbuild-plugin@e353aaa64c82018595c362a6c61d6b6c51a627fc(c65ec8bd189084e5db075c7a03969281)
       '@lynx-js/rspeedy':
-        specifier: https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/rspeedy@f59b843536553ce0e723baebe3d736a765d98ea7
-        version: https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/rspeedy@f59b843536553ce0e723baebe3d736a765d98ea7(@module-federation/runtime-tools@packages+runtime-tools)(@rspack/core@https://pkg.pr.new/web-infra-dev/rspack/@rspack/core@12d01ffff687dc14087ef875048249b4bb02c034(@module-federation/runtime-tools@packages+runtime-tools)(@swc/helpers@0.5.24))(@types/node@22.20.7)(core-js@3.51.0)(esbuild@0.28.1)(tslib@2.8.1)(typescript@6.0.3)(webpack@5.112.2(@swc/core@1.7.26(@swc/helpers@0.5.13))(esbuild@0.28.1)(postcss@8.5.34)(sharp@0.35.6(@types/node@20.19.5))(webpack-cli@5.1.4))
+        specifier: https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/rspeedy@e353aaa64c82018595c362a6c61d6b6c51a627fc
+        version: https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/rspeedy@e353aaa64c82018595c362a6c61d6b6c51a627fc(@module-federation/runtime-tools@packages+runtime-tools)(@rspack/core@https://pkg.pr.new/web-infra-dev/rspack/@rspack/core@12d01ffff687dc14087ef875048249b4bb02c034(@module-federation/runtime-tools@packages+runtime-tools)(@swc/helpers@0.5.24))(@types/node@22.20.7)(core-js@3.51.0)(esbuild@0.28.1)(tslib@2.8.1)(typescript@6.0.3)(webpack@5.112.2(@swc/core@1.7.26(@swc/helpers@0.5.13))(esbuild@0.28.1)(postcss@8.5.34)(sharp@0.35.6(@types/node@20.19.5))(webpack-cli@5.1.4))
       '@lynx-js/types':
         specifier: 4.0.0
         version: 4.0.0
       '@lynx-js/web-core':
-        specifier: https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/web-core@f59b843536553ce0e723baebe3d736a765d98ea7
-        version: https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/web-core@f59b843536553ce0e723baebe3d736a765d98ea7(tslib@2.8.1)
+        specifier: https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/web-core@e353aaa64c82018595c362a6c61d6b6c51a627fc
+        version: https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/web-core@e353aaa64c82018595c362a6c61d6b6c51a627fc(tslib@2.8.1)
       '@lynx-js/web-elements':
         specifier: 0.12.14
         version: 0.12.14(tslib@2.8.1)
@@ -3581,14 +3581,14 @@ importers:
   packages/lynx:
     dependencies:
       '@lynx-js/react':
-        specifier: https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/react@f59b843536553ce0e723baebe3d736a765d98ea7
-        version: https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/react@f59b843536553ce0e723baebe3d736a765d98ea7(@lynx-js/types@4.0.0)(@types/react@19.3.3)
+        specifier: https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/react@e353aaa64c82018595c362a6c61d6b6c51a627fc
+        version: https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/react@e353aaa64c82018595c362a6c61d6b6c51a627fc(@lynx-js/types@4.0.0)(@types/react@19.3.3)
       '@lynx-js/template-webpack-plugin':
-        specifier: https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/template-webpack-plugin@f59b843536553ce0e723baebe3d736a765d98ea7
-        version: https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/template-webpack-plugin@f59b843536553ce0e723baebe3d736a765d98ea7(tslib@2.8.1)
+        specifier: https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/template-webpack-plugin@e353aaa64c82018595c362a6c61d6b6c51a627fc
+        version: https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/template-webpack-plugin@e353aaa64c82018595c362a6c61d6b6c51a627fc(tslib@2.8.1)
       '@lynx-js/web-core':
-        specifier: https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/web-core@f59b843536553ce0e723baebe3d736a765d98ea7
-        version: https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/web-core@f59b843536553ce0e723baebe3d736a765d98ea7(tslib@2.8.1)
+        specifier: https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/web-core@e353aaa64c82018595c362a6c61d6b6c51a627fc
+        version: https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/web-core@e353aaa64c82018595c362a6c61d6b6c51a627fc(tslib@2.8.1)
       '@module-federation/runtime-core':
         specifier: workspace:*
         version: link:../runtime-core
@@ -8407,37 +8407,37 @@ packages:
     resolution: {integrity: sha512-BclJ0H6tEdI0ZX0YrxNqRLuVcUvm5SyHxgLvvCHUWwRWlYc37xewv2sQTdPHNipNbmq9xvrNuauJIDucdjOouw==}
     engines: {node: '>=18'}
 
-  '@lynx-js/cache-events-webpack-plugin@https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/cache-events-webpack-plugin@f59b843536553ce0e723baebe3d736a765d98ea7':
-    resolution: {tarball: https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/cache-events-webpack-plugin@f59b843536553ce0e723baebe3d736a765d98ea7}
-    version: 0.0.0-preview-f59b843
+  '@lynx-js/cache-events-webpack-plugin@https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/cache-events-webpack-plugin@e353aaa64c82018595c362a6c61d6b6c51a627fc':
+    resolution: {tarball: https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/cache-events-webpack-plugin@e353aaa64c82018595c362a6c61d6b6c51a627fc}
+    version: 0.0.0-preview-e353aaa
     engines: {node: '>=18'}
 
   '@lynx-js/chunk-loading-webpack-plugin@0.4.2':
     resolution: {integrity: sha512-iU7rgaDKZwchDnFA3wYK8RWlfUS0EyxtUgL+ojlGmBwWXY4BfysShf1jvv6FcRq7in7nQRss2U4Gfi7x1161wA==}
     engines: {node: '>=18'}
 
-  '@lynx-js/chunk-loading-webpack-plugin@https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/chunk-loading-webpack-plugin@f59b843536553ce0e723baebe3d736a765d98ea7':
-    resolution: {tarball: https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/chunk-loading-webpack-plugin@f59b843536553ce0e723baebe3d736a765d98ea7}
-    version: 0.0.0-preview-f59b843
+  '@lynx-js/chunk-loading-webpack-plugin@https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/chunk-loading-webpack-plugin@e353aaa64c82018595c362a6c61d6b6c51a627fc':
+    resolution: {tarball: https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/chunk-loading-webpack-plugin@e353aaa64c82018595c362a6c61d6b6c51a627fc}
+    version: 0.0.0-preview-e353aaa
     engines: {node: '>=18'}
 
-  '@lynx-js/css-extract-webpack-plugin@https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/css-extract-webpack-plugin@f59b843536553ce0e723baebe3d736a765d98ea7':
-    resolution: {tarball: https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/css-extract-webpack-plugin@f59b843536553ce0e723baebe3d736a765d98ea7}
-    version: 0.0.0-preview-f59b843
+  '@lynx-js/css-extract-webpack-plugin@https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/css-extract-webpack-plugin@e353aaa64c82018595c362a6c61d6b6c51a627fc':
+    resolution: {tarball: https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/css-extract-webpack-plugin@e353aaa64c82018595c362a6c61d6b6c51a627fc}
+    version: 0.0.0-preview-e353aaa
     engines: {node: '>=18'}
     peerDependencies:
-      '@lynx-js/template-webpack-plugin': 0.0.0-preview-f59b843
+      '@lynx-js/template-webpack-plugin': 0.0.0-preview-e353aaa
 
   '@lynx-js/css-serializer@0.1.6':
     resolution: {integrity: sha512-AgYrhsNljp+xBqO2UUGFTfHR+zPBiH9XE8eD13PDkcTDXWA9uKE/cZ6glZUE3Ze0lUDEtp0cSPCOVlHTMEyKIg==}
 
-  '@lynx-js/css-serializer@https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/css-serializer@f59b843536553ce0e723baebe3d736a765d98ea7':
-    resolution: {tarball: https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/css-serializer@f59b843536553ce0e723baebe3d736a765d98ea7}
-    version: 0.0.0-preview-f59b843
+  '@lynx-js/css-serializer@https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/css-serializer@e353aaa64c82018595c362a6c61d6b6c51a627fc':
+    resolution: {tarball: https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/css-serializer@e353aaa64c82018595c362a6c61d6b6c51a627fc}
+    version: 0.0.0-preview-e353aaa
 
-  '@lynx-js/debug-metadata-rsbuild-plugin@https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/debug-metadata-rsbuild-plugin@f59b843536553ce0e723baebe3d736a765d98ea7':
-    resolution: {tarball: https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/debug-metadata-rsbuild-plugin@f59b843536553ce0e723baebe3d736a765d98ea7}
-    version: 0.0.0-preview-f59b843
+  '@lynx-js/debug-metadata-rsbuild-plugin@https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/debug-metadata-rsbuild-plugin@e353aaa64c82018595c362a6c61d6b6c51a627fc':
+    resolution: {tarball: https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/debug-metadata-rsbuild-plugin@e353aaa64c82018595c362a6c61d6b6c51a627fc}
+    version: 0.0.0-preview-e353aaa
     engines: {node: '>=18'}
     peerDependencies:
       '@rsbuild/core': ^2.0.0
@@ -8445,9 +8445,9 @@ packages:
       '@rsbuild/core':
         optional: true
 
-  '@lynx-js/debug-metadata@https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/debug-metadata@f59b843536553ce0e723baebe3d736a765d98ea7':
-    resolution: {tarball: https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/debug-metadata@f59b843536553ce0e723baebe3d736a765d98ea7}
-    version: 0.0.0-preview-f59b843
+  '@lynx-js/debug-metadata@https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/debug-metadata@e353aaa64c82018595c362a6c61d6b6c51a627fc':
+    resolution: {tarball: https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/debug-metadata@e353aaa64c82018595c362a6c61d6b6c51a627fc}
+    version: 0.0.0-preview-e353aaa
     engines: {node: '>=18'}
     hasBin: true
 
@@ -8459,21 +8459,21 @@ packages:
       preact-render-to-string:
         optional: true
 
-  '@lynx-js/lynx-bundle-rslib-config@https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/lynx-bundle-rslib-config@f59b843536553ce0e723baebe3d736a765d98ea7':
-    resolution: {tarball: https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/lynx-bundle-rslib-config@f59b843536553ce0e723baebe3d736a765d98ea7}
-    version: 0.0.0-preview-f59b843
+  '@lynx-js/lynx-bundle-rslib-config@https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/lynx-bundle-rslib-config@e353aaa64c82018595c362a6c61d6b6c51a627fc':
+    resolution: {tarball: https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/lynx-bundle-rslib-config@e353aaa64c82018595c362a6c61d6b6c51a627fc}
+    version: 0.0.0-preview-e353aaa
     engines: {node: ^20.19.0 || >=22.12.0}
     peerDependencies:
       '@rslib/core': ^1.0.0-beta.1
 
-  '@lynx-js/lynx-runtime@https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/lynx-runtime@f59b843536553ce0e723baebe3d736a765d98ea7':
-    resolution: {tarball: https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/lynx-runtime@f59b843536553ce0e723baebe3d736a765d98ea7}
-    version: 0.0.0-preview-f59b843
+  '@lynx-js/lynx-runtime@https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/lynx-runtime@e353aaa64c82018595c362a6c61d6b6c51a627fc':
+    resolution: {tarball: https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/lynx-runtime@e353aaa64c82018595c362a6c61d6b6c51a627fc}
+    version: 0.0.0-preview-e353aaa
     engines: {node: '>=18'}
 
-  '@lynx-js/lynx-xml@https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/lynx-xml@f59b843536553ce0e723baebe3d736a765d98ea7':
-    resolution: {tarball: https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/lynx-xml@f59b843536553ce0e723baebe3d736a765d98ea7}
-    version: 0.0.0-preview-f59b843
+  '@lynx-js/lynx-xml@https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/lynx-xml@e353aaa64c82018595c362a6c61d6b6c51a627fc':
+    resolution: {tarball: https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/lynx-xml@e353aaa64c82018595c362a6c61d6b6c51a627fc}
+    version: 0.0.0-preview-e353aaa
 
   '@lynx-js/qrcode-rsbuild-plugin@0.6.0':
     resolution: {integrity: sha512-AjRhjQH5xEJKo5VUIIsjdk6zc6qXMf4QsGvKTDuwBjuGr01sDkLLpAt+wbu9GCJvDlGA7ygNTEsxaPJPYHPmIw==}
@@ -8482,13 +8482,13 @@ packages:
     peerDependencies:
       '@lynx-js/rspeedy': ^0.16.0
 
-  '@lynx-js/react-alias-rsbuild-plugin@https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/react-alias-rsbuild-plugin@f59b843536553ce0e723baebe3d736a765d98ea7':
-    resolution: {tarball: https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/react-alias-rsbuild-plugin@f59b843536553ce0e723baebe3d736a765d98ea7}
-    version: 0.0.0-preview-f59b843
+  '@lynx-js/react-alias-rsbuild-plugin@https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/react-alias-rsbuild-plugin@e353aaa64c82018595c362a6c61d6b6c51a627fc':
+    resolution: {tarball: https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/react-alias-rsbuild-plugin@e353aaa64c82018595c362a6c61d6b6c51a627fc}
+    version: 0.0.0-preview-e353aaa
     engines: {node: '>=18'}
     peerDependencies:
-      '@lynx-js/react': 0.0.0-preview-f59b843
-      '@lynx-js/rspeedy': 0.0.0-preview-f59b843
+      '@lynx-js/react': 0.0.0-preview-e353aaa
+      '@lynx-js/rspeedy': 0.0.0-preview-e353aaa
       '@rsbuild/core': ^2.0.0
     peerDependenciesMeta:
       '@lynx-js/react':
@@ -8498,20 +8498,20 @@ packages:
       '@rsbuild/core':
         optional: true
 
-  '@lynx-js/react-refresh-webpack-plugin@https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/react-refresh-webpack-plugin@f59b843536553ce0e723baebe3d736a765d98ea7':
-    resolution: {tarball: https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/react-refresh-webpack-plugin@f59b843536553ce0e723baebe3d736a765d98ea7}
-    version: 0.0.0-preview-f59b843
+  '@lynx-js/react-refresh-webpack-plugin@https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/react-refresh-webpack-plugin@e353aaa64c82018595c362a6c61d6b6c51a627fc':
+    resolution: {tarball: https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/react-refresh-webpack-plugin@e353aaa64c82018595c362a6c61d6b6c51a627fc}
+    version: 0.0.0-preview-e353aaa
     engines: {node: '>=18'}
     peerDependencies:
-      '@lynx-js/react-webpack-plugin': 0.0.0-preview-f59b843
+      '@lynx-js/react-webpack-plugin': 0.0.0-preview-e353aaa
 
-  '@lynx-js/react-rsbuild-plugin@https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/react-rsbuild-plugin@f59b843536553ce0e723baebe3d736a765d98ea7':
-    resolution: {tarball: https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/react-rsbuild-plugin@f59b843536553ce0e723baebe3d736a765d98ea7}
-    version: 0.0.0-preview-f59b843
+  '@lynx-js/react-rsbuild-plugin@https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/react-rsbuild-plugin@e353aaa64c82018595c362a6c61d6b6c51a627fc':
+    resolution: {tarball: https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/react-rsbuild-plugin@e353aaa64c82018595c362a6c61d6b6c51a627fc}
+    version: 0.0.0-preview-e353aaa
     engines: {node: '>=18'}
     peerDependencies:
-      '@lynx-js/react': 0.0.0-preview-f59b843
-      '@lynx-js/rspeedy': 0.0.0-preview-f59b843
+      '@lynx-js/react': 0.0.0-preview-e353aaa
+      '@lynx-js/rspeedy': 0.0.0-preview-e353aaa
       '@rsbuild/core': ^2.0.0
     peerDependenciesMeta:
       '@lynx-js/react':
@@ -8521,20 +8521,20 @@ packages:
       '@rsbuild/core':
         optional: true
 
-  '@lynx-js/react-webpack-plugin@https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/react-webpack-plugin@f59b843536553ce0e723baebe3d736a765d98ea7':
-    resolution: {tarball: https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/react-webpack-plugin@f59b843536553ce0e723baebe3d736a765d98ea7}
-    version: 0.0.0-preview-f59b843
+  '@lynx-js/react-webpack-plugin@https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/react-webpack-plugin@e353aaa64c82018595c362a6c61d6b6c51a627fc':
+    resolution: {tarball: https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/react-webpack-plugin@e353aaa64c82018595c362a6c61d6b6c51a627fc}
+    version: 0.0.0-preview-e353aaa
     engines: {node: '>=18'}
     peerDependencies:
-      '@lynx-js/react': 0.0.0-preview-f59b843
-      '@lynx-js/template-webpack-plugin': 0.0.0-preview-f59b843
+      '@lynx-js/react': 0.0.0-preview-e353aaa
+      '@lynx-js/template-webpack-plugin': 0.0.0-preview-e353aaa
     peerDependenciesMeta:
       '@lynx-js/react':
         optional: true
 
-  '@lynx-js/react@https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/react@f59b843536553ce0e723baebe3d736a765d98ea7':
-    resolution: {tarball: https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/react@f59b843536553ce0e723baebe3d736a765d98ea7}
-    version: 0.0.0-preview-f59b843
+  '@lynx-js/react@https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/react@e353aaa64c82018595c362a6c61d6b6c51a627fc':
+    resolution: {tarball: https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/react@e353aaa64c82018595c362a6c61d6b6c51a627fc}
+    version: 0.0.0-preview-e353aaa
     peerDependencies:
       '@lynx-js/types': '*'
       '@types/react': ^18 || ^19.0.0
@@ -8542,9 +8542,9 @@ packages:
       '@lynx-js/types':
         optional: true
 
-  '@lynx-js/rsbuild-plugin@https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/rsbuild-plugin@f59b843536553ce0e723baebe3d736a765d98ea7':
-    resolution: {tarball: https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/rsbuild-plugin@f59b843536553ce0e723baebe3d736a765d98ea7}
-    version: 0.0.0-preview-f59b843
+  '@lynx-js/rsbuild-plugin@https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/rsbuild-plugin@e353aaa64c82018595c362a6c61d6b6c51a627fc':
+    resolution: {tarball: https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/rsbuild-plugin@e353aaa64c82018595c362a6c61d6b6c51a627fc}
+    version: 0.0.0-preview-e353aaa
     engines: {node: '>=18'}
     peerDependencies:
       '@rsbuild/core': ^2.0.0
@@ -8552,9 +8552,9 @@ packages:
       '@rsbuild/core':
         optional: true
 
-  '@lynx-js/rspeedy@https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/rspeedy@f59b843536553ce0e723baebe3d736a765d98ea7':
-    resolution: {tarball: https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/rspeedy@f59b843536553ce0e723baebe3d736a765d98ea7}
-    version: 0.0.0-preview-f59b843
+  '@lynx-js/rspeedy@https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/rspeedy@e353aaa64c82018595c362a6c61d6b6c51a627fc':
+    resolution: {tarball: https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/rspeedy@e353aaa64c82018595c362a6c61d6b6c51a627fc}
+    version: 0.0.0-preview-e353aaa
     engines: {node: ^20.19.0 || >=22.12.0}
     hasBin: true
     peerDependencies:
@@ -8563,37 +8563,37 @@ packages:
       typescript:
         optional: true
 
-  '@lynx-js/runtime-config-webpack-plugin@https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/runtime-config-webpack-plugin@f59b843536553ce0e723baebe3d736a765d98ea7':
-    resolution: {tarball: https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/runtime-config-webpack-plugin@f59b843536553ce0e723baebe3d736a765d98ea7}
-    version: 0.0.0-preview-f59b843
+  '@lynx-js/runtime-config-webpack-plugin@https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/runtime-config-webpack-plugin@e353aaa64c82018595c362a6c61d6b6c51a627fc':
+    resolution: {tarball: https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/runtime-config-webpack-plugin@e353aaa64c82018595c362a6c61d6b6c51a627fc}
+    version: 0.0.0-preview-e353aaa
     engines: {node: '>=18'}
 
-  '@lynx-js/runtime-wrapper-webpack-plugin@https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/runtime-wrapper-webpack-plugin@f59b843536553ce0e723baebe3d736a765d98ea7':
-    resolution: {tarball: https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/runtime-wrapper-webpack-plugin@f59b843536553ce0e723baebe3d736a765d98ea7}
-    version: 0.0.0-preview-f59b843
+  '@lynx-js/runtime-wrapper-webpack-plugin@https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/runtime-wrapper-webpack-plugin@e353aaa64c82018595c362a6c61d6b6c51a627fc':
+    resolution: {tarball: https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/runtime-wrapper-webpack-plugin@e353aaa64c82018595c362a6c61d6b6c51a627fc}
+    version: 0.0.0-preview-e353aaa
     engines: {node: '>=18'}
 
   '@lynx-js/tasm@0.0.49':
     resolution: {integrity: sha512-sI+xmLXaMvXWFN5n47kYNHFEMIEpkrz/bVvU2GwvhB26lXfYPdSNedE3bh85vfW/vAmYsB/TbKwtiNhXgN3LDw==}
     hasBin: true
 
-  '@lynx-js/template-webpack-plugin@https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/template-webpack-plugin@f59b843536553ce0e723baebe3d736a765d98ea7':
-    resolution: {tarball: https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/template-webpack-plugin@f59b843536553ce0e723baebe3d736a765d98ea7}
-    version: 0.0.0-preview-f59b843
+  '@lynx-js/template-webpack-plugin@https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/template-webpack-plugin@e353aaa64c82018595c362a6c61d6b6c51a627fc':
+    resolution: {tarball: https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/template-webpack-plugin@e353aaa64c82018595c362a6c61d6b6c51a627fc}
+    version: 0.0.0-preview-e353aaa
     engines: {node: ^18.14 || >=19.4}
 
   '@lynx-js/types@4.0.0':
     resolution: {integrity: sha512-FBtBV8wt+9/CAUbTdZwvbhGjJEnyzKLWVpq5gaTHTbhDztbhdP0avZ0nHD6I5HSgAhzYNB9oDrqMt/r6YqBkng==}
 
-  '@lynx-js/use-sync-external-store@https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/use-sync-external-store@f59b843536553ce0e723baebe3d736a765d98ea7':
-    resolution: {tarball: https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/use-sync-external-store@f59b843536553ce0e723baebe3d736a765d98ea7}
-    version: 0.0.0-preview-f59b843
+  '@lynx-js/use-sync-external-store@https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/use-sync-external-store@e353aaa64c82018595c362a6c61d6b6c51a627fc':
+    resolution: {tarball: https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/use-sync-external-store@e353aaa64c82018595c362a6c61d6b6c51a627fc}
+    version: 0.0.0-preview-e353aaa
     peerDependencies:
-      '@lynx-js/react': 0.0.0-preview-f59b843
+      '@lynx-js/react': 0.0.0-preview-e353aaa
 
-  '@lynx-js/web-core@https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/web-core@f59b843536553ce0e723baebe3d736a765d98ea7':
-    resolution: {tarball: https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/web-core@f59b843536553ce0e723baebe3d736a765d98ea7}
-    version: 0.0.0-preview-f59b843
+  '@lynx-js/web-core@https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/web-core@e353aaa64c82018595c362a6c61d6b6c51a627fc':
+    resolution: {tarball: https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/web-core@e353aaa64c82018595c362a6c61d6b6c51a627fc}
+    version: 0.0.0-preview-e353aaa
     peerDependencies:
       '@lynx-js/animax': 0.1.0-alpha.0
       '@lynx-js/lynx-core': 0.1.4
@@ -8611,37 +8611,37 @@ packages:
     peerDependencies:
       tslib: ^2.5.0
 
-  '@lynx-js/web-elements@https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/web-elements@f59b843536553ce0e723baebe3d736a765d98ea7':
-    resolution: {tarball: https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/web-elements@f59b843536553ce0e723baebe3d736a765d98ea7}
-    version: 0.0.0-preview-f59b843
+  '@lynx-js/web-elements@https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/web-elements@e353aaa64c82018595c362a6c61d6b6c51a627fc':
+    resolution: {tarball: https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/web-elements@e353aaa64c82018595c362a6c61d6b6c51a627fc}
+    version: 0.0.0-preview-e353aaa
     peerDependencies:
       tslib: ^2.5.0
 
-  '@lynx-js/web-rsbuild-server-middleware@https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/web-rsbuild-server-middleware@f59b843536553ce0e723baebe3d736a765d98ea7':
-    resolution: {tarball: https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/web-rsbuild-server-middleware@f59b843536553ce0e723baebe3d736a765d98ea7}
-    version: 0.0.0-preview-f59b843
+  '@lynx-js/web-rsbuild-server-middleware@https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/web-rsbuild-server-middleware@e353aaa64c82018595c362a6c61d6b6c51a627fc':
+    resolution: {tarball: https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/web-rsbuild-server-middleware@e353aaa64c82018595c362a6c61d6b6c51a627fc}
+    version: 0.0.0-preview-e353aaa
 
-  '@lynx-js/web-worker-rpc@https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/web-worker-rpc@f59b843536553ce0e723baebe3d736a765d98ea7':
-    resolution: {tarball: https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/web-worker-rpc@f59b843536553ce0e723baebe3d736a765d98ea7}
-    version: 0.0.0-preview-f59b843
+  '@lynx-js/web-worker-rpc@https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/web-worker-rpc@e353aaa64c82018595c362a6c61d6b6c51a627fc':
+    resolution: {tarball: https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/web-worker-rpc@e353aaa64c82018595c362a6c61d6b6c51a627fc}
+    version: 0.0.0-preview-e353aaa
 
-  '@lynx-js/webpack-dev-transport@https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/webpack-dev-transport@f59b843536553ce0e723baebe3d736a765d98ea7':
-    resolution: {tarball: https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/webpack-dev-transport@f59b843536553ce0e723baebe3d736a765d98ea7}
-    version: 0.0.0-preview-f59b843
+  '@lynx-js/webpack-dev-transport@https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/webpack-dev-transport@e353aaa64c82018595c362a6c61d6b6c51a627fc':
+    resolution: {tarball: https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/webpack-dev-transport@e353aaa64c82018595c362a6c61d6b6c51a627fc}
+    version: 0.0.0-preview-e353aaa
     engines: {node: '>=18'}
 
   '@lynx-js/webpack-runtime-globals@0.0.8':
     resolution: {integrity: sha512-TqxsPb58LJgiqgxU3zCBrGybmUFJ8EZtu0Hq9sH0UTPztk2ghcUxn18YrU+816KuYeSqOM2qT2Nh+Q69KZWXvw==}
     engines: {node: '>=18'}
 
-  '@lynx-js/webpack-runtime-globals@https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/webpack-runtime-globals@f59b843536553ce0e723baebe3d736a765d98ea7':
-    resolution: {tarball: https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/webpack-runtime-globals@f59b843536553ce0e723baebe3d736a765d98ea7}
-    version: 0.0.0-preview-f59b843
+  '@lynx-js/webpack-runtime-globals@https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/webpack-runtime-globals@e353aaa64c82018595c362a6c61d6b6c51a627fc':
+    resolution: {tarball: https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/webpack-runtime-globals@e353aaa64c82018595c362a6c61d6b6c51a627fc}
+    version: 0.0.0-preview-e353aaa
     engines: {node: '>=18'}
 
-  '@lynx-js/websocket@https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/websocket@f59b843536553ce0e723baebe3d736a765d98ea7':
-    resolution: {tarball: https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/websocket@f59b843536553ce0e723baebe3d736a765d98ea7}
-    version: 0.0.0-preview-f59b843
+  '@lynx-js/websocket@https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/websocket@e353aaa64c82018595c362a6c61d6b6c51a627fc':
+    resolution: {tarball: https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/websocket@e353aaa64c82018595c362a6c61d6b6c51a627fc}
+    version: 0.0.0-preview-e353aaa
     engines: {node: '>=18'}
 
   '@manypkg/find-root@1.1.0':
@@ -17199,9 +17199,9 @@ packages:
     resolution: {integrity: sha512-GAwkz0AihzY5bkwIY5QDR+LvsRQgB/B+1foMPvi0FZPMl5fjD7ICiznUiBdLYMH1QYe6vqu4gWYytZOccLouFw==}
     engines: {node: '>= 10.0.0'}
 
-  background-only@https://pkg.pr.new/lynx-family/lynx-stack/background-only@f59b843536553ce0e723baebe3d736a765d98ea7:
-    resolution: {tarball: https://pkg.pr.new/lynx-family/lynx-stack/background-only@f59b843536553ce0e723baebe3d736a765d98ea7}
-    version: 0.0.0-preview-f59b843
+  background-only@https://pkg.pr.new/lynx-family/lynx-stack/background-only@e353aaa64c82018595c362a6c61d6b6c51a627fc:
+    resolution: {tarball: https://pkg.pr.new/lynx-family/lynx-stack/background-only@e353aaa64c82018595c362a6c61d6b6c51a627fc}
+    version: 0.0.0-preview-e353aaa
 
   bail@1.0.5:
     resolution: {integrity: sha512-xFbRxM1tahm08yHBP16MMjVUAvDaBMD38zsM9EMAUN61omwLmKlOpB/Zku5QkjZ8TZ4vn53pj+t518cH0S03RQ==}
@@ -33083,79 +33083,79 @@ snapshots:
     dependencies:
       '@lynx-js/webpack-runtime-globals': 0.0.8
 
-  '@lynx-js/cache-events-webpack-plugin@https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/cache-events-webpack-plugin@f59b843536553ce0e723baebe3d736a765d98ea7':
+  '@lynx-js/cache-events-webpack-plugin@https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/cache-events-webpack-plugin@e353aaa64c82018595c362a6c61d6b6c51a627fc':
     dependencies:
-      '@lynx-js/webpack-runtime-globals': https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/webpack-runtime-globals@f59b843536553ce0e723baebe3d736a765d98ea7
+      '@lynx-js/webpack-runtime-globals': https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/webpack-runtime-globals@e353aaa64c82018595c362a6c61d6b6c51a627fc
 
   '@lynx-js/chunk-loading-webpack-plugin@0.4.2':
     dependencies:
       '@lynx-js/webpack-runtime-globals': 0.0.8
 
-  '@lynx-js/chunk-loading-webpack-plugin@https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/chunk-loading-webpack-plugin@f59b843536553ce0e723baebe3d736a765d98ea7':
+  '@lynx-js/chunk-loading-webpack-plugin@https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/chunk-loading-webpack-plugin@e353aaa64c82018595c362a6c61d6b6c51a627fc':
     dependencies:
-      '@lynx-js/webpack-runtime-globals': https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/webpack-runtime-globals@f59b843536553ce0e723baebe3d736a765d98ea7
+      '@lynx-js/webpack-runtime-globals': https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/webpack-runtime-globals@e353aaa64c82018595c362a6c61d6b6c51a627fc
 
-  '@lynx-js/css-extract-webpack-plugin@https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/css-extract-webpack-plugin@f59b843536553ce0e723baebe3d736a765d98ea7(@lynx-js/template-webpack-plugin@https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/template-webpack-plugin@f59b843536553ce0e723baebe3d736a765d98ea7(tslib@2.8.1))':
+  '@lynx-js/css-extract-webpack-plugin@https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/css-extract-webpack-plugin@e353aaa64c82018595c362a6c61d6b6c51a627fc(@lynx-js/template-webpack-plugin@https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/template-webpack-plugin@e353aaa64c82018595c362a6c61d6b6c51a627fc(tslib@2.8.1))':
     dependencies:
-      '@lynx-js/template-webpack-plugin': https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/template-webpack-plugin@f59b843536553ce0e723baebe3d736a765d98ea7(tslib@2.8.1)
+      '@lynx-js/template-webpack-plugin': https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/template-webpack-plugin@e353aaa64c82018595c362a6c61d6b6c51a627fc(tslib@2.8.1)
 
   '@lynx-js/css-serializer@0.1.6':
     dependencies:
       css-tree: 3.2.1
 
-  '@lynx-js/css-serializer@https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/css-serializer@f59b843536553ce0e723baebe3d736a765d98ea7':
+  '@lynx-js/css-serializer@https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/css-serializer@e353aaa64c82018595c362a6c61d6b6c51a627fc':
     dependencies:
       css-tree: 3.2.1
       pathe: 2.0.3
 
-  '@lynx-js/debug-metadata-rsbuild-plugin@https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/debug-metadata-rsbuild-plugin@f59b843536553ce0e723baebe3d736a765d98ea7(@rsbuild/core@2.3.3(@module-federation/runtime-tools@packages+runtime-tools)(core-js@3.51.0))':
+  '@lynx-js/debug-metadata-rsbuild-plugin@https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/debug-metadata-rsbuild-plugin@e353aaa64c82018595c362a6c61d6b6c51a627fc(@rsbuild/core@2.3.3(@module-federation/runtime-tools@packages+runtime-tools)(core-js@3.51.0))':
     dependencies:
-      '@lynx-js/debug-metadata': https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/debug-metadata@f59b843536553ce0e723baebe3d736a765d98ea7
+      '@lynx-js/debug-metadata': https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/debug-metadata@e353aaa64c82018595c362a6c61d6b6c51a627fc
     optionalDependencies:
       '@rsbuild/core': 2.3.3(@module-federation/runtime-tools@packages+runtime-tools)(core-js@3.51.0)
 
-  '@lynx-js/debug-metadata@https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/debug-metadata@f59b843536553ce0e723baebe3d736a765d98ea7': {}
+  '@lynx-js/debug-metadata@https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/debug-metadata@e353aaa64c82018595c362a6c61d6b6c51a627fc': {}
 
   '@lynx-js/internal-preact@11.0.0-rc.1-20261204064228-0223bd3': {}
 
-  '@lynx-js/lynx-bundle-rslib-config@https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/lynx-bundle-rslib-config@f59b843536553ce0e723baebe3d736a765d98ea7(@rslib/core@1.0.7(@module-federation/runtime-tools@packages+runtime-tools)(core-js@3.51.0)(typescript@6.0.3))':
+  '@lynx-js/lynx-bundle-rslib-config@https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/lynx-bundle-rslib-config@e353aaa64c82018595c362a6c61d6b6c51a627fc(@rslib/core@1.0.7(@module-federation/runtime-tools@packages+runtime-tools)(core-js@3.51.0)(typescript@6.0.3))':
     dependencies:
       '@rslib/core': 1.0.7(@module-federation/runtime-tools@packages+runtime-tools)(core-js@3.51.0)(typescript@6.0.3)
 
-  '@lynx-js/lynx-runtime@https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/lynx-runtime@f59b843536553ce0e723baebe3d736a765d98ea7': {}
+  '@lynx-js/lynx-runtime@https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/lynx-runtime@e353aaa64c82018595c362a6c61d6b6c51a627fc': {}
 
-  '@lynx-js/lynx-xml@https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/lynx-xml@f59b843536553ce0e723baebe3d736a765d98ea7': {}
+  '@lynx-js/lynx-xml@https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/lynx-xml@e353aaa64c82018595c362a6c61d6b6c51a627fc': {}
 
-  '@lynx-js/qrcode-rsbuild-plugin@0.6.0(@lynx-js/rspeedy@https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/rspeedy@f59b843536553ce0e723baebe3d736a765d98ea7(@module-federation/runtime-tools@packages+runtime-tools)(@rspack/core@https://pkg.pr.new/web-infra-dev/rspack/@rspack/core@12d01ffff687dc14087ef875048249b4bb02c034(@module-federation/runtime-tools@packages+runtime-tools)(@swc/helpers@0.5.24))(@types/node@22.20.7)(core-js@3.51.0)(esbuild@0.28.1)(tslib@2.8.1)(typescript@6.0.3)(webpack@5.112.2(@swc/core@1.7.26(@swc/helpers@0.5.13))(esbuild@0.28.1)(postcss@8.5.34)(sharp@0.35.6(@types/node@20.19.5))(webpack-cli@5.1.4)))':
+  '@lynx-js/qrcode-rsbuild-plugin@0.6.0(@lynx-js/rspeedy@https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/rspeedy@e353aaa64c82018595c362a6c61d6b6c51a627fc(@module-federation/runtime-tools@packages+runtime-tools)(@rspack/core@https://pkg.pr.new/web-infra-dev/rspack/@rspack/core@12d01ffff687dc14087ef875048249b4bb02c034(@module-federation/runtime-tools@packages+runtime-tools)(@swc/helpers@0.5.24))(@types/node@22.20.7)(core-js@3.51.0)(esbuild@0.28.1)(tslib@2.8.1)(typescript@6.0.3)(webpack@5.112.2(@swc/core@1.7.26(@swc/helpers@0.5.13))(esbuild@0.28.1)(postcss@8.5.34)(sharp@0.35.6(@types/node@20.19.5))(webpack-cli@5.1.4)))':
     dependencies:
-      '@lynx-js/rspeedy': https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/rspeedy@f59b843536553ce0e723baebe3d736a765d98ea7(@module-federation/runtime-tools@packages+runtime-tools)(@rspack/core@https://pkg.pr.new/web-infra-dev/rspack/@rspack/core@12d01ffff687dc14087ef875048249b4bb02c034(@module-federation/runtime-tools@packages+runtime-tools)(@swc/helpers@0.5.24))(@types/node@22.20.7)(core-js@3.51.0)(esbuild@0.28.1)(tslib@2.8.1)(typescript@6.0.3)(webpack@5.112.2(@swc/core@1.7.26(@swc/helpers@0.5.13))(esbuild@0.28.1)(postcss@8.5.34)(sharp@0.35.6(@types/node@20.19.5))(webpack-cli@5.1.4))
+      '@lynx-js/rspeedy': https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/rspeedy@e353aaa64c82018595c362a6c61d6b6c51a627fc(@module-federation/runtime-tools@packages+runtime-tools)(@rspack/core@https://pkg.pr.new/web-infra-dev/rspack/@rspack/core@12d01ffff687dc14087ef875048249b4bb02c034(@module-federation/runtime-tools@packages+runtime-tools)(@swc/helpers@0.5.24))(@types/node@22.20.7)(core-js@3.51.0)(esbuild@0.28.1)(tslib@2.8.1)(typescript@6.0.3)(webpack@5.112.2(@swc/core@1.7.26(@swc/helpers@0.5.13))(esbuild@0.28.1)(postcss@8.5.34)(sharp@0.35.6(@types/node@20.19.5))(webpack-cli@5.1.4))
 
-  '@lynx-js/react-alias-rsbuild-plugin@https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/react-alias-rsbuild-plugin@f59b843536553ce0e723baebe3d736a765d98ea7(@lynx-js/react@https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/react@f59b843536553ce0e723baebe3d736a765d98ea7(@lynx-js/types@4.0.0)(@types/react@18.3.28))(@lynx-js/rspeedy@https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/rspeedy@f59b843536553ce0e723baebe3d736a765d98ea7(@module-federation/runtime-tools@packages+runtime-tools)(@rspack/core@https://pkg.pr.new/web-infra-dev/rspack/@rspack/core@12d01ffff687dc14087ef875048249b4bb02c034(@module-federation/runtime-tools@packages+runtime-tools)(@swc/helpers@0.5.24))(@types/node@22.20.7)(core-js@3.51.0)(esbuild@0.28.1)(tslib@2.8.1)(typescript@6.0.3)(webpack@5.112.2(@swc/core@1.7.26(@swc/helpers@0.5.13))(esbuild@0.28.1)(postcss@8.5.34)(sharp@0.35.6(@types/node@20.19.5))(webpack-cli@5.1.4)))(@rsbuild/core@2.3.3(@module-federation/runtime-tools@packages+runtime-tools)(core-js@3.51.0))':
+  '@lynx-js/react-alias-rsbuild-plugin@https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/react-alias-rsbuild-plugin@e353aaa64c82018595c362a6c61d6b6c51a627fc(@lynx-js/react@https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/react@e353aaa64c82018595c362a6c61d6b6c51a627fc(@lynx-js/types@4.0.0)(@types/react@18.3.28))(@lynx-js/rspeedy@https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/rspeedy@e353aaa64c82018595c362a6c61d6b6c51a627fc(@module-federation/runtime-tools@packages+runtime-tools)(@rspack/core@https://pkg.pr.new/web-infra-dev/rspack/@rspack/core@12d01ffff687dc14087ef875048249b4bb02c034(@module-federation/runtime-tools@packages+runtime-tools)(@swc/helpers@0.5.24))(@types/node@22.20.7)(core-js@3.51.0)(esbuild@0.28.1)(tslib@2.8.1)(typescript@6.0.3)(webpack@5.112.2(@swc/core@1.7.26(@swc/helpers@0.5.13))(esbuild@0.28.1)(postcss@8.5.34)(sharp@0.35.6(@types/node@20.19.5))(webpack-cli@5.1.4)))(@rsbuild/core@2.3.3(@module-federation/runtime-tools@packages+runtime-tools)(core-js@3.51.0))':
     optionalDependencies:
-      '@lynx-js/react': https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/react@f59b843536553ce0e723baebe3d736a765d98ea7(@lynx-js/types@4.0.0)(@types/react@18.3.28)
-      '@lynx-js/rspeedy': https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/rspeedy@f59b843536553ce0e723baebe3d736a765d98ea7(@module-federation/runtime-tools@packages+runtime-tools)(@rspack/core@https://pkg.pr.new/web-infra-dev/rspack/@rspack/core@12d01ffff687dc14087ef875048249b4bb02c034(@module-federation/runtime-tools@packages+runtime-tools)(@swc/helpers@0.5.24))(@types/node@22.20.7)(core-js@3.51.0)(esbuild@0.28.1)(tslib@2.8.1)(typescript@6.0.3)(webpack@5.112.2(@swc/core@1.7.26(@swc/helpers@0.5.13))(esbuild@0.28.1)(postcss@8.5.34)(sharp@0.35.6(@types/node@20.19.5))(webpack-cli@5.1.4))
+      '@lynx-js/react': https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/react@e353aaa64c82018595c362a6c61d6b6c51a627fc(@lynx-js/types@4.0.0)(@types/react@18.3.28)
+      '@lynx-js/rspeedy': https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/rspeedy@e353aaa64c82018595c362a6c61d6b6c51a627fc(@module-federation/runtime-tools@packages+runtime-tools)(@rspack/core@https://pkg.pr.new/web-infra-dev/rspack/@rspack/core@12d01ffff687dc14087ef875048249b4bb02c034(@module-federation/runtime-tools@packages+runtime-tools)(@swc/helpers@0.5.24))(@types/node@22.20.7)(core-js@3.51.0)(esbuild@0.28.1)(tslib@2.8.1)(typescript@6.0.3)(webpack@5.112.2(@swc/core@1.7.26(@swc/helpers@0.5.13))(esbuild@0.28.1)(postcss@8.5.34)(sharp@0.35.6(@types/node@20.19.5))(webpack-cli@5.1.4))
       '@rsbuild/core': 2.3.3(@module-federation/runtime-tools@packages+runtime-tools)(core-js@3.51.0)
 
-  '@lynx-js/react-refresh-webpack-plugin@https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/react-refresh-webpack-plugin@f59b843536553ce0e723baebe3d736a765d98ea7(@lynx-js/react-webpack-plugin@https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/react-webpack-plugin@f59b843536553ce0e723baebe3d736a765d98ea7(@lynx-js/react@https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/react@f59b843536553ce0e723baebe3d736a765d98ea7(@lynx-js/types@4.0.0)(@types/react@18.3.28))(@lynx-js/template-webpack-plugin@https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/template-webpack-plugin@f59b843536553ce0e723baebe3d736a765d98ea7(tslib@2.8.1)))':
+  '@lynx-js/react-refresh-webpack-plugin@https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/react-refresh-webpack-plugin@e353aaa64c82018595c362a6c61d6b6c51a627fc(@lynx-js/react-webpack-plugin@https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/react-webpack-plugin@e353aaa64c82018595c362a6c61d6b6c51a627fc(@lynx-js/react@https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/react@e353aaa64c82018595c362a6c61d6b6c51a627fc(@lynx-js/types@4.0.0)(@types/react@18.3.28))(@lynx-js/template-webpack-plugin@https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/template-webpack-plugin@e353aaa64c82018595c362a6c61d6b6c51a627fc(tslib@2.8.1)))':
     dependencies:
-      '@lynx-js/react-webpack-plugin': https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/react-webpack-plugin@f59b843536553ce0e723baebe3d736a765d98ea7(@lynx-js/react@https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/react@f59b843536553ce0e723baebe3d736a765d98ea7(@lynx-js/types@4.0.0)(@types/react@18.3.28))(@lynx-js/template-webpack-plugin@https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/template-webpack-plugin@f59b843536553ce0e723baebe3d736a765d98ea7(tslib@2.8.1))
+      '@lynx-js/react-webpack-plugin': https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/react-webpack-plugin@e353aaa64c82018595c362a6c61d6b6c51a627fc(@lynx-js/react@https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/react@e353aaa64c82018595c362a6c61d6b6c51a627fc(@lynx-js/types@4.0.0)(@types/react@18.3.28))(@lynx-js/template-webpack-plugin@https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/template-webpack-plugin@e353aaa64c82018595c362a6c61d6b6c51a627fc(tslib@2.8.1))
 
-  '@lynx-js/react-rsbuild-plugin@https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/react-rsbuild-plugin@f59b843536553ce0e723baebe3d736a765d98ea7(4042819bbaec8a14eb03cd6b6b17bdde)':
+  '@lynx-js/react-rsbuild-plugin@https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/react-rsbuild-plugin@e353aaa64c82018595c362a6c61d6b6c51a627fc(c65ec8bd189084e5db075c7a03969281)':
     dependencies:
-      '@lynx-js/css-extract-webpack-plugin': https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/css-extract-webpack-plugin@f59b843536553ce0e723baebe3d736a765d98ea7(@lynx-js/template-webpack-plugin@https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/template-webpack-plugin@f59b843536553ce0e723baebe3d736a765d98ea7(tslib@2.8.1))
-      '@lynx-js/react-alias-rsbuild-plugin': https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/react-alias-rsbuild-plugin@f59b843536553ce0e723baebe3d736a765d98ea7(@lynx-js/react@https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/react@f59b843536553ce0e723baebe3d736a765d98ea7(@lynx-js/types@4.0.0)(@types/react@18.3.28))(@lynx-js/rspeedy@https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/rspeedy@f59b843536553ce0e723baebe3d736a765d98ea7(@module-federation/runtime-tools@packages+runtime-tools)(@rspack/core@https://pkg.pr.new/web-infra-dev/rspack/@rspack/core@12d01ffff687dc14087ef875048249b4bb02c034(@module-federation/runtime-tools@packages+runtime-tools)(@swc/helpers@0.5.24))(@types/node@22.20.7)(core-js@3.51.0)(esbuild@0.28.1)(tslib@2.8.1)(typescript@6.0.3)(webpack@5.112.2(@swc/core@1.7.26(@swc/helpers@0.5.13))(esbuild@0.28.1)(postcss@8.5.34)(sharp@0.35.6(@types/node@20.19.5))(webpack-cli@5.1.4)))(@rsbuild/core@2.3.3(@module-federation/runtime-tools@packages+runtime-tools)(core-js@3.51.0))
-      '@lynx-js/react-refresh-webpack-plugin': https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/react-refresh-webpack-plugin@f59b843536553ce0e723baebe3d736a765d98ea7(@lynx-js/react-webpack-plugin@https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/react-webpack-plugin@f59b843536553ce0e723baebe3d736a765d98ea7(@lynx-js/react@https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/react@f59b843536553ce0e723baebe3d736a765d98ea7(@lynx-js/types@4.0.0)(@types/react@18.3.28))(@lynx-js/template-webpack-plugin@https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/template-webpack-plugin@f59b843536553ce0e723baebe3d736a765d98ea7(tslib@2.8.1)))
-      '@lynx-js/react-webpack-plugin': https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/react-webpack-plugin@f59b843536553ce0e723baebe3d736a765d98ea7(@lynx-js/react@https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/react@f59b843536553ce0e723baebe3d736a765d98ea7(@lynx-js/types@4.0.0)(@types/react@18.3.28))(@lynx-js/template-webpack-plugin@https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/template-webpack-plugin@f59b843536553ce0e723baebe3d736a765d98ea7(tslib@2.8.1))
-      '@lynx-js/rsbuild-plugin': https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/rsbuild-plugin@f59b843536553ce0e723baebe3d736a765d98ea7(@rsbuild/core@2.3.3(@module-federation/runtime-tools@packages+runtime-tools)(core-js@3.51.0))(esbuild@0.28.1)(tslib@2.8.1)(webpack@5.112.2(@swc/core@1.7.26(@swc/helpers@0.5.13))(esbuild@0.28.1)(postcss@8.5.34)(sharp@0.35.6(@types/node@20.19.5))(webpack-cli@5.1.4))
-      '@lynx-js/runtime-config-webpack-plugin': https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/runtime-config-webpack-plugin@f59b843536553ce0e723baebe3d736a765d98ea7
-      '@lynx-js/runtime-wrapper-webpack-plugin': https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/runtime-wrapper-webpack-plugin@f59b843536553ce0e723baebe3d736a765d98ea7
-      '@lynx-js/template-webpack-plugin': https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/template-webpack-plugin@f59b843536553ce0e723baebe3d736a765d98ea7(tslib@2.8.1)
-      '@lynx-js/use-sync-external-store': https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/use-sync-external-store@f59b843536553ce0e723baebe3d736a765d98ea7(@lynx-js/react@https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/react@f59b843536553ce0e723baebe3d736a765d98ea7(@lynx-js/types@4.0.0)(@types/react@18.3.28))
-      background-only: https://pkg.pr.new/lynx-family/lynx-stack/background-only@f59b843536553ce0e723baebe3d736a765d98ea7
+      '@lynx-js/css-extract-webpack-plugin': https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/css-extract-webpack-plugin@e353aaa64c82018595c362a6c61d6b6c51a627fc(@lynx-js/template-webpack-plugin@https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/template-webpack-plugin@e353aaa64c82018595c362a6c61d6b6c51a627fc(tslib@2.8.1))
+      '@lynx-js/react-alias-rsbuild-plugin': https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/react-alias-rsbuild-plugin@e353aaa64c82018595c362a6c61d6b6c51a627fc(@lynx-js/react@https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/react@e353aaa64c82018595c362a6c61d6b6c51a627fc(@lynx-js/types@4.0.0)(@types/react@18.3.28))(@lynx-js/rspeedy@https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/rspeedy@e353aaa64c82018595c362a6c61d6b6c51a627fc(@module-federation/runtime-tools@packages+runtime-tools)(@rspack/core@https://pkg.pr.new/web-infra-dev/rspack/@rspack/core@12d01ffff687dc14087ef875048249b4bb02c034(@module-federation/runtime-tools@packages+runtime-tools)(@swc/helpers@0.5.24))(@types/node@22.20.7)(core-js@3.51.0)(esbuild@0.28.1)(tslib@2.8.1)(typescript@6.0.3)(webpack@5.112.2(@swc/core@1.7.26(@swc/helpers@0.5.13))(esbuild@0.28.1)(postcss@8.5.34)(sharp@0.35.6(@types/node@20.19.5))(webpack-cli@5.1.4)))(@rsbuild/core@2.3.3(@module-federation/runtime-tools@packages+runtime-tools)(core-js@3.51.0))
+      '@lynx-js/react-refresh-webpack-plugin': https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/react-refresh-webpack-plugin@e353aaa64c82018595c362a6c61d6b6c51a627fc(@lynx-js/react-webpack-plugin@https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/react-webpack-plugin@e353aaa64c82018595c362a6c61d6b6c51a627fc(@lynx-js/react@https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/react@e353aaa64c82018595c362a6c61d6b6c51a627fc(@lynx-js/types@4.0.0)(@types/react@18.3.28))(@lynx-js/template-webpack-plugin@https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/template-webpack-plugin@e353aaa64c82018595c362a6c61d6b6c51a627fc(tslib@2.8.1)))
+      '@lynx-js/react-webpack-plugin': https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/react-webpack-plugin@e353aaa64c82018595c362a6c61d6b6c51a627fc(@lynx-js/react@https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/react@e353aaa64c82018595c362a6c61d6b6c51a627fc(@lynx-js/types@4.0.0)(@types/react@18.3.28))(@lynx-js/template-webpack-plugin@https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/template-webpack-plugin@e353aaa64c82018595c362a6c61d6b6c51a627fc(tslib@2.8.1))
+      '@lynx-js/rsbuild-plugin': https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/rsbuild-plugin@e353aaa64c82018595c362a6c61d6b6c51a627fc(@rsbuild/core@2.3.3(@module-federation/runtime-tools@packages+runtime-tools)(core-js@3.51.0))(esbuild@0.28.1)(tslib@2.8.1)(webpack@5.112.2(@swc/core@1.7.26(@swc/helpers@0.5.13))(esbuild@0.28.1)(postcss@8.5.34)(sharp@0.35.6(@types/node@20.19.5))(webpack-cli@5.1.4))
+      '@lynx-js/runtime-config-webpack-plugin': https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/runtime-config-webpack-plugin@e353aaa64c82018595c362a6c61d6b6c51a627fc
+      '@lynx-js/runtime-wrapper-webpack-plugin': https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/runtime-wrapper-webpack-plugin@e353aaa64c82018595c362a6c61d6b6c51a627fc
+      '@lynx-js/template-webpack-plugin': https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/template-webpack-plugin@e353aaa64c82018595c362a6c61d6b6c51a627fc(tslib@2.8.1)
+      '@lynx-js/use-sync-external-store': https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/use-sync-external-store@e353aaa64c82018595c362a6c61d6b6c51a627fc(@lynx-js/react@https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/react@e353aaa64c82018595c362a6c61d6b6c51a627fc(@lynx-js/types@4.0.0)(@types/react@18.3.28))
+      background-only: https://pkg.pr.new/lynx-family/lynx-stack/background-only@e353aaa64c82018595c362a6c61d6b6c51a627fc
       tiny-invariant: 1.3.3
     optionalDependencies:
-      '@lynx-js/react': https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/react@f59b843536553ce0e723baebe3d736a765d98ea7(@lynx-js/types@4.0.0)(@types/react@18.3.28)
-      '@lynx-js/rspeedy': https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/rspeedy@f59b843536553ce0e723baebe3d736a765d98ea7(@module-federation/runtime-tools@packages+runtime-tools)(@rspack/core@https://pkg.pr.new/web-infra-dev/rspack/@rspack/core@12d01ffff687dc14087ef875048249b4bb02c034(@module-federation/runtime-tools@packages+runtime-tools)(@swc/helpers@0.5.24))(@types/node@22.20.7)(core-js@3.51.0)(esbuild@0.28.1)(tslib@2.8.1)(typescript@6.0.3)(webpack@5.112.2(@swc/core@1.7.26(@swc/helpers@0.5.13))(esbuild@0.28.1)(postcss@8.5.34)(sharp@0.35.6(@types/node@20.19.5))(webpack-cli@5.1.4))
+      '@lynx-js/react': https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/react@e353aaa64c82018595c362a6c61d6b6c51a627fc(@lynx-js/types@4.0.0)(@types/react@18.3.28)
+      '@lynx-js/rspeedy': https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/rspeedy@e353aaa64c82018595c362a6c61d6b6c51a627fc(@module-federation/runtime-tools@packages+runtime-tools)(@rspack/core@https://pkg.pr.new/web-infra-dev/rspack/@rspack/core@12d01ffff687dc14087ef875048249b4bb02c034(@module-federation/runtime-tools@packages+runtime-tools)(@swc/helpers@0.5.24))(@types/node@22.20.7)(core-js@3.51.0)(esbuild@0.28.1)(tslib@2.8.1)(typescript@6.0.3)(webpack@5.112.2(@swc/core@1.7.26(@swc/helpers@0.5.13))(esbuild@0.28.1)(postcss@8.5.34)(sharp@0.35.6(@types/node@20.19.5))(webpack-cli@5.1.4))
       '@rsbuild/core': 2.3.3(@module-federation/runtime-tools@packages+runtime-tools)(core-js@3.51.0)
     transitivePeerDependencies:
       - '@lynx-js/animax'
@@ -33169,18 +33169,18 @@ snapshots:
       - tslib
       - webpack
 
-  '@lynx-js/react-webpack-plugin@https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/react-webpack-plugin@f59b843536553ce0e723baebe3d736a765d98ea7(@lynx-js/react@https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/react@f59b843536553ce0e723baebe3d736a765d98ea7(@lynx-js/types@4.0.0)(@types/react@18.3.28))(@lynx-js/template-webpack-plugin@https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/template-webpack-plugin@f59b843536553ce0e723baebe3d736a765d98ea7(tslib@2.8.1))':
+  '@lynx-js/react-webpack-plugin@https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/react-webpack-plugin@e353aaa64c82018595c362a6c61d6b6c51a627fc(@lynx-js/react@https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/react@e353aaa64c82018595c362a6c61d6b6c51a627fc(@lynx-js/types@4.0.0)(@types/react@18.3.28))(@lynx-js/template-webpack-plugin@https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/template-webpack-plugin@e353aaa64c82018595c362a6c61d6b6c51a627fc(tslib@2.8.1))':
     dependencies:
-      '@lynx-js/debug-metadata': https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/debug-metadata@f59b843536553ce0e723baebe3d736a765d98ea7
-      '@lynx-js/template-webpack-plugin': https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/template-webpack-plugin@f59b843536553ce0e723baebe3d736a765d98ea7(tslib@2.8.1)
-      '@lynx-js/webpack-runtime-globals': https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/webpack-runtime-globals@f59b843536553ce0e723baebe3d736a765d98ea7
+      '@lynx-js/debug-metadata': https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/debug-metadata@e353aaa64c82018595c362a6c61d6b6c51a627fc
+      '@lynx-js/template-webpack-plugin': https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/template-webpack-plugin@e353aaa64c82018595c362a6c61d6b6c51a627fc(tslib@2.8.1)
+      '@lynx-js/webpack-runtime-globals': https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/webpack-runtime-globals@e353aaa64c82018595c362a6c61d6b6c51a627fc
       tiny-invariant: 1.3.3
     optionalDependencies:
-      '@lynx-js/react': https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/react@f59b843536553ce0e723baebe3d736a765d98ea7(@lynx-js/types@4.0.0)(@types/react@18.3.28)
+      '@lynx-js/react': https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/react@e353aaa64c82018595c362a6c61d6b6c51a627fc(@lynx-js/types@4.0.0)(@types/react@18.3.28)
 
-  '@lynx-js/react@https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/react@f59b843536553ce0e723baebe3d736a765d98ea7(@lynx-js/types@4.0.0)(@types/react@18.3.28)':
+  '@lynx-js/react@https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/react@e353aaa64c82018595c362a6c61d6b6c51a627fc(@lynx-js/types@4.0.0)(@types/react@18.3.28)':
     dependencies:
-      '@lynx-js/lynx-runtime': https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/lynx-runtime@f59b843536553ce0e723baebe3d736a765d98ea7
+      '@lynx-js/lynx-runtime': https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/lynx-runtime@e353aaa64c82018595c362a6c61d6b6c51a627fc
       '@types/react': 18.3.28
       preact: '@lynx-js/internal-preact@11.0.0-rc.1-20261204064228-0223bd3'
     optionalDependencies:
@@ -33188,9 +33188,9 @@ snapshots:
     transitivePeerDependencies:
       - preact-render-to-string
 
-  '@lynx-js/react@https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/react@f59b843536553ce0e723baebe3d736a765d98ea7(@lynx-js/types@4.0.0)(@types/react@19.3.3)':
+  '@lynx-js/react@https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/react@e353aaa64c82018595c362a6c61d6b6c51a627fc(@lynx-js/types@4.0.0)(@types/react@19.3.3)':
     dependencies:
-      '@lynx-js/lynx-runtime': https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/lynx-runtime@f59b843536553ce0e723baebe3d736a765d98ea7
+      '@lynx-js/lynx-runtime': https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/lynx-runtime@e353aaa64c82018595c362a6c61d6b6c51a627fc
       '@types/react': 19.3.3
       preact: '@lynx-js/internal-preact@11.0.0-rc.1-20261204064228-0223bd3'
     optionalDependencies:
@@ -33198,17 +33198,17 @@ snapshots:
     transitivePeerDependencies:
       - preact-render-to-string
 
-  '@lynx-js/rsbuild-plugin@https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/rsbuild-plugin@f59b843536553ce0e723baebe3d736a765d98ea7(@rsbuild/core@2.3.3(@module-federation/runtime-tools@packages+runtime-tools)(core-js@3.51.0))(esbuild@0.28.1)(tslib@2.8.1)(webpack@5.112.2(@swc/core@1.7.26(@swc/helpers@0.5.13))(esbuild@0.28.1)(postcss@8.5.34)(sharp@0.35.6(@types/node@20.19.5))(webpack-cli@5.1.4))':
+  '@lynx-js/rsbuild-plugin@https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/rsbuild-plugin@e353aaa64c82018595c362a6c61d6b6c51a627fc(@rsbuild/core@2.3.3(@module-federation/runtime-tools@packages+runtime-tools)(core-js@3.51.0))(esbuild@0.28.1)(tslib@2.8.1)(webpack@5.112.2(@swc/core@1.7.26(@swc/helpers@0.5.13))(esbuild@0.28.1)(postcss@8.5.34)(sharp@0.35.6(@types/node@20.19.5))(webpack-cli@5.1.4))':
     dependencies:
-      '@lynx-js/cache-events-webpack-plugin': https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/cache-events-webpack-plugin@f59b843536553ce0e723baebe3d736a765d98ea7
-      '@lynx-js/chunk-loading-webpack-plugin': https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/chunk-loading-webpack-plugin@f59b843536553ce0e723baebe3d736a765d98ea7
-      '@lynx-js/debug-metadata-rsbuild-plugin': https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/debug-metadata-rsbuild-plugin@f59b843536553ce0e723baebe3d736a765d98ea7(@rsbuild/core@2.3.3(@module-federation/runtime-tools@packages+runtime-tools)(core-js@3.51.0))
-      '@lynx-js/lynx-xml': https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/lynx-xml@f59b843536553ce0e723baebe3d736a765d98ea7
-      '@lynx-js/runtime-wrapper-webpack-plugin': https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/runtime-wrapper-webpack-plugin@f59b843536553ce0e723baebe3d736a765d98ea7
-      '@lynx-js/template-webpack-plugin': https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/template-webpack-plugin@f59b843536553ce0e723baebe3d736a765d98ea7(tslib@2.8.1)
-      '@lynx-js/web-rsbuild-server-middleware': https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/web-rsbuild-server-middleware@f59b843536553ce0e723baebe3d736a765d98ea7
-      '@lynx-js/webpack-dev-transport': https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/webpack-dev-transport@f59b843536553ce0e723baebe3d736a765d98ea7
-      '@lynx-js/websocket': https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/websocket@f59b843536553ce0e723baebe3d736a765d98ea7
+      '@lynx-js/cache-events-webpack-plugin': https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/cache-events-webpack-plugin@e353aaa64c82018595c362a6c61d6b6c51a627fc
+      '@lynx-js/chunk-loading-webpack-plugin': https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/chunk-loading-webpack-plugin@e353aaa64c82018595c362a6c61d6b6c51a627fc
+      '@lynx-js/debug-metadata-rsbuild-plugin': https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/debug-metadata-rsbuild-plugin@e353aaa64c82018595c362a6c61d6b6c51a627fc(@rsbuild/core@2.3.3(@module-federation/runtime-tools@packages+runtime-tools)(core-js@3.51.0))
+      '@lynx-js/lynx-xml': https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/lynx-xml@e353aaa64c82018595c362a6c61d6b6c51a627fc
+      '@lynx-js/runtime-wrapper-webpack-plugin': https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/runtime-wrapper-webpack-plugin@e353aaa64c82018595c362a6c61d6b6c51a627fc
+      '@lynx-js/template-webpack-plugin': https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/template-webpack-plugin@e353aaa64c82018595c362a6c61d6b6c51a627fc(tslib@2.8.1)
+      '@lynx-js/web-rsbuild-server-middleware': https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/web-rsbuild-server-middleware@e353aaa64c82018595c362a6c61d6b6c51a627fc
+      '@lynx-js/webpack-dev-transport': https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/webpack-dev-transport@e353aaa64c82018595c362a6c61d6b6c51a627fc
+      '@lynx-js/websocket': https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/websocket@e353aaa64c82018595c362a6c61d6b6c51a627fc
       '@rsbuild/plugin-css-minimizer': 2.0.1(@rsbuild/core@2.3.3(@module-federation/runtime-tools@packages+runtime-tools)(core-js@3.51.0))(esbuild@0.28.1)(webpack@5.112.2(@swc/core@1.7.26(@swc/helpers@0.5.13))(esbuild@0.28.1)(postcss@8.5.34)(sharp@0.35.6(@types/node@20.19.5))(webpack-cli@5.1.4))
     optionalDependencies:
       '@rsbuild/core': 2.3.3(@module-federation/runtime-tools@packages+runtime-tools)(core-js@3.51.0)
@@ -33224,9 +33224,9 @@ snapshots:
       - tslib
       - webpack
 
-  '@lynx-js/rspeedy@https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/rspeedy@f59b843536553ce0e723baebe3d736a765d98ea7(@module-federation/runtime-tools@packages+runtime-tools)(@rspack/core@https://pkg.pr.new/web-infra-dev/rspack/@rspack/core@12d01ffff687dc14087ef875048249b4bb02c034(@module-federation/runtime-tools@packages+runtime-tools)(@swc/helpers@0.5.24))(@types/node@22.20.7)(core-js@3.51.0)(esbuild@0.28.1)(tslib@2.8.1)(typescript@6.0.3)(webpack@5.112.2(@swc/core@1.7.26(@swc/helpers@0.5.13))(esbuild@0.28.1)(postcss@8.5.34)(sharp@0.35.6(@types/node@20.19.5))(webpack-cli@5.1.4))':
+  '@lynx-js/rspeedy@https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/rspeedy@e353aaa64c82018595c362a6c61d6b6c51a627fc(@module-federation/runtime-tools@packages+runtime-tools)(@rspack/core@https://pkg.pr.new/web-infra-dev/rspack/@rspack/core@12d01ffff687dc14087ef875048249b4bb02c034(@module-federation/runtime-tools@packages+runtime-tools)(@swc/helpers@0.5.24))(@types/node@22.20.7)(core-js@3.51.0)(esbuild@0.28.1)(tslib@2.8.1)(typescript@6.0.3)(webpack@5.112.2(@swc/core@1.7.26(@swc/helpers@0.5.13))(esbuild@0.28.1)(postcss@8.5.34)(sharp@0.35.6(@types/node@20.19.5))(webpack-cli@5.1.4))':
     dependencies:
-      '@lynx-js/rsbuild-plugin': https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/rsbuild-plugin@f59b843536553ce0e723baebe3d736a765d98ea7(@rsbuild/core@2.3.3(@module-federation/runtime-tools@packages+runtime-tools)(core-js@3.51.0))(esbuild@0.28.1)(tslib@2.8.1)(webpack@5.112.2(@swc/core@1.7.26(@swc/helpers@0.5.13))(esbuild@0.28.1)(postcss@8.5.34)(sharp@0.35.6(@types/node@20.19.5))(webpack-cli@5.1.4))
+      '@lynx-js/rsbuild-plugin': https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/rsbuild-plugin@e353aaa64c82018595c362a6c61d6b6c51a627fc(@rsbuild/core@2.3.3(@module-federation/runtime-tools@packages+runtime-tools)(core-js@3.51.0))(esbuild@0.28.1)(tslib@2.8.1)(webpack@5.112.2(@swc/core@1.7.26(@swc/helpers@0.5.13))(esbuild@0.28.1)(postcss@8.5.34)(sharp@0.35.6(@types/node@20.19.5))(webpack-cli@5.1.4))
       '@rsbuild/core': 2.3.3(@module-federation/runtime-tools@packages+runtime-tools)(core-js@3.51.0)
       '@rsdoctor/core': 2.0.0(@rspack/core@https://pkg.pr.new/web-infra-dev/rspack/@rspack/core@12d01ffff687dc14087ef875048249b4bb02c034(@module-federation/runtime-tools@packages+runtime-tools)(@swc/helpers@0.5.24))(@types/node@22.20.7)
     optionalDependencies:
@@ -33247,23 +33247,23 @@ snapshots:
       - tslib
       - webpack
 
-  '@lynx-js/runtime-config-webpack-plugin@https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/runtime-config-webpack-plugin@f59b843536553ce0e723baebe3d736a765d98ea7':
+  '@lynx-js/runtime-config-webpack-plugin@https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/runtime-config-webpack-plugin@e353aaa64c82018595c362a6c61d6b6c51a627fc':
     dependencies:
-      '@lynx-js/webpack-runtime-globals': https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/webpack-runtime-globals@f59b843536553ce0e723baebe3d736a765d98ea7
+      '@lynx-js/webpack-runtime-globals': https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/webpack-runtime-globals@e353aaa64c82018595c362a6c61d6b6c51a627fc
 
-  '@lynx-js/runtime-wrapper-webpack-plugin@https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/runtime-wrapper-webpack-plugin@f59b843536553ce0e723baebe3d736a765d98ea7':
+  '@lynx-js/runtime-wrapper-webpack-plugin@https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/runtime-wrapper-webpack-plugin@e353aaa64c82018595c362a6c61d6b6c51a627fc':
     dependencies:
-      '@lynx-js/webpack-runtime-globals': https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/webpack-runtime-globals@f59b843536553ce0e723baebe3d736a765d98ea7
+      '@lynx-js/webpack-runtime-globals': https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/webpack-runtime-globals@e353aaa64c82018595c362a6c61d6b6c51a627fc
 
   '@lynx-js/tasm@0.0.49': {}
 
-  '@lynx-js/template-webpack-plugin@https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/template-webpack-plugin@f59b843536553ce0e723baebe3d736a765d98ea7(tslib@2.8.1)':
+  '@lynx-js/template-webpack-plugin@https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/template-webpack-plugin@e353aaa64c82018595c362a6c61d6b6c51a627fc(tslib@2.8.1)':
     dependencies:
       '@jridgewell/trace-mapping': 0.3.31
-      '@lynx-js/css-serializer': https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/css-serializer@f59b843536553ce0e723baebe3d736a765d98ea7
+      '@lynx-js/css-serializer': https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/css-serializer@e353aaa64c82018595c362a6c61d6b6c51a627fc
       '@lynx-js/tasm': 0.0.49
-      '@lynx-js/web-core': https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/web-core@f59b843536553ce0e723baebe3d736a765d98ea7(tslib@2.8.1)
-      '@lynx-js/webpack-runtime-globals': https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/webpack-runtime-globals@f59b843536553ce0e723baebe3d736a765d98ea7
+      '@lynx-js/web-core': https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/web-core@e353aaa64c82018595c362a6c61d6b6c51a627fc(tslib@2.8.1)
+      '@lynx-js/webpack-runtime-globals': https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/webpack-runtime-globals@e353aaa64c82018595c362a6c61d6b6c51a627fc
       '@rspack/lite-tapable': 1.3.0
       css-tree: 3.2.1
       object.groupby: 1.0.3
@@ -33277,16 +33277,16 @@ snapshots:
     dependencies:
       csstype: 3.1.3
 
-  '@lynx-js/use-sync-external-store@https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/use-sync-external-store@f59b843536553ce0e723baebe3d736a765d98ea7(@lynx-js/react@https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/react@f59b843536553ce0e723baebe3d736a765d98ea7(@lynx-js/types@4.0.0)(@types/react@18.3.28))':
+  '@lynx-js/use-sync-external-store@https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/use-sync-external-store@e353aaa64c82018595c362a6c61d6b6c51a627fc(@lynx-js/react@https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/react@e353aaa64c82018595c362a6c61d6b6c51a627fc(@lynx-js/types@4.0.0)(@types/react@18.3.28))':
     dependencies:
-      '@lynx-js/react': https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/react@f59b843536553ce0e723baebe3d736a765d98ea7(@lynx-js/types@4.0.0)(@types/react@18.3.28)
+      '@lynx-js/react': https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/react@e353aaa64c82018595c362a6c61d6b6c51a627fc(@lynx-js/types@4.0.0)(@types/react@18.3.28)
 
-  '@lynx-js/web-core@https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/web-core@f59b843536553ce0e723baebe3d736a765d98ea7(tslib@2.8.1)':
+  '@lynx-js/web-core@https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/web-core@e353aaa64c82018595c362a6c61d6b6c51a627fc(tslib@2.8.1)':
     dependencies:
-      '@lynx-js/css-serializer': https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/css-serializer@f59b843536553ce0e723baebe3d736a765d98ea7
-      '@lynx-js/lynx-xml': https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/lynx-xml@f59b843536553ce0e723baebe3d736a765d98ea7
-      '@lynx-js/web-elements': https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/web-elements@f59b843536553ce0e723baebe3d736a765d98ea7(tslib@2.8.1)
-      '@lynx-js/web-worker-rpc': https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/web-worker-rpc@f59b843536553ce0e723baebe3d736a765d98ea7
+      '@lynx-js/css-serializer': https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/css-serializer@e353aaa64c82018595c362a6c61d6b6c51a627fc
+      '@lynx-js/lynx-xml': https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/lynx-xml@e353aaa64c82018595c362a6c61d6b6c51a627fc
+      '@lynx-js/web-elements': https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/web-elements@e353aaa64c82018595c362a6c61d6b6c51a627fc(tslib@2.8.1)
+      '@lynx-js/web-worker-rpc': https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/web-worker-rpc@e353aaa64c82018595c362a6c61d6b6c51a627fc
       wasm-feature-detect: 1.10.1
     optionalDependencies:
       tslib: 2.8.1
@@ -33297,23 +33297,23 @@ snapshots:
       markdown-it: 15.0.3
       tslib: 2.8.1
 
-  '@lynx-js/web-elements@https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/web-elements@f59b843536553ce0e723baebe3d736a765d98ea7(tslib@2.8.1)':
+  '@lynx-js/web-elements@https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/web-elements@e353aaa64c82018595c362a6c61d6b6c51a627fc(tslib@2.8.1)':
     dependencies:
       dompurify: 3.5.1
       markdown-it: 15.0.3
       tslib: 2.8.1
 
-  '@lynx-js/web-rsbuild-server-middleware@https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/web-rsbuild-server-middleware@f59b843536553ce0e723baebe3d736a765d98ea7': {}
+  '@lynx-js/web-rsbuild-server-middleware@https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/web-rsbuild-server-middleware@e353aaa64c82018595c362a6c61d6b6c51a627fc': {}
 
-  '@lynx-js/web-worker-rpc@https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/web-worker-rpc@f59b843536553ce0e723baebe3d736a765d98ea7': {}
+  '@lynx-js/web-worker-rpc@https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/web-worker-rpc@e353aaa64c82018595c362a6c61d6b6c51a627fc': {}
 
-  '@lynx-js/webpack-dev-transport@https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/webpack-dev-transport@f59b843536553ce0e723baebe3d736a765d98ea7': {}
+  '@lynx-js/webpack-dev-transport@https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/webpack-dev-transport@e353aaa64c82018595c362a6c61d6b6c51a627fc': {}
 
   '@lynx-js/webpack-runtime-globals@0.0.8': {}
 
-  '@lynx-js/webpack-runtime-globals@https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/webpack-runtime-globals@f59b843536553ce0e723baebe3d736a765d98ea7': {}
+  '@lynx-js/webpack-runtime-globals@https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/webpack-runtime-globals@e353aaa64c82018595c362a6c61d6b6c51a627fc': {}
 
-  '@lynx-js/websocket@https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/websocket@f59b843536553ce0e723baebe3d736a765d98ea7':
+  '@lynx-js/websocket@https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/websocket@e353aaa64c82018595c362a6c61d6b6c51a627fc':
     dependencies:
       eventemitter3: 5.0.4
 
@@ -46306,7 +46306,7 @@ snapshots:
     dependencies:
       '@babel/types': 7.29.15
 
-  background-only@https://pkg.pr.new/lynx-family/lynx-stack/background-only@f59b843536553ce0e723baebe3d736a765d98ea7: {}
+  background-only@https://pkg.pr.new/lynx-family/lynx-stack/background-only@e353aaa64c82018595c362a6c61d6b6c51a627fc: {}
 
   bail@1.0.5: {}
 
