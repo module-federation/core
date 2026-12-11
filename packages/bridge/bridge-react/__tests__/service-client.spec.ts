@@ -1,7 +1,7 @@
 import {
   createInstance,
   helpers,
-  type ModuleFederation,
+  ModuleFederation,
 } from '@module-federation/enhanced/runtime';
 import * as sdk from '@module-federation/sdk';
 import { loadServiceClient } from '../src/service/client';
@@ -279,4 +279,221 @@ it('releases loadServiceClient scope in browser runtime plugin when selected.fac
     ),
   ).toEqual([]);
   expect(Object.keys(globalThis.__GLOBAL_LOADING_REMOTE_ENTRY__)).toEqual([]);
+});
+
+describe('legacy MF 2.x / Vmok v1 global ModuleFederation constructor compatibility', () => {
+  function installLegacyMF2Constructor() {
+    const previousCtor = helpers.global.getGlobalFederationConstructor();
+    const BaseConstructor = previousCtor || ModuleFederation;
+    const legacyInstances: ModuleFederation[] = [];
+    class LegacyMF2Federation extends BaseConstructor {
+      constructor(options: any) {
+        super(options);
+        legacyInstances.push(this);
+        // Simulate runtime-core@0.0.0-next-20250815085405:
+        // 1. Missing newer hooks (`afterInitRemote`, `loadRemoteSnapshot`) on lifecycle objects
+        //    when plugins are registered and removed.
+        delete (this.loaderHook.lifecycle as any).afterInitRemote;
+        delete (this.snapshotHandler.hooks.lifecycle as any).loadRemoteSnapshot;
+        // Keep v3 base-class internal `.emit(...)` calls inert during loadRemote
+        // while keeping both hook keys absent from `lifecycle` during register/release.
+        const originalLoadRemote = this.remoteHandler.loadRemote.bind(
+          this.remoteHandler,
+        );
+        this.remoteHandler.loadRemote = async (id: string, opts?: any) => {
+          const prevAfterInit = (this.loaderHook.lifecycle as any)
+            .afterInitRemote;
+          const prevLoadRemoteSnap = (
+            this.snapshotHandler.hooks.lifecycle as any
+          ).loadRemoteSnapshot;
+          if (!prevAfterInit) {
+            (this.loaderHook.lifecycle as any).afterInitRemote = {
+              emit: async () => undefined,
+            };
+          }
+          if (!prevLoadRemoteSnap) {
+            (this.snapshotHandler.hooks.lifecycle as any).loadRemoteSnapshot = {
+              emit: async (payload: any) => payload,
+            };
+          }
+          try {
+            return await originalLoadRemote(id, opts);
+          } finally {
+            if (!prevAfterInit) {
+              delete (this.loaderHook.lifecycle as any).afterInitRemote;
+            }
+            if (!prevLoadRemoteSnap) {
+              delete (this.snapshotHandler.hooks.lifecycle as any)
+                .loadRemoteSnapshot;
+            }
+          }
+        };
+
+        // 2. Patch every PluginSystem.removePlugin to match 2025-08-15 behavior:
+        // iterating Object.keys(plugin) directly without guarding missing lifecycle keys,
+        // which throws `TypeError: Cannot read properties of undefined (reading 'remove')`.
+        for (const system of [
+          this.hooks,
+          this.remoteHandler.hooks,
+          this.snapshotHandler.hooks,
+          this.sharedHandler.hooks,
+          this.loaderHook,
+          this.bridgeHook,
+        ]) {
+          system.removePlugin = function legacyRemovePlugin(
+            pluginName: string,
+          ) {
+            const plugin = this.registerPlugins[pluginName] as Record<
+              string,
+              any
+            >;
+            if (!plugin) {
+              throw new Error(`The plugin "${pluginName}" is not registered.`);
+            }
+            Object.keys(plugin).forEach((key) => {
+              if (key !== 'name') {
+                // Intentionally unguarded: crashes if `this.lifecycle[key]` is undefined!
+                (this.lifecycle as any)[key].remove(plugin[key]);
+              }
+            });
+          };
+        }
+      }
+    }
+    helpers.global.setGlobalFederationConstructor(LegacyMF2Federation, true);
+    return {
+      legacyInstances,
+      restore: () => {
+        helpers.global.setGlobalFederationConstructor(previousCtor, true);
+      },
+    };
+  }
+
+  it('loads and releases cleanly on legacy MF 2.x constructor with non-.json Vmok semver snapshot.version and strict removePlugin', async () => {
+    const { legacyInstances, restore: restoreCtor } =
+      installLegacyMF2Constructor();
+    try {
+      const parent = createInstance({ name: 'legacy-arena-host', shared: {} });
+      const vmokSnapshot = {
+        ...snapshot('vmok-build-42'),
+        // Vmok semver version (does NOT contain '.json'!)
+        version: '1.0.42',
+        publicPath: 'https://cdn.arena.test/app/',
+        remoteEntry: 'vmok-remote-entry.js',
+        globalName: 'vmok_app_global',
+      };
+      const client: BridgeServiceClient = {
+        name,
+        expose: './App',
+        snapshot: vmokSnapshot,
+      };
+      let producer!: ModuleFederation;
+      const factory = () => ({ render() {}, destroy() {} });
+      const loadedUrls: string[] = [];
+      jest.mocked(sdk.loadScript).mockImplementation(async (url) => {
+        loadedUrls.push(url);
+        (globalThis as any).vmok_app_global = {
+          init() {
+            producer ||= createInstance({
+              name,
+              id: `${name}:vmok-build-42`,
+              remotes: [],
+            });
+          },
+          get: async (expose: string) => {
+            expect(expose).toBe('./App');
+            return () => ({ default: factory });
+          },
+        };
+      });
+
+      const loaded = await loadServiceClient(client, parent);
+      expect(loaded.factory).toBe(factory);
+      expect(legacyInstances.length).toBeGreaterThanOrEqual(3);
+      expect(loadedUrls).toEqual([
+        'https://cdn.arena.test/app/vmok-remote-entry.js',
+      ]);
+      // Nested producer was pinned via `initContainer` fallback since `afterInitRemote` is absent!
+      expect(
+        producer.options.plugins.some((p) =>
+          p?.name.startsWith('bridge-service-client-snapshots-'),
+        ),
+      ).toBe(true);
+      const clientRuntime = legacyInstances.find((ins) =>
+        ins.name.startsWith('bridge_service_client_'),
+      )!;
+      expect(clientRuntime).toBeDefined();
+      const pinnedName = Object.keys(clientRuntime.hooks.registerPlugins).find(
+        (k) => k.startsWith('bridge-service-client-snapshots-'),
+      )!;
+      expect(pinnedName).toBeDefined();
+      const registeredPlugin = clientRuntime.hooks.registerPlugins[
+        pinnedName
+      ] as Record<string, unknown>;
+      // Unsupported hooks must NOT be registered on legacy MF 2.x instances:
+      expect(registeredPlugin.afterInitRemote).toBeUndefined();
+      expect(registeredPlugin.loadRemoteSnapshot).toBeUndefined();
+      expect(typeof registeredPlugin.initContainer).toBe('function');
+
+      // Must release cleanly without triggering legacy `removePlugin` TypeError!
+      expect(() => loaded.release()).not.toThrow();
+      expect(
+        producer.options.plugins.filter((p) =>
+          p?.name.startsWith('bridge-service-client-snapshots-'),
+        ),
+      ).toEqual([]);
+      expect(Object.keys(globalThis.__GLOBAL_LOADING_REMOTE_ENTRY__)).toEqual(
+        [],
+      );
+      expect(
+        globalThis.__FEDERATION__.__INSTANCES__.filter((ins) =>
+          ins.name.startsWith('bridge_service_client_'),
+        ),
+      ).toEqual([]);
+    } finally {
+      delete (globalThis as any).vmok_app_global;
+      restoreCtor();
+    }
+  });
+
+  it('preserves the original loadRemote error without release() throwing or masking it on legacy MF 2.x constructor', async () => {
+    const { legacyInstances, restore: restoreCtor } =
+      installLegacyMF2Constructor();
+    try {
+      const parent = createInstance({
+        name: 'legacy-arena-host-fail',
+        shared: {},
+      });
+      const client: BridgeServiceClient = {
+        name,
+        expose: './App',
+        snapshot: {
+          ...snapshot('vmok-fail-1'),
+          version: '2.0.0',
+          publicPath: 'https://cdn.arena.test/fail/',
+          remoteEntry: 'vmok-remote-entry.js',
+        },
+      };
+      jest.mocked(sdk.loadScript).mockImplementation(async () => {
+        (globalThis as any)[name] = {
+          init() {},
+          get: async () => {
+            throw new Error('real expose chunk load failure');
+          },
+        };
+      });
+
+      await expect(loadServiceClient(client, parent)).rejects.toThrow(
+        'real expose chunk load failure',
+      );
+      expect(legacyInstances.length).toBeGreaterThanOrEqual(2);
+      expect(
+        globalThis.__FEDERATION__.__INSTANCES__.filter((ins) =>
+          ins.name.startsWith('bridge_service_client_'),
+        ),
+      ).toEqual([]);
+    } finally {
+      restoreCtor();
+    }
+  });
 });
