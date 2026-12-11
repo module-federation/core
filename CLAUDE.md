@@ -14,10 +14,10 @@ After integration, review the combined diff and run the affected checks from AGE
 
 ## Fixes and reviews
 
-Follow the behavioral evidence rules in AGENTS.md. For async ownership, caches, compatibility, removals, or test rewrites, use the focused [regression review procedure](.claude/skills/sokra-mode/references/regression-review.md).
+Follow the behavioral evidence rules in AGENTS.md. For async ownership, caches, compatibility, removals, or test rewrites, use the focused [regression review procedure](.agents/skills/sokra-mode/references/regression-review.md).
 
 Preserve consumer contracts, trace sibling callers, and validate review findings against the actual base and head. Prefer the smallest deterministic test that reaches the failing boundary. Docs-only changes follow AGENTS.md's lighter validation policy.
 
 ## Sokra mode
 
-When explicitly requested, use `/sokra-mode` and read [.claude/skills/sokra-mode/SKILL.md](.claude/skills/sokra-mode/SKILL.md). It is the shared architecture and review skill for Claude and Codex. Preserve its opt-in behavior and keep its rules in that shared location.
+When explicitly requested, use `/sokra-mode` through [.claude/skills/sokra-mode/SKILL.md](.claude/skills/sokra-mode/SKILL.md). This wrapper loads the canonical [.agents/skills/sokra-mode/SKILL.md](.agents/skills/sokra-mode/SKILL.md), which contains the shared architecture and review guidance for all clients. Preserve opt-in behavior and keep the rules and references in `.agents/skills/sokra-mode/`.

@@ -1,2 +1,6 @@
+interface:
+  display_name: 'Sokra Mode'
+  short_description: 'Review federation behavior and PR readiness'
+  default_prompt: 'Use $sokra-mode to review this Module Federation change and verify its consumer contracts, regression evidence, and PR readiness.'
 policy:
   allow_implicit_invocation: false
