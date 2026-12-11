@@ -10,6 +10,7 @@ import type {
   ReadOnlyGraph,
   SerializerOptions,
 } from 'metro';
+import type { ConfigT } from 'metro-config';
 import {
   createMetroConsumer,
   metroVersions,
@@ -17,7 +18,6 @@ import {
 } from './consumer';
 
 type Compatibility = typeof import('../../src/utils/metro-compat');
-type SerializerModule = typeof import('../../src/plugin/serializer');
 type Format = 'js' | 'mjs';
 
 async function load<T>(consumer: MetroConsumer, file: string, format: Format) {
@@ -31,7 +31,7 @@ async function load<T>(consumer: MetroConsumer, file: string, format: Format) {
 
 function createSerializerFixture(
   consumer: MetroConsumer,
-  { CountingSet }: Compatibility,
+  { CountingSet }: Pick<Compatibility, 'CountingSet'>,
   runtime: string,
 ) {
   const projectRoot = path.join(consumer.root, 'project');
@@ -123,14 +123,17 @@ function createSerializerFixture(
     graph: {
       dependencies: new Map(modules.map((item) => [item.path, item])),
     } as ReadOnlyGraph,
-    config: {
+    federation: {
       name: 'host',
       filename: 'host.bundle',
       remotes: { shop: 'shop@http://localhost/shop.bundle' },
       exposes: { './card': './src/index.js' },
-      shared: { lodash: {} },
+      shared: {
+        react: { requiredVersion: false },
+        'react-native': { requiredVersion: false },
+        lodash: { requiredVersion: false },
+      },
       shareStrategy: 'loaded-first' as const,
-      plugins: [],
       dts: false,
     },
   };
@@ -143,6 +146,10 @@ describe.each(metroVersions)(
     let runtimeFile: string;
     let runtimeSource: string;
     let transformRuntime: (source: string) => string;
+    const metroPrivate = <T = any>(file: string): T => {
+      const exported = consumer.require(`metro/private/${file}`);
+      return exported.default ?? exported;
+    };
 
     beforeAll(() => {
       consumer = createMetroConsumer(alias);
@@ -200,22 +207,33 @@ describe.each(metroVersions)(
                   path.join(consumer.root, 'public-entry.mjs'),
                 ).href
               );
-        expect(typeof api.withModuleFederation).toBe('function');
-        const compat = await load<Compatibility>(
-          consumer,
-          'utils/metro-compat',
-          format,
-        );
-        const { getModuleFederationSerializer } = await load<SerializerModule>(
-          consumer,
-          'plugin/serializer',
-          format,
-        );
         const runtime = transformRuntime(runtimeSource);
-        const fixture = createSerializerFixture(consumer, compat, runtime);
-        const serializer = getModuleFederationSerializer(fixture.config, true);
-        if (!serializer) throw new Error('Expected a custom serializer');
+        const fixture = createSerializerFixture(
+          consumer,
+          { CountingSet: metroPrivate('lib/CountingSet') },
+          runtime,
+        );
         const { entry, preModules, graph, options } = fixture;
+        mkdirSync(options.projectRoot, { recursive: true });
+        writeFileSync(
+          path.join(options.projectRoot, 'package.json'),
+          JSON.stringify({ name: 'host' }),
+        );
+        const { getDefaultConfig } = consumer.require(
+          'metro-config',
+        ) as typeof import('metro-config');
+        const command = process.argv[2];
+        process.argv[2] = 'bundle-mf-remote';
+        let serializer: ConfigT['serializer']['customSerializer'];
+        try {
+          serializer = api.withModuleFederation(
+            await getDefaultConfig(options.projectRoot),
+            fixture.federation,
+          ).serializer.customSerializer;
+        } finally {
+          process.argv[2] = command;
+        }
+        if (!serializer) throw new Error('Expected a custom serializer');
         const main = {
           __DEV__: false,
           __METRO_GLOBAL_PREFIX__: 'host',
@@ -282,8 +300,10 @@ describe.each(metroVersions)(
         expect(
           await serializer(nodeEntry, preModules, nodeGraph, nodeOptions),
         ).toBe(
-          compat.bundleToString(
-            compat.baseJSBundle(nodeEntry, preModules, nodeGraph, nodeOptions),
+          metroPrivate<Compatibility['bundleToString']>('lib/bundleToString')(
+            metroPrivate<Compatibility['baseJSBundle']>(
+              'DeltaBundler/Serializers/baseJSBundle',
+            )(nodeEntry, preModules, nodeGraph, nodeOptions),
           ).code,
         );
       },
