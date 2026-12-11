@@ -1,13 +1,17 @@
+import path from 'node:path';
 import type { Resolution } from 'metro-resolver';
 
-export function createModulePathRemapper() {
+export function createModulePathRemapper(serverRoot: string) {
   const mappings = new Map<string, string>();
   const reverseMappings = new Map<string, string>();
 
   return {
     addMapping(originalPath: string, overridePath: string) {
-      mappings.set(originalPath, overridePath);
-      reverseMappings.set(overridePath, originalPath);
+      // Metro derives async bundle URLs relative to its server root. Resolutions
+      // must stay absolute so a different process cwd cannot change those URLs.
+      const absoluteOverridePath = path.resolve(serverRoot, overridePath);
+      mappings.set(originalPath, absoluteOverridePath);
+      reverseMappings.set(absoluteOverridePath, originalPath);
     },
     removeMapping(originalPath: string) {
       const overridePath = mappings.get(originalPath);
