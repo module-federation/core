@@ -7,8 +7,9 @@ import { resetFederationGlobalInfo } from '../src/global';
 
 const remoteName = 'manifestRetryRemote';
 const remoteId = `${remoteName}/Card`;
-const loaded = { value: 'remote loaded' };
+const loaded = { entry: '/remote-entry.js', expose: './Card' };
 const servers: Array<() => Promise<void>> = [];
+class TransientHookError extends Error {}
 type FirstResponse = { status: number; body: string } | 'disconnect';
 type ManifestEvent = Parameters<
   NonNullable<ModuleFederationRuntimePlugin['afterLoadManifest']>
@@ -80,9 +81,12 @@ function createHost(
     plugins: [
       {
         name: 'test-container',
-        loadEntry: () => ({
+        loadEntry: ({ remoteInfo }) => ({
           init() {},
-          get: () => async () => loaded,
+          get: (expose: string) => async () => ({
+            entry: new URL(remoteInfo.entry).pathname,
+            expose,
+          }),
         }),
       },
       ...plugins,
@@ -188,7 +192,7 @@ describe('manifest loading retry', () => {
       });
       let attempts = 0;
       const failOnce = () => {
-        if (++attempts === 1) throw new Error('hook unavailable');
+        if (++attempts === 1) throw new TransientHookError();
       };
       const plugin: ModuleFederationRuntimePlugin = { name: 'transient-hook' };
       if (hook === 'loadRemoteSnapshot') {
@@ -201,7 +205,9 @@ describe('manifest loading retry', () => {
       }
       const host = createHost(remote.url, [plugin]);
 
-      await expect(host.loadRemote(remoteId)).rejects.toThrow();
+      await expect(host.loadRemote(remoteId)).rejects.toThrow(
+        TransientHookError,
+      );
       await expect(host.loadRemote(remoteId)).resolves.toEqual(loaded);
       expect(attempts).toBe(2);
       expect(remote.requests()).toBe(requests);
@@ -275,7 +281,7 @@ describe('manifest loading retry', () => {
     'uses the replacement manifest after a late %s from the original request',
     async (outcome) => {
       const previous = manifest();
-      previous.metaData.buildInfo.buildVersion = '0.9.0';
+      previous.metaData.remoteEntry.name = 'previous-entry.js';
       const remote = await serveManifest({
         status: 200,
         body: JSON.stringify(previous),
@@ -283,43 +289,37 @@ describe('manifest loading retry', () => {
       const blocked = deferred();
       const release = deferred();
       let rejectSnapshots = outcome === 'failure';
-      const versions: Array<string | undefined> = [];
-      const observer: ModuleFederationRuntimePlugin = {
-        name: 'snapshot-versions',
-        afterLoadSnapshot(args) {
-          versions.push(args.remoteSnapshot.buildVersion);
-          return args;
-        },
-      };
       const host = createHost(remote.url, [
-        observer,
         {
           name: 'delay-original-manifest',
-          async afterLoadManifest({ manifestJson, cached }) {
+          async afterLoadManifest({ manifestJson }) {
             if (
-              !cached &&
-              manifestJson?.metaData.buildInfo.buildVersion === '0.9.0'
+              manifestJson?.metaData.remoteEntry.name === 'previous-entry.js'
             ) {
               blocked.resolve();
               await release.promise;
             }
           },
           loadRemoteSnapshot(args) {
-            if (rejectSnapshots)
-              throw new Error('transient snapshot hook failure');
+            if (rejectSnapshots) throw new TransientHookError();
             return args;
           },
         },
       ]);
       const first = Promise.allSettled([host.loadRemote(remoteId)]);
       try {
-        await blocked.promise;
+        await Promise.race([
+          blocked.promise,
+          first.then(() => {
+            throw new Error('The first load finished before the manifest hook');
+          }),
+        ]);
         host.registerRemotes([{ name: remoteName, entry: remote.url }], {
           force: true,
         });
         const replacement = host.loadRemote(remoteId);
         if (rejectSnapshots) {
-          await expect(replacement).rejects.toThrow();
+          await expect(replacement).rejects.toThrow(TransientHookError);
         } else {
           await expect(replacement).resolves.toEqual(loaded);
         }
@@ -329,14 +329,9 @@ describe('manifest loading retry', () => {
         );
         // Retry on the same host to exercise its parsed manifest cache.
         // After success, a fresh host reads the published global snapshot.
-        const reader = rejectSnapshots
-          ? host
-          : createHost(remote.url, [observer]);
+        const reader = rejectSnapshots ? host : createHost(remote.url);
         rejectSnapshots = false;
         await expect(reader.loadRemote(remoteId)).resolves.toEqual(loaded);
-        expect(versions).toEqual(
-          outcome === 'failure' ? ['1.0.0'] : ['1.0.0', '0.9.0', '1.0.0'],
-        );
         expect(remote.requests()).toBe(2);
       } finally {
         release.resolve();
