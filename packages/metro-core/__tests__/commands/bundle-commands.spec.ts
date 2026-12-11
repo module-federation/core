@@ -1,9 +1,11 @@
 import fs from 'node:fs';
+import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import { afterAll, afterEach, describe, expect, it } from '@rstest/core';
 import bundleFederatedHost from '../../src/commands/bundle-host';
 import bundleFederatedRemote from '../../src/commands/bundle-remote';
+import { withModuleFederation } from '../../src/plugin';
 
 describe('bundle commands in an Expo app', () => {
   const tmpDir = fs.realpathSync(
@@ -84,4 +86,146 @@ describe('bundle commands in an Expo app', () => {
       ).toEqual({ fixture: '.env.production', nodeEnv: 'production' });
     },
   );
+});
+
+describe('bundle-mf-remote in a workspace project', () => {
+  const localRequire = createRequire(import.meta.url);
+  const metroRequire = createRequire(localRequire.resolve('metro'));
+  const testGlobal = globalThis as { __MF_REMOTE_TEST_CONFIG__?: unknown };
+
+  it("requests exposed and shared bundles relative to Metro's server root", async () => {
+    const workspace = fs.realpathSync(
+      fs.mkdtempSync(path.join(os.tmpdir(), 'mf-metro-remote-')),
+    );
+    const project = path.join(workspace, 'apps/remote');
+    const write = (name: string, contents: string) => {
+      const file = path.join(project, name);
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, contents);
+    };
+    const argv = [...process.argv];
+    const nodeEnv = process.env.NODE_ENV;
+    try {
+      write('package.json', '{"name":"remote","version":"1.0.0"}');
+      write('src/native.js', 'module.exports = "native";');
+      write(
+        'babel.config.json',
+        JSON.stringify({
+          presets: [localRequire.resolve('@babel/preset-typescript')],
+          plugins: [
+            localRequire.resolve('@babel/plugin-transform-modules-commonjs', {
+              paths: [localRequire.resolve('@babel/preset-env')],
+            }),
+          ],
+        }),
+      );
+      write(
+        'node_modules/react/package.json',
+        '{"name":"react","version":"19.0.0"}',
+      );
+      write('node_modules/react/index.js', 'module.exports = {};');
+      write(
+        'node_modules/react-native/package.json',
+        '{"name":"react-native","version":"0.80.0"}',
+      );
+      write('node_modules/react-native/index.js', 'module.exports = {};');
+      write('node_modules/react-native/Libraries/Core/InitializeCore.js', '');
+      write(
+        'node_modules/react-native/Libraries/Network/RCTNetworking.js',
+        'module.exports = {};',
+      );
+      write(
+        'node_modules/@module-federation/runtime/index.js',
+        'exports.init = () => ({ initializeSharing: () => [] });',
+      );
+      write(
+        'node_modules/@expo/metro-runtime/src/async-require/buildAsyncRequire.js',
+        'exports.buildAsyncRequire = () => {};',
+      );
+      write(
+        'metro.config.js',
+        'module.exports = globalThis.__MF_REMOTE_TEST_CONFIG__;',
+      );
+
+      const config =
+        await localRequire('metro-config').getDefaultConfig(project);
+      config.watchFolders = [
+        workspace,
+        path.dirname(
+          localRequire.resolve('../../src/modules/metroCorePlugin.ts'),
+        ),
+        path.dirname(metroRequire.resolve('metro-runtime/package.json')),
+      ];
+      config.maxWorkers = 1;
+      config.resolver.useWatchman = false;
+      config.resolver.nodeModulesPaths = [path.join(project, 'node_modules')];
+      config.reporter = { update() {} };
+      config.transformer.babelTransformerPath = metroRequire.resolve(
+        config.transformer.babelTransformerPath,
+      );
+      config.transformer.asyncRequireModulePath = metroRequire.resolve(
+        'metro-runtime/src/modules/asyncRequire',
+      );
+      config.server.unstable_serverRoot = workspace;
+      process.argv[2] = 'bundle-mf-remote';
+      testGlobal.__MF_REMOTE_TEST_CONFIG__ = withModuleFederation(config, {
+        name: 'remote',
+        filename: 'remote.bundle',
+        exposes: { './native': './src/native.js' },
+        shared: {
+          react: { singleton: true, eager: false, requiredVersion: '19.0.0' },
+          'react-native': {
+            singleton: true,
+            eager: false,
+            requiredVersion: '0.80.0',
+          },
+        },
+        dts: false,
+      });
+
+      const noop = () => undefined;
+      await bundleFederatedRemote(
+        [],
+        {
+          root: project,
+          platforms: {},
+          reactNativePath: path.join(project, 'node_modules/react-native'),
+          logger: {
+            success: noop,
+            info: noop,
+            warn: noop,
+            error: noop,
+            debug: noop,
+            log: noop,
+          },
+        } as never,
+        { dev: false, platform: 'ios' } as never,
+      );
+
+      const output = path.join(project, 'dist/ios');
+      const container = fs.readFileSync(
+        path.join(output, 'remote.bundle'),
+        'utf-8',
+      );
+      for (const bundle of [
+        'exposed/native.bundle',
+        'shared/react.bundle',
+        'shared/react-native.bundle',
+      ]) {
+        expect(fs.existsSync(path.join(output, bundle))).toBe(true);
+        expect(container).toContain(
+          `"/${bundle}?modulesOnly=true&runModule=false"`,
+        );
+      }
+    } finally {
+      process.argv = argv;
+      process.env.NODE_ENV = nodeEnv;
+      delete testGlobal.__MF_REMOTE_TEST_CONFIG__;
+      delete global.__METRO_FEDERATION_CONFIG;
+      delete global.__METRO_FEDERATION_ORIGINAL_ENTRY_PATH;
+      delete global.__METRO_FEDERATION_REMOTE_ENTRY_PATH;
+      delete global.__METRO_FEDERATION_MANIFEST_PATH;
+      fs.rmSync(workspace, { recursive: true, force: true });
+    }
+  }, 60000);
 });
