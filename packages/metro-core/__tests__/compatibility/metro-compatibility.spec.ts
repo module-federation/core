@@ -222,12 +222,13 @@ describe.each(metroVersions)(
         const { getDefaultConfig } = consumer.require(
           'metro-config',
         ) as typeof import('metro-config');
+        const defaultConfig = await getDefaultConfig(options.projectRoot);
         const command = process.argv[2];
         process.argv[2] = 'bundle-mf-remote';
         let serializer: ConfigT['serializer']['customSerializer'];
         try {
           serializer = api.withModuleFederation(
-            await getDefaultConfig(options.projectRoot),
+            defaultConfig,
             fixture.federation,
           ).serializer.customSerializer;
         } finally {
