@@ -1,3 +1,4 @@
+const { execSync } = require('node:child_process');
 const { default: commands } = require('@module-federation/metro/commands');
 
 const {
@@ -8,19 +9,38 @@ const {
   loadMetroConfig,
 } = commands;
 
+function bundleHostWithNativeConfig(argv, config, args) {
+  if (args.loadConfig == null && args.configCmd == null) {
+    return bundleFederatedHost(argv, config, args);
+  }
+
+  // Match react-native/scripts/bundle.js: Xcode can supply a serialized
+  // config or a command that produces one, independently of CLI discovery.
+  const nativeConfig = JSON.parse(
+    args.loadConfig != null
+      ? args.loadConfig.replace(/^\W*'/, '').replace(/'\W*$/, '')
+      : execSync(args.configCmd.trim(), { encoding: 'utf8' }),
+  );
+  if (nativeConfig == null) {
+    throw new Error('No config provided');
+  }
+  return bundleFederatedHost(argv, nativeConfig, args);
+}
+
 const bundleMFHostCommand = {
   name: 'bundle-mf-host',
   description: 'Bundles a Module Federation host',
-  func: bundleFederatedHost,
+  func: bundleHostWithNativeConfig,
   options: [
     ...bundleFederatedHostOptions,
     {
-      // React Native's Xcode build script passes this option to whichever
-      // bundle command it runs, unless CONFIG_JSON is set, to load the
-      // project config. Community CLI has loaded it already.
-      name: '--config-cmd [string]',
+      name: '--config-cmd <string>',
       description:
-        '[Internal] Passed by the Xcode build script. Has no effect.',
+        '[Internal] Command that produces the native project config as JSON.',
+    },
+    {
+      name: '--load-config <string>',
+      description: '[Internal] Native project config supplied as JSON.',
     },
   ],
 };

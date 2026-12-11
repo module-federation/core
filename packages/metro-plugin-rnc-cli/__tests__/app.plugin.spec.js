@@ -26,11 +26,17 @@ const EXPO_XCODE_ENV = `# Customize the NODE_BINARY variable here.
 export NODE_BINARY=$(command -v node)
 `;
 
-const buildGradleWith = (cliFile) =>
-  EXPO_BUILD_GRADLE.replace(
-    /^( {4}cliFile = ).*\n.*$/m,
-    `$1new File(rootDir, "${cliFile}")\n    bundleCommand = "bundle-mf-host"`,
-  );
+const gradleBundleBlock = (cliFile) =>
+  `// @generated begin module-federation-metro-bundle
+react {
+    cliFile = new File(rootDir, "${cliFile}")
+    bundleCommand = "bundle-mf-host"
+}
+// @generated end module-federation-metro-bundle
+`;
+
+const buildGradleWith = (cliFile, contents = EXPO_BUILD_GRADLE) =>
+  `${contents}${gradleBundleBlock(cliFile)}`;
 
 const xcodeEnvBlock = (cliPath) =>
   `# Bundle with Module Federation (${PACKAGE_NAME})
@@ -60,10 +66,14 @@ module.exports = {
     ),
   withAppBuildGradle: (config, mod) =>
     withMod(config, (projectRoot) => {
-      const file = path.join(projectRoot, 'android/app/build.gradle');
+      const groovyFile = path.join(projectRoot, 'android/app/build.gradle');
+      const file = fs.existsSync(groovyFile) ? groovyFile : groovyFile + '.kts';
       const result = mod({
         modRequest: { projectRoot },
-        modResults: { contents: fs.readFileSync(file, 'utf8') },
+        modResults: {
+          contents: fs.readFileSync(file, 'utf8'),
+          language: file.endsWith('.kts') ? 'kt' : 'groovy',
+        },
       });
       fs.writeFileSync(file, result.modResults.contents);
     }),
@@ -174,6 +184,24 @@ describe('app.plugin.js', () => {
     expect(read('android/app/build.gradle')).toBe(buildGradle);
   });
 
+  it('recognizes generated blocks after native files are converted to CRLF', () => {
+    installCli(projectRoot);
+    prebuild();
+    const xcodeEnv = read('ios/.xcode.env').replaceAll('\n', '\r\n');
+    const buildGradle = read('android/app/build.gradle').replaceAll(
+      '\n',
+      '\r\n',
+    );
+    write('ios/.xcode.env', xcodeEnv);
+    write('android/app/build.gradle', buildGradle);
+
+    prebuild();
+    prebuild();
+
+    expect(read('ios/.xcode.env')).toBe(xcodeEnv);
+    expect(read('android/app/build.gradle')).toBe(buildGradle);
+  });
+
   it('follows the CLI when it moves before prebuild runs again', () => {
     installCli(projectRoot);
     prebuild();
@@ -227,14 +255,83 @@ describe('app.plugin.js', () => {
     );
   });
 
-  it('fails when build.gradle only has the commented defaults', () => {
+  it('preserves multiline Gradle assignments', () => {
     installCli(projectRoot);
+    const contents = EXPO_BUILD_GRADLE.replace(
+      /^ {4}cliFile = .*$/m,
+      `    cliFile = new File(
+        ["node", "--print", "require.resolve('@expo/cli', { paths: [require.resolve('expo/package.json')] })"]
+            .execute(null, rootDir).text.trim()
+    )`,
+    );
+    write('android/app/build.gradle', contents);
+
+    prebuild();
+
+    expect(read('android/app/build.gradle')).toBe(
+      buildGradleWith(`../${CLI_PACKAGE}/build/bin.js`, contents),
+    );
+  });
+
+  it('preserves commented Gradle examples before the active configuration', () => {
+    installCli(projectRoot);
+    const contents = `/* Previous React Native configuration:
+cliFile = file("../../node_modules/react-native/cli.js")
+bundleCommand = "bundle"
+*/
+${EXPO_BUILD_GRADLE}`;
+    write('android/app/build.gradle', contents);
+
+    prebuild();
+
+    expect(read('android/app/build.gradle')).toBe(
+      buildGradleWith(`../${CLI_PACKAGE}/build/bin.js`, contents),
+    );
+  });
+
+  it('keeps user Gradle content outside its generated block', () => {
+    installCli(projectRoot);
+    prebuild();
+    const extraConfig = '\nreact {\n    extraPackagerArgs = ["--verbose"]\n}\n';
     write(
       'android/app/build.gradle',
-      EXPO_BUILD_GRADLE.replace(/^ {4}cliFile.*\n/m, ''),
+      `${read('android/app/build.gradle')}${extraConfig}`,
     );
 
-    expect(prebuild).toThrow('`cliFile`');
+    prebuild();
+    prebuild();
+
+    expect(read('android/app/build.gradle')).toBe(
+      buildGradleWith(
+        `../${CLI_PACKAGE}/build/bin.js`,
+        `${EXPO_BUILD_GRADLE}${extraConfig}`,
+      ),
+    );
+  });
+
+  it('configures Gradle when the template only has commented defaults', () => {
+    installCli(projectRoot);
+    const contents = EXPO_BUILD_GRADLE.replace(
+      /^ {4}(?:cliFile|bundleCommand) = .*\n/gm,
+      '',
+    );
+    write('android/app/build.gradle', contents);
+
+    prebuild();
+
+    expect(read('android/app/build.gradle')).toBe(
+      buildGradleWith(`../${CLI_PACKAGE}/build/bin.js`, contents),
+    );
+  });
+
+  it('rejects Kotlin Gradle scripts without writing Groovy into them', () => {
+    installCli(projectRoot);
+    fs.rmSync(file('android/app/build.gradle'));
+    const contents = 'react {\n    bundleCommand.set("export:embed")\n}\n';
+    write('android/app/build.gradle.kts', contents);
+
+    expect(prebuild).toThrow('Groovy android/app/build.gradle');
+    expect(read('android/app/build.gradle.kts')).toBe(contents);
   });
 
   it('names the package to install when the CLI is missing', () => {

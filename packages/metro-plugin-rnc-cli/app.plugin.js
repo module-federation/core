@@ -36,6 +36,12 @@ module.exports = function withModuleFederationBundle(config) {
   ]);
 
   return withAppBuildGradle(config, (modConfig) => {
+    if (modConfig.modResults.language !== 'groovy') {
+      throw new Error(
+        'Module Federation config plugin only supports Groovy android/app/build.gradle. ' +
+          'For Kotlin Gradle scripts, configure bundle-mf-host manually instead of this config plugin.',
+      );
+    }
     modConfig.modResults.contents = setGradleBundleCommand(
       modConfig.modResults.contents,
       findCliPath(modConfig.modRequest.projectRoot),

@@ -13,6 +13,8 @@ const CLI_BIN = 'build/bin.js';
 const XCODE_ENV_HEADER =
   '# Bundle with Module Federation (@module-federation/metro-plugin-rnc-cli)';
 const XCODE_ENV_EXPORTS = ['export BUNDLE_COMMAND=', 'export CLI_PATH='];
+const GRADLE_BLOCK_BEGIN = '// @generated begin module-federation-metro-bundle';
+const GRADLE_BLOCK_END = '// @generated end module-federation-metro-bundle';
 
 /**
  * Finds React Native Community CLI the way Node.js would from the project and
@@ -46,7 +48,8 @@ function findCliPath(projectRoot) {
  * Expo CLI. React Native's bundle script runs in the project root.
  */
 function setXcodeBundleCommand(contents, cliPath) {
-  const lines = contents.split('\n');
+  const newline = contents.includes('\r\n') ? '\r\n' : '\n';
+  const lines = contents.split(/\r?\n/);
   // the lines of an earlier prebuild: the header, the plugin's own exports
   // right after it, and the empty line before it. Any other line stays.
   const header = lines.indexOf(XCODE_ENV_HEADER);
@@ -62,39 +65,41 @@ function setXcodeBundleCommand(contents, cliPath) {
     lines.splice(start, end - start);
   }
 
-  const before = lines.join('\n').trimEnd();
+  const before = lines.join(newline).trimEnd();
   return [
     ...(before ? [before, ''] : []),
     XCODE_ENV_HEADER,
     `export BUNDLE_COMMAND=${BUNDLE_COMMAND}`,
     `export CLI_PATH="${cliPath}"`,
     '',
-  ].join('\n');
+  ].join(newline);
 }
 
 /**
  * Sets the bundle command and CLI in the contents of
- * `android/app/build.gradle`, replacing the ones Expo's template assigns.
+ * `android/app/build.gradle`. A final React extension block overrides Expo's
+ * defaults without rewriting the project's own Gradle expressions.
  */
 function setGradleBundleCommand(contents, cliPath) {
-  const assignments = {
-    cliFile: `new File(rootDir, ${JSON.stringify(`../${cliPath}`)})`,
-    bundleCommand: JSON.stringify(BUNDLE_COMMAND),
-  };
-
-  return Object.entries(assignments).reduce((result, [property, value]) => {
-    // the assignment in use, not the commented defaults of the template
-    const assignment = new RegExp(`^([ \\t]*)${property} = .*$`, 'm');
-    if (!assignment.test(result)) {
-      throw new Error(
-        `Module Federation could not set the bundle command: android/app/build.gradle does not assign \`${property}\`.`,
-      );
-    }
-    return result.replace(
-      assignment,
-      (_match, indent) => `${indent}${property} = ${value}`,
-    );
-  }, contents);
+  const newline = contents.includes('\r\n') ? '\r\n' : '\n';
+  const generatedBlock = new RegExp(
+    `^${GRADLE_BLOCK_BEGIN}\\r?\\n[\\s\\S]*?^${GRADLE_BLOCK_END}(?:\\r?\\n|$)`,
+    'gm',
+  );
+  // Own only this marked block. Keep user content intact, including anything
+  // added after an earlier prebuild, and apply the overrides last.
+  const before = contents.replace(generatedBlock, '');
+  const separator = before && !before.endsWith('\n') ? newline : '';
+  const block = [
+    GRADLE_BLOCK_BEGIN,
+    'react {',
+    `    cliFile = new File(rootDir, ${JSON.stringify(`../${cliPath}`)})`,
+    `    bundleCommand = ${JSON.stringify(BUNDLE_COMMAND)}`,
+    '}',
+    GRADLE_BLOCK_END,
+    '',
+  ].join(newline);
+  return `${before}${separator}${block}`;
 }
 
 module.exports = {

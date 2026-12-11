@@ -10,11 +10,13 @@ Module Federation for React Native Community CLI using Metro bundler. This plugi
 npm install --save-dev @module-federation/metro-plugin-rnc-cli
 ```
 
-2. In an Expo app, also install React Native Community CLI and add the config plugin to your app config:
+2. In an Expo app, also install the React Native Community CLI version that matches your app's React Native version. Choose it from the [CLI compatibility table](https://github.com/react-native-community/cli#compatibility). For example, React Native 0.80.x uses CLI 19:
 
 ```bash
-npm install --save-dev @react-native-community/cli
+npm install --save-dev @react-native-community/cli@^19.0.0
 ```
+
+Then add the config plugin to your app config:
 
 ```json
 {
