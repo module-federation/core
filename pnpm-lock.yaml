@@ -3288,10 +3288,10 @@ importers:
         specifier: workspace:*
         version: link:../sdk
       commander:
-        specifier: 11.1.0
+        specifier: ^11.1.0
         version: 11.1.0
       jiti:
-        specifier: 2.4.2
+        specifier: ^2.4.2
         version: 2.4.2
     devDependencies:
       '@types/node':
@@ -3359,13 +3359,13 @@ importers:
         specifier: ^0.6.1
         version: 0.6.1
       isomorphic-ws:
-        specifier: 5.0.0
+        specifier: ^5.0.0
         version: 5.0.0(ws@8.23.1)
       undici:
-        specifier: 7.30.1
+        specifier: ^7.30.1
         version: 7.30.1
       ws:
-        specifier: 8.23.1
+        specifier: ^8.23.1
         version: 8.23.1
     devDependencies:
       '@module-federation/runtime':
@@ -3438,10 +3438,10 @@ importers:
         specifier: workspace:*
         version: link:../webpack-bundler-runtime
       schema-utils:
-        specifier: 4.5.0
+        specifier: ^4.5.0
         version: 4.5.0
       tapable:
-        specifier: 2.3.0
+        specifier: ^2.3.0
         version: 2.3.0
       vue-tsc:
         specifier: '>=1.0.24'
