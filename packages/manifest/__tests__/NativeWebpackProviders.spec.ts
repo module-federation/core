@@ -175,3 +175,30 @@ it('keeps Rspack structural identities when readable stats names are present', (
     layer: '服务端',
   });
 });
+
+it('records the provided version when a consumer requires a different one', () => {
+  const provider = {
+    moduleType: 'provide-module',
+    identifier: 'provide module (default) pkg@2.0.0|./shared.js',
+    name: 'provide shared module (default) pkg@2.0.0 = ./shared.js',
+    layer: null,
+  };
+  const consumer = {
+    moduleType: 'consume-shared-module',
+    identifier:
+      'consume-shared-module|default|pkg|=1.0.0|true|/virtual/shared.js|false|false',
+    name: 'consume shared module (default) pkg@=1.0.0 (strict) (fallback: ./shared.js)',
+    layer: null,
+  };
+  for (const modules of [
+    [provider, consumer],
+    [consumer, provider],
+  ]) {
+    const { sharedMap } = new ModuleHandler({ name: 'host' }, modules, {
+      bundler: 'webpack',
+    }).collect();
+    expect(Object.values(sharedMap)).toEqual([
+      expect.objectContaining({ name: 'pkg', version: '2.0.0' }),
+    ]);
+  }
+});
