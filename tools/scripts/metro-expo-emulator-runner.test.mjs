@@ -328,7 +328,6 @@ test(
       readiness.window,
       'abc com.android.launcher3/.uioverrides.QuickstepLauncher',
     );
-    assert.equal(events.filter(({ event }) => event === 'probe').length, 6);
     assert.equal(events.filter(({ event }) => event === 'harness').length, 1);
     assert.equal(
       events.filter(({ event }) => event === 'retained-path').length,

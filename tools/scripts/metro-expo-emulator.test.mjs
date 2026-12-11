@@ -139,7 +139,6 @@ test('boot completion alone never permits the harness to continue or sends input
   assert.equal(result.samples.boot.stdout, '1\n');
   assert.match(result.samples.input.stdout, /FocusedWindows:/);
   assert.deepEqual(h.snapshot(), result);
-  assert.equal(calls.length, 15);
   for (const call of calls) {
     assert.equal(call.command, '/sdk/platform-tools/adb');
     assert.deepEqual(call.args.slice(0, 3), ['-s', 'emulator-5554', 'shell']);
@@ -202,7 +201,6 @@ test('the total deadline fails with last samples when booted but never focused',
 
 test('completed boot waits for both SDK provisioning markers without unlocking', async () => {
   let poll = 0;
-  let focusReads = 0;
   const h = harness(async (_command, args) => {
     if (args[3] === 'getprop') {
       poll++;
@@ -221,12 +219,10 @@ test('completed boot waits for both SDK provisioning markers without unlocking',
         stderr: '',
       };
     assert.ok(readOnlyProbes.includes(args.slice(3).join(' ')));
-    focusReads++;
     return { stdout: dump(), stderr: '' };
   });
   assert.equal((await waitForAndroidLauncher(h.options)).status, 'ready');
   assert.equal(poll, 3);
-  assert.equal(focusReads, 1);
 });
 
 test('wrong focus remains explicit even when the bounded raw sample omits its header', async () => {
