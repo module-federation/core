@@ -52,32 +52,19 @@ export function splitSharedIdentifier(
   scopeTokenIndex: number,
 ): { tokens: string[]; layer?: string } {
   const tokens = identifier.split(' ');
-  const prefixTokens = tokens.slice(0, scopeTokenIndex);
   const scopeAndRest = tokens.slice(scopeTokenIndex).join(' ');
-  if (!scopeAndRest.startsWith('(')) return { tokens };
-
-  const scopeMatch = scopeAndRest.match(/^\([^)]*\)(?=\s|$)/);
-  if (!scopeMatch) return { tokens };
-
-  const rawScopeToken = tokens[scopeTokenIndex];
-  const scopeToken = scopeMatch[0];
-  const remainder = scopeAndRest.slice(scopeToken.length).trimStart();
-  const layered = remainder.match(/^\((.*)\) (\S+@[\s\S]*)$/);
-  const normalizedTokens = [
-    ...prefixTokens,
-    scopeToken,
-    ...(layered ? layered[2].split(' ') : remainder.split(' ')),
-  ];
-
-  if (!layered) {
-    return scopeToken === rawScopeToken
-      ? { tokens }
-      : { tokens: normalizedTokens };
-  }
-
+  // A scope name may contain spaces, so read it up to its closing parenthesis.
+  const scope = scopeAndRest.match(/^\([^)]*\)(?= |$)/)?.[0];
+  if (!scope) return { tokens };
+  const rest = scopeAndRest.slice(scope.length + 1);
+  const layered = rest.match(/^\((.*)\) (\S+@[\s\S]*)$/);
   return {
-    tokens: normalizedTokens,
-    layer: layered[1],
+    tokens: [
+      ...tokens.slice(0, scopeTokenIndex),
+      scope,
+      ...(layered ? layered[2] : rest).split(' '),
+    ],
+    layer: layered?.[1],
   };
 }
 
