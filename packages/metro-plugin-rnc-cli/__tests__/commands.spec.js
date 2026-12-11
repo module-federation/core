@@ -23,6 +23,7 @@ describe('bundle-mf-host native config arguments', () => {
     root: '/native-project',
     reactNativePath: '/native-project/node_modules/react-native',
     platforms: { ios: {}, android: {} },
+    label: "quoted '",
   };
 
   beforeEach(() => {
@@ -57,6 +58,8 @@ describe('bundle-mf-host native config arguments', () => {
   it.each([
     ['unquoted', (json) => json],
     ['shell-quoted', (json) => `'${json}'`],
+    ['whitespace-wrapped', (json) => ` \n\t${json}\r\n `],
+    ['whitespace-wrapped shell-quoted', (json) => ` \n\t'${json}'\r\n `],
   ])(
     'uses %s CONFIG_JSON before a config command or the CLI config',
     (_name, quote) => {
@@ -112,6 +115,16 @@ describe('bundle-mf-host native config arguments', () => {
     expect(() =>
       bundleMFHostCommand.func([], cliConfig, {
         configCmd: 'node native-config.js',
+      }),
+    ).toThrow(SyntaxError);
+
+    expect(commands.bundleFederatedHost).not.toHaveBeenCalled();
+  });
+
+  it('removes only one paired single-quote wrapper', () => {
+    expect(() =>
+      bundleMFHostCommand.func([], cliConfig, {
+        loadConfig: `''${JSON.stringify(nativeConfig)}''`,
       }),
     ).toThrow(SyntaxError);
 

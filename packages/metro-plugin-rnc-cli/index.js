@@ -16,11 +16,20 @@ function bundleHostWithNativeConfig(argv, config, args) {
 
   // Match react-native/scripts/bundle.js: Xcode can supply a serialized
   // config or a command that produces one, independently of CLI discovery.
-  const nativeConfig = JSON.parse(
-    args.loadConfig != null
-      ? args.loadConfig.replace(/^\W*'/, '').replace(/'\W*$/, '')
-      : execSync(args.configCmd.trim(), { encoding: 'utf8' }),
-  );
+  let configJson;
+  if (args.loadConfig != null) {
+    configJson = args.loadConfig.trim();
+    if (
+      configJson.length > 1 &&
+      configJson.startsWith("'") &&
+      configJson.endsWith("'")
+    ) {
+      configJson = configJson.slice(1, -1);
+    }
+  } else {
+    configJson = execSync(args.configCmd.trim(), { encoding: 'utf8' });
+  }
+  const nativeConfig = JSON.parse(configJson);
   if (nativeConfig == null) {
     throw new Error('No config provided');
   }
