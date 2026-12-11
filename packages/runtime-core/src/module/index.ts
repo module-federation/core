@@ -96,16 +96,20 @@ class Module {
   remoteEntryExports?: RemoteEntryExports;
   lib: RemoteEntryExports | undefined = undefined;
   host: ModuleFederation;
+  private readonly onEntrySettled?: (remoteInfo: RemoteInfo) => void;
 
   constructor({
     remoteInfo,
     host,
+    onEntrySettled,
   }: {
     remoteInfo: RemoteInfo;
     host: ModuleFederation;
+    onEntrySettled?: (remoteInfo: RemoteInfo) => void;
   }) {
     this.remoteInfo = remoteInfo;
     this.host = host;
+    this.onEntrySettled = onEntrySettled;
   }
 
   async getEntry(
@@ -119,20 +123,24 @@ class Module {
       url: this.remoteInfo.entry,
       expose,
     };
-    const remoteEntryExports = await getRemoteEntry({
-      origin: this.host,
-      remoteInfo: this.remoteInfo,
-      remoteEntryExports: this.remoteEntryExports,
-      resourceContext: effectiveResourceContext,
-    });
+    try {
+      const remoteEntryExports = await getRemoteEntry({
+        origin: this.host,
+        remoteInfo: this.remoteInfo,
+        remoteEntryExports: this.remoteEntryExports,
+        resourceContext: effectiveResourceContext,
+      });
 
-    assert(
-      remoteEntryExports,
-      `remoteEntryExports is undefined \n ${safeToString(this.remoteInfo)}`,
-    );
+      assert(
+        remoteEntryExports,
+        `remoteEntryExports is undefined \n ${safeToString(this.remoteInfo)}`,
+      );
 
-    this.remoteEntryExports = remoteEntryExports;
-    return this.remoteEntryExports;
+      this.remoteEntryExports = remoteEntryExports;
+      return this.remoteEntryExports;
+    } finally {
+      this.onEntrySettled?.(this.remoteInfo);
+    }
   }
 
   // eslint-disable-next-line @typescript-eslint/explicit-module-boundary-types
