@@ -89,5 +89,12 @@ describe('webpack()', () => {
 
     expect(ModuleFederationPlugin).toHaveBeenCalledWith(moduleFederationConfig);
     expect(applyFederation).toHaveBeenCalledWith(compiler);
+
+    // FederatedTypesPlugin and ChunkCorrelationPlugin find federation in
+    // compiler.options.plugins by constructor name and read its options.
+    const federation = config.plugins!.find(
+      (plugin) => plugin?.constructor.name === 'ModuleFederationPlugin',
+    ) as { _options?: unknown } | undefined;
+    expect(federation?._options).toEqual(moduleFederationConfig);
   });
 });

@@ -2,7 +2,7 @@ import fs from 'fs';
 import { dirname, join } from 'path';
 import * as process from 'process';
 import VirtualModulesPlugin from 'webpack-virtual-modules';
-import type { Configuration, WebpackPluginInstance } from 'webpack';
+import type { Compiler, Configuration, WebpackPluginInstance } from 'webpack';
 import { normalizeStories } from '@storybook/core/common';
 import { correctImportPath } from '../utils/correctImportPath.js';
 
@@ -33,6 +33,21 @@ type Options = {
   };
   configDir: string;
 };
+
+// Companion plugins such as FederatedTypesPlugin and ChunkCorrelationPlugin
+// find federation by constructor name and read its `_options`.
+class ModuleFederationPlugin implements WebpackPluginInstance {
+  constructor(
+    readonly _options: moduleFederationPlugin.ModuleFederationPluginOptions,
+  ) {}
+
+  apply(compiler: Compiler) {
+    // The builder may use a different webpack installation than this addon.
+    const { ModuleFederationPlugin: Plugin } = compiler.webpack.container;
+    // @ts-ignore enhanced add new remoteType 'module-import'
+    new Plugin(this._options).apply(compiler);
+  }
+}
 
 export const withModuleFederation = async (options: ModuleFederationConfig) => {
   const mod = await import('../utils/with-module-federation.js');
@@ -73,14 +88,7 @@ export const webpack = async (
 
   if (moduleFederationConfig) {
     logger.info(`=> [MF] Push Module Federation plugin`);
-    plugins.push({
-      apply(compiler) {
-        // The builder may use a different webpack installation than this addon.
-        const { ModuleFederationPlugin } = compiler.webpack.container;
-        // @ts-ignore enhanced add new remoteType 'module-import'
-        new ModuleFederationPlugin(moduleFederationConfig).apply(compiler);
-      },
-    });
+    plugins.push(new ModuleFederationPlugin(moduleFederationConfig));
   }
 
   const entries = await presets.apply<string[]>('entries');
