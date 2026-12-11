@@ -111,18 +111,8 @@ export function getSharedIdentity(
   const webpackConsume = identifier.startsWith('consume-shared-module|')
     ? identifier.split('|')
     : undefined;
-  // Enhanced appends the layer as the last field. A `||` range or an array
-  // scope adds fields before it. Webpack's built-in ConsumeSharedModule has no
-  // layer field and ends with `eager`, so a module layer reported by stats
-  // (`null` when unlayered) wins, and the field is read only without one.
-  const webpackLayer = webpackConsume?.at(-1);
-  const layer = webpackConsume
-    ? moduleLayer !== undefined
-      ? (moduleLayer ?? undefined)
-      : webpackLayer === 'undefined' || webpackLayer === 'null'
-        ? undefined
-        : webpackLayer
-    : readableLayer;
+  // Native consume identifiers end with eager. Stats carry the actual layer.
+  const layer = webpackConsume ? (moduleLayer ?? undefined) : readableLayer;
   const suffix = identifier.match(/ \[identity:(.*)\]$/)?.[1];
   if (suffix) {
     const bytes = Buffer.from(suffix);

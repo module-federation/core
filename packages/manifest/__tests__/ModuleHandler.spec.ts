@@ -166,16 +166,8 @@ describe('ModuleHandler', () => {
   describe('shared identifiers', () => {
     const collectShared = (
       bundler: 'webpack' | 'rspack',
-      identifiers: [string, string, (string | null)?][],
+      modules: StatsModule[],
     ) => {
-      const modules = identifiers.map(
-        ([moduleType, identifier, ...layer]) =>
-          ({
-            moduleType,
-            identifier,
-            ...(layer.length ? { layer: layer[0] } : {}),
-          }) as StatsModule,
-      );
       const moduleHandler = new ModuleHandler(
         { name: 'host', exposes: { './Button': './src/Button.tsx' } },
         modules,
@@ -186,18 +178,21 @@ describe('ModuleHandler', () => {
 
     it('reads rspack identifiers with and without a layer segment', () => {
       const sharedMap = collectShared('rspack', [
-        [
-          'provide-module',
-          'provide shared module (default) react@19.0.0 = /node_modules/react/index.js',
-        ],
-        [
-          'provide-module',
-          'provide shared module (default) (server) @scope/pkg@2.0.0 = /node_modules/@scope/pkg/index.js',
-        ],
-        [
-          'consume-shared-module',
-          'consume shared module (primary|default) (client) lodash/get@^4.17.21 (strict) (fallback: /node_modules/lodash/get.js)',
-        ],
+        {
+          moduleType: 'provide-module',
+          identifier:
+            'provide shared module (default) react@19.0.0 = /node_modules/react/index.js',
+        },
+        {
+          moduleType: 'provide-module',
+          identifier:
+            'provide shared module (default) (server) @scope/pkg@2.0.0 = /node_modules/@scope/pkg/index.js',
+        },
+        {
+          moduleType: 'consume-shared-module',
+          identifier:
+            'consume shared module (primary|default) (client) lodash/get@^4.17.21 (strict) (fallback: /node_modules/lodash/get.js)',
+        },
       ]);
 
       expect(
@@ -213,69 +208,100 @@ describe('ModuleHandler', () => {
 
     it('reads webpack provide identifiers with a layer segment', () => {
       const sharedMap = collectShared('webpack', [
-        [
-          'provide-module',
-          'provide module (default) (server) react@19.0.0 = /node_modules/react/index.js',
-        ],
-        [
-          'consume-shared-module',
-          'consume-shared-module|default|react-dom|=19.0.0|false|/node_modules/react-dom/index.js|true|false|server',
-        ],
+        {
+          moduleType: 'provide-module',
+          identifier:
+            'provide module (default) (server) react@19.0.0 = /node_modules/react/index.js',
+          layer: 'server',
+        },
+        {
+          moduleType: 'consume-shared-module',
+          identifier:
+            'consume-shared-module|default|react-dom|=19.0.0|false|/node_modules/react-dom/index.js|true|false|server',
+          layer: 'server',
+        },
       ]);
 
       expect(
         Object.values(sharedMap).find((shared) => shared.name === 'react'),
-      ).toMatchObject({ version: '19.0.0' });
+      ).toMatchObject({ version: '19.0.0', layer: 'server' });
       expect(
         Object.values(sharedMap).find((shared) => shared.name === 'react-dom'),
-      ).toMatchObject({ version: '19.0.0' });
+      ).toMatchObject({ version: '19.0.0', layer: 'server' });
     });
 
-    it.each(['false', 'true'])(
-      'does not read native webpack eager=%s as a layer',
-      (eager) => {
-        // Webpack's built-in ConsumeSharedModule identifier ends with `eager`
-        // and has no layer field; stats report `layer: null` for both modules.
+    describe.each([false, true])('native webpack eager=%s', (eager) => {
+      it.each([null, undefined])('keeps layer %s unlayered', (layer) => {
+        const consume: StatsModule = {
+          moduleType: 'consume-shared-module',
+          identifier: `consume-shared-module|default|shared|=1.0.0|false|/app/shared.js|false|${eager}`,
+          name: `consume shared module (default) shared@=1.0.0 (fallback: /app/shared.js)${eager ? ' (eager)' : ''}`,
+          layer,
+        };
         const sharedMap = collectShared('webpack', [
-          [
-            'provide-module',
-            'provide module (default) shared@1.0.0 = /app/shared.js',
-            null,
-          ],
-          [
-            'consume-shared-module',
-            `consume-shared-module|default|shared|=1.0.0|false|/app/shared.js|false|${eager}`,
-            null,
-          ],
+          {
+            moduleType: 'provide-module',
+            identifier:
+              'provide module (default) shared@1.0.0 = /app/shared.js',
+            layer,
+          },
+          consume,
         ]);
 
         expect(Object.keys(sharedMap)).toEqual(['shared']);
         expect(sharedMap.shared).toMatchObject({
           id: 'host:shared',
           name: 'shared',
+          version: '1.0.0',
         });
         expect(sharedMap.shared).not.toHaveProperty('layer');
-      },
-    );
 
-    it('keeps the stats layer for enhanced webpack consume identifiers', () => {
+        // Direct and re-exported fallbacks must use the same asset-map key.
+        const fallbacks: StatsModule[] = [
+          { issuerName: consume.name, chunks: [1] },
+          { reasons: [{ moduleName: consume.name }], chunks: [2] },
+        ];
+        for (const fallback of fallbacks) {
+          expect(
+            getSharedModules({ modules: [consume, fallback] }, [consume]),
+          ).toEqual([['shared', fallback]]);
+        }
+      });
+    });
+
+    it.each([
+      'server',
+      '',
+      'false',
+      'true',
+      'null',
+      'undefined',
+      'server|browser',
+    ])('preserves the enhanced stats layer %j exactly', (layer) => {
       const sharedMap = collectShared('webpack', [
-        [
-          'consume-shared-module',
-          'consume-shared-module|default|react-dom|=19.0.0|false|/node_modules/react-dom/index.js|true|false|server',
-          'server',
-        ],
-        [
-          'consume-shared-module',
-          'consume-shared-module|default|react|=19.0.0|false|/node_modules/react/index.js|true|false|undefined',
-          null,
-        ],
+        {
+          moduleType: 'consume-shared-module',
+          identifier: `consume-shared-module|default|react|=19.0.0|false|/node_modules/react/index.js|true|false|${layer}`,
+          layer,
+        },
       ]);
 
-      expect(
-        Object.values(sharedMap).find((shared) => shared.name === 'react-dom'),
-      ).toMatchObject({ layer: 'server' });
-      expect(sharedMap.react).toBeDefined();
+      expect(Object.values(sharedMap)).toEqual([
+        expect.objectContaining({ name: 'react', layer }),
+      ]);
+    });
+
+    it('keeps enhanced shares without a stats layer unlayered', () => {
+      const sharedMap = collectShared('webpack', [
+        {
+          moduleType: 'consume-shared-module',
+          identifier:
+            'consume-shared-module|default|react|=19.0.0|false|/node_modules/react/index.js|true|false|undefined',
+          layer: null,
+        },
+      ]);
+
+      expect(Object.keys(sharedMap)).toEqual(['react']);
       expect(sharedMap.react).not.toHaveProperty('layer');
     });
   });
