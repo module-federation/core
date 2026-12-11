@@ -52,12 +52,31 @@ export function splitSharedIdentifier(
   scopeTokenIndex: number,
 ): { tokens: string[]; layer?: string } {
   const tokens = identifier.split(' ');
-  if (!tokens[scopeTokenIndex]?.startsWith('(')) return { tokens };
-  const remainder = tokens.slice(scopeTokenIndex + 1).join(' ');
+  const prefixTokens = tokens.slice(0, scopeTokenIndex);
+  const scopeAndRest = tokens.slice(scopeTokenIndex).join(' ');
+  if (!scopeAndRest.startsWith('(')) return { tokens };
+
+  const scopeMatch = scopeAndRest.match(/^\([^)]*\)(?=\s|$)/);
+  if (!scopeMatch) return { tokens };
+
+  const rawScopeToken = tokens[scopeTokenIndex];
+  const scopeToken = scopeMatch[0];
+  const remainder = scopeAndRest.slice(scopeToken.length).trimStart();
   const layered = remainder.match(/^\((.*)\) (\S+@[\s\S]*)$/);
-  if (!layered) return { tokens };
+  const normalizedTokens = [
+    ...prefixTokens,
+    scopeToken,
+    ...(layered ? layered[2].split(' ') : remainder.split(' ')),
+  ];
+
+  if (!layered) {
+    return scopeToken === rawScopeToken
+      ? { tokens }
+      : { tokens: normalizedTokens };
+  }
+
   return {
-    tokens: [...tokens.slice(0, scopeTokenIndex + 1), ...layered[2].split(' ')],
+    tokens: normalizedTokens,
     layer: layered[1],
   };
 }

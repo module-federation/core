@@ -132,6 +132,61 @@ it('keeps legacy webpack provider identifiers without readable stats names', () 
   });
 });
 
+it.each([
+  {
+    name: 'a readable 5.112-style provider name',
+    module: {
+      moduleType: 'provide-module',
+      identifier:
+        'provide shared module (custom scope) pkg@2.0.0 = /abs/shared.js',
+      name: 'provide shared module (custom scope) pkg@2.0.0 = ./shared.js',
+    },
+    expected: {
+      name: 'pkg',
+      version: '2.0.0',
+      shareScope: 'custom scope',
+    },
+  },
+  {
+    name: 'a legacy provider identifier',
+    module: {
+      moduleType: 'provide-module',
+      identifier: 'provide module (custom scope) pkg@2.0.0 = /abs/shared.js',
+    },
+    expected: {
+      name: 'pkg',
+      version: '2.0.0',
+      shareScope: 'custom scope',
+    },
+  },
+  {
+    name: 'a custom scope with a layer',
+    module: {
+      moduleType: 'provide-module',
+      identifier:
+        'provide shared module (custom scope) (server) pkg@2.0.0 = /abs/shared.js',
+      name: 'provide shared module (custom scope) (server) pkg@2.0.0 = ./shared.js',
+      layer: 'server',
+    },
+    expected: {
+      name: 'pkg',
+      version: '2.0.0',
+      shareScope: 'custom scope',
+      layer: 'server',
+    },
+  },
+])(
+  'parses $name when the share scope contains spaces',
+  ({ module, expected }) => {
+    const { sharedMap } = new ModuleHandler({ name: 'host' }, [module], {
+      bundler: 'webpack',
+    }).collect();
+
+    expect(Object.values(sharedMap)).toHaveLength(1);
+    expect(Object.values(sharedMap)[0]).toMatchObject(expected);
+  },
+);
+
 it('keeps enhanced provider layers from readable stats names', () => {
   const { sharedMap } = new ModuleHandler(
     { name: 'host' },

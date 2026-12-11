@@ -160,6 +160,41 @@ describe('splitSharedIdentifier', () => {
       tokens: identifier.split(' '),
     });
   });
+
+  it('keeps a parenthesized scope containing spaces as one token', () => {
+    expect(
+      splitSharedIdentifier(
+        'provide shared module (custom scope) pkg@2.0.0 = ./shared.js',
+        3,
+      ),
+    ).toEqual({
+      tokens: [
+        'provide',
+        'shared',
+        'module',
+        '(custom scope)',
+        'pkg@2.0.0',
+        '=',
+        './shared.js',
+      ],
+    });
+    expect(
+      splitSharedIdentifier(
+        'provide module (custom scope) (server) pkg@2.0.0 = /shared.js',
+        2,
+      ),
+    ).toEqual({
+      tokens: [
+        'provide',
+        'module',
+        '(custom scope)',
+        'pkg@2.0.0',
+        '=',
+        '/shared.js',
+      ],
+      layer: 'server',
+    });
+  });
 });
 
 describe('ModuleHandler', () => {

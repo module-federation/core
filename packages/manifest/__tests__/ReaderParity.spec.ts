@@ -344,14 +344,12 @@ const requiredVersionFixtures: Fixture[] = [
     for (const shared of manifest.shared)
       expect(shared.id).toBe(`container${index}:${shared.name}`);
   },
-  // The stats reader splits module identifiers on spaces. It loses a share
-  // whose key has a space, loses every share in a scope whose name has a
-  // space, and reads `version: false` as the string "false".
+  // The stats reader still loses a share whose key has a space and reads
+  // `version: false` as the string "false".
   statsReader: (manifest) => {
     unnamedExpose(manifest);
     if (index === 0)
       manifest.shared = manifest.shared.filter(({ name }) => name !== shareKey);
-    if (index === 1) manifest.shared = [];
     if (index === 2) row(manifest.shared, shareKey).version = 'false';
   },
 }));
