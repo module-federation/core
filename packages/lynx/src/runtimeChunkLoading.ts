@@ -330,7 +330,14 @@ export const patchLynxChunkLoading = (
     return false;
   }
   const baseName = originName.replace(/__main_thread$/, '');
-  const registeredRemoteOrigin = registry?.get(getRemoteOriginKey(baseName));
+  const getRemoteOrigin = (): string | undefined => {
+    const currentRegistry = globalObject[LYNX_BUNDLE_REGISTRY];
+    return (
+      currentRegistry?.get(getRemoteOriginKey(originName)) ??
+      currentRegistry?.get(getRemoteOriginKey(baseName))
+    );
+  };
+  const registeredRemoteOrigin = getRemoteOrigin();
   const getBundleName = (): string | undefined =>
     registeredBundleName ??
     globalObject[LYNX_BUNDLE_REGISTRY]?.get(originName) ??
@@ -358,10 +365,7 @@ export const patchLynxChunkLoading = (
         ? undefined
         : webpackRequire.lynx_aci?.[key];
     if (lazyBundlePath) {
-      const currentRegistry = globalObject[LYNX_BUNDLE_REGISTRY];
-      const loadingHost =
-        registeredRemoteOrigin ??
-        currentRegistry?.get(getRemoteOriginKey(baseName));
+      const loadingHost = registeredRemoteOrigin ?? getRemoteOrigin();
       const remoteOrigin =
         loadingHost ?? getBundleName() ?? webpackRequire.p ?? '';
       const request = joinRemoteUrl(

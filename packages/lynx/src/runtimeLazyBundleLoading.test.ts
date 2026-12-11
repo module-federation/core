@@ -14,6 +14,42 @@ import {
 } from './runtimeChunkLoading.testUtils';
 
 describe('patchLynxChunkLoading lazy bundle loading', () => {
+  it('clears pending load timeouts when another bundle installs the requested chunks', async () => {
+    rs.useFakeTimers();
+    try {
+      const webpackRequire = createWebpackRequire();
+      webpackRequire.lynx_aci = {
+        first: 'async/first.bundle',
+        second: 'async/second.bundle',
+      };
+      let resolveFirst!: (value: unknown) => void;
+      const globalObject = createGlobalObject(
+        (request) =>
+          new Promise((resolve) => {
+            if (request.endsWith('/first.bundle')) resolveFirst = resolve;
+          }),
+      );
+
+      patchLynxChunkLoading(webpackRequire, 'remote', globalObject);
+      const promises: PromiseLike<unknown>[] = [];
+      webpackRequire.f.j!('first', promises);
+      webpackRequire.f.j!('second', promises);
+      expect(rs.getTimerCount()).toBe(2);
+
+      const factory = rs.fn();
+      resolveFirst({
+        ids: ['first', 'second'],
+        modules: { feature: factory },
+      });
+      await Promise.all(promises);
+
+      expect(webpackRequire.m.feature).toBe(factory);
+      expect(rs.getTimerCount()).toBe(0);
+    } finally {
+      rs.useRealTimers();
+    }
+  });
+
   it('settles overlapping loads from the first bundle containing both chunks', async () => {
     const webpackRequire = createWebpackRequire();
     webpackRequire.lynx_aci = {

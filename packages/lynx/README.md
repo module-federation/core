@@ -5,9 +5,23 @@ applications. It preserves normal federated imports, adds a Lynx transport for
 manifest-addressed `.lynx.bundle` files, and isolates shared modules by Lynx
 JavaScript realm.
 
-The package requires a layers-capable Rspack build. This repository pins the
-pkg.pr.new preview of the [layers stack](https://github.com/web-infra-dev/rspack/pull/14913)
-at `12d01ffff687dc14087ef875048249b4bb02c034`. The bundle transport uses
+The package requires Rspack's layered exposes, issuer-layer sharing, and
+layer-aware manifest metadata. This repository pins the immutable pkg.pr.new
+build at [`12d01ffff687dc14087ef875048249b4bb02c034`](https://github.com/web-infra-dev/rspack/commit/12d01ffff687dc14087ef875048249b4bb02c034),
+which includes the merged [layers stack](https://github.com/web-infra-dev/rspack/pull/14913).
+That snapshot reports version `2.3.7`, but the npm release `2.3.7` predates the
+layers merge and is not interchangeable with it. The peer version range alone
+does not establish that these compiler features are present. Keep the exact
+preview pin until a released compiler includes the stack, and ensure Rspeedy
+uses that compiler; the demo's `rspack-canary-rspeedy.mjs` does this explicitly.
+
+The adapter installs its matching `@module-federation/runtime-tools` and resolves
+the default compiler implementation from that dependency. A consuming app does
+not need to install a separate copy. An explicit `implementation` option remains
+available for a custom runtime, which must support shared identities and
+declared share scopes.
+
+The bundle transport uses
 `lynx.loadScript`, available in Lynx SDK 3.7 and later; `remoteBundle.engineVersion`
 therefore defaults to `3.7`.
 
@@ -24,6 +38,12 @@ lazy-bundle loader before federation async startup so non-eager shared chunks
 use FetchBundle in native and Web builds. ReactLynx detection and bootstrap are
 automatic; applications should not register the runtime plugin themselves, and
 non-React Lynx builds do not receive it.
+
+The complete transport also requires the fixes in
+[Lynx Stack #3043](https://github.com/lynx-family/lynx-stack/pull/3043).
+The demo pins the affected Lynx packages to one immutable preview commit;
+the minimum peer versions above do not replace those fixes. Keep those packages
+on the same tested preview until the upstream changes are released.
 
 ## Host
 

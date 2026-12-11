@@ -83,6 +83,50 @@ describe('patchLynxChunkLoading chunk URLs', () => {
     );
   });
 
+  it.each([false, true])(
+    'preserves remote names ending in the main-thread suffix (late registration: %s)',
+    async (lateRegistration) => {
+      const webpackRequire = createWebpackRequire();
+      webpackRequire.lynx_aci = { feature: 'async/Card.bundle' };
+      const loadLazyBundle = rs.fn(async () => ({
+        ids: ['feature'],
+        modules: {},
+      }));
+      const registry = new Map<string, string>();
+      const registerRemote = () => {
+        registry.set('catalog__main_thread', 'lynx-cache://catalog');
+        registry.set(
+          'catalog__main_thread:remote-origin',
+          'https://cdn.example/remotes/catalog.lynx.bundle',
+        );
+        registry.set(
+          'catalog:remote-origin',
+          'https://other.example/unrelated.lynx.bundle',
+        );
+      };
+      const globalObject = {
+        lynx: { loadLazyBundle, loadScript: rs.fn() },
+        [LYNX_BUNDLE_REGISTRY]: registry,
+      };
+      if (!lateRegistration) registerRemote();
+      patchLynxChunkLoading(
+        webpackRequire,
+        'catalog__main_thread',
+        globalObject,
+      );
+      if (lateRegistration) registerRemote();
+      const promises: PromiseLike<unknown>[] = [];
+      webpackRequire.f.j!('feature', promises);
+      await Promise.all(promises);
+
+      expect(loadLazyBundle).toHaveBeenCalledWith(
+        'https://cdn.example/remotes/async/Card.bundle',
+        undefined,
+        'https://cdn.example/remotes/catalog.lynx.bundle',
+      );
+    },
+  );
+
   it('loads split remote chunks as independently fetched Lynx lazy bundles', async () => {
     const webpackRequire = createWebpackRequire();
     webpackRequire.lynx_aci = {

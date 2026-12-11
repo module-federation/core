@@ -71,15 +71,12 @@ export function getGlobalRemoteInfo(
   };
 }
 
-interface ManifestCacheRecord {
-  manifest: Manifest;
-  resolvedUrl: string;
-}
-
 export class SnapshotHandler {
   loadingHostSnapshot: Promise<GlobalModuleInfo | void> | null = null;
   HostInstance: ModuleFederation;
-  manifestCache: Map<string, ManifestCacheRecord> = new Map();
+  manifestCache: Map<string, Manifest> = new Map();
+  private manifestResolvedUrls: WeakMap<Manifest, Map<string, string>> =
+    new WeakMap();
   private manifestCacheRequests: Map<string, object> = new Map();
   hooks = new PluginSystem({
     beforeLoadRemoteSnapshot: new AsyncHook<
@@ -355,7 +352,7 @@ export class SnapshotHandler {
     const getManifest = async (): Promise<Manifest> => {
       const remoteInfo = getRemoteInfo(moduleInfo);
       let manifestJson: Manifest | undefined =
-        this.manifestCache.get(manifestUrl)?.manifest;
+        this.manifestCache.get(manifestUrl);
       let resolvedUrl = manifestUrl;
       if (manifestJson) {
         await this.hooks.lifecycle.afterLoadManifest.emit({
@@ -487,15 +484,17 @@ export class SnapshotHandler {
           optionsToMFContext(this.HostInstance.options),
         );
       }
+      const resolvedUrls =
+        this.manifestResolvedUrls.get(manifestJson) ??
+        new Map<string, string>();
+      resolvedUrls.set(manifestUrl, resolvedUrl);
+      this.manifestResolvedUrls.set(manifestJson, resolvedUrls);
       if (
         manifestCacheRequest === this.manifestCacheRequests.get(manifestUrl)
       ) {
-        this.manifestCache.set(manifestUrl, {
-          manifest: manifestJson,
-          resolvedUrl,
-        });
+        this.manifestCache.set(manifestUrl, manifestJson);
       } else {
-        return this.manifestCache.get(manifestUrl)?.manifest ?? manifestJson;
+        return this.manifestCache.get(manifestUrl) ?? manifestJson;
       }
       return manifestJson;
     };
@@ -523,7 +522,8 @@ export class SnapshotHandler {
       const remoteSnapshot = generateSnapshotFromManifest(manifestJson, {
         version: manifestUrl,
         resolvedManifestUrl:
-          this.manifestCache.get(manifestUrl)?.resolvedUrl ?? manifestUrl,
+          this.manifestResolvedUrls.get(manifestJson)?.get(manifestUrl) ??
+          manifestUrl,
       });
 
       const { remoteSnapshot: remoteSnapshotRes } =

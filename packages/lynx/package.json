@@ -76,6 +76,7 @@
   },
   "dependencies": {
     "@module-federation/runtime-core": "workspace:*",
+    "@module-federation/runtime-tools": "workspace:*",
     "@module-federation/sdk": "workspace:*"
   },
   "peerDependencies": {
@@ -115,7 +116,6 @@
     "@lynx-js/react": "https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/react@13a3a7af709b0635b9fe2012738fa7556aec2607",
     "@lynx-js/tasm": "0.0.49",
     "@lynx-js/web-core": "https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/web-core@13a3a7af709b0635b9fe2012738fa7556aec2607",
-    "@module-federation/runtime-tools": "workspace:*",
     "@rsbuild/core": "2.3.3",
     "@rspack/core": "https://pkg.pr.new/web-infra-dev/rspack/@rspack/core@12d01ffff687dc14087ef875048249b4bb02c034",
     "@rstest/core": "^0.10.6",

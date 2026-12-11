@@ -6,6 +6,19 @@ Catalog and Activity artifacts over HTTP. It checks compiled imports, runtime
 loading, background singleton state, an Activity entry retry, and a remote
 worklet. It closes the browser and server on success or failure.
 
+Chromium is the default. Set `LYNX_WEB_E2E_BROWSER` to `chromium`, `firefox`,
+or `webkit` to run the same checks in another browser. Install that browser
+with `pnpm --filter lynx-module-federation-demo exec playwright install --with-deps <browser>`
+before running `e2e:web` (or `node test/real-web/run.mjs` with existing artifacts).
+All browsers use the same viewport and federation assertions. Chromium uses
+mobile emulation and touch input. Firefox and WebKit use desktop pointer
+input, which emits the DOM click events that Lynx maps to tap handlers;
+Firefox does not support Playwright's mobile emulation option. The harness
+waits for the host's background runtime to enable the load button before
+interacting with it.
+Set `LYNX_WEB_E2E_EXECUTABLE_PATH` to use an existing browser installation;
+otherwise Playwright selects its matching downloaded browser.
+
 Expected artifacts:
 
 - `dist/host-web/main.web.bundle`

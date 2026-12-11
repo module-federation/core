@@ -1,4 +1,5 @@
 import { assert, describe, it } from '@rstest/core';
+import type { Manifest } from '@module-federation/sdk';
 import { ModuleFederation } from '../src';
 import { getGlobalSnapshot, resetFederationGlobalInfo } from '../src/global';
 
@@ -97,6 +98,88 @@ describe('snapshot', () => {
       publicPath: 'https://example.test/remote-web/',
       remoteEntry: 'catalog.web.lynx.bundle',
     });
+  });
+
+  it('preserves manifest cache values and associates redirect URLs with their manifest', async () => {
+    const manifestUrl = 'https://requested.example/catalog/mf-manifest.json';
+    const manifest: Manifest = {
+      id: 'catalog',
+      name: 'catalog',
+      metaData: {
+        name: 'catalog',
+        globalName: 'catalog',
+        publicPath: 'auto',
+        type: 'app',
+        buildInfo: { buildVersion: '1.0.0', buildName: 'catalog' },
+        remoteEntry: {
+          name: 'catalog.web.lynx.bundle',
+          path: '',
+          type: 'global',
+        },
+      },
+      remotes: [],
+      shared: [],
+      exposes: [],
+    };
+    const fetchManifest = rs.fn(async () => {
+      const response = new Response(JSON.stringify(manifest));
+      Object.defineProperty(response, 'url', {
+        value: 'https://cdn.example/releases/v1/mf-manifest.json',
+      });
+      return response;
+    });
+    const instance = new ModuleFederation({
+      name: 'host',
+      remotes: [{ name: 'catalog', entry: manifestUrl }],
+      plugins: [{ name: 'manifest-fetch', fetch: fetchManifest }],
+    });
+    const handler = instance.snapshotHandler;
+    const loadSnapshot = () =>
+      handler.loadRemoteSnapshotInfo({
+        moduleInfo: { name: 'catalog', entry: manifestUrl },
+      });
+    const clearSnapshot = () => {
+      delete getGlobalSnapshot()[`catalog:${manifestUrl}`];
+      delete handler.manifestLoading[manifestUrl];
+    };
+
+    await expect(loadSnapshot()).resolves.toMatchObject({
+      remoteSnapshot: { publicPath: 'https://cdn.example/releases/v1/' },
+    });
+    expect(handler.manifestCache.get(manifestUrl)).toEqual(manifest);
+
+    clearSnapshot();
+    await expect(loadSnapshot()).resolves.toMatchObject({
+      remoteSnapshot: { publicPath: 'https://cdn.example/releases/v1/' },
+    });
+
+    const seededUrl = 'https://seeded.example/catalog/mf-manifest.json';
+    handler.manifestCache.set(
+      seededUrl,
+      handler.manifestCache.get(manifestUrl)!,
+    );
+    await expect(
+      handler.loadRemoteSnapshotInfo({
+        moduleInfo: { name: 'seeded-catalog', entry: seededUrl },
+      }),
+    ).resolves.toMatchObject({
+      remoteSnapshot: { publicPath: 'https://seeded.example/catalog/' },
+    });
+
+    const replacement: Manifest = {
+      ...manifest,
+      metaData: { ...manifest.metaData, globalName: 'catalog-replacement' },
+    };
+    handler.manifestCache.set(manifestUrl, replacement);
+    clearSnapshot();
+    await expect(loadSnapshot()).resolves.toMatchObject({
+      remoteSnapshot: {
+        globalName: 'catalog-replacement',
+        publicPath: 'https://requested.example/catalog/',
+      },
+    });
+    expect(handler.manifestCache.get(manifestUrl)).toBe(replacement);
+    expect(fetchManifest).toHaveBeenCalledTimes(1);
   });
 
   it('uses the requested manifest URL after parse recovery', async () => {

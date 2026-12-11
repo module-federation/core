@@ -116,31 +116,10 @@ export const createLazyChunkLoadController = ({
         state = { kind: 'loading', phase: 'pending' };
       }
       const initialState = state;
-      let primary: ChunkPromise;
-      if (initialState.kind === 'waiting-consumes') {
-        primary = loadWithTimeout(
-          timeout,
-          timeoutMessage(request, timeout),
-          (resolve, reject) => {
-            initialState.consumes
-              .then(() => initialState.chunk)
-              .then(resolve, reject);
-          },
-        );
-      } else if (
-        initialState.kind === 'installed' ||
-        initialState.kind === 'failed'
-      ) {
-        primary = loaded;
-      } else {
-        primary = loadWithTimeout(
-          timeout,
-          timeoutMessage(request, timeout),
-          (resolve, reject) => {
-            loaded.then(resolve, reject);
-          },
-        );
-      }
+      const primary =
+        initialState.kind === 'waiting-consumes'
+          ? initialState.consumes.then(() => initialState.chunk)
+          : loaded;
 
       let tracked = primary;
       if (
@@ -166,7 +145,17 @@ export const createLazyChunkLoadController = ({
         tracked = Promise.race([primary, installedElsewhere]);
       }
 
-      const promise = tracked.then(
+      const completion =
+        initialState.kind === 'installed' || initialState.kind === 'failed'
+          ? tracked
+          : loadWithTimeout(
+              timeout,
+              timeoutMessage(request, timeout),
+              (resolve, reject) => {
+                tracked.then(resolve, reject);
+              },
+            );
+      const promise = completion.then(
         (value) => value,
         (error) => {
           fail();

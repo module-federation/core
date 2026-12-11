@@ -375,8 +375,7 @@ describe('ModuleFederation', () => {
       remoteSnapshot: { globalName: 'catalog-second' },
     });
     expect(
-      handler.manifestCache.get(manifestUrl)?.manifest.metaData.buildInfo
-        .buildVersion,
+      handler.manifestCache.get(manifestUrl)?.metaData.buildInfo.buildVersion,
     ).toBe('second');
   });
 });

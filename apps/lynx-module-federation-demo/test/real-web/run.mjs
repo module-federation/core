@@ -9,6 +9,11 @@ import { createArtifactServer } from '../support/artifact-server.mjs';
 const testRoot = path.dirname(fileURLToPath(import.meta.url));
 const appRoot = path.resolve(testRoot, '../..');
 const requireFromApp = createRequire(path.join(appRoot, 'package.json'));
+const browserName = process.env.LYNX_WEB_E2E_BROWSER ?? 'chromium';
+assert.ok(
+  ['chromium', 'firefox', 'webkit'].includes(browserName),
+  `Unsupported Lynx Web E2E browser: ${browserName}`,
+);
 
 const resolveFromApp = (specifier) =>
   path.dirname(requireFromApp.resolve(`${specifier}/package.json`));
@@ -99,7 +104,7 @@ const requestedPaths = () =>
 
 const playwrightEntry = requireFromApp.resolve('@playwright/test');
 const playwrightModule = await import(pathToFileURL(playwrightEntry));
-const { chromium } = playwrightModule.default ?? playwrightModule;
+const browserType = (playwrightModule.default ?? playwrightModule)[browserName];
 let browser;
 let failurePage;
 
@@ -145,11 +150,17 @@ const readCounts = (locators) => Promise.all(locators.map(numberFrom));
 const allEqual = (values) => values.every((value) => value === values[0]);
 const tap = async (locator) => {
   await locator.scrollIntoViewIfNeeded();
-  await locator.tap();
+  // Lynx maps DOM click to tap; desktop engines use trusted pointer input.
+  if (browserName === 'chromium') {
+    await locator.tap();
+  } else {
+    await locator.click();
+  }
 };
 
 const pageErrors = [];
 const consoleErrors = [];
+const consoleErrorDetails = [];
 const describePageError = (error) => {
   const details = {
     name: error?.name,
@@ -170,19 +181,44 @@ const observePage = (candidate, label) => {
   candidate.on('console', (message) => {
     if (message.type() === 'error') {
       consoleErrors.push(`${label}: ${message.text()}`);
+      consoleErrorDetails.push(
+        Promise.all(
+          message
+            .args()
+            .map((argument) =>
+              argument
+                .evaluate((value) =>
+                  typeof value === 'string'
+                    ? { text: value }
+                    : value instanceof Error
+                      ? { error: value.message }
+                      : null,
+                )
+                .catch(() => null),
+            ),
+        ).then((args) => ({
+          label,
+          text: message.text(),
+          location: message.location(),
+          args,
+        })),
+      );
     }
   });
 };
 
 try {
-  browser = await chromium.launch({
+  browser = await browserType.launch({
     headless: true,
-    args: ['--disable-gpu', '--no-sandbox'],
+    executablePath: process.env.LYNX_WEB_E2E_EXECUTABLE_PATH,
+    ...(browserName === 'chromium'
+      ? { args: ['--disable-gpu', '--no-sandbox'] }
+      : {}),
   });
   const context = await browser.newContext({
     deviceScaleFactor: 1,
-    hasTouch: true,
-    isMobile: true,
+    hasTouch: browserName === 'chromium',
+    isMobile: browserName === 'chromium',
     viewport: { width: 430, height: 932 },
   });
   const hostPage = await context.newPage();
@@ -217,6 +253,11 @@ try {
   );
 
   const loadRemotes = activePage.getByTestId('load-remotes');
+  await poll(
+    () => loadRemotes.getAttribute('accessibility-label'),
+    (value) => value === 'Load remote catalog',
+    'host background ready to load remote catalog',
+  );
   await tap(loadRemotes);
   await activePage.getByTestId('load-error').waitFor({
     state: 'visible',
@@ -489,21 +530,28 @@ try {
   );
   assert.deepEqual(pageErrors, [], `page errors: ${pageErrors.join('\n')}`);
   assert.deepEqual(
-    consoleErrors.filter((message) => {
-      const prefix = `Orbit: Error decoding bundle ${baseUrl}${activityEntryRoute}: `;
-      return !(
-        message.startsWith(prefix) &&
-        /^(?:Error: )?Failed to fetch template: Service Unavailable(?:\n|$)/.test(
-          message.slice(prefix.length),
-        )
-      );
-    }),
+    (await Promise.all(consoleErrorDetails)).filter(
+      ({ label, text, location, args }) => {
+        const failedEntryUrl = `${baseUrl}${activityEntryRoute}`;
+        const expectedDecodeError =
+          label === 'Orbit' &&
+          args.length === 2 &&
+          args[0]?.text === `Error decoding bundle ${failedEntryUrl}:` &&
+          args[1]?.error === 'Failed to fetch template: Service Unavailable';
+        const expectedResourceError =
+          label === 'Orbit' &&
+          location.url === failedEntryUrl &&
+          text ===
+            'Failed to load resource: the server responded with a status of 503 (Service Unavailable)';
+        return !expectedDecodeError && !expectedResourceError;
+      },
+    ),
     [],
     `console errors: ${consoleErrors.join('\n')}`,
   );
 
   process.stdout.write(
-    `Real Lynx Web E2E passed for Orbit and standalone Catalog at ${baseUrl} (${requests.length} requests)\n`,
+    `Real Lynx Web E2E passed in ${browserName} for Orbit and standalone Catalog at ${baseUrl} (${requests.length} requests)\n`,
   );
 } catch (error) {
   const frameDiagnostics = failurePage
