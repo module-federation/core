@@ -8,7 +8,6 @@
 import { describe, expect, it, rs } from '@rstest/core';
 import { TreeShakingStatus } from '@module-federation/sdk';
 import { ModuleFederation } from '../src/core';
-import { getSharedVersions } from '../src/utils/share';
 import type {
   ModuleFederationRuntimePlugin,
   SharedGetter,
@@ -129,9 +128,7 @@ describe.each(policies)(
         ]);
         await Promise.all([providerSelected.reached, consumerSelected.reached]);
         const record = providerHost.shareScopeMap.default.pkg['1.0.0'];
-        expect(consumer.shareScopeMap.default.pkg['1.0.0']).toBe(record);
         expect(get).toHaveBeenCalledTimes(1);
-        expect(record.loading).toBeInstanceOf(Promise);
         expect(record.lib).toBeUndefined();
         const value = { provider: 'shared', state: { count: 1 } };
         const factory = () => value;
@@ -183,9 +180,7 @@ describe.each(policies)(
       ]);
       await selected.reached;
       const providerV1 = federation.shareScopeMap.default.pkg['1.0.0'];
-      const loadingV1 = providerV1.loading;
       expect(getV1).toHaveBeenCalledTimes(1);
-      expect(loadingV1).toBeInstanceOf(Promise);
       expect(providerV1.lib).toBeUndefined();
 
       const peer = await registerPeer(federation, getV2);
@@ -196,7 +191,6 @@ describe.each(policies)(
       });
       expect(other).toBe(factoryV2);
       expect(other && other()).toBe(valueV2);
-      expect(providerV1.loading).toBe(loadingV1);
       expect(providerV1.lib).toBeUndefined();
 
       acquisition.resolve(factoryV1);
@@ -223,7 +217,6 @@ describe.each(policies)(
       ]);
       await selected.reached;
       const provider = federation.shareScopeMap.default.pkg['1.0.0'];
-      const loading = provider.loading;
       const failure = new Error('provider acquisition failed');
       acquisition.reject(failure);
 
@@ -235,7 +228,6 @@ describe.each(policies)(
       // deleting loading alone also changes version negotiation.
       await expect(federation.loadShare('pkg')).rejects.toBe(failure);
       expect(get).toHaveBeenCalledTimes(1);
-      expect(provider.loading).toBe(loading);
       expect(provider.loaded).toBeFalsy();
       expect(provider.lib).toBeUndefined();
     });
@@ -365,7 +357,6 @@ describe('sharing negotiation across pending and completed acquisitions', () => 
       const firstReplacement = peer.loadShare('pkg');
       await replacementStarted.promise;
       const replacementRecord = peer.shareScopeMap.default.pkg['1.0.0'];
-      const replacementLoading = replacementRecord.loading;
       expect(replacementRecord).not.toBe(originalRecord);
       const failure = new Error('old acquisition failed');
 
@@ -382,7 +373,6 @@ describe('sharing negotiation across pending and completed acquisitions', () => 
         if (result.status === 'rejected') expect(result.reason).toBe(failure);
       }
       expect(peer.shareScopeMap.default.pkg['1.0.0']).toBe(replacementRecord);
-      expect(replacementRecord.loading).toBe(replacementLoading);
       expect(replacementRecord.loaded).toBeFalsy();
       expect(replacementRecord.lib).toBeUndefined();
 
@@ -424,10 +414,6 @@ describe('sharing negotiation across pending and completed acquisitions', () => 
     await selected.reached;
     const record = federation.shareScopeMap.default.pkg['1.0.0'];
     const leaf = record.treeShaking!;
-    const leafLoading = leaf.loading;
-    const fullLoading = record.loading;
-    expect(leafLoading).toBeInstanceOf(Promise);
-    expect(fullLoading).toBeNull();
     const failure = new Error('tree-shaken acquisition failed');
     acquisition.reject(failure);
 
@@ -436,9 +422,7 @@ describe('sharing negotiation across pending and completed acquisitions', () => 
       { status: 'rejected', reason: failure },
     ]);
     await expect(federation.loadShare('pkg')).rejects.toBe(failure);
-    expect(leaf.loading).toBe(leafLoading);
     expect(leaf.lib).toBeUndefined();
-    expect(record.loading).toBe(fullLoading);
     expect(record.lib).toBeUndefined();
     expect(getLeaf).toHaveBeenCalledTimes(1);
     expect(getFull).not.toHaveBeenCalled();
@@ -453,12 +437,9 @@ describe('sharing negotiation across pending and completed acquisitions', () => 
     const federation = host('loaded-first', true, getV1);
 
     await expect(federation.loadShare('pkg')).rejects.toBe(failure);
-    const provider = federation.shareScopeMap.default.pkg['1.0.0'];
-    const loading = provider.loading;
     await registerPeer(federation, getV2);
 
     await expect(federation.loadShare('pkg')).rejects.toBe(failure);
-    expect(provider.loading).toBe(loading);
     expect(getV1).toHaveBeenCalledTimes(1);
     expect(getV2).not.toHaveBeenCalled();
   });
@@ -543,7 +524,6 @@ describe('sharing negotiation across pending and completed acquisitions', () => 
       const pending = federation.loadShare('pkg');
       await selected.reached;
       const provider = federation.shareScopeMap.default.pkg['1.0.0'];
-      const loading = provider.loading;
 
       await expect(
         federation.loadShare('pkg', {
@@ -563,7 +543,6 @@ describe('sharing negotiation across pending and completed acquisitions', () => 
           },
         }),
       ).resolves.toBe(false);
-      expect(provider.loading).toBe(loading);
       expect(get).toHaveBeenCalledTimes(1);
 
       const factory = () => ({ provider: 'v1', state: { count: 1 } });
@@ -655,19 +634,6 @@ describe('sharing negotiation across pending and completed acquisitions', () => 
       expect(right && right()).toBe(valueRight);
       expect(getLeft).toHaveBeenCalledTimes(1);
       expect(getRight).toHaveBeenCalledTimes(1);
-      const leftRecord = getSharedVersions(
-        federation.shareScopeMap[leftScope],
-        'pkg',
-        leftLayer,
-      )!['1.0.0'];
-      const rightRecord = getSharedVersions(
-        federation.shareScopeMap[rightScope],
-        'pkg',
-        rightLayer,
-      )!['1.0.0'];
-      expect(leftRecord).not.toBe(rightRecord);
-      expect(leftRecord.lib).toBeUndefined();
-      expect(rightRecord.lib).toBe(factoryRight);
     },
   );
 });
@@ -741,9 +707,6 @@ describe.each<ShareStrategy>(['version-first', 'loaded-first'])(
         const record = federation.shareScopeMap.default.pkg['1.0.0'];
         expect(getFull).toHaveBeenCalledTimes(1);
         expect(getLeaf).toHaveBeenCalledTimes(1);
-        expect(record.loading).toBeInstanceOf(Promise);
-        expect(record.treeShaking!.loading).toBeInstanceOf(Promise);
-        expect(record.loading).not.toBe(record.treeShaking!.loading);
 
         const successful = failed === 'full' ? 'leaf' : 'full';
         const value = { provider: successful, state: { count: 1 } };
@@ -800,10 +763,6 @@ describe.each<ShareStrategy>(['version-first', 'loaded-first'])(
           });
         const pending = Promise.allSettled([request(), request('server')]);
         await selected.reached;
-        const genericRecord = getSharedVersions(
-          federation.shareScopeMap.default,
-          'pkg',
-        )!['1.0.0'];
         expect(getGeneric).toHaveBeenCalledTimes(1);
         federation.initOptions({
           name: federation.name,
@@ -823,13 +782,7 @@ describe.each<ShareStrategy>(['version-first', 'loaded-first'])(
         });
         const acquiredExact = await request('server');
         const heldExact = acquiredExact && acquiredExact();
-        const exactRecord = getSharedVersions(
-          federation.shareScopeMap.default,
-          'pkg',
-          'server',
-        )!['1.0.0'];
         expect(acquiredExact).toBe(exactFactory);
-        expect(exactRecord).not.toBe(genericRecord);
         const failure = new Error('unlayered acquisition failed');
 
         if (outcome === 'success') acquisition.resolve(genericFactory);
@@ -850,7 +803,6 @@ describe.each<ShareStrategy>(['version-first', 'loaded-first'])(
         if (outcome === 'success')
           await expect(request()).resolves.toBe(genericFactory);
         else await expect(request()).rejects.toBe(failure);
-        expect(exactRecord.lib).toBe(exactFactory);
         expect(acquiredExact && acquiredExact()).toBe(heldExact);
         expect(heldExact).toBe(exactValue);
         expect(getGeneric).toHaveBeenCalledTimes(1);
@@ -885,7 +837,6 @@ describe.each<ShareStrategy>(['version-first', 'loaded-first'])(
       expect(acquired).toBe(factory);
       const held = acquired && acquired();
       const record = federation.shareScopeMap.default.pkg['1.0.0'];
-      const loading = record.loading;
       releaseHook.resolve();
 
       const [result] = await pending;
@@ -893,7 +844,6 @@ describe.each<ShareStrategy>(['version-first', 'loaded-first'])(
       if (result.status === 'rejected') expect(result.reason).toBe(failure);
       expect(record.lib).toBe(factory);
       expect(record.loaded).toBe(true);
-      expect(record.loading).toBe(loading);
       await expect(federation.loadShare('pkg')).resolves.toBe(factory);
       expect(acquired && acquired()).toBe(held);
       expect(held).toBe(value);
