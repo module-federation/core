@@ -242,30 +242,108 @@ describe('manifest loading retry', () => {
     expect(events[0].response?.status).toBe(503);
   });
 
-  it('allows a manifest error observer to await a retry and preserves its result', async () => {
-    const remote = await serveManifest({ status: 200, body: 'invalid JSON' });
-    let retried = false;
-    let recovered: unknown;
-    const host = createHost(remote.url, [
-      {
-        name: 'retry-observer',
-        async afterLoadManifest({ error, origin }) {
-          if (error && !retried) {
-            retried = true;
-            recovered = await origin.loadRemote(remoteId);
-          }
+  it.each(['invalid JSON', '{}'])(
+    'allows a manifest error observer to await a retry after receiving %s',
+    async (body) => {
+      const remote = await serveManifest({ status: 200, body });
+      let retried = false;
+      let recovered: unknown;
+      const host = createHost(remote.url, [
+        {
+          name: 'retry-observer',
+          async afterLoadManifest({ error, origin }) {
+            if (error && !retried) {
+              retried = true;
+              recovered = await origin.loadRemote(remoteId);
+            }
+          },
         },
-      },
-    ]);
+      ]);
 
-    await expect(host.loadRemote(remoteId)).rejects.toThrow();
-    expect(recovered).toEqual(loaded);
-    const observer = createHost(remote.url, [], 'retryObserverRemote');
-    await expect(
-      observer.loadRemote('retryObserverRemote/Card'),
-    ).resolves.toEqual(loaded);
-    expect(remote.requests()).toBe(2);
-  }, 3000);
+      await expect(host.loadRemote(remoteId)).rejects.toThrow();
+      expect(recovered).toEqual(loaded);
+      const observer = createHost(remote.url, [], 'retryObserverRemote');
+      await expect(
+        observer.loadRemote('retryObserverRemote/Card'),
+      ).resolves.toEqual(loaded);
+      expect(remote.requests()).toBe(2);
+    },
+    3000,
+  );
+
+  it.each(['success', 'failure'] as const)(
+    'uses the replacement manifest after a late %s from the original request',
+    async (outcome) => {
+      const previous = manifest();
+      previous.metaData.buildInfo.buildVersion = '0.9.0';
+      const remote = await serveManifest({
+        status: 200,
+        body: JSON.stringify(previous),
+      });
+      const blocked = deferred();
+      const release = deferred();
+      let rejectSnapshots = outcome === 'failure';
+      const versions: Array<string | undefined> = [];
+      const observer: ModuleFederationRuntimePlugin = {
+        name: 'snapshot-versions',
+        afterLoadSnapshot(args) {
+          versions.push(args.remoteSnapshot.buildVersion);
+          return args;
+        },
+      };
+      const host = createHost(remote.url, [
+        observer,
+        {
+          name: 'delay-original-manifest',
+          async afterLoadManifest({ manifestJson, cached }) {
+            if (
+              !cached &&
+              manifestJson?.metaData.buildInfo.buildVersion === '0.9.0'
+            ) {
+              blocked.resolve();
+              await release.promise;
+            }
+          },
+          loadRemoteSnapshot(args) {
+            if (rejectSnapshots)
+              throw new Error('transient snapshot hook failure');
+            return args;
+          },
+        },
+      ]);
+      const first = Promise.allSettled([host.loadRemote(remoteId)]);
+      try {
+        await blocked.promise;
+        host.registerRemotes([{ name: remoteName, entry: remote.url }], {
+          force: true,
+        });
+        const replacement = host.loadRemote(remoteId);
+        if (rejectSnapshots) {
+          await expect(replacement).rejects.toThrow();
+        } else {
+          await expect(replacement).resolves.toEqual(loaded);
+        }
+        release.resolve();
+        expect((await first)[0].status).toBe(
+          rejectSnapshots ? 'rejected' : 'fulfilled',
+        );
+        // Retry on the same host to exercise its parsed manifest cache.
+        // After success, a fresh host reads the published global snapshot.
+        const reader = rejectSnapshots
+          ? host
+          : createHost(remote.url, [observer]);
+        rejectSnapshots = false;
+        await expect(reader.loadRemote(remoteId)).resolves.toEqual(loaded);
+        expect(versions).toEqual(
+          outcome === 'failure' ? ['1.0.0'] : ['1.0.0', '0.9.0', '1.0.0'],
+        );
+        expect(remote.requests()).toBe(2);
+      } finally {
+        release.resolve();
+        await first;
+      }
+    },
+  );
 
   for (const [failure, body] of [
     ['parse', 'invalid JSON'],
