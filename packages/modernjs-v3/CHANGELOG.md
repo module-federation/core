@@ -1,5 +1,31 @@
 # @module-federation/modern-js-v3
 
+## 2.9.7
+
+### Patch Changes
+
+- Updated dependencies [3365035]
+  - @module-federation/enhanced@2.9.7
+  - @module-federation/node@2.7.57
+  - @module-federation/rsbuild-plugin@2.9.7
+  - @module-federation/runtime@2.9.7
+  - @module-federation/sdk@2.9.7
+  - @module-federation/bridge-react@2.9.7
+  - @module-federation/cli@2.9.7
+
+## 2.9.6
+
+### Patch Changes
+
+- Updated dependencies [b14966f]
+  - @module-federation/node@2.7.56
+  - @module-federation/bridge-react@2.9.6
+  - @module-federation/runtime@2.9.6
+  - @module-federation/enhanced@2.9.6
+  - @module-federation/rsbuild-plugin@2.9.6
+  - @module-federation/cli@2.9.6
+  - @module-federation/sdk@2.9.6
+
 ## 2.9.5
 
 ### Patch Changes

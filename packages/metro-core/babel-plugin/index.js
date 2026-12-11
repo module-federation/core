@@ -80,10 +80,57 @@ function getRejectedPromise(errorMessage) {
   );
 }
 
+// A type assertion can wrap an assignment target, e.g. (prefix as any)++.
+function isWriteTarget(path) {
+  while (
+    path.key === 'expression' &&
+    (path.parentPath.isTypeScript() ||
+      path.parentPath.isTypeCastExpression() ||
+      path.parentPath.isParenthesizedExpression())
+  ) {
+    path = path.parentPath;
+  }
+  const parent = path.parentPath;
+  return (
+    parent.isUpdateExpression() ||
+    ((parent.isAssignmentExpression() || parent.isForXStatement()) &&
+      path.key === 'left') ||
+    parent.isUnaryExpression({ operator: 'delete' })
+  );
+}
+
 function moduleFederationMetroBabelPlugin() {
   return {
     name: 'module-federation-metro-babel-plugin',
     visitor: {
+      // Resolve reads to the bundle that owns the module, not the last entry to run.
+      Identifier(path, state) {
+        if (
+          path.node.name !== '__METRO_GLOBAL_PREFIX__' ||
+          !state.opts.globalPrefix ||
+          !path.isReferencedIdentifier() ||
+          isWriteTarget(path) ||
+          (path.parentPath.isTypeScript() && path.key !== 'expression') ||
+          path.findParent((parent) => parent.isTSType() || parent.isFlowType())
+        ) {
+          return;
+        }
+
+        const binding = path.scope.getBinding(path.node.name);
+        // Expo declares the global for TypeScript before its type-stripping
+        // plugin removes the declaration. A real local binding must keep its
+        // value, regardless of the order in which the plugins visit the file.
+        if (
+          binding &&
+          !(
+            binding.path.isVariableDeclarator() &&
+            binding.path.parentPath.isVariableDeclaration({ declare: true })
+          )
+        ) {
+          return;
+        }
+        path.replaceWith(t.stringLiteral(state.opts.globalPrefix));
+      },
       CallExpression(path, state) {
         if (state.opts.blacklistedPaths.includes(state.filename)) {
           return;
