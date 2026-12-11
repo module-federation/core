@@ -92,6 +92,16 @@ describe('bundle-mf-remote in a workspace project', () => {
   const localRequire = createRequire(import.meta.url);
   const metroRequire = createRequire(localRequire.resolve('metro'));
   const testGlobal = globalThis as { __MF_REMOTE_TEST_CONFIG__?: unknown };
+  // Everything the test or withModuleFederation sets on the global object.
+  const globalNames = [
+    '__MF_REMOTE_TEST_CONFIG__',
+    '__METRO_FEDERATION_CONFIG',
+    '__METRO_FEDERATION_ORIGINAL_ENTRY_PATH',
+    '__METRO_FEDERATION_HOST_ENTRY_PATH',
+    '__METRO_FEDERATION_REMOTE_ENTRY_PATH',
+    '__METRO_FEDERATION_MANIFEST_PATH',
+    '__METRO_FEDERATION_DTS_ASSETS',
+  ];
 
   it("requests exposed and shared bundles relative to Metro's server root", async () => {
     const workspace = fs.realpathSync(
@@ -105,6 +115,10 @@ describe('bundle-mf-remote in a workspace project', () => {
     };
     const argv = [...process.argv];
     const nodeEnv = process.env.NODE_ENV;
+    const savedGlobals = globalNames.map(
+      (name) =>
+        [name, Object.getOwnPropertyDescriptor(globalThis, name)] as const,
+    );
     try {
       write('package.json', '{"name":"remote","version":"1.0.0"}');
       write('src/native.js', 'module.exports = "native";');
@@ -219,12 +233,12 @@ describe('bundle-mf-remote in a workspace project', () => {
       }
     } finally {
       process.argv = argv;
-      process.env.NODE_ENV = nodeEnv;
-      delete testGlobal.__MF_REMOTE_TEST_CONFIG__;
-      delete global.__METRO_FEDERATION_CONFIG;
-      delete global.__METRO_FEDERATION_ORIGINAL_ENTRY_PATH;
-      delete global.__METRO_FEDERATION_REMOTE_ENTRY_PATH;
-      delete global.__METRO_FEDERATION_MANIFEST_PATH;
+      if (nodeEnv === undefined) delete process.env.NODE_ENV;
+      else process.env.NODE_ENV = nodeEnv;
+      for (const [name, descriptor] of savedGlobals) {
+        if (descriptor) Object.defineProperty(globalThis, name, descriptor);
+        else delete (globalThis as Record<string, unknown>)[name];
+      }
       fs.rmSync(workspace, { recursive: true, force: true });
     }
   }, 60000);
