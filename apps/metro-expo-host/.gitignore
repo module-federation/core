@@ -1,0 +1,6 @@
+node_modules/
+.expo/
+android/
+ios/
+e2e/artifacts/
+

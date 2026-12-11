@@ -15,3 +15,9 @@ packages:
   - 'webpack'
   - 'assemble-release-plan'
   - 'packages/runtime-plugins/*'
+
+syncInjectedDepsAfterScripts:
+  - build
+
+patchedDependencies:
+  expo@58.1.0: apps/metro-expo-host/patches/expo@58.1.0.patch

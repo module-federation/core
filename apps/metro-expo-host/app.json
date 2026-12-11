@@ -1,0 +1,14 @@
+{
+  "expo": {
+    "name": "Federation Expo E2E",
+    "slug": "federation-expo-e2e",
+    "version": "1.0.0",
+    "scheme": "mf-expo-e2e",
+    "android": {
+      "package": "com.modulefederation.expoe2e"
+    },
+    "ios": {
+      "bundleIdentifier": "com.modulefederation.expoe2e"
+    }
+  }
+}
