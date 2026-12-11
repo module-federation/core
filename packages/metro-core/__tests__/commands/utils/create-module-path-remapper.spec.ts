@@ -103,15 +103,20 @@ describe('module path mappings', () => {
       filePaths: [path.join(projectRoot, 'icon.png')],
     };
     const empty: Resolution = { type: 'empty' };
+    const previousOverride = path.join(projectRoot, 'exposed/native.bundle');
     remapper.addMapping(source.filePath, 'exposed/native.bundle');
-    expect(remapper.remap(other)).toBe(other);
-    expect(remapper.remap(asset)).toBe(asset);
-    expect(remapper.remap(empty)).toBe(empty);
+    expect(remapper.remap(source)).toEqual({
+      type: 'sourceFile',
+      filePath: previousOverride,
+    });
+    expect(remapper.reverse(previousOverride)).toBe(source.filePath);
+    expect(remapper.remap(other)).toEqual(other);
+    expect(remapper.remap(asset)).toEqual(asset);
+    expect(remapper.remap(empty)).toEqual(empty);
     expect(remapper.reverse(other.filePath)).toBe(other.filePath);
 
     remapper.removeMapping(source.filePath);
-    expect(remapper.remap(source)).toBe(source);
-    const previousOverride = path.join(projectRoot, 'exposed/native.bundle');
+    expect(remapper.remap(source)).toEqual(source);
     expect(remapper.reverse(previousOverride)).toBe(previousOverride);
   });
 });
