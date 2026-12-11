@@ -624,7 +624,11 @@ export class RemoteHandler {
       remote && expose,
       `The 'beforeRequest' hook was executed, but it failed to return the correct 'remote' and 'expose' values while loading ${idRes}.`,
     );
-    let module: Module | undefined = host.moduleCache.get(remote.name);
+    // A superseded load must not populate the replacement registration's cache.
+    const isCurrentRegistration = host.options.remotes.includes(rawRemote);
+    let module = isCurrentRegistration
+      ? host.moduleCache.get(remote.name)
+      : undefined;
 
     const moduleOptions: ModuleOptions = {
       host: host,
@@ -633,7 +637,9 @@ export class RemoteHandler {
 
     if (!module) {
       module = new Module(moduleOptions);
-      host.moduleCache.set(remote.name, module);
+      if (isCurrentRegistration) {
+        host.moduleCache.set(remote.name, module);
+      }
     }
     return {
       module,
