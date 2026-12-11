@@ -54,7 +54,6 @@ pnpm exec turbo run <task>
 pnpm --filter <package-name> run <script>
 ```
 
-
 ## CI-Aligned Command Matrix
 
 Use these as defaults unless the task explicitly requires something else.
@@ -197,13 +196,13 @@ pnpm run ci:local --only=<job>
 
 Run the smallest deterministic set that matches the change type.
 
-| Change type | Required checks | Optional checks |
-| --- | --- | --- |
-| Docs-only (no code/config behavior change) | none by default; run only checks explicitly requested by user | `pnpm exec prettier --check .` |
-| Package code in `packages/*` (non-metro) | `pnpm exec prettier --check .`; package build; package tests | targeted project test/build commands |
-| Metro package code (`packages/metro-*`) | metro parity set (build pkg+metro, metro tests, metro lint) | E2E metro job via `ci:local` when relevant |
-| App/E2E-related changes in `apps/*` or E2E scripts/workflows | `pnpm run ci:local --only=<matching-job>` | additional related `ci:local` jobs |
-| Release workflow/release tooling changes | release sanity commands only, no publish | package/metro builds if impacted |
+| Change type                                                  | Required checks                                               | Optional checks                            |
+| ------------------------------------------------------------ | ------------------------------------------------------------- | ------------------------------------------ |
+| Docs-only (no code/config behavior change)                   | none by default; run only checks explicitly requested by user | `pnpm exec prettier --check .`             |
+| Package code in `packages/*` (non-metro)                     | `pnpm exec prettier --check .`; package build; package tests  | targeted project test/build commands       |
+| Metro package code (`packages/metro-*`)                      | metro parity set (build pkg+metro, metro tests, metro lint)   | E2E metro job via `ci:local` when relevant |
+| App/E2E-related changes in `apps/*` or E2E scripts/workflows | `pnpm run ci:local --only=<matching-job>`                     | additional related `ci:local` jobs         |
+| Release workflow/release tooling changes                     | release sanity commands only, no publish                      | package/metro builds if impacted           |
 
 Release sanity commands (no publish):
 
@@ -266,9 +265,7 @@ Guidance:
 ```ts
 import { normalizeWebpackPath } from '@module-federation/sdk/normalize-webpack-path';
 
-const InternalThing = require(
-  normalizeWebpackPath('webpack/lib/some/internal/path'),
-) as typeof import('webpack/lib/some/internal/path');
+const InternalThing = require(normalizeWebpackPath('webpack/lib/some/internal/path')) as typeof import('webpack/lib/some/internal/path');
 ```
 
 - For top-level webpack access, prefer:
@@ -286,6 +283,15 @@ const webpack = require(normalizeWebpackPath('webpack')) as typeof import('webpa
 When asked to use Sokra mode, invoke `$sokra-mode` from
 `.agents/skills/sokra-mode/SKILL.md`. It loads the shared guidance in
 `.claude/skills/sokra-mode/SKILL.md`. The skill is opt-in in both clients.
+
+## Behavioral Evidence for Fixes and Reviews
+
+- State the observable contract and trace its producer, state owner, consumers, and cleanup before editing. Check sibling callers without expanding the change to unaffected packages.
+- For behavior changes, add or retain a regression test through the affected public/runtime/compiler boundary. Use inputs that distinguish the intended behavior from a plausible broken implementation; assertions on private slots or the test's own fixture are insufficient by themselves.
+- Demonstrate that a bug regression fails for the intended reason before the fix and passes afterward, or explain why baseline execution was unavailable. Confirm the case ran and rebuilt any artifacts it imports. Do not treat zero tests, automatic snapshot updates, or stale `dist` as proof.
+- For async state, caching, compatibility, removals, or test rewrites, follow the shared [regression review procedure](.claude/skills/sokra-mode/references/regression-review.md). Select the relevant cases rather than running an unrelated matrix. This baseline applies without invoking the broader opt-in Sokra architecture skill.
+- Validate findings against the actual base/head and reachable callers. Distinguish introduced regressions, incomplete fixes, and pre-existing issues; verify automated comments before repeating them. Tie local results and hosted CI claims to the revision checked.
+- Agree on contracts and ownership before dependent parallel edits, share changes during implementation, and review/test the integrated tree. Keep meaningful coverage when rewriting tests. Docs-only changes retain the lighter policy in the decision table above.
 
 ## Operating Rules
 
