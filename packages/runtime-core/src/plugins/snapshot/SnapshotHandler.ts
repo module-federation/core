@@ -324,6 +324,7 @@ export class SnapshotHandler {
     manifestUrl: string,
     moduleInfo: Remote,
     extraOptions: Record<string, any>,
+    clearLoading: () => void,
     resourceOptions?: {
       initiator: ResourceLoadInitiator;
       id: string;
@@ -373,11 +374,6 @@ export class SnapshotHandler {
           res = await fetch(manifestUrl, {});
         }
         response = res;
-        if (!res.ok) {
-          throw new Error(
-            `HTTP ${res.status} while fetching manifest "${manifestUrl}".`,
-          );
-        }
         manifestJson = (await res.json()) as Manifest;
       } catch (err) {
         loadError = err;
@@ -394,6 +390,8 @@ export class SnapshotHandler {
           )) as Manifest | undefined;
 
         if (!manifestJson) {
+          // Error observers may retry before this attempt has settled.
+          clearLoading();
           await this.hooks.lifecycle.afterLoadManifest.emit({
             manifestUrl,
             moduleInfo,
@@ -483,11 +481,25 @@ export class SnapshotHandler {
       id: string;
     },
   ): Promise<ModuleInfo> {
+    const cached = this.manifestLoading[manifestUrl];
+    if (cached) {
+      return cached;
+    }
+
+    let loading: Promise<ModuleInfo>;
+    const clearLoading = () => {
+      // An older failure must not clear a replacement request.
+      if (this.manifestLoading[manifestUrl] === loading) {
+        delete this.manifestLoading[manifestUrl];
+      }
+    };
+
     const asyncLoadProcess = async () => {
       const manifestJson = await this.getManifestJson(
         manifestUrl,
         moduleInfo,
         extraOptions,
+        clearLoading,
         resourceOptions,
       );
       let remoteSnapshot: ModuleInfo;
@@ -496,8 +508,7 @@ export class SnapshotHandler {
           version: manifestUrl,
         });
       } catch (err) {
-        // A parsed manifest can still contain invalid snapshot metadata. Do
-        // not reuse it on retry or remove a newer cached manifest.
+        // Retrying must refetch unusable metadata without evicting a replacement.
         if (this.manifestCache.get(manifestUrl) === manifestJson) {
           this.manifestCache.delete(manifestUrl);
         }
@@ -516,17 +527,11 @@ export class SnapshotHandler {
       return remoteSnapshotRes;
     };
 
-    if (!this.manifestLoading[manifestUrl]) {
-      const loading: Promise<ModuleInfo> = asyncLoadProcess().catch((err) => {
-        // Release failures from every loading stage, including validation and
-        // snapshot hooks, only while this attempt still owns the URL cache.
-        if (this.manifestLoading[manifestUrl] === loading) {
-          delete this.manifestLoading[manifestUrl];
-        }
-        throw err;
-      });
-      this.manifestLoading[manifestUrl] = loading;
-    }
-    return this.manifestLoading[manifestUrl];
+    loading = asyncLoadProcess().catch((err) => {
+      clearLoading();
+      throw err;
+    });
+    this.manifestLoading[manifestUrl] = loading;
+    return loading;
   }
 }

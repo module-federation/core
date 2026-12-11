@@ -7,7 +7,12 @@ import { resetFederationGlobalInfo } from '../src/global';
 
 const remoteName = 'manifestRetryRemote';
 const remoteId = `${remoteName}/Card`;
+const loaded = { value: 'remote loaded' };
 const servers: Array<() => Promise<void>> = [];
+type FirstResponse = { status: number; body: string } | 'disconnect';
+type ManifestEvent = Parameters<
+  NonNullable<ModuleFederationRuntimePlugin['afterLoadManifest']>
+>[0];
 
 function manifest(): Manifest {
   return {
@@ -36,15 +41,20 @@ function manifest(): Manifest {
   };
 }
 
-async function serveManifest(first: { status: number; body: string }) {
+async function serveManifest(first: FirstResponse) {
   let requests = 0;
   const server = createServer((_request, response) => {
     requests++;
-    response.writeHead(requests === 1 ? first.status : 200, {
-      'Content-Type': 'application/json',
-      'Access-Control-Allow-Origin': '*',
-    });
-    response.end(requests === 1 ? first.body : JSON.stringify(manifest()));
+    if (requests === 1 && first === 'disconnect') {
+      response.destroy();
+      return;
+    }
+    const reply =
+      requests === 1 && first !== 'disconnect'
+        ? first
+        : { status: 200, body: JSON.stringify(manifest()) };
+    response.writeHead(reply.status, { 'Content-Type': 'application/json' });
+    response.end(reply.body);
   });
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
@@ -62,16 +72,17 @@ async function serveManifest(first: { status: number; body: string }) {
 function createHost(
   entry: string,
   plugins: ModuleFederationRuntimePlugin[] = [],
+  name = remoteName,
 ) {
   return new ModuleFederation({
-    name: 'manifestRetryHost',
-    remotes: [{ name: remoteName, entry }],
+    name: `${name}Host`,
+    remotes: [{ name, entry }],
     plugins: [
       {
         name: 'test-container',
         loadEntry: () => ({
           init() {},
-          get: () => async () => ({ value: 'remote loaded' }),
+          get: () => async () => loaded,
         }),
       },
       ...plugins,
@@ -93,141 +104,174 @@ afterEach(async () => {
 });
 
 describe('manifest loading retry', () => {
-  for (const body of [
-    JSON.stringify({ error: 'temporarily unavailable' }),
-    JSON.stringify(manifest()),
-  ]) {
-    it(`rejects an HTTP 503 JSON response and retries it (${body.includes('metaData') ? 'manifest' : 'error'} body)`, async () => {
-      const remote = await serveManifest({ status: 503, body });
+  const failures: Array<[string, FirstResponse]> = [
+    ['network failure', 'disconnect'],
+    ['invalid JSON', { status: 200, body: 'invalid JSON' }],
+    ['missing required fields', { status: 200, body: '{}' }],
+    [
+      'invalid snapshot metadata',
+      {
+        status: 200,
+        body: JSON.stringify({ metaData: {}, exposes: [], shared: [] }),
+      },
+    ],
+  ];
+
+  for (const [failure, first] of failures) {
+    it(`coalesces concurrent loads and allows a later retry after ${failure}`, async () => {
+      const remote = await serveManifest(first);
       const host = createHost(remote.url);
-      const failures = await Promise.allSettled([
+      const results = await Promise.allSettled([
         host.loadRemote(remoteId),
         host.loadRemote(remoteId),
       ]);
-      for (const failure of failures) {
-        expect(failure.status).toBe('rejected');
-        expect(
-          failure.status === 'rejected' && String(failure.reason),
-        ).toContain('HTTP 503');
-      }
+      expect(results.map((result) => result.status)).toEqual([
+        'rejected',
+        'rejected',
+      ]);
       expect(remote.requests()).toBe(1);
 
       await expect(
         Promise.all([host.loadRemote(remoteId), host.loadRemote(remoteId)]),
-      ).resolves.toEqual([
-        { value: 'remote loaded' },
-        { value: 'remote loaded' },
-      ]);
-      await host.loadRemote(remoteId);
+      ).resolves.toEqual([loaded, loaded]);
+      await expect(host.loadRemote(remoteId)).resolves.toEqual(loaded);
       expect(remote.requests()).toBe(2);
     });
   }
 
-  it('retries after a parsed manifest fails required-field validation', async () => {
-    const remote = await serveManifest({ status: 200, body: '{}' });
-    const host = createHost(remote.url);
-    await expect(host.loadRemote(remoteId)).rejects.toThrow('RUNTIME-013');
-    await expect(host.loadRemote(remoteId)).resolves.toEqual({
-      value: 'remote loaded',
-    });
-    expect(remote.requests()).toBe(2);
-  });
-
-  it('refetches a parsed manifest that cannot generate a snapshot', async () => {
-    const remote = await serveManifest({
-      status: 200,
-      body: JSON.stringify({ metaData: {}, exposes: [], shared: [] }),
-    });
-    const host = createHost(remote.url);
-    await expect(host.loadRemote(remoteId)).rejects.toThrow();
-    await expect(host.loadRemote(remoteId)).resolves.toEqual({
-      value: 'remote loaded',
-    });
-    expect(remote.requests()).toBe(2);
-  });
-
-  it('retains a successfully parsed manifest when a snapshot hook fails once', async () => {
-    const remote = await serveManifest({
-      status: 200,
-      body: JSON.stringify(manifest()),
-    });
-    let attempts = 0;
-    const host = createHost(remote.url, [
-      {
-        name: 'transient-snapshot-hook',
-        loadRemoteSnapshot(args) {
-          if (++attempts === 1) throw new Error('snapshot hook unavailable');
-          return args;
-        },
-      },
-    ]);
-    await expect(host.loadRemote(remoteId)).rejects.toThrow(
-      'snapshot hook unavailable',
-    );
-    await expect(host.loadRemote(remoteId)).resolves.toEqual({
-      value: 'remote loaded',
-    });
-    expect(attempts).toBe(2);
-    expect(remote.requests()).toBe(1);
-  });
-
-  for (const first of [
-    { status: 200, body: 'invalid JSON', failure: 'parse' },
-    {
-      status: 503,
-      body: JSON.stringify({ error: 'temporarily unavailable' }),
-      failure: 'HTTP',
-    },
-  ]) {
-    it(`preserves a valid errorLoadRemote manifest fallback and its successful cache (${first.failure} failure)`, async () => {
-      const remote = await serveManifest(first);
-      let recoveries = 0;
-      let recoveredError: unknown;
-      const events: Array<{
-        recovered?: boolean;
-        error?: unknown;
-        response?: Response;
-        manifestJson?: Manifest;
-      }> = [];
-      const host = createHost(remote.url, [
+  for (const source of ['HTTP', 'fetch hook']) {
+    it(`continues accepting a valid manifest from a non-2xx ${source} response`, async () => {
+      const reply = { status: 503, body: JSON.stringify(manifest()) };
+      const remote = await serveManifest(reply);
+      let errors = 0;
+      const statuses: Array<number | undefined> = [];
+      const plugins: ModuleFederationRuntimePlugin[] = [
         {
-          name: 'manifest-fallback',
-          errorLoadRemote(args) {
-            if (args.lifecycle === 'afterResolve' && args.id === remote.url) {
-              recoveries++;
-              recoveredError = args.error;
-              return manifest();
-            }
-            return undefined;
+          name: 'manifest-observer',
+          errorLoadRemote() {
+            errors++;
           },
-          afterLoadManifest(args) {
-            events.push(args);
+          afterLoadManifest({ response }) {
+            statuses.push(response?.status);
           },
         },
-      ]);
-      await expect(host.loadRemote(remoteId)).resolves.toEqual({
-        value: 'remote loaded',
-      });
-      await host.loadRemote(remoteId);
-      expect(remote.requests()).toBe(1);
-      expect(recoveries).toBe(1);
-      expect(events).toHaveLength(1);
-      expect(events[0].recovered).toBe(true);
-      expect(events[0].error).toBeInstanceOf(Error);
-      expect(events[0].error).toBe(recoveredError);
-      expect(events[0].response).toBeInstanceOf(Response);
-      expect(events[0].response?.status).toBe(first.status);
-      expect(events[0].response?.ok).toBe(first.status === 200);
-      expect(events[0].response?.url).toBe(remote.url);
-      expect(events[0].manifestJson).toEqual(manifest());
-      if (first.status === 503) {
-        expect(String(events[0].error)).toContain('HTTP 503');
+      ];
+      if (source === 'fetch hook') {
+        plugins.push({
+          name: 'manifest-fetch',
+          async fetch() {
+            return new Response(reply.body, { status: reply.status });
+          },
+        });
       }
+      const host = createHost(remote.url, plugins);
+
+      await expect(
+        Promise.all([host.loadRemote(remoteId), host.loadRemote(remoteId)]),
+      ).resolves.toEqual([loaded, loaded]);
+      await expect(host.loadRemote(remoteId)).resolves.toEqual(loaded);
+      expect(errors).toBe(0);
+      expect(statuses).toEqual([503]);
+      expect(remote.requests()).toBe(source === 'HTTP' ? 1 : 0);
     });
   }
 
-  for (const body of ['invalid JSON', '{}']) {
-    it(`does not delete a replacement attempt when an older ${body === '{}' ? 'validation' : 'parse'} failure settles`, async () => {
+  for (const [hook, requests] of [
+    ['beforeLoadManifest', 1],
+    ['afterLoadManifest', 2],
+    ['loadRemoteSnapshot', 1],
+  ] as const) {
+    it(`retries a rejected ${hook} hook with the existing manifest cache behavior`, async () => {
+      const remote = await serveManifest({
+        status: 200,
+        body: JSON.stringify(manifest()),
+      });
+      let attempts = 0;
+      const failOnce = () => {
+        if (++attempts === 1) throw new Error('hook unavailable');
+      };
+      const plugin: ModuleFederationRuntimePlugin = { name: 'transient-hook' };
+      if (hook === 'loadRemoteSnapshot') {
+        plugin[hook] = (args) => {
+          failOnce();
+          return args;
+        };
+      } else {
+        plugin[hook] = failOnce;
+      }
+      const host = createHost(remote.url, [plugin]);
+
+      await expect(host.loadRemote(remoteId)).rejects.toThrow();
+      await expect(host.loadRemote(remoteId)).resolves.toEqual(loaded);
+      expect(attempts).toBe(2);
+      expect(remote.requests()).toBe(requests);
+    });
+  }
+
+  it('keeps a successful plugin fallback cached and reports the recovered manifest', async () => {
+    const remote = await serveManifest({ status: 503, body: 'invalid JSON' });
+    let recoveries = 0;
+    const events: ManifestEvent[] = [];
+    const host = createHost(remote.url, [
+      {
+        name: 'manifest-fallback',
+        errorLoadRemote(args) {
+          if (args.lifecycle === 'afterResolve' && args.id === remote.url) {
+            recoveries++;
+            return manifest();
+          }
+        },
+        afterLoadManifest(args) {
+          events.push(args);
+        },
+      },
+    ]);
+
+    await expect(host.loadRemote(remoteId)).resolves.toEqual(loaded);
+    await expect(host.loadRemote(remoteId)).resolves.toEqual(loaded);
+    expect(remote.requests()).toBe(1);
+    expect(recoveries).toBe(1);
+    expect(events).toEqual([
+      expect.objectContaining({
+        error: expect.any(Error),
+        recovered: true,
+        response: expect.any(Response),
+        manifestJson: manifest(),
+      }),
+    ]);
+    expect(events[0].response?.status).toBe(503);
+  });
+
+  it('allows a manifest error observer to await a retry and preserves its result', async () => {
+    const remote = await serveManifest({ status: 200, body: 'invalid JSON' });
+    let retried = false;
+    let recovered: unknown;
+    const host = createHost(remote.url, [
+      {
+        name: 'retry-observer',
+        async afterLoadManifest({ error, origin }) {
+          if (error && !retried) {
+            retried = true;
+            recovered = await origin.loadRemote(remoteId);
+          }
+        },
+      },
+    ]);
+
+    await expect(host.loadRemote(remoteId)).rejects.toThrow();
+    expect(recovered).toEqual(loaded);
+    const observer = createHost(remote.url, [], 'retryObserverRemote');
+    await expect(
+      observer.loadRemote('retryObserverRemote/Card'),
+    ).resolves.toEqual(loaded);
+    expect(remote.requests()).toBe(2);
+  }, 3000);
+
+  for (const [failure, body] of [
+    ['parse', 'invalid JSON'],
+    ['validation', '{}'],
+  ]) {
+    it(`preserves a replacement when an older ${failure} failure settles`, async () => {
       const remote = await serveManifest({ status: 200, body });
       const blocked = deferred();
       const release = deferred();
@@ -250,21 +294,29 @@ describe('manifest loading retry', () => {
       ]);
       const first = Promise.allSettled([host.loadRemote(remoteId)]);
       try {
-        await blocked.promise;
-        // Simulate cache invalidation while an older request's error hook is
-        // pending, then let a real replacement HTTP request finish first.
-        delete host.snapshotHandler.manifestLoading[remote.url];
-        await expect(host.loadRemote(remoteId)).resolves.toEqual({
-          value: 'remote loaded',
+        await Promise.race([
+          blocked.promise,
+          first.then(() => {
+            throw new Error('The first load settled before the error hook');
+          }),
+        ]);
+        host.registerRemotes([{ name: remoteName, entry: remote.url }], {
+          force: true,
         });
-        const replacement = host.snapshotHandler.manifestLoading[remote.url];
-        expect(replacement).toBeDefined();
+        await expect(host.loadRemote(remoteId)).resolves.toEqual(loaded);
         release.resolve();
         expect((await first)[0].status).toBe('rejected');
-        expect(host.snapshotHandler.manifestLoading[remote.url]).toBe(
-          replacement,
+
+        // Another registration has no local manifest or remote snapshot and
+        // must reuse the replacement's shared loading result for this URL.
+        const observer = createHost(
+          remote.url,
+          [],
+          'replacementObserverRemote',
         );
-        await host.loadRemote(remoteId);
+        await expect(
+          observer.loadRemote('replacementObserverRemote/Card'),
+        ).resolves.toEqual(loaded);
         expect(remote.requests()).toBe(2);
       } finally {
         release.resolve();

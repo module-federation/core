@@ -51,7 +51,7 @@ beforeAll(() => {
   const remotePackage = nativeRequire.resolve('@rspack/core/package.json');
   const revision = remotePreview.slice(remotePreview.lastIndexOf('@') + 1);
   const remoteVersion = nativeRequire('@rspack/core/package.json').version;
-  expect(remoteVersion).toBe('2.3.3');
+  expect(remoteVersion).toBe('2.3.6');
   // pnpm truncates long URL dependency directory names, retaining the SHA prefix.
   expect(remotePackage).toContain(revision.slice(0, 12));
   const bindingRequire = process
