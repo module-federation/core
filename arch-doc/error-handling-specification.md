@@ -1,6 +1,6 @@
 # Module Federation Error Handling Specification
 
-This document describes error handling across the current Module Federation architecture. The canonical exported codes live in `@module-federation/error-codes`; platform packages such as enhanced, runtime-core, dts-plugin, rsbuild-plugin, rspress-plugin, metro, nextjs-mf, and node should map their failures into those canonical codes or into local typed errors that preserve enough context for diagnosis.
+This document describes error handling across the current Module Federation architecture. The canonical exported codes live in `@module-federation/error-codes`; platform packages such as enhanced, runtime-core, dts-plugin, rsbuild-plugin, rspress-plugin, metro, and node should map their failures into those canonical codes or into local typed errors that preserve enough context for diagnosis.
 
 ## Table of Contents
 

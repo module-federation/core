@@ -2,11 +2,7 @@ import fs from 'fs';
 import { dirname, join } from 'path';
 import * as process from 'process';
 import VirtualModulesPlugin from 'webpack-virtual-modules';
-import {
-  container,
-  type Configuration,
-  type WebpackPluginInstance,
-} from 'webpack';
+import type { Configuration, WebpackPluginInstance } from 'webpack';
 import { normalizeStories } from '@storybook/core/common';
 import { correctImportPath } from '../utils/correctImportPath.js';
 
@@ -26,8 +22,6 @@ async function getLogger() {
 
 import type { moduleFederationPlugin } from '@module-federation/sdk';
 import type { ModuleFederationConfig } from '@nx/module-federation';
-
-const { ModuleFederationPlugin } = container;
 
 export type Preset = string | { name: string };
 
@@ -79,8 +73,14 @@ export const webpack = async (
 
   if (moduleFederationConfig) {
     logger.info(`=> [MF] Push Module Federation plugin`);
-    // @ts-ignore enhanced add new remoteType 'module-import'
-    plugins.push(new ModuleFederationPlugin(moduleFederationConfig));
+    plugins.push({
+      apply(compiler) {
+        // The builder may use a different webpack installation than this addon.
+        const { ModuleFederationPlugin } = compiler.webpack.container;
+        // @ts-ignore enhanced add new remoteType 'module-import'
+        new ModuleFederationPlugin(moduleFederationConfig).apply(compiler);
+      },
+    });
   }
 
   const entries = await presets.apply<string[]>('entries');

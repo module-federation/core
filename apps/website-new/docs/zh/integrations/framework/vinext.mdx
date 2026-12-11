@@ -2,7 +2,7 @@ import { PackageManagerTabs } from '@theme';
 
 # Vinext
 
-[Vinext](https://github.com/cloudflare/vinext) 在 Vite 上运行 Next.js 应用，因此 Vinext 应用使用 [`@module-federation/vite`](/integrations/build-tool/vite.html)，而不是 `@module-federation/nextjs-mf`。该方案适用于 App Router：Vinext 宿主应用会在服务端渲染远程组件，并在浏览器中进行水合。
+[Vinext](https://github.com/cloudflare/vinext) 在 Vite 上运行 Next.js 应用，因此 Vinext 应用使用 [`@module-federation/vite`](/integrations/build-tool/vite.html)。该方案适用于 App Router：Vinext 宿主应用会在服务端渲染远程组件，并在浏览器中进行水合。
 
 :::info
 远程组件的服务端渲染由 `@module-federation/vite` 提供，而不是 Vinext。Vinext 自带的 [Module Federation 桥接](https://github.com/cloudflare/vinext#module-federation-client-side)仅在浏览器中运行，只负责为远程客户端组件提供 React Hooks，详见[编写远程组件](#write-remote-components)。

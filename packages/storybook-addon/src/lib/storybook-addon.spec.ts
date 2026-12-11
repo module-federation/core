@@ -1,8 +1,6 @@
 import { Preset, webpack } from './storybook-addon.js';
-import { Configuration, container } from 'webpack';
+import type { Compiler, Configuration, WebpackPluginInstance } from 'webpack';
 import VirtualModulesPlugin from 'webpack-virtual-modules';
-
-const { ModuleFederationPlugin } = container;
 
 const webpackConfig: Configuration = {
   mode: 'production',
@@ -42,7 +40,7 @@ describe('webpack()', () => {
     );
   });
 
-  it('should return config for webpack 5 version', async () => {
+  it('should bootstrap webpack 5 using the active compiler federation plugin', async () => {
     const apply = jest.fn().mockImplementation(async (preset: Preset) => {
       if (preset === 'webpackVersion') {
         return '5';
@@ -63,7 +61,7 @@ describe('webpack()', () => {
       ...webpackConfig,
       entry: ['./__entry.js'],
       plugins: [
-        new ModuleFederationPlugin(moduleFederationConfig),
+        { apply: expect.any(Function) },
         new VirtualModulesPlugin({
           './__entry.js': `import('./__bootstrap.js');`,
           './__bootstrap.js': `import '${webpackConfig.entry}';`,
@@ -71,12 +69,25 @@ describe('webpack()', () => {
       ],
     };
 
-    await expect(
-      webpack(webpackConfig, {
-        moduleFederationConfig,
-        presets,
-        configDir,
-      }),
-    ).resolves.toMatchObject(matchObject);
+    const config = await webpack(webpackConfig, {
+      moduleFederationConfig,
+      presets,
+      configDir,
+    });
+
+    expect(config).toMatchObject(matchObject);
+
+    const applyFederation = jest.fn();
+    const ModuleFederationPlugin = jest.fn().mockImplementation(() => ({
+      apply: applyFederation,
+    }));
+    const compiler = {
+      webpack: { container: { ModuleFederationPlugin } },
+    } as unknown as Compiler;
+
+    (config.plugins![0] as WebpackPluginInstance).apply(compiler);
+
+    expect(ModuleFederationPlugin).toHaveBeenCalledWith(moduleFederationConfig);
+    expect(applyFederation).toHaveBeenCalledWith(compiler);
   });
 });

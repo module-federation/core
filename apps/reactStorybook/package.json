@@ -6,6 +6,8 @@
   "devDependencies": {
     "@module-federation/utilities": "workspace:*",
     "@module-federation/storybook-addon": "workspace:*",
+    "@storybook/addon-docs": "8.6.17",
+    "@storybook/react-webpack5": "8.6.17",
     "@types/react": "18.3.11",
     "@types/react-dom": "18.3.0"
   },

@@ -35,19 +35,6 @@ export declare const __webpack_init_sharing__: (
   parameter: string,
 ) => Promise<void>;
 
-export interface NextFederationPluginExtraOptions {
-  enableImageLoaderFix?: boolean;
-  enableUrlLoaderFix?: boolean;
-  exposePages?: boolean;
-  skipSharingNextInternals?: boolean;
-  automaticPageStitching?: boolean;
-  debug?: boolean;
-}
-
-export interface NextFederationPluginOptions extends ModuleFederationPluginOptions {
-  extraOptions: NextFederationPluginExtraOptions;
-}
-
 export type Shared = ModuleFederationPluginOptions['shared'];
 export type Remotes = ModuleFederationPluginOptions['remotes'];
 export type SharedObject = Extract<Shared, ModuleFederationPluginOptions>;
@@ -89,10 +76,8 @@ export type RuleSetRuleUnion = Rules[0];
 type RuleSetRule = Extract<RuleSetRuleUnion, { loader?: string }>;
 export type Loader = Extract<RuleSetRule['use'], { loader?: string }>;
 
-// Types for MFClient
 export type EventTypes = 'loadStart' | 'loadComplete' | 'loadError';
-type NextRoute = string;
-export type PageMap = Record<NextRoute, ModulePath>;
+export type PageMap = Record<string, ModulePath>;
 
 export type GetModuleOptions = {
   modulePath: string;
