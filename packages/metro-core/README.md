@@ -6,7 +6,7 @@ Module Federation integration for Metro, including federated containers, shared 
 
 The package accepts Metro `^0.82.1` and `^0.87.1`. Use matching versions of `metro`, `metro-config`, `metro-file-map`, `metro-resolver`, and `metro-source-map` in the application's dependency graph.
 
-The package's tests and the Rock examples in this repository run on Metro 0.82.5. Metro 0.87.1 is also accepted, including Expo configurations that select this version. Expo SDK 58's transitive dependency ranges can select newer Metro versions, so check the resolved Metro version instead of assuming that every Expo 58 installation uses 0.87.1. The peer range does not include Metro 0.88.
+The default development toolchain and the Rock examples in this repository use Metro 0.82.5. Compatibility tests exercise the built package's runtime and public types with Metro 0.82.5 and 0.87.1. Expo SDK 58's transitive dependency ranges can select newer Metro versions, so check the resolved Metro version instead of assuming that every Expo 58 installation uses 0.87.1. The peer range does not include Metro 0.88.
 
 Keep the Metro versions selected by your React Native or Expo toolchain. On a fresh npm install without direct Metro dependencies, npm can select the newer supported peer range even for an older React Native app, leaving a second Metro version in the dependency graph. Retain the application's compatible lockfile and check the selected versions when updating dependencies.
 
@@ -42,4 +42,4 @@ corepack pnpm --filter @module-federation/metro typecheck
 corepack pnpm --filter @module-federation/metro lint
 ```
 
-Package tests use Rstest.
+Package tests use Rstest. Build first: the compatibility tests load the emitted CJS, ESM, and declaration files in isolated consumers using the installed Metro test dependencies. The tests do not download or install packages.
