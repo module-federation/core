@@ -3360,13 +3360,13 @@ importers:
         version: 0.6.1
       isomorphic-ws:
         specifier: 5.0.0
-        version: 5.0.0(ws@8.23.1)
+        version: 5.0.0(ws@8.23.2)
       undici:
         specifier: 7.30.1
         version: 7.30.1
       ws:
-        specifier: 8.23.1
-        version: 8.23.1
+        specifier: 8.23.2
+        version: 8.23.2
     devDependencies:
       '@module-federation/runtime':
         specifier: workspace:*
@@ -28675,6 +28675,18 @@ packages:
       utf-8-validate:
         optional: true
 
+  ws@8.23.2:
+    resolution: {integrity: sha512-k8Zc7HsqpROHbKpQHKLrwhmxCjtQjinQaM0+9KTmMvwl+kKvLKS3DZWvJYcBVcc1bRX0lo9T0zgVwmmclQ9V7g==}
+    engines: {node: '>=10.0.0'}
+    peerDependencies:
+      bufferutil: ^4.0.1
+      utf-8-validate: '>=5.0.2'
+    peerDependenciesMeta:
+      bufferutil:
+        optional: true
+      utf-8-validate:
+        optional: true
+
   wsl-utils@0.1.0:
     resolution: {integrity: sha512-h3Fbisa2nKGPxCpm89Hk33lBLsnaGBvctQopaBSOW/uIs6FTe1ATyAnKFJrzVs9vpGdsTe73WF3V4lIsk4Gacw==}
     engines: {node: '>=18'}
@@ -51068,6 +51080,10 @@ snapshots:
     dependencies:
       ws: 8.23.1
 
+  isomorphic-ws@5.0.0(ws@8.23.2):
+    dependencies:
+      ws: 8.23.2
+
   isstream@0.1.2: {}
 
   istanbul-lib-coverage@3.2.2: {}
@@ -63219,6 +63235,8 @@ snapshots:
   ws@8.21.3: {}
 
   ws@8.23.1: {}
+
+  ws@8.23.2: {}
 
   wsl-utils@0.1.0:
     dependencies:
