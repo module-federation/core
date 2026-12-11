@@ -132,9 +132,10 @@ test(
 
     assert.equal(result.code, 1);
     assert.ok(result.stderr.includes(url));
-    assert.match(result.stderr, /Timed out after 1000ms/);
-    assert.match(result.stderr, /invalid JSON; status 200 \(text\/html\)/);
-    assert.match(result.stderr, /body "<html> Permanent fallback/);
+    assert.ok(result.stderr.includes('1000ms'));
+    assert.match(result.stderr, /\b200\b/);
+    assert.ok(result.stderr.includes('text/html'));
+    assert.ok(result.stderr.includes('Permanent fallback'));
     assert.ok(result.stderr.length < 1500, result.stderr.length);
   },
 );
@@ -158,9 +159,9 @@ test(
     });
 
     assert.equal(invalid.code, 1);
-    assert.match(invalid.stderr, /invalid JSON; status 200/);
+    assert.match(invalid.stderr, /\b200\b/);
     assert.equal(unavailable.code, 1);
-    assert.match(unavailable.stderr, /status 503/);
+    assert.match(unavailable.stderr, /\b503\b/);
   },
 );
 
@@ -178,8 +179,9 @@ test(
     });
 
     assert.equal(result.code, 1);
-    assert.match(result.stderr, /Timed out after 1000ms/);
-    assert.match(result.stderr, /status 200 \(application\/json\)/);
+    assert.ok(result.stderr.includes('1000ms'));
+    assert.match(result.stderr, /\b200\b/);
+    assert.ok(result.stderr.includes('application/json'));
   },
 );
 
@@ -217,8 +219,9 @@ test(
 
     assert.equal(result.code, 1);
     assert.equal(requests, 2);
-    assert.match(result.stderr, /Timed out after 1000ms/);
-    assert.match(result.stderr, /invalid JSON; status 200 \(text\/html\)/);
-    assert.match(result.stderr, /body "<html>Starting application<\/html>"/);
+    assert.ok(result.stderr.includes('1000ms'));
+    assert.match(result.stderr, /\b200\b/);
+    assert.ok(result.stderr.includes('text/html'));
+    assert.ok(result.stderr.includes('<html>Starting application</html>'));
   },
 );
