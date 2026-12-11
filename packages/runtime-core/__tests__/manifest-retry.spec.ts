@@ -390,7 +390,6 @@ describe('manifest loading retry', () => {
       release.resolve();
       await first;
 
-      // The replacement fetches its own manifest instead of the old fallback.
       const observer = createHost(remote.url, [], 'reregisteredObserverRemote');
       await expect(
         observer.loadRemote('reregisteredObserverRemote/Card'),

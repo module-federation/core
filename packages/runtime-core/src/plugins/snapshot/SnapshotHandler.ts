@@ -71,9 +71,7 @@ export function getGlobalRemoteInfo(
   };
 }
 
-// Pending manifest loads whose error observers are running. A load started
-// meanwhile, such as an observer's retry, must not wait for the failed attempt.
-const observedLoads = new WeakSet<Promise<ModuleInfo>>();
+const loadsInErrorHook = new WeakSet<Promise<ModuleInfo>>();
 
 export class SnapshotHandler {
   loadingHostSnapshot: Promise<GlobalModuleInfo | void> | null = null;
@@ -300,7 +298,7 @@ export class SnapshotHandler {
     manifestUrl: string,
     moduleInfo: Remote,
     clearLoading: () => void,
-    setObserved: (observed: boolean) => void,
+    setInErrorHook: (inErrorHook: boolean) => void,
     resourceOptions?: {
       initiator: ResourceLoadInitiator;
       id: string;
@@ -353,7 +351,7 @@ export class SnapshotHandler {
         manifestJson = (await res.json()) as Manifest;
       } catch (err) {
         loadError = err;
-        setObserved(true);
+        setInErrorHook(true);
         try {
           manifestJson =
             (await this.HostInstance.remoteHandler.hooks.lifecycle.errorLoadRemote.emit(
@@ -367,7 +365,7 @@ export class SnapshotHandler {
               },
             )) as Manifest | undefined;
         } finally {
-          setObserved(false);
+          setInErrorHook(false);
         }
 
         if (!manifestJson) {
@@ -461,7 +459,7 @@ export class SnapshotHandler {
     },
   ): Promise<ModuleInfo> {
     const cached = this.manifestLoading[manifestUrl];
-    if (cached && !observedLoads.has(cached)) {
+    if (cached && !loadsInErrorHook.has(cached)) {
       return cached;
     }
 
@@ -471,9 +469,9 @@ export class SnapshotHandler {
         delete this.manifestLoading[manifestUrl];
       }
     };
-    const setObserved = (observed: boolean) => {
-      if (observed) observedLoads.add(loading);
-      else observedLoads.delete(loading);
+    const setInErrorHook = (inErrorHook: boolean) => {
+      if (inErrorHook) loadsInErrorHook.add(loading);
+      else loadsInErrorHook.delete(loading);
     };
 
     const asyncLoadProcess = async () => {
@@ -481,7 +479,7 @@ export class SnapshotHandler {
         manifestUrl,
         moduleInfo,
         clearLoading,
-        setObserved,
+        setInErrorHook,
         resourceOptions,
       );
       let remoteSnapshot: ModuleInfo;
