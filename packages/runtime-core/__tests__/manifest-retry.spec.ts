@@ -181,7 +181,7 @@ describe('manifest loading retry', () => {
     ['afterLoadManifest', 2],
     ['loadRemoteSnapshot', 1],
   ] as const) {
-    it(`retries a rejected ${hook} hook with the existing manifest cache behavior`, async () => {
+    it(`loads the remote on retry after ${hook} fails`, async () => {
       const remote = await serveManifest({
         status: 200,
         body: JSON.stringify(manifest()),
@@ -385,8 +385,7 @@ describe('manifest loading retry', () => {
         release.resolve();
         expect((await first)[0].status).toBe('rejected');
 
-        // Another registration has no local manifest or remote snapshot and
-        // must reuse the replacement's shared loading result for this URL.
+        // A new remote name forces this host to look up the manifest by URL.
         const observer = createHost(
           remote.url,
           [],

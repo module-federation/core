@@ -263,8 +263,7 @@ export class SnapshotHandler {
         id: id || moduleInfo.name,
       });
       mSnapshot = await loading;
-      // A superseded request can finish for its callers, but only the current
-      // request can publish its result for other hosts.
+      // The host may have registered this URL again while the request was pending.
       gSnapshot =
         this.manifestLoading[manifestUrl] === loading
           ? setGlobalSnapshotInfoByModuleInfo(snapshotKey, mSnapshot)
@@ -477,7 +476,7 @@ export class SnapshotHandler {
           version: manifestUrl,
         });
       } catch (err) {
-        // Retrying must refetch unusable metadata without evicting a replacement.
+        // Drop the invalid manifest so the next load fetches it again.
         if (
           isCurrent() &&
           this.manifestCache.get(manifestUrl) === manifestJson

@@ -2,4 +2,4 @@
 '@module-federation/runtime-core': patch
 ---
 
-Allow a later remote load to retry a failed manifest request. A manifest error observer can await a retry after a parse or validation failure. If a remote is registered again while its manifest is loading, future callers use the replacement snapshot even when the original request finishes last. A retry after a snapshot hook failure reuses a manifest that already produced a valid snapshot.
+Let `loadRemote` retry a failed manifest request. An `afterLoadManifest` hook can await a retry after a parse or validation error. If a snapshot hook fails, the retry can reuse the parsed manifest. If a host registers the remote again at the same URL, later callers get the replacement snapshot even if the first request finishes last.
