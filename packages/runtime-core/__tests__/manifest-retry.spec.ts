@@ -214,6 +214,38 @@ describe('manifest loading retry', () => {
     });
   }
 
+  it('fetches the manifest again after a cached copy fails to produce a snapshot', async () => {
+    const remote = await serveManifest({
+      status: 200,
+      body: JSON.stringify(manifest()),
+    });
+    let snapshotAttempts = 0;
+    let corrupted = false;
+    const host = createHost(remote.url, [
+      {
+        name: 'corrupt-cached-manifest',
+        afterLoadManifest({ manifestJson, cached }) {
+          if (cached && manifestJson && !corrupted) {
+            corrupted = true;
+            manifestJson.metaData = undefined as never;
+          }
+        },
+        loadRemoteSnapshot(args) {
+          if (++snapshotAttempts === 1) throw new TransientHookError();
+          return args;
+        },
+      },
+    ]);
+
+    await expect(host.loadRemote(remoteId)).rejects.toThrow(TransientHookError);
+    await expect(host.loadRemote(remoteId)).rejects.toThrow();
+    expect(corrupted).toBe(true);
+    expect(remote.requests()).toBe(1);
+
+    await expect(host.loadRemote(remoteId)).resolves.toEqual(loaded);
+    expect(remote.requests()).toBe(2);
+  });
+
   it('keeps a successful plugin fallback cached and reports the recovered manifest', async () => {
     const remote = await serveManifest({ status: 503, body: 'invalid JSON' });
     let recoveries = 0;
