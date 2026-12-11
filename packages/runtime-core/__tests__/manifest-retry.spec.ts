@@ -353,6 +353,54 @@ describe('manifest loading retry', () => {
     }
   }, 3000);
 
+  it('does not publish an error fallback after the remote is registered again', async () => {
+    const remote = await serveManifest('disconnect');
+    const blocked = deferred();
+    const release = deferred();
+    const fallback = manifest();
+    fallback.metaData.remoteEntry.name = 'fallback-entry.js';
+    let fallbacks = 0;
+    const host = createHost(remote.url, [
+      {
+        name: 'delayed-error-fallback',
+        async errorLoadRemote({ lifecycle, id }) {
+          if (
+            lifecycle === 'afterResolve' &&
+            id === remote.url &&
+            !fallbacks++
+          ) {
+            blocked.resolve();
+            await release.promise;
+            return fallback;
+          }
+        },
+      },
+    ]);
+    const first = Promise.allSettled([host.loadRemote(remoteId)]);
+    try {
+      await Promise.race([
+        blocked.promise,
+        first.then(() => {
+          throw new Error('The first load settled before the error hook');
+        }),
+      ]);
+      host.registerRemotes([{ name: remoteName, entry: remote.url }], {
+        force: true,
+      });
+      release.resolve();
+      await first;
+
+      // The replacement fetches its own manifest instead of the old fallback.
+      const observer = createHost(remote.url, [], 'reregisteredObserverRemote');
+      await expect(
+        observer.loadRemote('reregisteredObserverRemote/Card'),
+      ).resolves.toEqual(loaded);
+      expect(remote.requests()).toBe(2);
+    } finally {
+      release.resolve();
+    }
+  }, 3000);
+
   it.each(['invalid JSON', '{}'])(
     'allows a manifest error observer to await a retry after receiving %s',
     async (body) => {

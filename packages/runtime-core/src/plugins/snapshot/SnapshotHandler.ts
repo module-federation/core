@@ -71,6 +71,10 @@ export function getGlobalRemoteInfo(
   };
 }
 
+// Pending manifest loads whose error observers are running. A load started
+// meanwhile, such as an observer's retry, must not wait for the failed attempt.
+const observedLoads = new WeakSet<Promise<ModuleInfo>>();
+
 export class SnapshotHandler {
   loadingHostSnapshot: Promise<GlobalModuleInfo | void> | null = null;
   HostInstance: ModuleFederation;
@@ -296,7 +300,7 @@ export class SnapshotHandler {
     manifestUrl: string,
     moduleInfo: Remote,
     clearLoading: () => void,
-    restoreLoading: () => void,
+    setObserved: (observed: boolean) => void,
     resourceOptions?: {
       initiator: ResourceLoadInitiator;
       id: string;
@@ -349,20 +353,25 @@ export class SnapshotHandler {
         manifestJson = (await res.json()) as Manifest;
       } catch (err) {
         loadError = err;
-        clearLoading();
-        manifestJson =
-          (await this.HostInstance.remoteHandler.hooks.lifecycle.errorLoadRemote.emit(
-            {
-              id: manifestUrl,
-              error: err,
-              from: 'runtime',
-              lifecycle: 'afterResolve',
-              remote: remoteInfo,
-              origin: this.HostInstance,
-            },
-          )) as Manifest | undefined;
+        setObserved(true);
+        try {
+          manifestJson =
+            (await this.HostInstance.remoteHandler.hooks.lifecycle.errorLoadRemote.emit(
+              {
+                id: manifestUrl,
+                error: err,
+                from: 'runtime',
+                lifecycle: 'afterResolve',
+                remote: remoteInfo,
+                origin: this.HostInstance,
+              },
+            )) as Manifest | undefined;
+        } finally {
+          setObserved(false);
+        }
 
         if (!manifestJson) {
+          clearLoading();
           await this.hooks.lifecycle.afterLoadManifest.emit({
             manifestUrl,
             moduleInfo,
@@ -383,7 +392,6 @@ export class SnapshotHandler {
             optionsToMFContext(this.HostInstance.options),
           );
         }
-        restoreLoading();
         recovered = true;
       }
 
@@ -453,7 +461,7 @@ export class SnapshotHandler {
     },
   ): Promise<ModuleInfo> {
     const cached = this.manifestLoading[manifestUrl];
-    if (cached) {
+    if (cached && !observedLoads.has(cached)) {
       return cached;
     }
 
@@ -463,10 +471,9 @@ export class SnapshotHandler {
         delete this.manifestLoading[manifestUrl];
       }
     };
-    const restoreLoading = () => {
-      if (!this.manifestLoading[manifestUrl]) {
-        this.manifestLoading[manifestUrl] = loading;
-      }
+    const setObserved = (observed: boolean) => {
+      if (observed) observedLoads.add(loading);
+      else observedLoads.delete(loading);
     };
 
     const asyncLoadProcess = async () => {
@@ -474,7 +481,7 @@ export class SnapshotHandler {
         manifestUrl,
         moduleInfo,
         clearLoading,
-        restoreLoading,
+        setObserved,
         resourceOptions,
       );
       let remoteSnapshot: ModuleInfo;
