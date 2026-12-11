@@ -46,14 +46,13 @@ const collectAssets = (
   });
 };
 
-/** Remove the optional `(layer)` segment without splitting spaces in its name. */
+/** Keep the parenthesized scope as one token and remove the optional `(layer)` after it. */
 export function splitSharedIdentifier(
   identifier: string,
   scopeTokenIndex: number,
 ): { tokens: string[]; layer?: string } {
   const tokens = identifier.split(' ');
   const scopeAndRest = tokens.slice(scopeTokenIndex).join(' ');
-  // A scope name may contain spaces, so read it up to its closing parenthesis.
   const scope = scopeAndRest.match(/^\([^)]*\)(?= |$)/)?.[0];
   if (!scope) return { tokens };
   const rest = scopeAndRest.slice(scope.length + 1);
