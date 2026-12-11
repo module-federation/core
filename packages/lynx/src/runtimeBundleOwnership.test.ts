@@ -21,6 +21,7 @@ import { createWebpackRequire } from './runtimeChunkLoading.testUtils';
 type LoadEntryArgs = Parameters<
   NonNullable<ModuleFederationRuntimePlugin['loadEntry']>
 >[0];
+type PreparationRequest = Record<string, string | boolean>;
 
 const globalObject = globalThis as LynxGlobal;
 const adapterRequire = createRequire(import.meta.url);
@@ -44,6 +45,11 @@ const loadEntry = (
 const createNativePreparationTransport = (
   loadScript: NonNullable<LynxGlobal['lynx']>['loadScript'],
   dropFirstReply = false,
+  deliverReply?: (
+    request: PreparationRequest,
+    result: boolean | { pending: string },
+    reply: () => void,
+  ) => void,
 ) => {
   const mainThread: LynxGlobal = {
     lynx: { loadScript },
@@ -52,14 +58,14 @@ const createNativePreparationTransport = (
     ]),
   };
   const prepare = createMainThreadEntryPreparer(mainThread.lynx!, mainThread);
-  const requests: Array<Record<string, string>> = [];
+  const requests: PreparationRequest[] = [];
   globalObject.lynx = {
     fetchBundle: async () => ({ code: 0, url: 'lynx-cache://catalog' }),
     loadScript: createContainer,
     getNativeApp: () => ({
       callLepusMethod(
         method: string,
-        payload: Record<string, string>,
+        payload: PreparationRequest,
         callback: (result: unknown) => void,
       ) {
         expect(method).toBe(PREPARE_REMOTE_ENTRY_MTS);
@@ -72,7 +78,9 @@ const createNativePreparationTransport = (
           dropFirstReply = false;
           return;
         }
-        callback(JSON.parse(JSON.stringify(result)));
+        const reply = () => callback(JSON.parse(JSON.stringify(result)));
+        if (deliverReply) deliverReply(request, result, reply);
+        else reply();
       },
     }),
   };
@@ -642,6 +650,304 @@ describe('Lynx bundle ownership', () => {
       );
       expect(prepare({ action: 'status', requestId: firstId })).toBe(false);
       expect(loadScript).toHaveBeenCalledTimes(2);
+    },
+  );
+
+  it.each([false, true])(
+    'rolls back completed preparation when its success reply arrives after timeout (async startup: %s)',
+    async (asyncStartup) => {
+      rs.useFakeTimers();
+      try {
+        let delayedReply: (() => void) | undefined;
+        let delayedRequest: PreparationRequest | undefined;
+        const loadScript = rs
+          .fn()
+          .mockImplementationOnce(() =>
+            asyncStartup
+              ? Promise.resolve(createContainer())
+              : createContainer(),
+          )
+          .mockImplementationOnce(() => {
+            throw new Error('retry startup failed');
+          });
+        const { mainThread, prepare, requests } =
+          createNativePreparationTransport(
+            loadScript,
+            false,
+            (request, result, reply) => {
+              if (
+                result === true &&
+                (request.action === undefined || request.action === 'status')
+              ) {
+                delayedRequest = request;
+                delayedReply = reply;
+              } else {
+                reply();
+              }
+            },
+          );
+        const plugin = lynxRuntimePlugin({ timeout: 100 });
+        const entry = 'https://a.example/catalog.lynx.bundle';
+        const rejection = expect(
+          loadEntry(plugin, 'catalog', entry),
+        ).rejects.toThrow('Timed out loading Lynx remote bundle');
+
+        await rs.advanceTimersByTimeAsync(100);
+        await rejection;
+        expect(delayedReply).toBeTypeOf('function');
+        expect(delayedRequest?.action).toBe(
+          asyncStartup ? 'status' : undefined,
+        );
+        const requestId = requests[0].requestId;
+        expect(requests).toContainEqual({ action: 'cancel', requestId });
+        expect(prepare({ action: 'status', requestId })).toBe(false);
+        expect(mainThread[LYNX_BUNDLE_REGISTRY]?.get('catalog')).toBe(
+          'lynx-cache://main-previous',
+        );
+        expect(globalObject[LYNX_BUNDLE_REGISTRY]?.has('catalog')).toBe(false);
+
+        delayedReply!();
+        await Promise.resolve();
+        expect(requests).not.toContainEqual({ action: 'commit', requestId });
+        await expect(loadEntry(plugin, 'catalog', entry)).rejects.toThrow(
+          'did not expose its paired main-thread entry',
+        );
+        expect(mainThread[LYNX_BUNDLE_REGISTRY]?.get('catalog')).toBe(
+          'lynx-cache://main-previous',
+        );
+        expect(loadScript).toHaveBeenCalledTimes(2);
+        expect(rs.getTimerCount()).toBe(0);
+      } finally {
+        rs.useRealTimers();
+      }
+    },
+  );
+
+  it.each([false, true])(
+    'commits successful preparation without waiting for the receipt callback (async startup: %s)',
+    async (asyncStartup) => {
+      rs.useFakeTimers();
+      try {
+        const loadScript = rs.fn(() =>
+          asyncStartup ? Promise.resolve(createContainer()) : createContainer(),
+        );
+        const { mainThread, prepare, requests } =
+          createNativePreparationTransport(
+            loadScript,
+            false,
+            (request, _result, reply) => {
+              if (request.action !== 'commit') reply();
+            },
+          );
+        const loading = loadEntry(
+          lynxRuntimePlugin({ timeout: 100 }),
+          'catalog',
+          'https://a.example/catalog.lynx.bundle',
+        );
+        await rs.advanceTimersByTimeAsync(1);
+        await expect(loading).resolves.toMatchObject({
+          get: expect.any(Function),
+        });
+
+        const requestId = requests[0].requestId;
+        expect(requests[0].receiptRequired).toBe(true);
+        expect(requests).toContainEqual({ action: 'commit', requestId });
+        expect(prepare({ action: 'status', requestId })).toBe(false);
+        const registration = mainThread[LYNX_BUNDLE_REGISTRY]?.get('catalog');
+        expect(prepare({ action: 'cancel', requestId })).toBe(true);
+        expect(mainThread[LYNX_BUNDLE_REGISTRY]?.get('catalog')).toBe(
+          registration,
+        );
+        expect(loadScript).toHaveBeenCalledTimes(1);
+        expect(rs.getTimerCount()).toBe(0);
+      } finally {
+        rs.useRealTimers();
+      }
+    },
+  );
+
+  it('rejects early, failed, and malformed completion receipts', async () => {
+    let rejectStartup!: (error: Error) => void;
+    const startup = new Promise((_resolve, reject) => {
+      rejectStartup = reject;
+    });
+    const { mainThread, prepare } = createNativePreparationTransport(
+      () => startup,
+    );
+    const requestId = 'pending-receipt';
+    expect(
+      prepare({
+        requestId,
+        receiptRequired: true,
+        entryGlobalName: 'catalog',
+        entry: 'https://a.example/catalog.lynx.bundle',
+        bundleName: 'lynx-cache://pending',
+        sectionPath: 'catalog__main-thread',
+      }),
+    ).toEqual({ pending: requestId });
+    for (const invalidId of [undefined, '', 1, 'unknown-request']) {
+      expect(prepare({ action: 'commit', requestId: invalidId })).toBe(false);
+    }
+    expect(prepare({ action: 'commit', requestId })).toBe(false);
+    expect(prepare({ action: 'status', requestId })).toEqual({
+      pending: requestId,
+    });
+
+    rejectStartup(new Error('startup failed'));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(prepare({ action: 'commit', requestId })).toBe(false);
+    expect(prepare({ action: 'status', requestId })).toBe(false);
+    expect(mainThread[LYNX_BUNDLE_REGISTRY]?.get('catalog')).toBe(
+      'lynx-cache://main-previous',
+    );
+  });
+
+  it.each([false, true])(
+    'preserves completion cleanup for legacy requesters without receipts (async startup: %s)',
+    async (asyncStartup) => {
+      const { mainThread, prepare } = createNativePreparationTransport(() =>
+        asyncStartup ? Promise.resolve(createContainer()) : createContainer(),
+      );
+      const requestId = 'legacy-request';
+      expect(
+        prepare({
+          requestId,
+          entryGlobalName: 'catalog',
+          entry: 'https://a.example/catalog.lynx.bundle',
+          bundleName: 'lynx-cache://legacy',
+          sectionPath: 'catalog__main-thread',
+        }),
+      ).toEqual(asyncStartup ? { pending: requestId } : true);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      if (asyncStartup) {
+        expect(prepare({ action: 'status', requestId })).toBe(true);
+      }
+      expect(prepare({ action: 'status', requestId })).toBe(false);
+      expect(prepare({ action: 'commit', requestId })).toBe(false);
+      const registration = mainThread[LYNX_BUNDLE_REGISTRY]?.get('catalog');
+      expect(prepare({ action: 'cancel', requestId })).toBe(true);
+      expect(mainThread[LYNX_BUNDLE_REGISTRY]?.get('catalog')).toBe(
+        registration,
+      );
+    },
+  );
+
+  it.each(['commit', 'cancel'])(
+    'keeps overlapping preparation ownership when an older request receives %s',
+    (action) => {
+      const { mainThread, prepare } =
+        createNativePreparationTransport(createContainer);
+      const request = {
+        receiptRequired: true,
+        entryGlobalName: 'catalog',
+        bundleName: 'lynx-cache://same-cache-id',
+        sectionPath: 'catalog__main-thread',
+      };
+      expect(
+        prepare({
+          ...request,
+          requestId: 'first',
+          entry: 'https://first.example/catalog.lynx.bundle',
+        }),
+      ).toBe(true);
+      const first = mainThread[LYNX_BUNDLE_REGISTRY]?.get('catalog');
+      expect(
+        prepare({
+          ...request,
+          requestId: 'second',
+          entry: 'https://second.example/catalog.lynx.bundle',
+        }),
+      ).toBe(true);
+      const second = mainThread[LYNX_BUNDLE_REGISTRY]?.get('catalog');
+
+      expect(prepare({ action, requestId: 'first' })).toBe(true);
+      expect(mainThread[LYNX_BUNDLE_REGISTRY]?.get('catalog')).toBe(second);
+      expect(prepare({ action: 'cancel', requestId: 'second' })).toBe(true);
+      expect(mainThread[LYNX_BUNDLE_REGISTRY]?.get('catalog')).toBe(
+        action === 'commit' ? first : 'lynx-cache://main-previous',
+      );
+    },
+  );
+
+  it.each([false, true])(
+    'accepts legacy completion handlers that return false for receipts (async startup: %s)',
+    async (asyncStartup) => {
+      const callLepusMethod = rs.fn(
+        (
+          _method: string,
+          payload: PreparationRequest,
+          callback: (result: unknown) => void,
+        ) => {
+          if (payload.action === undefined) {
+            callback(asyncStartup ? { pending: payload.requestId } : true);
+          } else {
+            callback(payload.action === 'status');
+          }
+        },
+      );
+      globalObject.lynx = {
+        fetchBundle: async () => ({ code: 0, url: 'lynx-cache://catalog' }),
+        loadScript: createContainer,
+        getNativeApp: () => ({ callLepusMethod }),
+      };
+
+      await expect(
+        loadEntry(
+          lynxRuntimePlugin(),
+          'catalog',
+          'https://a.example/catalog.lynx.bundle',
+        ),
+      ).resolves.toMatchObject({ get: expect.any(Function) });
+      const requestId = callLepusMethod.mock.calls[0][1].requestId;
+      expect(callLepusMethod).toHaveBeenLastCalledWith(
+        PREPARE_REMOTE_ENTRY_MTS,
+        { action: 'commit', requestId },
+        expect.any(Function),
+      );
+    },
+  );
+
+  it.each([false, true])(
+    'cancels completed preparation when receipt dispatch throws before delivery (async startup: %s)',
+    async (asyncStartup) => {
+      const { mainThread, prepare, requests } =
+        createNativePreparationTransport(() =>
+          asyncStartup ? Promise.resolve(createContainer()) : createContainer(),
+        );
+      const nativeApp = globalObject.lynx!.getNativeApp!() as {
+        callLepusMethod(
+          method: string,
+          payload: PreparationRequest,
+          callback: (result: unknown) => void,
+        ): void;
+      };
+      globalObject.lynx!.getNativeApp = () => ({
+        callLepusMethod(
+          method: string,
+          payload: PreparationRequest,
+          callback: (result: unknown) => void,
+        ) {
+          if (payload.action === 'commit') {
+            throw new Error('receipt dispatch failed');
+          }
+          nativeApp.callLepusMethod(method, payload, callback);
+        },
+      });
+
+      await expect(
+        loadEntry(
+          lynxRuntimePlugin(),
+          'catalog',
+          'https://a.example/catalog.lynx.bundle',
+        ),
+      ).rejects.toThrow('receipt dispatch failed');
+      const requestId = requests[0].requestId;
+      expect(requests).toContainEqual({ action: 'cancel', requestId });
+      expect(prepare({ action: 'status', requestId })).toBe(false);
+      expect(mainThread[LYNX_BUNDLE_REGISTRY]?.get('catalog')).toBe(
+        'lynx-cache://main-previous',
+      );
+      expect(globalObject[LYNX_BUNDLE_REGISTRY]?.has('catalog')).toBe(false);
     },
   );
 });

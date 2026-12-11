@@ -284,6 +284,7 @@ describe('lynxRuntimePlugin entry loading', () => {
       PREPARE_REMOTE_ENTRY_MTS,
       {
         requestId: expect.any(String),
+        receiptRequired: true,
         bundleName: 'lynx-cache://remote',
         entry: bundleRemoteInfo.entry,
         entryGlobalName: 'remote',

@@ -63,7 +63,7 @@ export const createMainThreadEntryPreparer = (
 ): ((payload: unknown) => boolean | { pending: string }) => {
   const preparations = new Map<
     string,
-    { rollback(): void; result?: boolean }
+    { rollback(): void; result?: boolean; receiptRequired: boolean }
   >();
 
   return (payload) => {
@@ -72,7 +72,11 @@ export const createMainThreadEntryPreparer = (
       typeof payload.requestId === 'string' && payload.requestId
         ? payload.requestId
         : undefined;
-    if (payload.action === 'status' || payload.action === 'cancel') {
+    if (
+      payload.action === 'status' ||
+      payload.action === 'cancel' ||
+      payload.action === 'commit'
+    ) {
       if (!requestId) return false;
       const preparation = preparations.get(requestId);
       if (payload.action === 'cancel') {
@@ -80,14 +84,28 @@ export const createMainThreadEntryPreparer = (
         preparation?.rollback();
         return true;
       }
+      if (payload.action === 'commit') {
+        if (!preparation?.receiptRequired || preparation.result !== true) {
+          return false;
+        }
+        preparations.delete(requestId);
+        return true;
+      }
       if (!preparation) return false;
       if (preparation.result === undefined) return { pending: requestId };
-      preparations.delete(requestId);
+      // A successful reply may still be queued when the background load times
+      // out. Keep its rollback until receipt; older requesters consume status.
+      if (!preparation.receiptRequired || preparation.result === false) {
+        preparations.delete(requestId);
+      }
       return preparation.result;
     }
     if (
       (payload.action !== undefined && payload.action !== 'prepare') ||
       (payload.requestId !== undefined && !requestId) ||
+      (payload.receiptRequired !== undefined &&
+        typeof payload.receiptRequired !== 'boolean') ||
+      (payload.receiptRequired === true && !requestId) ||
       typeof payload.bundleName !== 'string' ||
       typeof payload.entry !== 'string' ||
       (payload.entryGlobalName !== undefined &&
@@ -106,6 +124,12 @@ export const createMainThreadEntryPreparer = (
       typeof entryGlobalName === 'string'
         ? registerBundleIdentity(globalObject, entryGlobalName, identity)
         : () => {};
+    const preparation: {
+      rollback(): void;
+      result?: boolean;
+      receiptRequired: boolean;
+    } = { rollback, receiptRequired: payload.receiptRequired === true };
+    if (requestId) preparations.set(requestId, preparation);
     try {
       const unwrap = (value: unknown): unknown =>
         typeof entryGlobalName === 'string'
@@ -115,10 +139,6 @@ export const createMainThreadEntryPreparer = (
         loadScriptForEntry(lynx, payload.sectionPath, identity, globalObject),
       );
       if (isRecord(value) && typeof value.then === 'function') {
-        const preparation: { rollback(): void; result?: boolean } = {
-          rollback,
-        };
-        if (requestId) preparations.set(requestId, preparation);
         // Native CallLepusMethod forwards return values without awaiting a
         // Promise. Keep completion state here and transport only plain values.
         void Promise.resolve(value)
@@ -140,9 +160,20 @@ export const createMainThreadEntryPreparer = (
         rollback();
         return false;
       }
+      preparation.result = true;
+      if (
+        requestId &&
+        !preparation.receiptRequired &&
+        preparations.get(requestId) === preparation
+      ) {
+        preparations.delete(requestId);
+      }
       return true;
     } catch {
       rollback();
+      if (requestId && preparations.get(requestId) === preparation) {
+        preparations.delete(requestId);
+      }
       return false;
     }
   };
@@ -183,35 +214,41 @@ const preparePairedMainThreadEntry = (
       if (timer !== undefined) clearTimeout(timer);
       complete();
     };
-    const cancelRemote = (): void => {
+    const notifyRemote = (action: 'cancel' | 'commit'): void => {
       try {
         callLepusMethod.call(
           nativeApp,
           PREPARE_REMOTE_ENTRY_MTS,
-          { action: 'cancel', requestId },
+          { action, requestId },
           () => {},
         );
-      } catch {
-        // The view may already be gone. Local completion still releases the
-        // timer and the waiting entry load.
+      } catch (error) {
+        // A failed commit dispatch must still cancel the retained preparation.
+        // Cancellation can fail when the view is already gone.
+        if (action === 'commit') throw error;
       }
     };
     cancel = () => {
       if (finished) return;
       finish(resolve);
-      cancelRemote();
+      notifyRemote('cancel');
     };
     const fail = (error: unknown): void => {
       if (finished) return;
       finish(() => reject(error));
-      cancelRemote();
+      notifyRemote('cancel');
     };
     const receive = (result: unknown): void => {
       if (finished) return;
       if (isSettled()) {
         cancel();
       } else if (result === true) {
-        finish(resolve);
+        try {
+          notifyRemote('commit');
+          finish(resolve);
+        } catch (error) {
+          fail(error);
+        }
       } else if (isRecord(result) && result.pending === requestId) {
         if (timer !== undefined) clearTimeout(timer);
         timer = setTimeout(() => {
@@ -229,7 +266,7 @@ const preparePairedMainThreadEntry = (
         );
       }
     };
-    const request = (payload: Record<string, string>): void => {
+    const request = (payload: Record<string, string | boolean>): void => {
       if (finished) return;
       if (isSettled()) {
         cancel();
@@ -246,7 +283,14 @@ const preparePairedMainThreadEntry = (
         fail(error);
       }
     };
-    request({ requestId, bundleName, entry, entryGlobalName, sectionPath });
+    request({
+      requestId,
+      receiptRequired: true,
+      bundleName,
+      entry,
+      entryGlobalName,
+      sectionPath,
+    });
   });
   return { promise, cancel };
 };
