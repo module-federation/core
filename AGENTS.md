@@ -282,18 +282,16 @@ const webpack = require(normalizeWebpackPath('webpack')) as typeof import('webpa
 
 ## Sokra Mode
 
-When asked to use Sokra mode, invoke `$sokra-mode` from
-`.agents/skills/sokra-mode/SKILL.md`, the canonical skill for all clients.
-Claude's `/sokra-mode` wrapper in `.claude/skills/sokra-mode/SKILL.md` loads
-that same skill. References live beside the canonical skill in `.agents/`.
-The skill is opt-in in both clients.
+Sokra mode is opt-in. Invoke it with `$sokra-mode` in Codex or `/sokra-mode`
+in Claude. Both load `.agents/skills/sokra-mode/SKILL.md`. Claude reaches it
+through the entry in `.claude/skills/sokra-mode/SKILL.md`.
 
 ## Behavioral Evidence for Fixes and Reviews
 
 - State the observable contract and trace its producer, state owner, consumers, and cleanup before editing. Check sibling callers without expanding the change to unaffected packages.
 - For behavior changes, add or retain a regression test through the affected public/runtime/compiler boundary. Use inputs that distinguish the intended behavior from a plausible broken implementation; assertions on private slots or the test's own fixture are insufficient by themselves.
 - Demonstrate that a bug regression fails for the intended reason before the fix and passes afterward, or explain why baseline execution was unavailable. Confirm the case ran and rebuilt any artifacts it imports. Do not treat zero tests, automatic snapshot updates, or stale `dist` as proof.
-- For async state, caching, compatibility, removals, or test rewrites, follow the shared [regression review procedure](.agents/skills/sokra-mode/references/regression-review.md). Select the relevant cases rather than running an unrelated matrix. This baseline applies without invoking the broader opt-in Sokra architecture skill.
+- For bug fixes and for changes to async state, caches, identity, compatibility, removals, or tests, follow the shared [regression review procedure](.agents/skills/sokra-mode/references/regression-review.md). Select the relevant cases rather than running an unrelated matrix. This baseline applies without invoking the broader opt-in Sokra architecture skill.
 - Validate findings against the actual base/head and reachable callers. Distinguish introduced regressions, incomplete fixes, and pre-existing issues; verify automated comments before repeating them. Tie local results and hosted CI claims to the revision checked.
 - Agree on contracts and ownership before dependent parallel edits, share changes during implementation, and review/test the integrated tree. Keep meaningful coverage when rewriting tests. Docs-only changes retain the lighter policy in the decision table above.
 

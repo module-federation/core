@@ -1,6 +1,6 @@
 # Regression review at the affected boundary
 
-Use this procedure for stateful fixes, compatibility work, removals, and test rewrites. Choose the rows relevant to the change. The goal is a small set of tests that would catch the defect and protect existing consumers, not a large matrix with redundant assertions.
+Use this procedure for bug fixes and for changes to async state, caches, identity, compatibility, removals, or tests. Choose the rows relevant to the change. The goal is a small set of tests that would catch the defect and protect existing consumers, not a large matrix with redundant assertions.
 
 ## Trace ownership before editing
 
@@ -41,7 +41,7 @@ Derive supported versions from package peers/engines, exports, build configurati
 ## Demonstrate sensitivity to the defect
 
 1. Add the smallest test that expresses the invariant with distinguishable inputs and explicit ordering.
-2. Run it against the relevant pre-fix implementation or temporarily undo the behavior change in an isolated checkout. Confirm the assertion fails for the intended reason. A failing setup, an unrelated build error, or an undiscovered case proves nothing about the bug.
+2. Run it against the relevant pre-fix implementation or temporarily undo the behavior change in an isolated checkout. Confirm the assertion fails for the intended reason. A failing setup, an unrelated build error, or an undiscovered case proves nothing about the bug. For a new feature, show that the assertion distinguishes the new behavior from its absence.
 3. Run the fixed version and the nearby compatibility/control cases. Restore any temporary mutation before final validation.
 4. If replacing tests, map their semantic coverage before deleting them. Keep the diagnostic reason and context even when exact text is no longer asserted. A test-only PR must not silently narrow the supported behavior it checks.
 5. Report the command and revision for each result. If baseline execution is unavailable, state that limitation; do not present an inferred failure as a measured result.
