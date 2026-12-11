@@ -18,7 +18,7 @@ The Module Federation implementation for React Native uses a custom Metro bundle
 The React Native Module Federation ecosystem consists of several packages:
 
 - `@module-federation/metro` - Core integration with Metro to enable Module Federation
-- `@module-federation/metro-plugin-rnc-cli` - React Native CLI integration  
+- `@module-federation/metro-plugin-rnc-cli` - React Native CLI integration, with a config plugin for [Expo](#expo-integration)
 - `@module-federation/metro-plugin-rock` - [Rock](https://www.rockjs.dev/) integration
 - `@module-federation/metro-plugin-rnef` - RNEF integration (deprecated, use `metro-plugin-rock` instead)
 
@@ -229,6 +229,46 @@ const config = await loadMetroConfig(cliConfig);
 ```
 
 `loadExpoEnv(appRoot, dev)` does nothing outside an Expo app.
+
+## Expo Integration
+
+In an Expo app, the native projects that `expo prebuild` generates bundle a Release build with Expo CLI, which doesn't run Module Federation. The `@module-federation/metro-plugin-rnc-cli` package includes an Expo config plugin that makes Release builds bundle the host with `bundle-mf-host` instead. Debug builds load the bundle from the dev server and are not affected.
+
+Install React Native Community CLI next to the plugin, choosing the CLI version that matches your app's React Native version from the [CLI compatibility table](https://github.com/react-native-community/cli#compatibility). For example, React Native 0.80.x uses CLI 19:
+
+```shell
+pnpm add -D @module-federation/metro-plugin-rnc-cli @react-native-community/cli@^19.0.0
+```
+
+Add the config plugin to your app config (`app.json`):
+
+```json
+{
+  "expo": {
+    "plugins": ["@module-federation/metro-plugin-rnc-cli"]
+  }
+}
+```
+
+Then generate the native projects again with `npx expo prebuild`. The plugin sets the bundle command and the CLI in `ios/.xcode.env` and adds a generated `react` configuration block to the end of `android/app/build.gradle`. Existing native configuration stays in place; repeated prebuilds update the plugin's own settings. Build Release from Xcode or `xcodebuild`, with `./gradlew`, or on EAS Build with the setting below. `npx expo run:ios --configuration Release` and `npx expo run:android --variant release` are not covered: before the native build, they bundle the app with Expo CLI, which doesn't run Module Federation, and they have no option to skip that step.
+
+On [EAS Build](https://docs.expo.dev/build/introduction/), also disable the step that bundles the app with Expo CLI before the native build:
+
+```json
+{
+  "build": {
+    "production": {
+      "env": {
+        "EAS_BUILD_DISABLE_BUNDLE_JAVASCRIPT_STEP": "1"
+      }
+    }
+  }
+}
+```
+
+`expo-updates` is not supported. In a Release build, it bundles the app with Expo CLI to list the assets of the embedded update. Expo CLI doesn't run Module Federation, so the imports of a remote's modules don't resolve and the build fails. EAS Update publishes a bundle that `expo export` builds, which doesn't run Module Federation either.
+
+Use `getDefaultConfig` from `expo/metro-config` as the base of the Metro config that you pass to `withModuleFederation`. [Expo apps](#expo-apps) lists what `bundle-mf-host` and `bundle-mf-remote` add to it for an Expo app. Remotes are bundled with `react-native bundle-mf-remote`, like in any other React Native project.
 
 ## Rock Integration
 
