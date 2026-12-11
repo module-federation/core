@@ -17,16 +17,20 @@ describe('Lynx compiler federation runtime', () => {
   it('compiles layered exposes and shares outside a workspace without a top-level runtime dependency', async () => {
     const directory = await mkdtemp(join(tmpdir(), 'lynx-layered-consumer-'));
     try {
-      const stateDirectory = join(directory, 'node_modules/state');
+      const stateDirectory = join(directory, 'node_modules/ui-lib');
       await mkdir(stateDirectory, { recursive: true });
       await Promise.all([
         writeFile(
           join(directory, 'component.js'),
-          'import state from "state"; export { state }; export const layer = __webpack_layer__;',
+          'import state from "ui-lib"; export { state }; export const layer = __webpack_layer__;',
         ),
         writeFile(
           join(stateDirectory, 'package.json'),
-          JSON.stringify({ name: 'state', version: '1.0.0', main: 'index.js' }),
+          JSON.stringify({
+            name: 'ui-lib',
+            version: '1.0.0',
+            main: 'index.js',
+          }),
         ),
         writeFile(
           join(stateDirectory, 'index.js'),
@@ -62,7 +66,7 @@ describe('Lynx compiler federation runtime', () => {
           ]),
         ),
         shared: realms.map((realm) => ({
-          state: {
+          'ui-lib': {
             singleton: true,
             layer: realm,
             issuerLayer: realm,
@@ -122,12 +126,12 @@ describe('Lynx compiler federation runtime', () => {
         ).toMatchObject({
           layer: realm,
           requiredShared: [
-            { name: 'state', layer: realm, shareScope: `default:${realm}` },
+            { name: 'ui-lib', layer: realm, shareScope: `default:${realm}` },
           ],
         });
         expect(manifest.shared).toContainEqual(
           expect.objectContaining({
-            name: 'state',
+            name: 'ui-lib',
             layer: realm,
             shareScope: `default:${realm}`,
           }),

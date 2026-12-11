@@ -300,4 +300,111 @@ describe('snapshot', () => {
     });
     expect(fetchCount).toBe(2);
   });
+
+  it.each(['failure', 'success'] as const)(
+    "does not let an older host request replace another host's manifest after late %s",
+    async (completion) => {
+      const manifestUrl = 'https://concurrent.example/mf-manifest.json';
+      const moduleInfo = { name: 'catalog', entry: manifestUrl };
+      const createDeferred = <T>() => {
+        let resolve!: (value: T) => void;
+        let reject!: (reason: unknown) => void;
+        const promise = new Promise<T>((resolvePromise, rejectPromise) => {
+          resolve = resolvePromise;
+          reject = rejectPromise;
+        });
+        return { promise, resolve, reject };
+      };
+      const createResponse = (publicPath: string) =>
+        new Response(
+          JSON.stringify({
+            id: 'catalog',
+            name: 'catalog',
+            metaData: {
+              name: 'catalog',
+              globalName: 'catalog',
+              publicPath,
+              type: 'app',
+              buildInfo: { buildVersion: '1.0.0' },
+              remoteEntry: { name: 'remoteEntry.js', path: '', type: 'global' },
+            },
+            remotes: [],
+            shared: [],
+            exposes: [],
+          }),
+        );
+      const oldFetch = createDeferred<Response>();
+      const oldStarted = createDeferred<void>();
+      const newFetch = createDeferred<Response>();
+      const newStarted = createDeferred<void>();
+      const createHost = (
+        name: string,
+        fetchResult: ReturnType<typeof createDeferred<Response>>,
+        started: ReturnType<typeof createDeferred<void>>,
+      ) =>
+        new ModuleFederation({
+          name,
+          remotes: [moduleInfo],
+          plugins: [
+            {
+              name: `${name}-fetch`,
+              fetch: () => {
+                started.resolve();
+                return fetchResult.promise;
+              },
+            },
+          ],
+        });
+      const oldHost = createHost('old-host', oldFetch, oldStarted);
+      const newHost = createHost('new-host', newFetch, newStarted);
+      const olderLoad = oldHost.snapshotHandler
+        .loadRemoteSnapshotInfo({ moduleInfo })
+        .catch((error: unknown) => error);
+      await oldStarted.promise;
+
+      newHost.snapshotHandler.clearManifestCache(manifestUrl);
+      const newerLoad = newHost.snapshotHandler.loadRemoteSnapshotInfo({
+        moduleInfo,
+      });
+      await newStarted.promise;
+      const currentLoading =
+        newHost.snapshotHandler.manifestLoading[manifestUrl];
+
+      if (completion === 'success') {
+        newFetch.resolve(createResponse('https://new.example/'));
+        await newerLoad;
+        oldFetch.resolve(createResponse('https://old.example/'));
+      } else {
+        oldFetch.reject(new Error('older request failed'));
+      }
+      const olderResult = await olderLoad;
+      const retainedCurrentLoading =
+        newHost.snapshotHandler.manifestLoading[manifestUrl] === currentLoading;
+      if (completion === 'failure') {
+        newFetch.resolve(createResponse('https://new.example/'));
+      }
+      await newerLoad;
+
+      if (completion === 'success') {
+        expect(olderResult).toMatchObject({
+          remoteSnapshot: { publicPath: 'https://old.example/' },
+        });
+      } else {
+        expect(olderResult).toBeInstanceOf(Error);
+        expect((olderResult as Error).message).toContain(
+          'older request failed',
+        );
+      }
+      expect(retainedCurrentLoading).toBe(true);
+      expect(getGlobalSnapshot()[`catalog:${manifestUrl}`]).toMatchObject({
+        publicPath: 'https://new.example/',
+      });
+      expect(oldHost.snapshotHandler.manifestCache.has(manifestUrl)).toBe(
+        false,
+      );
+      expect(
+        newHost.snapshotHandler.manifestCache.get(manifestUrl),
+      ).toMatchObject({ metaData: { publicPath: 'https://new.example/' } });
+    },
+  );
 });

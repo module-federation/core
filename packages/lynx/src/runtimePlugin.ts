@@ -5,17 +5,16 @@ import type {
 } from '@module-federation/runtime-core/types';
 
 import {
+  createMainThreadEntryPreparer,
   isBundleEntry,
   getTimeout,
   loadBundleEntry,
   loadJavaScriptEntry,
-  loadScriptForEntry,
   PREPARE_REMOTE_ENTRY_MTS,
 } from './runtimeEntryLoader';
 import {
   getLynxRealm,
   getLynxRuntime,
-  isRecord,
   LYNX_BUNDLE_REGISTRY,
   type LynxGlobal,
   type LynxRuntimePluginOptions,
@@ -52,28 +51,10 @@ export default function lynxRuntimePlugin(
     getLynxRealm(lynx) === 'main-thread' &&
     typeof globalObject[PREPARE_REMOTE_ENTRY_MTS] !== 'function'
   ) {
-    globalObject[PREPARE_REMOTE_ENTRY_MTS] = (payload: unknown): boolean => {
-      if (
-        !isRecord(payload) ||
-        typeof payload.bundleName !== 'string' ||
-        typeof payload.entry !== 'string' ||
-        typeof payload.sectionPath !== 'string'
-      ) {
-        return false;
-      }
-      try {
-        loadScriptForEntry(
-          lynx,
-          payload.sectionPath,
-          payload.bundleName,
-          payload.entry,
-          globalObject,
-        );
-        return true;
-      } catch {
-        return false;
-      }
-    };
+    globalObject[PREPARE_REMOTE_ENTRY_MTS] = createMainThreadEntryPreparer(
+      lynx,
+      globalObject,
+    );
   }
 
   return {

@@ -3,6 +3,7 @@ import { ModuleFederation } from '@module-federation/runtime-core';
 import type { ModuleFederationRuntimePlugin } from '@module-federation/runtime-core/types';
 
 import lynxRuntimePlugin, { LYNX_BUNDLE_REGISTRY } from './runtimePlugin';
+import type { LynxGlobal } from './runtimeCore';
 
 type NativeCallback = (error: unknown, value: unknown) => void;
 
@@ -212,7 +213,10 @@ describe('lynxRuntimePlugin entry loading', () => {
       init: expect.any(Function),
     });
     expect(loadScript).toHaveBeenCalledTimes(2);
-    expect(registry.get('remote')).toBe('lynx-cache://remote');
+    expect(registry.get('remote')).toEqual({
+      bundleName: 'lynx-cache://remote',
+      entry: bundleRemoteInfo.entry,
+    });
   });
 
   it('rejects a pre-existing container global for a newly loaded URL', async () => {
@@ -251,7 +255,8 @@ describe('lynxRuntimePlugin entry loading', () => {
   it('loads bundle entries from the background section', async () => {
     const container = createContainer();
     const callLepusMethod = rs.fn(
-      (_name: string, _payload: unknown, callback: () => void) => callback(),
+      (_name: string, _payload: unknown, callback: (result: boolean) => void) =>
+        callback(true),
     );
     const fetchBundle = rs.fn(async () => ({
       code: 0,
@@ -278,8 +283,10 @@ describe('lynxRuntimePlugin entry loading', () => {
     expect(callLepusMethod).toHaveBeenCalledWith(
       PREPARE_REMOTE_ENTRY_MTS,
       {
+        requestId: expect.any(String),
         bundleName: 'lynx-cache://remote',
         entry: bundleRemoteInfo.entry,
+        entryGlobalName: 'remote',
         sectionPath: 'remote__main-thread',
       },
       expect.any(Function),
@@ -291,7 +298,10 @@ describe('lynxRuntimePlugin entry loading', () => {
           Map<string, string> | undefined
         >
       )[LYNX_BUNDLE_REGISTRY]?.get('remote'),
-    ).toBe('lynx-cache://remote');
+    ).toEqual({
+      bundleName: 'lynx-cache://remote',
+      entry: bundleRemoteInfo.entry,
+    });
   });
 
   it.each([null, 'custom-section', undefined])(
@@ -453,21 +463,16 @@ describe('lynxRuntimePlugin entry loading', () => {
     });
     expect(globalRecord.globDynamicComponentEntry).toBe('__Card__');
     expect(
-      (
-        globalThis as unknown as Record<
-          PropertyKey,
-          Map<string, string> | undefined
-        >
-      )[LYNX_BUNDLE_REGISTRY]?.get('remote__main_thread'),
-    ).toBe('lynx-cache://remote');
-    expect(
-      (
-        globalThis as unknown as Record<
-          PropertyKey,
-          Map<string, string> | undefined
-        >
-      )[LYNX_BUNDLE_REGISTRY]?.get('remote'),
-    ).toBe('lynx-cache://remote');
+      Array.from((globalThis as LynxGlobal)[LYNX_BUNDLE_REGISTRY]!),
+    ).toEqual([
+      [
+        'remote',
+        {
+          bundleName: 'lynx-cache://remote',
+          entry: bundleRemoteInfo.entry,
+        },
+      ],
+    ]);
   });
 
   it.each([
@@ -508,7 +513,10 @@ describe('lynxRuntimePlugin entry loading', () => {
     setLynx({
       fetchBundle: async () => ({ code: 0, url: 'lynx-cache://failed' }),
       loadScript: async () => {
-        expect(registry.get('remote')).toBe('lynx-cache://failed');
+        expect(registry.get('remote')).toEqual({
+          bundleName: 'lynx-cache://failed',
+          entry: bundleRemoteInfo.entry,
+        });
         throw new Error('evaluation failed');
       },
     });

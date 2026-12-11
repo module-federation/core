@@ -1,10 +1,9 @@
 import {
+  getBundleIdentity,
   getLynxRealm,
   getLynxRuntime,
-  getRemoteOriginKey,
-  getRegistryKey,
   isRecord,
-  LYNX_BUNDLE_REGISTRY,
+  LYNX_ENTRY_EVALUATION,
   type LynxGlobal,
 } from './runtimeCore';
 import { createLazyChunkLoadController } from './lazyChunkLoadController';
@@ -322,28 +321,17 @@ export const patchLynxChunkLoading = (
   }
   const { loadScript } = lynx;
 
-  const registry = globalObject[LYNX_BUNDLE_REGISTRY];
-  const registeredBundleName =
-    registry?.get(originName) ??
-    registry?.get(getRegistryKey(originName, getLynxRealm(lynx)));
-  if (!registeredBundleName && !webpackRequire.lynx_aci) {
+  const getRegisteredBundle = () =>
+    getBundleIdentity(globalObject, originName, getLynxRealm(lynx));
+  // Entry evaluation owns this webpack runtime even when the compiler name
+  // differs from its library name or another version is registered later.
+  const registeredBundle =
+    globalObject[LYNX_ENTRY_EVALUATION] ?? getRegisteredBundle();
+  if (!registeredBundle.bundleName && !webpackRequire.lynx_aci) {
     return false;
   }
-  const baseName = originName.replace(/__main_thread$/, '');
-  const getRemoteOrigin = (): string | undefined => {
-    const currentRegistry = globalObject[LYNX_BUNDLE_REGISTRY];
-    return (
-      currentRegistry?.get(getRemoteOriginKey(originName)) ??
-      currentRegistry?.get(getRemoteOriginKey(baseName))
-    );
-  };
-  const registeredRemoteOrigin = getRemoteOrigin();
   const getBundleName = (): string | undefined =>
-    registeredBundleName ??
-    globalObject[LYNX_BUNDLE_REGISTRY]?.get(originName) ??
-    globalObject[LYNX_BUNDLE_REGISTRY]?.get(
-      getRegistryKey(originName, getLynxRealm(lynx)),
-    );
+    registeredBundle.bundleName ?? getRegisteredBundle().bundleName;
 
   const installedChunks: Record<string, InstalledChunk | undefined> = {};
 
@@ -365,7 +353,7 @@ export const patchLynxChunkLoading = (
         ? undefined
         : webpackRequire.lynx_aci?.[key];
     if (lazyBundlePath) {
-      const loadingHost = registeredRemoteOrigin ?? getRemoteOrigin();
+      const loadingHost = registeredBundle.entry ?? getRegisteredBundle().entry;
       const remoteOrigin =
         loadingHost ?? getBundleName() ?? webpackRequire.p ?? '';
       const request = joinRemoteUrl(

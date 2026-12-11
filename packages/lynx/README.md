@@ -151,6 +151,11 @@ pluginLynxModuleFederation(federationOptions, {
 });
 ```
 
+`remoteBundle` uses `library.type: 'commonjs-module'`. An optional nonempty
+string `library.name` names the container export and bundle section, while
+`name` remains the compiler's federation identity. Leave `library.export`
+unset so the container exposes both `get` and `init`.
+
 ### Chunking modes
 
 `remoteBundle.chunking` controls deployment shape:
@@ -206,6 +211,11 @@ thenable so a first render can resolve in the same turn; asynchronous shared
 consumes and network loads remain promise- and timeout-bound. Failed and
 timed-out entry loads are evicted so a later request can retry. The default
 timeout is 30 seconds and can be changed with `runtimePluginOptions.timeout`.
+
+Paired main-thread preparation waits for asynchronous container startup to
+complete. Native and Web exchange plain completion records over the existing
+Lynx callback transport; they do not transfer a Promise between realms. The
+entry timeout also cancels pending preparation and its status polling.
 
 The manifest declares `remoteEntry.type: 'lynx'`. The runtime plugin handles
 only that type (or a `.lynx.bundle` URL), leaving `script`, `module`, and other

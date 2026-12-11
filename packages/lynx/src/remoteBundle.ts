@@ -301,6 +301,7 @@ const createRemoteAssetsPlugin = (
   mainThreadSection: string | null,
   backgroundChunkPrefix: string,
   mainThreadLayer: string,
+  libraryName: string | undefined,
 ) => ({
   apply(compiler: Compiler) {
     const pluginName = 'LynxModuleFederationPairedBundleChunks';
@@ -334,8 +335,20 @@ const createRemoteAssetsPlugin = (
                 ';\n',
               '    return container;\n',
               '  }\n',
+              ...(libraryName === undefined
+                ? []
+                : [
+                    '  function declareLibrary(library) {\n',
+                    `    var container = library[${JSON.stringify(libraryName)}];\n`,
+                    `    library[${JSON.stringify(libraryName)}] = container && typeof container.then === "function"\n`,
+                    '      ? container.then(declareEntry) : declareEntry(container);\n',
+                    '    return library;\n',
+                    '  }\n',
+                  ]),
               '  module.exports = module.exports && typeof module.exports.then === "function"\n',
-              '    ? module.exports.then(declareEntry) : declareEntry(module.exports);\n',
+              libraryName === undefined
+                ? '    ? module.exports.then(declareEntry) : declareEntry(module.exports);\n'
+                : '    ? module.exports.then(declareLibrary) : declareLibrary(module.exports);\n',
               '})();\n',
             ),
             entryAsset.info,
@@ -506,6 +519,24 @@ export const configureRemoteBundle = async (
       '@module-federation/lynx `remoteBundle` requires `library.type: "commonjs-module"`.',
     );
   }
+  const libraryName = options.library?.name;
+  if (
+    libraryName !== undefined &&
+    (typeof libraryName !== 'string' || !libraryName)
+  ) {
+    throw new Error(
+      '@module-federation/lynx `remoteBundle` requires `library.name` to be a nonempty string or omitted so the bundle section and manifest identify one container.',
+    );
+  }
+  const libraryExport = options.library?.export;
+  if (
+    libraryExport !== undefined &&
+    (!Array.isArray(libraryExport) || libraryExport.length > 0)
+  ) {
+    throw new Error(
+      '@module-federation/lynx `remoteBundle` requires the complete container; remove `library.export` so both `get` and `init` remain available.',
+    );
+  }
   if (options.runtime !== undefined) {
     throw new Error(
       '@module-federation/lynx `remoteBundle` manages the container runtime; remove `options.runtime`.',
@@ -664,6 +695,7 @@ export const configureRemoteBundle = async (
         : null,
       plan.backgroundChunkPrefix,
       layers.MAIN_THREAD,
+      libraryName,
     ),
   );
   config.plugins.push(

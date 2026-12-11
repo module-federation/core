@@ -5,13 +5,15 @@ import type {
 
 import {
   findRemoteEntryExports,
-  getBundleRegistry,
-  getRemoteOriginKey,
   getRegistryKey,
   isRecord,
+  LYNX_ENTRY_EVALUATION,
   MAIN_THREAD_EXPOSE_SUFFIX,
+  registerBundleIdentity,
   snapshotRemoteEntryGlobals,
   toErrorMessage,
+  unwrapRemoteEntryExport,
+  type LynxBundleIdentity,
   type LynxGlobal,
   type LynxRealm,
   type LynxRuntime,
@@ -21,12 +23,14 @@ import { loadWithTimeout } from './runtimeTimeout';
 const DEFAULT_TIMEOUT = 30_000;
 export const PREPARE_REMOTE_ENTRY_MTS =
   'rModuleFederationPrepareRemoteEntryMTS';
+const ENTRY_PREPARATION_COUNTER = Symbol.for(
+  'module-federation:lynx:entry-preparation-counter',
+);
 
 export const loadScriptForEntry = (
   lynx: LynxRuntime,
   sectionPath: string,
-  bundleName: string,
-  entry: string,
+  identity: LynxBundleIdentity,
   globalObject: LynxGlobal,
 ): unknown => {
   const hadEntry = Object.prototype.hasOwnProperty.call(
@@ -34,16 +38,114 @@ export const loadScriptForEntry = (
     'globDynamicComponentEntry',
   );
   const previousEntry = globalObject.globDynamicComponentEntry;
-  globalObject.globDynamicComponentEntry = entry;
+  const previousEvaluation = globalObject[LYNX_ENTRY_EVALUATION];
+  globalObject.globDynamicComponentEntry = identity.entry;
+  globalObject[LYNX_ENTRY_EVALUATION] = identity;
   try {
-    return lynx.loadScript!(sectionPath, { bundleName });
+    return lynx.loadScript!(sectionPath, { bundleName: identity.bundleName });
   } finally {
     if (hadEntry) {
       globalObject.globDynamicComponentEntry = previousEntry;
     } else {
       delete globalObject.globDynamicComponentEntry;
     }
+    if (previousEvaluation === undefined) {
+      delete globalObject[LYNX_ENTRY_EVALUATION];
+    } else {
+      globalObject[LYNX_ENTRY_EVALUATION] = previousEvaluation;
+    }
   }
+};
+
+export const createMainThreadEntryPreparer = (
+  lynx: LynxRuntime,
+  globalObject: LynxGlobal,
+): ((payload: unknown) => boolean | { pending: string }) => {
+  const preparations = new Map<
+    string,
+    { rollback(): void; result?: boolean }
+  >();
+
+  return (payload) => {
+    if (!isRecord(payload)) return false;
+    const requestId =
+      typeof payload.requestId === 'string' && payload.requestId
+        ? payload.requestId
+        : undefined;
+    if (payload.action === 'status' || payload.action === 'cancel') {
+      if (!requestId) return false;
+      const preparation = preparations.get(requestId);
+      if (payload.action === 'cancel') {
+        preparations.delete(requestId);
+        preparation?.rollback();
+        return true;
+      }
+      if (!preparation) return false;
+      if (preparation.result === undefined) return { pending: requestId };
+      preparations.delete(requestId);
+      return preparation.result;
+    }
+    if (
+      (payload.action !== undefined && payload.action !== 'prepare') ||
+      (payload.requestId !== undefined && !requestId) ||
+      typeof payload.bundleName !== 'string' ||
+      typeof payload.entry !== 'string' ||
+      (payload.entryGlobalName !== undefined &&
+        typeof payload.entryGlobalName !== 'string') ||
+      typeof payload.sectionPath !== 'string'
+    ) {
+      return false;
+    }
+    if (requestId && preparations.has(requestId)) {
+      return { pending: requestId };
+    }
+
+    const identity = { bundleName: payload.bundleName, entry: payload.entry };
+    const entryGlobalName = payload.entryGlobalName;
+    const rollback =
+      typeof entryGlobalName === 'string'
+        ? registerBundleIdentity(globalObject, entryGlobalName, identity)
+        : () => {};
+    try {
+      const unwrap = (value: unknown): unknown =>
+        typeof entryGlobalName === 'string'
+          ? unwrapRemoteEntryExport(value, entryGlobalName)
+          : value;
+      const value = unwrap(
+        loadScriptForEntry(lynx, payload.sectionPath, identity, globalObject),
+      );
+      if (isRecord(value) && typeof value.then === 'function') {
+        const preparation: { rollback(): void; result?: boolean } = {
+          rollback,
+        };
+        if (requestId) preparations.set(requestId, preparation);
+        // Native CallLepusMethod forwards return values without awaiting a
+        // Promise. Keep completion state here and transport only plain values.
+        void Promise.resolve(value)
+          .then(unwrap)
+          .then(
+            () => {
+              if (requestId && preparations.get(requestId) === preparation) {
+                preparation.result = true;
+              }
+            },
+            () => {
+              rollback();
+              if (requestId && preparations.get(requestId) === preparation) {
+                preparation.result = false;
+              }
+            },
+          );
+        if (requestId) return { pending: requestId };
+        rollback();
+        return false;
+      }
+      return true;
+    } catch {
+      rollback();
+      return false;
+    }
+  };
 };
 
 const preparePairedMainThreadEntry = (
@@ -52,42 +154,101 @@ const preparePairedMainThreadEntry = (
   entryGlobalName: string,
   bundleName: string,
   sectionPath: string,
-): Promise<void> => {
+  globalObject: LynxGlobal,
+  isSettled: () => boolean,
+): { promise: Promise<void>; cancel(): void } => {
   const nativeApp = lynx.getNativeApp?.();
   if (!isRecord(nativeApp)) {
-    return Promise.resolve();
+    return { promise: Promise.resolve(), cancel() {} };
   }
   const callLepusMethod = nativeApp.callLepusMethod;
   if (typeof callLepusMethod !== 'function') {
-    return Promise.resolve();
+    return { promise: Promise.resolve(), cancel() {} };
   }
 
-  return new Promise((resolve, reject) => {
-    try {
-      callLepusMethod.call(
-        nativeApp,
-        PREPARE_REMOTE_ENTRY_MTS,
-        {
-          bundleName,
-          entry,
-          sectionPath,
-        },
-        (result: unknown) => {
-          if (result === false) {
-            reject(
-              new Error(
-                `Lynx remote bundle "${entryGlobalName}" did not expose its paired main-thread entry.`,
-              ),
-            );
-            return;
-          }
-          resolve();
-        },
-      );
-    } catch (error) {
-      reject(error);
-    }
+  const requester = globalObject as LynxGlobal & {
+    [ENTRY_PREPARATION_COUNTER]?: number;
+  };
+  const nextId = (requester[ENTRY_PREPARATION_COUNTER] ?? 0) + 1;
+  requester[ENTRY_PREPARATION_COUNTER] = nextId;
+  const requestId = String(nextId);
+  let cancel = () => {};
+  const promise = new Promise<void>((resolve, reject) => {
+    let finished = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let pollDelay = 0;
+    const finish = (complete: () => void): void => {
+      if (finished) return;
+      finished = true;
+      if (timer !== undefined) clearTimeout(timer);
+      complete();
+    };
+    const cancelRemote = (): void => {
+      try {
+        callLepusMethod.call(
+          nativeApp,
+          PREPARE_REMOTE_ENTRY_MTS,
+          { action: 'cancel', requestId },
+          () => {},
+        );
+      } catch {
+        // The view may already be gone. Local completion still releases the
+        // timer and the waiting entry load.
+      }
+    };
+    cancel = () => {
+      if (finished) return;
+      finish(resolve);
+      cancelRemote();
+    };
+    const fail = (error: unknown): void => {
+      if (finished) return;
+      finish(() => reject(error));
+      cancelRemote();
+    };
+    const receive = (result: unknown): void => {
+      if (finished) return;
+      if (isSettled()) {
+        cancel();
+      } else if (result === true) {
+        finish(resolve);
+      } else if (isRecord(result) && result.pending === requestId) {
+        if (timer !== undefined) clearTimeout(timer);
+        timer = setTimeout(() => {
+          timer = undefined;
+          request({ action: 'status', requestId });
+        }, pollDelay);
+        pollDelay = 10;
+      } else {
+        fail(
+          new Error(
+            result === false
+              ? `Lynx remote bundle "${entryGlobalName}" did not expose its paired main-thread entry.`
+              : `Lynx remote bundle "${entryGlobalName}" did not confirm completed main-thread preparation.`,
+          ),
+        );
+      }
+    };
+    const request = (payload: Record<string, string>): void => {
+      if (finished) return;
+      if (isSettled()) {
+        cancel();
+        return;
+      }
+      try {
+        callLepusMethod.call(
+          nativeApp,
+          PREPARE_REMOTE_ENTRY_MTS,
+          payload,
+          receive,
+        );
+      } catch (error) {
+        fail(error);
+      }
+    };
+    request({ requestId, bundleName, entry, entryGlobalName, sectionPath });
   });
+  return { promise, cancel };
 };
 
 interface LynxBundleResponse {
@@ -257,6 +418,7 @@ export const loadBundleEntry = (
   }
 
   let rollbackRegistry: (() => void) | undefined;
+  let cancelPreparation: (() => void) | undefined;
   return loadWithTimeout<RemoteEntryExports>(
     timeout,
     `Timed out loading Lynx remote bundle "${entryGlobalName}" from "${entry}" after ${timeout}ms.`,
@@ -280,33 +442,12 @@ export const loadBundleEntry = (
             return;
           }
 
-          const registry = getBundleRegistry(globalObject);
-          const updates = [
-            [entryGlobalName, response.url],
-            [getRemoteOriginKey(entryGlobalName), entry],
-            [getRegistryKey(entryGlobalName, 'main-thread'), response.url],
-          ] as const;
-          const previous = updates.map(([key, nextValue]) => ({
-            hadValue: registry.has(key),
-            key,
-            nextValue,
-            previousValue: registry.get(key),
-          }));
-          for (const [key, value] of updates) {
-            registry.set(key, value);
-          }
-          rollbackRegistry = () => {
-            for (const state of previous) {
-              if (registry.get(state.key) !== state.nextValue) {
-                continue;
-              }
-              if (state.hadValue) {
-                registry.set(state.key, state.previousValue!);
-              } else {
-                registry.delete(state.key);
-              }
-            }
-          };
+          const identity = { bundleName: response.url, entry };
+          rollbackRegistry = registerBundleIdentity(
+            globalObject,
+            entryGlobalName,
+            identity,
+          );
 
           const sectionPath =
             realm === 'background'
@@ -323,11 +464,13 @@ export const loadBundleEntry = (
             const value = loadScriptForEntry(
               lynx,
               sectionPath,
-              response.url,
-              entry,
+              identity,
               globalObject,
             );
-            return Promise.resolve(value).then(
+            const loadingEntry = Promise.resolve(value).then((loadedValue) =>
+              unwrapRemoteEntryExport(loadedValue, entryGlobalName),
+            );
+            return loadingEntry.then(
               async (loadedValue) => {
                 if (isSettled()) {
                   return;
@@ -365,13 +508,18 @@ export const loadBundleEntry = (
                       );
                     }
                     if (declaredEntry !== null) {
-                      await preparePairedMainThreadEntry(
+                      const preparation = preparePairedMainThreadEntry(
                         lynx,
                         entry,
                         entryGlobalName,
                         response.url,
                         declaredEntry ?? entryGlobalName + '__main-thread',
+                        globalObject,
+                        isSettled,
                       );
+                      cancelPreparation = preparation.cancel;
+                      await preparation.promise;
+                      cancelPreparation = undefined;
                     }
                   }
                 } catch (error) {
@@ -416,6 +564,7 @@ export const loadBundleEntry = (
       loading.catch(reject);
     },
   ).catch((error) => {
+    cancelPreparation?.();
     rollbackRegistry?.();
     throw error;
   });

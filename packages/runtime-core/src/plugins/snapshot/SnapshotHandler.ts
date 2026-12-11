@@ -77,7 +77,6 @@ export class SnapshotHandler {
   manifestCache: Map<string, Manifest> = new Map();
   private manifestResolvedUrls: WeakMap<Manifest, Map<string, string>> =
     new WeakMap();
-  private manifestCacheRequests: Map<string, object> = new Map();
   hooks = new PluginSystem({
     beforeLoadRemoteSnapshot: new AsyncHook<
       [
@@ -155,17 +154,15 @@ export class SnapshotHandler {
   }
 
   clearManifestCache(manifestUrl: string): void {
-    this.manifestCacheRequests.delete(manifestUrl);
     this.manifestCache.delete(manifestUrl);
     delete this.manifestLoading[manifestUrl];
   }
 
   private clearManifestRequest(
     manifestUrl: string,
-    manifestCacheRequest: object,
+    isCurrentRequest: () => boolean,
   ): void {
-    if (this.manifestCacheRequests.get(manifestUrl) === manifestCacheRequest) {
-      this.manifestCacheRequests.delete(manifestUrl);
+    if (isCurrentRequest()) {
       delete this.manifestLoading[manifestUrl];
     }
   }
@@ -250,7 +247,7 @@ export class SnapshotHandler {
           : globalRemoteSnapshot.ssrRemoteEntry ||
             globalRemoteSnapshot.remoteEntry ||
             '';
-        const moduleSnapshot = await this.loadManifestSnapshot(
+        const loadingSnapshot = this.loadManifestSnapshot(
           remoteEntry,
           moduleInfo,
           {},
@@ -259,16 +256,20 @@ export class SnapshotHandler {
             id: id || moduleInfo.name,
           },
         );
+        const moduleSnapshot = await loadingSnapshot;
         // eslint-disable-next-line @typescript-eslint/no-shadow
-        const globalSnapshotRes = setGlobalSnapshotInfoByModuleInfo(
-          {
-            ...moduleInfo,
-            // The global remote may be overridden
-            // Therefore, set the snapshot key to the global address of the actual request
-            entry: remoteEntry,
-          },
-          moduleSnapshot,
-        );
+        const globalSnapshotRes =
+          this.manifestLoading[remoteEntry] === loadingSnapshot
+            ? setGlobalSnapshotInfoByModuleInfo(
+                {
+                  ...moduleInfo,
+                  // The global remote may be overridden
+                  // Therefore, set the snapshot key to the global address of the actual request
+                  entry: remoteEntry,
+                },
+                moduleSnapshot,
+              )
+            : getGlobalSnapshot();
         mSnapshot = moduleSnapshot;
         gSnapshot = globalSnapshotRes;
       } else {
@@ -285,7 +286,7 @@ export class SnapshotHandler {
     } else {
       if (isRemoteInfoWithEntry(moduleInfo)) {
         // get from manifest.json and merge remote info from remote server
-        const moduleSnapshot = await this.loadManifestSnapshot(
+        const loadingSnapshot = this.loadManifestSnapshot(
           moduleInfo.entry,
           moduleInfo,
           {},
@@ -294,11 +295,12 @@ export class SnapshotHandler {
             id: id || moduleInfo.name,
           },
         );
+        const moduleSnapshot = await loadingSnapshot;
         // eslint-disable-next-line @typescript-eslint/no-shadow
-        const globalSnapshotRes = setGlobalSnapshotInfoByModuleInfo(
-          moduleInfo,
-          moduleSnapshot,
-        );
+        const globalSnapshotRes =
+          this.manifestLoading[moduleInfo.entry] === loadingSnapshot
+            ? setGlobalSnapshotInfoByModuleInfo(moduleInfo, moduleSnapshot)
+            : getGlobalSnapshot();
         mSnapshot = moduleSnapshot;
         gSnapshot = globalSnapshotRes;
       } else {
@@ -343,7 +345,7 @@ export class SnapshotHandler {
     manifestUrl: string,
     moduleInfo: Remote,
     extraOptions: Record<string, any>,
-    manifestCacheRequest: object,
+    isCurrentRequest: () => boolean,
     resourceOptions?: {
       initiator: ResourceLoadInitiator;
       id: string;
@@ -411,7 +413,7 @@ export class SnapshotHandler {
           )) as Manifest | undefined;
 
         if (!manifestJson) {
-          this.clearManifestRequest(manifestUrl, manifestCacheRequest);
+          this.clearManifestRequest(manifestUrl, isCurrentRequest);
           await this.hooks.lifecycle.afterLoadManifest.emit({
             manifestUrl,
             moduleInfo,
@@ -489,9 +491,7 @@ export class SnapshotHandler {
         new Map<string, string>();
       resolvedUrls.set(manifestUrl, resolvedUrl);
       this.manifestResolvedUrls.set(manifestJson, resolvedUrls);
-      if (
-        manifestCacheRequest === this.manifestCacheRequests.get(manifestUrl)
-      ) {
+      if (isCurrentRequest()) {
         this.manifestCache.set(manifestUrl, manifestJson);
       } else {
         return this.manifestCache.get(manifestUrl) ?? manifestJson;
@@ -502,7 +502,7 @@ export class SnapshotHandler {
     return getManifest();
   }
 
-  private async loadManifestSnapshot(
+  private loadManifestSnapshot(
     manifestUrl: string,
     moduleInfo: Remote,
     extraOptions: Record<string, any>,
@@ -511,12 +511,13 @@ export class SnapshotHandler {
       id: string;
     },
   ): Promise<ModuleInfo> {
-    const asyncLoadProcess = async (manifestCacheRequest: object) => {
+    // Return the cached promise itself so callers can guard snapshot publication.
+    const asyncLoadProcess = async (isCurrentRequest: () => boolean) => {
       const manifestJson = await this.getManifestJson(
         manifestUrl,
         moduleInfo,
         extraOptions,
-        manifestCacheRequest,
+        isCurrentRequest,
         resourceOptions,
       );
       const remoteSnapshot = generateSnapshotFromManifest(manifestJson, {
@@ -539,14 +540,18 @@ export class SnapshotHandler {
     };
 
     if (!this.manifestLoading[manifestUrl]) {
-      const manifestCacheRequest = {};
-      this.manifestCacheRequests.set(manifestUrl, manifestCacheRequest);
-      this.manifestLoading[manifestUrl] = asyncLoadProcess(
-        manifestCacheRequest,
-      ).catch((loadError) => {
-        this.clearManifestRequest(manifestUrl, manifestCacheRequest);
-        throw loadError;
-      });
+      let loadingSnapshot: Promise<ModuleInfo> | undefined;
+      // This registry is shared by all hosts; instance-local tokens cannot own it.
+      const isCurrentRequest = () =>
+        loadingSnapshot !== undefined &&
+        this.manifestLoading[manifestUrl] === loadingSnapshot;
+      loadingSnapshot = asyncLoadProcess(isCurrentRequest).catch(
+        (loadError) => {
+          this.clearManifestRequest(manifestUrl, isCurrentRequest);
+          throw loadError;
+        },
+      );
+      this.manifestLoading[manifestUrl] = loadingSnapshot;
     }
     return this.manifestLoading[manifestUrl];
   }

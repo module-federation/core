@@ -42,16 +42,16 @@
     "test:native-dev-server": "node test/native-dev-server.mjs"
   },
   "dependencies": {
-    "@lynx-js/react": "https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/react@13a3a7af709b0635b9fe2012738fa7556aec2607",
+    "@lynx-js/react": "https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/react@f59b843536553ce0e723baebe3d736a765d98ea7",
     "@module-federation/runtime": "workspace:*"
   },
   "devDependencies": {
-    "@lynx-js/lynx-bundle-rslib-config": "https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/lynx-bundle-rslib-config@13a3a7af709b0635b9fe2012738fa7556aec2607",
+    "@lynx-js/lynx-bundle-rslib-config": "https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/lynx-bundle-rslib-config@f59b843536553ce0e723baebe3d736a765d98ea7",
     "@lynx-js/qrcode-rsbuild-plugin": "0.6.0",
-    "@lynx-js/react-rsbuild-plugin": "https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/react-rsbuild-plugin@13a3a7af709b0635b9fe2012738fa7556aec2607",
-    "@lynx-js/rspeedy": "https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/rspeedy@13a3a7af709b0635b9fe2012738fa7556aec2607",
+    "@lynx-js/react-rsbuild-plugin": "https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/react-rsbuild-plugin@f59b843536553ce0e723baebe3d736a765d98ea7",
+    "@lynx-js/rspeedy": "https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/rspeedy@f59b843536553ce0e723baebe3d736a765d98ea7",
     "@lynx-js/types": "4.0.0",
-    "@lynx-js/web-core": "https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/web-core@13a3a7af709b0635b9fe2012738fa7556aec2607",
+    "@lynx-js/web-core": "https://pkg.pr.new/lynx-family/lynx-stack/@lynx-js/web-core@f59b843536553ce0e723baebe3d736a765d98ea7",
     "@lynx-js/web-elements": "0.12.14",
     "@module-federation/lynx": "workspace:*",
     "@module-federation/runtime-tools": "workspace:*",
