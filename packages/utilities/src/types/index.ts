@@ -2,7 +2,7 @@
 /// <reference path="../../../../webpack/module.d.ts" />
 import type { moduleFederationPlugin } from '@module-federation/sdk';
 
-import type { container, WebpackOptionsNormalized } from 'webpack';
+import type { WebpackOptionsNormalized } from 'webpack';
 
 export type ModuleFederationPluginOptions =
   moduleFederationPlugin.ModuleFederationPluginOptions;
