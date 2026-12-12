@@ -20,6 +20,9 @@ import EmbedFederationRuntimePlugin from './EmbedFederationRuntimePlugin';
 import FederationModulesPlugin from './FederationModulesPlugin';
 import HoistContainerReferences from '../HoistContainerReferencesPlugin';
 import FederationRuntimeDependency from './FederationRuntimeDependency';
+import FederationCompositionPlugin, {
+  composedEntryOf,
+} from './FederationCompositionPlugin';
 
 const ModuleDependency = require(
   normalizeWebpackPath('webpack/lib/dependencies/ModuleDependency'),
@@ -175,6 +178,7 @@ class FederationRuntimePlugin {
     compiler: Compiler,
     options: moduleFederationPlugin.ModuleFederationPluginOptions,
     bundlerRuntimePath?: string,
+    composition?: string,
   ) {
     // internal runtime plugin
     const runtimePlugins = options.runtimePlugins;
@@ -208,7 +212,9 @@ class FederationRuntimePlugin {
       });
     }
     const embedRuntimeLines = Template.asString([
-      `if(!${federationGlobal}.runtime || !${federationGlobal}.bundlerRuntime){`,
+      composition === undefined
+        ? `if(!${federationGlobal}.runtime || !${federationGlobal}.bundlerRuntime){`
+        : `if(!${federationGlobal}.bundlerRuntime){`,
       Template.indent([
         `var prevFederation = ${federationGlobal};`,
         `${federationGlobal} = {}`,
@@ -223,7 +229,8 @@ class FederationRuntimePlugin {
     ]);
 
     return Template.asString([
-      `import federation from ${JSON.stringify(normalizedBundlerRuntimePath)};`,
+      composition ??
+        `import federation from ${JSON.stringify(normalizedBundlerRuntimePath)};`,
       runtimePluginTemplates,
       embedRuntimeLines,
       `if (${federationGlobal}.declaredShareScopes !== undefined && (!${federationGlobal}.bundlerRuntime || ${federationGlobal}.bundlerRuntime.supportsDeclaredShareScopes !== true)) {`,
@@ -270,34 +277,35 @@ class FederationRuntimePlugin {
       return existedFilePath;
     }
 
-    let entryFilePath = '';
-    if (!this.options?.virtualRuntimeEntry) {
-      const containerName = this.options.name;
-      const hash = createHash(
-        `${containerName} ${FederationRuntimePlugin.getTemplate(
-          compiler,
-          this.options,
-          this.bundlerRuntimePath,
-        )}`,
-      );
-      entryFilePath = path.join(TEMP_DIR, `entry.${hash}.js`);
-    } else {
-      entryFilePath = `data:text/javascript;charset=utf-8;base64,${Buffer.from(
-        FederationRuntimePlugin.getTemplate(
-          compiler,
-          this.options,
-          this.bundlerRuntimePath,
-        ),
-        'utf8',
-      ).toString('base64')}`;
-    }
+    const entryFilePath = FederationRuntimePlugin.entryFilePathFor(
+      this.options,
+      FederationRuntimePlugin.getTemplate(
+        compiler,
+        this.options,
+        this.bundlerRuntimePath,
+      ),
+    );
 
     onceForCompilerEntryMap.set(compiler, entryFilePath);
 
     return entryFilePath;
   }
 
-  ensureFile(compiler: Compiler) {
+  static entryFilePathFor(
+    options: moduleFederationPlugin.ModuleFederationPluginOptions,
+    template: string,
+  ) {
+    if (options.virtualRuntimeEntry) {
+      return `data:text/javascript;charset=utf-8;base64,${Buffer.from(
+        template,
+        'utf8',
+      ).toString('base64')}`;
+    }
+    const hash = createHash(`${options.name} ${template}`);
+    return path.join(TEMP_DIR, `entry.${hash}.js`);
+  }
+
+  ensureFile(compiler: Compiler, composedSource?: string) {
     if (!this.options) {
       return;
     }
@@ -306,13 +314,17 @@ class FederationRuntimePlugin {
       return;
     }
     const filePath = this.entryFilePath;
-    const outputFs = (compiler as unknown as { outputFileSystem?: unknown })
-      .outputFileSystem;
+    // The composed bootstrap is resolved as an input after dev middleware
+    // may have redirected asset output to a separate in-memory filesystem.
+    const candidate = (
+      composedSource === undefined
+        ? compiler.outputFileSystem
+        : compiler.inputFileSystem
+    ) as typeof fs | undefined;
     const fsLike =
-      outputFs &&
-      typeof (outputFs as typeof fs).readFileSync === 'function' &&
-      typeof (outputFs as typeof fs).writeFileSync === 'function'
-        ? (outputFs as typeof fs)
+      typeof candidate?.readFileSync === 'function' &&
+      typeof candidate.writeFileSync === 'function'
+        ? candidate
         : fs;
     try {
       fsLike.readFileSync(filePath);
@@ -320,11 +332,12 @@ class FederationRuntimePlugin {
       mkdirpSync(fsLike as any, TEMP_DIR);
       fsLike.writeFileSync(
         filePath,
-        FederationRuntimePlugin.getTemplate(
-          compiler,
-          this.options,
-          this.bundlerRuntimePath,
-        ),
+        composedSource ??
+          FederationRuntimePlugin.getTemplate(
+            compiler,
+            this.options,
+            this.bundlerRuntimePath,
+          ),
       );
     }
   }
@@ -333,7 +346,9 @@ class FederationRuntimePlugin {
     if (this.federationRuntimeDependency)
       return this.federationRuntimeDependency;
 
-    this.ensureFile(compiler);
+    const composed = composedEntryOf(compiler);
+    if (composed) this.entryFilePath = composed.path;
+    this.ensureFile(compiler, composed?.source);
 
     this.federationRuntimeDependency = new FederationRuntimeDependency(
       this.entryFilePath,
@@ -545,8 +560,57 @@ class FederationRuntimePlugin {
 
     new HoistContainerReferences().apply(compiler);
 
+    // Every explicit owner must reach the shared planner, even when another
+    // runtime plugin copy already installed the compiler hooks.
+    const options = this.options;
+    if (options?.experiments?.composedRuntime) {
+      new FederationCompositionPlugin(
+        options,
+        (composition) => {
+          const source = FederationRuntimePlugin.getTemplate(
+            compiler,
+            options,
+            undefined,
+            composition,
+          );
+          const entryPath = FederationRuntimePlugin.entryFilePathFor(
+            options,
+            source,
+          );
+          if (!options.virtualRuntimeEntry) {
+            // A changed template gets a different path. Mark this exact file
+            // immutable before Compilation snapshots a file created in make.
+            compiler.immutablePaths.add(
+              new RegExp(
+                `^${entryPath.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`,
+              ),
+            );
+          }
+          return {
+            path: entryPath,
+            source,
+          };
+        },
+        [
+          resolvedPaths.runtimePath,
+          options.implementation || resolvedPaths.runtimeToolsPath,
+        ],
+      ).apply(compiler);
+    }
+
     // dont run multiple times on every apply()
     if (!onceForCompiler.has(compiler)) {
+      // Both bootstrap templates contain ESM imports. Their generated .js file
+      // must not inherit `type: commonjs` from the working directory's package.
+      // Keep automatic parsing so extensionless runtimePlugins still resolve,
+      // and read the composed path after beforeCompile selects its template.
+      compiler.options.module.rules.push({
+        include: (resource) =>
+          Boolean(resource) &&
+          (resource === this.entryFilePath ||
+            resource === composedEntryOf(compiler)?.path),
+        type: 'javascript/auto',
+      });
       this.prependEntry(compiler);
       this.injectRuntime(compiler);
       this.setRuntimeAlias(compiler);
