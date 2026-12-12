@@ -76,7 +76,6 @@ export class SnapshotHandler {
   loadingHostSnapshot: Promise<GlobalModuleInfo | void> | null = null;
   HostInstance: ModuleFederation;
   manifestCache: Map<string, Manifest> = new Map();
-  // Manifest URLs a snapshot override chose for a remote, by remote name.
   private overriddenManifestUrls = new Map<string, Set<string>>();
   hooks = new PluginSystem({
     beforeLoadRemoteSnapshot: new AsyncHook<
@@ -301,8 +300,6 @@ export class SnapshotHandler {
     return getGlobalRemoteInfo(moduleInfo, this.HostInstance);
   }
 
-  // Drop the manifests a removed remote loaded and the snapshots published
-  // from them, so that the registration replacing it fetches them again.
   removeManifests(remote: Remote): void {
     const manifestUrls =
       this.overriddenManifestUrls.get(remote.name) || new Set<string>();
