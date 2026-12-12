@@ -476,7 +476,7 @@ describe('archiveHandler', () => {
 
         const result = await downloadTypesArchive(hostOptions)([
           destinationFolder,
-          fileUrl,
+          { path: fileUrl },
         ]);
 
         expect(result).toEqual([destinationFolder, archivePath]);
@@ -487,7 +487,7 @@ describe('archiveHandler', () => {
       it('should extract an archive from an absolute path', async () => {
         const result = await downloadTypesArchive(hostOptions)([
           destinationFolder,
-          archiveFile,
+          { path: archiveFile },
         ]);
 
         expect(result).toEqual([destinationFolder, archivePath]);
@@ -499,7 +499,7 @@ describe('archiveHandler', () => {
         const result = await downloadTypesArchive({
           ...hostOptions,
           maxRetries: 0,
-        })([destinationFolder, archiveFile]);
+        })([destinationFolder, { path: archiveFile }]);
 
         expect(result).toEqual([destinationFolder, archivePath]);
         expect(readTree(archivePath)).toEqual(expectedTree);
@@ -509,7 +509,7 @@ describe('archiveHandler', () => {
         const result = await downloadTypesArchive({
           ...hostOptions,
           context: tmpDir,
-        })([destinationFolder, './local remote/@mf-types.zip']);
+        })([destinationFolder, { path: './local remote/@mf-types.zip' }]);
 
         expect(result).toEqual([destinationFolder, archivePath]);
         expect(readTree(archivePath)).toEqual(expectedTree);
@@ -540,7 +540,7 @@ describe('archiveHandler', () => {
 
           await downloadTypesArchive(hostOptions)([
             destinationFolder,
-            pathToFileURL(archiveFile).href,
+            { path: pathToFileURL(archiveFile).href },
           ]);
           expect(nativeFetchMock).toHaveBeenCalledTimes(1);
 
@@ -562,7 +562,7 @@ describe('archiveHandler', () => {
         await expect(() =>
           downloadTypesArchive(hostOptions)([
             destinationFolder,
-            pathToFileURL(missingFile).href,
+            { path: pathToFileURL(missingFile).href },
           ]),
         ).rejects.toThrow(/ENOENT/);
 
@@ -585,7 +585,7 @@ describe('archiveHandler', () => {
           abortOnError: false,
         })([
           destinationFolder,
-          pathToFileURL(join(sourceFolder, 'missing.zip')).href,
+          { path: pathToFileURL(join(sourceFolder, 'missing.zip')).href },
         ]);
 
         expect(result).toBeUndefined();
@@ -601,7 +601,10 @@ describe('archiveHandler', () => {
           .mockImplementation(() => undefined);
 
         await expect(() =>
-          downloadTypesArchive(hostOptions)([destinationFolder, invalidFile]),
+          downloadTypesArchive(hostOptions)([
+            destinationFolder,
+            { path: invalidFile },
+          ]),
         ).rejects.toThrow(/Invalid or unsupported zip format/);
 
         expect(readFailures()).toHaveLength(1);

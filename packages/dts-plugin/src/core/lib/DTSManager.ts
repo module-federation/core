@@ -9,7 +9,11 @@ import {
 import { ThirdPartyExtractor } from '@module-federation/third-party-dts-extractor';
 
 import { retrieveRemoteConfig } from '../configurations/remotePlugin';
-import { createTypesArchive, downloadTypesArchive } from './archiveHandler';
+import {
+  createTypesArchive,
+  downloadTypesArchive,
+  LocalTypesArchiveError,
+} from './archiveHandler';
 import {
   compileTs,
   retrieveMfAPITypesPath,
@@ -31,7 +35,7 @@ import {
   nativeFetch,
   cloneDeepOptions,
   isDebugMode,
-  isLocalTypesSource,
+  getTypesSource,
   resolveLocalTypesPath,
 } from './utils';
 import { UpdateMode } from '../../server/constant';
@@ -297,7 +301,10 @@ class DTSManager {
       throw new Error(`Can not get ${remoteInfo.name}'s types archive url!`);
     }
     const typesDownloader = downloadTypesArchive(hostOptions);
-    return typesDownloader([remoteInfo.alias, remoteInfo.zipUrl]);
+    return typesDownloader([
+      remoteInfo.alias,
+      getTypesSource(hostOptions, remoteInfo.name, 'zip', remoteInfo.zipUrl),
+    ]);
   }
 
   async downloadAPITypes(
@@ -310,15 +317,20 @@ class DTSManager {
       return;
     }
     try {
-      const url = apiTypeUrl;
+      const source = getTypesSource(
+        hostOptions,
+        remoteInfo.name,
+        'api',
+        apiTypeUrl,
+      );
       let apiTypeFile: string;
-      if (isLocalTypesSource(url)) {
+      if (typeof source !== 'string') {
         apiTypeFile = await readFile(
-          resolveLocalTypesPath(url, hostOptions.context),
+          resolveLocalTypesPath(source.path, hostOptions.context),
           'utf-8',
         );
       } else {
-        const res = await nativeFetch(url, {
+        const res = await nativeFetch(source, {
           timeout: hostOptions.timeout,
           family: hostOptions.family,
         });
@@ -481,6 +493,14 @@ class DTSManager {
         this.consumeAPITypes(hostOptions);
       }
 
+      for (const result of downloadPromisesResult) {
+        if (
+          result.status === 'rejected' &&
+          result.reason instanceof LocalTypesArchiveError
+        ) {
+          throw result.reason.originalError;
+        }
+      }
       logger.success('Federated types extraction completed');
     } catch (err) {
       if (this.options.host?.abortOnError === false) {
@@ -537,14 +557,14 @@ class DTSManager {
               `Can not get ${requiredRemoteInfo.name}'s types archive url!`,
             );
           }
-          const [_alias, destinationPath] = await this.consumeTargetRemotes(
-            hostOptions,
-            {
-              ...requiredRemoteInfo,
-              // use remoteTarPath first
-              zipUrl: remoteTarPath || requiredRemoteInfo.zipUrl,
-            },
-          );
+          const result = remoteTarPath
+            ? await downloadTypesArchive(hostOptions)([
+                requiredRemoteInfo.alias,
+                remoteTarPath,
+              ])
+            : await this.consumeTargetRemotes(hostOptions, requiredRemoteInfo);
+          if (!result) return;
+          const [, destinationPath] = result;
           const addNew = await this.downloadAPITypes(
             requiredRemoteInfo,
             destinationPath,

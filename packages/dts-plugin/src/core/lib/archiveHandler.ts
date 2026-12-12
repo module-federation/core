@@ -6,11 +6,7 @@ import { HostOptions } from '../interfaces/HostOptions';
 import { RemoteOptions } from '../interfaces/RemoteOptions';
 import { retrieveMfTypesPath } from './typeScriptCompiler';
 import { fileLog } from '../../server';
-import {
-  isLocalTypesSource,
-  nativeFetch,
-  resolveLocalTypesPath,
-} from './utils';
+import { nativeFetch, resolveLocalTypesPath, type TypesSource } from './utils';
 import { TsConfigJson } from '../interfaces/TsConfigJson';
 import { logger } from '../../server';
 
@@ -52,10 +48,11 @@ export const retrieveTypesArchiveDestinationPath = (
     destinationFolder,
   );
 };
+
 const extractTypesArchive = async (
   hostOptions: Required<HostOptions>,
   destinationPath: string,
-  archive: Buffer,
+  archive: Buffer | AdmZip,
   source: string,
 ) => {
   try {
@@ -73,7 +70,7 @@ const extractTypesArchive = async (
     );
   }
 
-  const zip = new AdmZip(archive);
+  const zip = Buffer.isBuffer(archive) ? new AdmZip(archive) : archive;
   zip.extractAllTo(destinationPath, true);
   fileLog(
     `zip.extractAllTo success destinationPath: ${destinationPath}; url: ${source}`,
@@ -82,48 +79,63 @@ const extractTypesArchive = async (
   );
 };
 
+export class LocalTypesArchiveError extends Error {
+  constructor(readonly originalError: unknown) {
+    super(
+      originalError instanceof Error
+        ? originalError.message
+        : String(originalError),
+    );
+  }
+}
+
+async function readLocalTypesArchive(
+  hostOptions: Required<HostOptions>,
+  destinationFolder: string,
+  destinationPath: string,
+  source: string,
+): Promise<[string, string] | undefined> {
+  try {
+    const localPath = resolveLocalTypesPath(source, hostOptions.context);
+    const archive = new AdmZip(await readFile(localPath));
+    if (!archive.test()) {
+      throw new Error(`Invalid entry in types archive "${localPath}"`);
+    }
+    await extractTypesArchive(hostOptions, destinationPath, archive, localPath);
+    return [destinationFolder, destinationPath];
+  } catch (error) {
+    const failure = new LocalTypesArchiveError(error);
+    fileLog(
+      `Error during types archive read: ${failure.message}`,
+      'downloadTypesArchive',
+      'error',
+    );
+    logger.error(
+      `Failed to read types archive from "${source}". Set FEDERATION_DEBUG=true for details.`,
+    );
+    if (hostOptions.abortOnError !== false) throw failure;
+    return undefined;
+  }
+}
+
 export const downloadTypesArchive = (hostOptions: Required<HostOptions>) => {
   let retries = 0;
-  return async ([destinationFolder, fileToDownload]: string[]): Promise<
-    [string, string] | undefined
-  > => {
+  return async ([destinationFolder, fileToDownload]: [
+    string,
+    TypesSource,
+  ]): Promise<[string, string] | undefined> => {
     const destinationPath = retrieveTypesArchiveDestinationPath(
       hostOptions,
       destinationFolder,
     );
 
-    // A local archive is read once: retries, the timeout and the
-    // content-type check only apply to a network response.
-    if (isLocalTypesSource(fileToDownload)) {
-      try {
-        const localPath = resolveLocalTypesPath(
-          fileToDownload,
-          hostOptions.context,
-        );
-        const archive = await readFile(localPath);
-        await extractTypesArchive(
-          hostOptions,
-          destinationPath,
-          archive,
-          localPath,
-        );
-        return [destinationFolder, destinationPath];
-      } catch (error: any) {
-        fileLog(
-          `Error during types archive read: ${
-            error?.message || 'unknown error'
-          }`,
-          'downloadTypesArchive',
-          'error',
-        );
-        logger.error(
-          `Failed to read types archive from "${fileToDownload}". Set FEDERATION_DEBUG=true for details.`,
-        );
-        if (hostOptions.abortOnError !== false) {
-          throw error;
-        }
-        return undefined;
-      }
+    if (typeof fileToDownload !== 'string') {
+      return readLocalTypesArchive(
+        hostOptions,
+        destinationFolder,
+        destinationPath,
+        fileToDownload.path,
+      );
     }
 
     while (retries++ < hostOptions.maxRetries) {
