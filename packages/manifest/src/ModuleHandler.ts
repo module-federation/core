@@ -423,14 +423,11 @@ class ModuleHandler {
 
     const parseResolvedIdentifier = (nameAndVersion: string) => {
       if (identifier.includes(' [identity:') && identity.name) {
-        const header = identifier
-          .split(' = ')[0]
-          .split(' (fallback:')[0]
-          .split(' [identity:')[0];
-        const start = header.lastIndexOf(`${identity.name}@`);
+        const nameStart = `) ${identity.name}@`;
+        const start = identifier.indexOf(nameStart);
         if (start >= 0) {
-          const version = header
-            .slice(start + identity.name.length + 1)
+          const version = identifier
+            .slice(start + nameStart.length)
             .split(' ')[0];
           return {
             name: identity.name,

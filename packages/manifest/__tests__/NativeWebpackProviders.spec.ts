@@ -257,3 +257,23 @@ it('records the provided version when a consumer requires a different one', () =
     ]);
   }
 });
+
+it('keeps the Rspack structural name when the scope contains an equals sign', () => {
+  const key = '15:s11:team = betal6:server4:b) c';
+  const { sharedMap } = new ModuleHandler(
+    { name: 'host' },
+    [
+      {
+        moduleType: 'provide-module',
+        identifier: `provide shared module (team = beta) (server) b) c@2.0.0 = /pkg.js [identity:${key}]`,
+      },
+    ],
+    { bundler: 'rspack' },
+  ).collect();
+  expect(sharedMap[key]).toMatchObject({
+    name: 'b) c',
+    version: '2.0.0',
+    shareScope: 'team = beta',
+    layer: 'server',
+  });
+});
