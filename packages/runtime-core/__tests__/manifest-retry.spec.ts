@@ -320,9 +320,13 @@ describe('manifest loading retry', () => {
     const release = deferred();
     const fallback = manifest();
     fallback.metaData.remoteEntry.name = 'fallback-entry.js';
+    let fallbackLoads = 0;
     const host = createHost(remote.url, [
       {
         name: 'delayed-error-fallback',
+        afterLoadEntry({ remoteInfo }) {
+          if (remoteInfo.entry.endsWith('fallback-entry.js')) fallbackLoads++;
+        },
         async errorLoadRemote({ lifecycle, id }) {
           if (lifecycle === 'afterResolve' && id === remote.url) {
             blocked.resolve();
@@ -332,7 +336,10 @@ describe('manifest loading retry', () => {
         },
       },
     ]);
-    const first = Promise.allSettled([host.loadRemote(remoteId)]);
+    const first = Promise.all([
+      host.loadRemote(remoteId),
+      host.loadRemote(remoteId),
+    ]);
     try {
       await Promise.race([
         blocked.promise,
@@ -342,10 +349,9 @@ describe('manifest loading retry', () => {
       ]);
       await expect(host.loadRemote(remoteId)).resolves.toEqual(loaded);
       release.resolve();
-      expect((await first)[0]).toEqual({
-        status: 'fulfilled',
-        value: loaded,
-      });
+      const fallbackValue = { ...loaded, entry: '/fallback-entry.js' };
+      await expect(first).resolves.toEqual([fallbackValue, fallbackValue]);
+      expect(fallbackLoads).toBe(1);
 
       await expect(host.loadRemote(remoteId)).resolves.toEqual(loaded);
       const observer = createHost(remote.url, [], 'fallbackObserverRemote');
@@ -358,7 +364,7 @@ describe('manifest loading retry', () => {
     }
   }, 3000);
 
-  it.each(['has loaded', 'is loading'] as const)(
+  it.each(['has loaded', 'is loading', 'has not started'] as const)(
     'caches the retry entry when a superseded error fallback %s its own entry',
     async (fallbackEntry) => {
       const remote = await serveManifest({ status: 200, body: 'invalid JSON' });
@@ -426,9 +432,10 @@ describe('manifest loading retry', () => {
         await Promise.race([fallbackManifest.promise, first]);
         retry = host.loadRemote(remoteId);
         await Promise.race([retryManifest.promise, retry]);
-        releaseFallbackManifest.resolve();
-        // The fallback load now finishes or holds the container it installed.
-        await Promise.race([fallbackEntryLoaded.promise, first]);
+        if (fallbackEntry !== 'has not started') {
+          releaseFallbackManifest.resolve();
+          await Promise.race([fallbackEntryLoaded.promise, first]);
+        }
         releaseRetryManifest.resolve();
         // A retry that joined the fallback's entry cannot settle before it.
         const retrySettled = await Promise.race([
@@ -437,6 +444,7 @@ describe('manifest loading retry', () => {
             timeout = setTimeout(() => resolve(false), 500);
           }),
         ]);
+        releaseFallbackManifest.resolve();
         releaseFallbackEntry.resolve();
         expect({
           retrySettled,

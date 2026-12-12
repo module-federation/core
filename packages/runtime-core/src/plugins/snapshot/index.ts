@@ -47,6 +47,7 @@ export function snapshotPlugin(): ModuleFederationRuntimePlugin {
         const { remoteSnapshot, globalSnapshot } =
           await origin.snapshotHandler.loadRemoteSnapshotInfo({
             moduleInfo: remote,
+            remoteInfo,
             id: composeRemoteRequestId(remote.name, expose),
           });
 
@@ -90,10 +91,7 @@ export function snapshotPlugin(): ModuleFederationRuntimePlugin {
             preloadAssets(
               remoteInfo,
               origin,
-              // A superseded load requests its entry through its own Module.
-              origin.snapshotHandler.isSupersededSnapshot(remoteSnapshot)
-                ? { ...assets, entryAssets: [] }
-                : assets,
+              assets,
               false,
               {
                 initiator: 'loadRemote',

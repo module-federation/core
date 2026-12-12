@@ -33,7 +33,7 @@ import {
   assert,
   error,
   getRemoteInfo,
-  clearRemoteEntry,
+  clearGlobalEntry,
   getFMId,
   composeRemoteRequestId,
   matchRemoteWithNameAndExpose,
@@ -42,6 +42,7 @@ import {
 } from '../utils';
 import { DEFAULT_REMOTE_TYPE, DEFAULT_SCOPE } from '../constant';
 import { Module, ModuleOptions } from '../module';
+import { RemoteRegistration } from './registration';
 import { formatPreloadArgs, preloadAssets } from '../utils/preload';
 import {
   getAllSharedVersions,
@@ -61,18 +62,21 @@ export interface LoadRemoteMatch {
   remoteSnapshot?: ModuleInfo;
 }
 
-interface RemoteRegistration {
-  module?: Module;
-}
-
 export class RemoteHandler {
   host: ModuleFederation;
   idToRemoteMap: Record<string, { name: string; expose: string }>;
-  private readonly remoteRegistrations = new WeakMap<
-    Remote,
-    RemoteRegistration
-  >();
-  private readonly retiredRemoteEntries = new Map<string, Set<RemoteInfo>>();
+
+  private readonly registrations = new Map<string, RemoteRegistration>();
+
+  private registrationFor(remoteInfo: RemoteInfo) {
+    let registration = this.registrations.get(remoteInfo.name);
+    if (!registration) {
+      registration = new RemoteRegistration(this.host);
+      this.registrations.set(remoteInfo.name, registration);
+    }
+    registration.bind(remoteInfo);
+    return registration;
+  }
 
   hooks = new PluginSystem({
     beforeRegisterRemote: new SyncWaterfallHook<{
@@ -430,10 +434,12 @@ export class RemoteHandler {
         const { ops, id: preloadId } = assetOps;
         const { remote, preloadConfig } = ops;
         const remoteInfo = getRemoteInfo(remote);
+        this.registrationFor(remoteInfo);
         try {
           const { globalSnapshot, remoteSnapshot } =
             await host.snapshotHandler.loadRemoteSnapshotInfo({
               moduleInfo: remote,
+              remoteInfo,
               id: preloadId,
               initiator: 'preloadRemote',
             });
@@ -606,13 +612,8 @@ export class RemoteHandler {
     }
 
     const { remote: rawRemote } = remoteSplitInfo;
-    const remoteName = rawRemote.name;
-    let registration = this.remoteRegistrations.get(rawRemote);
-    if (!registration) {
-      registration = {};
-      this.remoteRegistrations.set(rawRemote, registration);
-    }
     const remoteInfo = getRemoteInfo(rawRemote);
+    const registration = this.registrationFor(remoteInfo);
     await this.hooks.lifecycle.afterMatchRemote.emit({
       id: idRes,
       ...remoteSplitInfo,
@@ -629,21 +630,13 @@ export class RemoteHandler {
         remoteInfo,
       });
 
-    const { remote, expose, remoteSnapshot } = matchInfo;
+    const { remote, expose } = matchInfo;
     assert(
       remote && expose,
       `The 'beforeRequest' hook was executed, but it failed to return the correct 'remote' and 'expose' values while loading ${idRes}.`,
     );
-    const isCurrentRegistration = this.isCurrentRegistration(
-      rawRemote,
-      registration,
-    );
-    const isSupersededSnapshot =
-      !!remoteSnapshot &&
-      host.snapshotHandler.isSupersededSnapshot(remoteSnapshot);
-    let module = isCurrentRegistration
-      ? host.moduleCache.get(remote.name)
-      : registration.module;
+    const { moduleCache } = RemoteRegistration.of(remoteInfo) ?? registration;
+    let module = moduleCache.get(remote.name);
 
     const moduleOptions: ModuleOptions = {
       host: host,
@@ -651,36 +644,8 @@ export class RemoteHandler {
     };
 
     if (!module) {
-      const isDetached = () =>
-        isSupersededSnapshot ||
-        !this.isCurrentRegistration(rawRemote, registration);
-      module = new Module({
-        ...moduleOptions,
-        isDetached,
-        onEntrySettled: (
-          { remoteInfo: resolvedRemoteInfo },
-          installedGlobal,
-        ) => {
-          if (!isDetached()) {
-            return;
-          }
-          if (installedGlobal) {
-            clearRemoteEntry(resolvedRemoteInfo);
-          }
-          let retiredEntries = this.retiredRemoteEntries.get(remoteName);
-          if (!retiredEntries) {
-            retiredEntries = new Set();
-            this.retiredRemoteEntries.set(remoteName, retiredEntries);
-          }
-          retiredEntries.add(resolvedRemoteInfo);
-        },
-      });
-      if (isCurrentRegistration && !isSupersededSnapshot) {
-        host.moduleCache.set(remote.name, module);
-      }
-    }
-    if (!isCurrentRegistration) {
-      registration.module = module;
+      module = new Module(moduleOptions);
+      moduleCache.set(remote.name, module);
     }
     return {
       module,
@@ -738,7 +703,6 @@ export class RemoteHandler {
     if (!registeredRemote) {
       normalizeRemote();
       targetRemotes.push(remote);
-      this.remoteRegistrations.set(remote, {});
       this.hooks.lifecycle.registerRemote.emit({ remote, origin: host });
     } else {
       const messages = [
@@ -750,32 +714,16 @@ export class RemoteHandler {
         this.removeRemote(registeredRemote);
         normalizeRemote();
         targetRemotes.push(remote);
-        this.remoteRegistrations.set(remote, {});
         this.hooks.lifecycle.registerRemote.emit({ remote, origin: host });
         warn(messages.join(' '));
       }
     }
   }
 
-  private isCurrentRegistration(
-    remote: Remote,
-    registration: RemoteRegistration,
-  ): boolean {
-    return (
-      this.remoteRegistrations.get(remote) === registration &&
-      this.host.options.remotes.includes(remote)
-    );
-  }
-
   private removeRemote(remote: Remote): void {
     try {
       const { host } = this;
       const { name } = remote;
-      const registration = this.remoteRegistrations.get(remote);
-      if (registration) {
-        registration.module = host.moduleCache.get(name);
-      }
-      this.remoteRegistrations.delete(remote);
       const remoteIndex = host.options.remotes.findIndex(
         (item) => item.name === name,
       );
@@ -805,16 +753,13 @@ export class RemoteHandler {
         }
       }
 
-      const remoteInfos =
-        this.retiredRemoteEntries.get(name) || new Set<RemoteInfo>();
-      this.retiredRemoteEntries.delete(name);
-      const loadedModule = host.moduleCache.get(name);
-      if (loadedModule) {
-        remoteInfos.add(loadedModule.remoteInfo);
-      }
-      remoteInfos.forEach((remoteInfo) => {
-        clearRemoteEntry(remoteInfo);
-
+      const registration = this.registrations.get(name);
+      this.registrations.delete(name);
+      const entryInfo = registration?.retire(name);
+      const remoteInfo = host.moduleCache.get(name)?.remoteInfo ?? entryInfo;
+      host.moduleCache.delete(name);
+      if (entryInfo) clearGlobalEntry(entryInfo);
+      if (remoteInfo) {
         // delete unloaded shared and instance
         let remoteInsId = remoteInfo.buildVersion
           ? composeKeyWithSeparator(remoteInfo.name, remoteInfo.buildVersion)
@@ -892,8 +837,7 @@ export class RemoteHandler {
           });
           CurrentGlobal.__FEDERATION__.__INSTANCES__.splice(remoteInsIndex, 1);
         }
-      });
-      host.moduleCache.delete(name);
+      }
     } catch (err) {
       logger.error(
         `removeRemote failed: ${err instanceof Error ? err.message : String(err)}`,

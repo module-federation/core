@@ -7,6 +7,7 @@ import {
 import { DEFAULT_REMOTE_TYPE, DEFAULT_SCOPE } from '../constant';
 import { ModuleFederation } from '../core';
 import { CurrentGlobal, globalLoading, getRemoteEntryExports } from '../global';
+import { RemoteRegistration } from '../remote/registration';
 import {
   Remote,
   RemoteEntryExports,
@@ -157,58 +158,71 @@ function handleRemoteEntryLoaded(
   return entryExports;
 }
 
-// Containers that no longer belong to a current registration. A load neither
-// reuses one from the global nor puts one back there.
-const retiredEntryExports = new WeakSet<RemoteEntryExports>();
+// The script transport writes to a single global, even when registrations
+// have separate entry promises. Keep the published value while scripts run.
+interface PendingGlobal {
+  current?: RemoteEntryExports;
+  scripts: Map<string | RemoteInfo, Promise<RemoteEntryExports>>;
+}
 
-function retireEntry(entryExports: unknown): void {
-  // The global name of a misconfigured remote can hold a primitive.
-  if (typeof entryExports === 'object' && entryExports) {
-    retiredEntryExports.add(entryExports as RemoteEntryExports);
+const pendingGlobals = new Map<string, PendingGlobal>();
+
+function publishGlobal(key: string, value?: RemoteEntryExports) {
+  if (Reflect.get(CurrentGlobal, key) === value) return;
+  if (value) {
+    Reflect.set(CurrentGlobal, key, value);
+  } else if (!Reflect.deleteProperty(CurrentGlobal, key)) {
+    Reflect.set(CurrentGlobal, key, undefined);
   }
 }
 
-function isReusableEntry(
-  entryExports: RemoteEntryExports,
-  isDetached?: () => boolean,
-): boolean {
-  return !isDetached?.() && !retiredEntryExports.has(entryExports);
+export function clearGlobalEntry(info: RemoteInfo) {
+  const { remoteEntryKey } = getRemoteEntryExports(
+    info.name,
+    info.entryGlobalName,
+  );
+  const pending = pendingGlobals.get(remoteEntryKey);
+  if (pending) pending.current = undefined;
+  publishGlobal(remoteEntryKey);
 }
 
-export function clearRemoteEntry(remoteInfo: RemoteInfo): void {
-  const key = remoteInfo.entryGlobalName as keyof typeof CurrentGlobal;
-  const entryExports = CurrentGlobal[key];
-  if (entryExports) {
-    retireEntry(entryExports);
-    if (Object.getOwnPropertyDescriptor(CurrentGlobal, key)?.configurable) {
-      delete CurrentGlobal[key];
-    } else {
-      // @ts-ignore
-      CurrentGlobal[key] = undefined;
-    }
-  }
-  delete globalLoading[getRemoteEntryUniqueKey(remoteInfo)];
-}
+async function loadGlobalEntry(
+  info: RemoteInfo,
+  registration: RemoteRegistration | undefined,
+  load: () => Promise<RemoteEntryExports>,
+  scriptUrl?: string,
+): Promise<RemoteEntryExports> {
+  const { remoteEntryKey, entryExports } = getRemoteEntryExports(
+    info.name,
+    info.entryGlobalName,
+  );
+  let pending = pendingGlobals.get(remoteEntryKey);
+  const current = pending ? pending.current : entryExports;
+  if (current && !registration?.retired) return current;
 
-// A detached load keeps the container its script installed to itself and puts
-// the current container back. With none to put back, its own container stays
-// on the global: a current load may be waiting on the same script element.
-function retireDetachedEntry(
-  entryExports: RemoteEntryExports,
-  remoteEntryKey: string,
-  previousEntryExports: RemoteEntryExports | undefined,
-  isDetached?: () => boolean,
-): RemoteEntryExports {
-  if (isDetached?.() && entryExports !== previousEntryExports) {
-    retireEntry(entryExports);
-    if (
-      previousEntryExports &&
-      !retiredEntryExports.has(previousEntryExports)
-    ) {
-      (CurrentGlobal as any)[remoteEntryKey] = previousEntryExports;
-    }
+  if (!pending) {
+    pending = { current, scripts: new Map() };
+    pendingGlobals.set(remoteEntryKey, pending);
   }
-  return entryExports;
+
+  // The DOM loader can reuse a pending script element. Read its exports once
+  // so retiring one consumer cannot take them away from another.
+  // Node requests have no shared script element.
+  const key = scriptUrl ?? info;
+  let script = pending.scripts.get(key);
+  if (!script) {
+    script = load();
+    pending.scripts.set(key, script);
+  }
+  try {
+    const container = await script;
+    if (!registration?.retired) pending.current = container;
+    return container;
+  } finally {
+    pending.scripts.delete(key);
+    if (!pending.scripts.size) pendingGlobals.delete(remoteEntryKey);
+    publishGlobal(remoteEntryKey, pending.current);
+  }
 }
 
 async function loadEntryScript({
@@ -219,7 +233,6 @@ async function loadEntryScript({
   loaderHook,
   getEntryUrl,
   resourceContext,
-  isDetached,
 }: {
   name: string;
   globalName: string;
@@ -228,15 +241,7 @@ async function loadEntryScript({
   loaderHook: ModuleFederation['loaderHook'];
   getEntryUrl?: (url: string) => string;
   resourceContext?: ResourceLoadContext;
-  isDetached?: () => boolean;
 }): Promise<RemoteEntryExports> {
-  const { remoteEntryKey, entryExports: remoteEntryExports } =
-    getRemoteEntryExports(name, globalName);
-
-  if (remoteEntryExports && isReusableEntry(remoteEntryExports, isDetached)) {
-    return remoteEntryExports;
-  }
-
   // if getEntryUrl is passed, use the getEntryUrl to get the entry url
   const url = getEntryUrl ? getEntryUrl(entry) : entry;
   return loadScript(url, {
@@ -270,12 +275,7 @@ async function loadEntryScript({
     () => {
       // loadScript resolved: script was fetched, executed without throwing, and
       // did not trigger a ScriptExecutionError listener. Now verify the global was registered.
-      return retireDetachedEntry(
-        handleRemoteEntryLoaded(name, globalName, entry),
-        remoteEntryKey,
-        remoteEntryExports,
-        isDetached,
-      );
+      return handleRemoteEntryLoaded(name, globalName, entry);
     },
     (loadError: unknown) => {
       // loadScript rejected — one of three causes, all with descriptive messages:
@@ -303,14 +303,14 @@ async function loadEntryDom({
   loaderHook,
   getEntryUrl,
   resourceContext,
-  isDetached,
+  registration,
 }: {
+  registration?: RemoteRegistration;
   remoteInfo: RemoteInfo;
   remoteEntryExports?: RemoteEntryExports;
   loaderHook: ModuleFederation['loaderHook'];
   getEntryUrl?: (url: string) => string;
   resourceContext?: ResourceLoadContext;
-  isDetached?: () => boolean;
 }) {
   const { entry, entryGlobalName: globalName, name, type } = remoteInfo;
   if (isEsmRemoteType(type)) {
@@ -321,37 +321,33 @@ async function loadEntryDom({
     return loadSystemJsEntry({ entry, remoteEntryExports });
   }
 
-  return loadEntryScript({
-    entry,
-    globalName,
-    name,
+  return loadGlobalEntry(
     remoteInfo,
-    loaderHook,
-    getEntryUrl,
-    resourceContext,
-    isDetached,
-  });
+    registration,
+    () =>
+      loadEntryScript({
+        entry,
+        globalName,
+        name,
+        remoteInfo,
+        loaderHook,
+        getEntryUrl,
+        resourceContext,
+      }),
+    getEntryUrl ? undefined : entry,
+  );
 }
 
 async function loadEntryNode({
   remoteInfo,
   loaderHook,
   resourceContext,
-  isDetached,
 }: {
   remoteInfo: RemoteInfo;
   loaderHook: ModuleFederation['loaderHook'];
   resourceContext?: ResourceLoadContext;
-  isDetached?: () => boolean;
 }) {
   const { entry, entryGlobalName: globalName, name, type } = remoteInfo;
-  const { remoteEntryKey, entryExports: remoteEntryExports } =
-    getRemoteEntryExports(name, globalName);
-
-  if (remoteEntryExports && isReusableEntry(remoteEntryExports, isDetached)) {
-    return remoteEntryExports;
-  }
-
   return loadScriptNode(entry, {
     attrs: { name, globalName, type },
     loaderHook: {
@@ -379,12 +375,7 @@ async function loadEntryNode({
     },
   })
     .then(() => {
-      return retireDetachedEntry(
-        handleRemoteEntryLoaded(name, globalName, entry),
-        remoteEntryKey,
-        remoteEntryExports,
-        isDetached,
-      );
+      return handleRemoteEntryLoaded(name, globalName, entry);
     })
     .catch((e) => {
       const msg = e instanceof Error ? e.message : String(e);
@@ -399,24 +390,27 @@ export function getRemoteEntryUniqueKey(remoteInfo: RemoteInfo): string {
   return composeKeyWithSeparator(name, entry);
 }
 
-export async function getRemoteEntry(params: {
+export function getRemoteEntry(params: {
   origin: ModuleFederation;
   remoteInfo: RemoteInfo;
   remoteEntryExports?: RemoteEntryExports | undefined;
   getEntryUrl?: (url: string) => string;
   _inErrorHandling?: boolean; // Add flag to prevent recursion
   resourceContext?: ResourceLoadContext;
-  // Returns true once the caller has been superseded. A detached load neither
-  // joins nor becomes the shared load for its entry.
-  isDetached?: () => boolean;
 }): Promise<RemoteEntryExports | false | void> {
+  return loadRemoteEntry(params, RemoteRegistration.of(params.remoteInfo));
+}
+
+export async function loadRemoteEntry(
+  params: Parameters<typeof getRemoteEntry>[0],
+  registration?: RemoteRegistration,
+): Promise<RemoteEntryExports | false | void> {
   const {
     origin,
     remoteEntryExports,
     remoteInfo,
     getEntryUrl,
     resourceContext,
-    isDetached,
     _inErrorHandling = false,
   } = params;
   const uniqueKey = getRemoteEntryUniqueKey(remoteInfo);
@@ -432,10 +426,11 @@ export async function getRemoteEntry(params: {
     return remoteEntryExports;
   }
 
-  const loadEntry = () => {
+  let remoteEntryLoading = (registration?.entries ?? globalLoading)[uniqueKey];
+  if (!remoteEntryLoading) {
     const loadEntryHook = origin.remoteHandler.hooks.lifecycle.loadEntry;
     const loaderHook = origin.loaderHook;
-    return loadEntryHook
+    const loading = loadEntryHook
       .emit({
         origin,
         loaderHook,
@@ -459,14 +454,11 @@ export async function getRemoteEntry(params: {
               loaderHook,
               getEntryUrl,
               resourceContext,
-              isDetached,
+              registration,
             })
-          : loadEntryNode({
-              remoteInfo,
-              loaderHook,
-              resourceContext,
-              isDetached,
-            });
+          : loadGlobalEntry(remoteInfo, registration, () =>
+              loadEntryNode({ remoteInfo, loaderHook, resourceContext }),
+            );
       })
       .then(async (res) => {
         await origin.loaderHook.lifecycle.afterLoadEntry.emit({
@@ -490,11 +482,10 @@ export async function getRemoteEntry(params: {
           const wrappedGetRemoteEntry = (
             params: Parameters<typeof getRemoteEntry>[0],
           ) => {
-            return getRemoteEntry({
-              ...params,
-              _inErrorHandling: true,
-              isDetached,
-            });
+            return loadRemoteEntry(
+              { ...params, _inErrorHandling: true },
+              registration,
+            );
           };
 
           const recoveredRemoteEntryExports =
@@ -503,7 +494,7 @@ export async function getRemoteEntry(params: {
               origin,
               remoteInfo,
               remoteEntryExports,
-              globalLoading,
+              globalLoading: registration?.entries ?? globalLoading,
               uniqueKey,
             });
 
@@ -528,27 +519,23 @@ export async function getRemoteEntry(params: {
         });
         throw loadError;
       });
-  };
 
-  if (isDetached?.()) {
-    return loadEntry();
-  }
-
-  if (!globalLoading[uniqueKey]) {
-    const loading = loadEntry();
-    globalLoading[uniqueKey] = loading;
+    remoteEntryLoading = loading;
+    const entries = registration?.entries ?? globalLoading;
+    entries[uniqueKey] = loading;
     // Clear rejected entries so a later call can retry. Keep the original
     // promise identity in the cache (do not replace with a cleanup thenable).
     // Identity check: an older rejection must not delete a newer in-flight request.
     loading.then(undefined, () => {
-      if (globalLoading[uniqueKey] === loading) {
-        delete globalLoading[uniqueKey];
+      const entries = registration?.entries ?? globalLoading;
+      if (entries[uniqueKey] === loading) {
+        delete entries[uniqueKey];
       }
     });
     remoteEntryLoadingOrigins.set(loading, origin);
   }
 
-  const remoteEntryLoading = globalLoading[uniqueKey];
+  registration?.trackEntry(remoteInfo, uniqueKey, remoteEntryLoading);
   if (remoteEntryLoadingOrigins.get(remoteEntryLoading) !== origin) {
     try {
       const result = await remoteEntryLoading;

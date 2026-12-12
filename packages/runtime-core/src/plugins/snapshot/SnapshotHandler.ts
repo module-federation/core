@@ -12,7 +12,7 @@ import {
   RUNTIME_013,
   runtimeDescMap,
 } from '@module-federation/error-codes';
-import { Options, Remote, ResourceLoadInitiator } from '../../type';
+import { Options, Remote, RemoteInfo, ResourceLoadInitiator } from '../../type';
 import {
   isRemoteInfoWithEntry,
   error,
@@ -29,6 +29,7 @@ import {
 } from '../../global';
 import { PluginSystem, AsyncHook, AsyncWaterfallHook } from '../../utils/hooks';
 import { ModuleFederation } from '../../core';
+import { RemoteRegistration } from '../../remote/registration';
 
 export function getGlobalRemoteInfo(
   moduleInfo: Remote,
@@ -147,7 +148,6 @@ export class SnapshotHandler {
   loaderHook: ModuleFederation['loaderHook'];
   manifestLoading: Record<string, Promise<ModuleInfo>> =
     Global.__FEDERATION__.__MANIFEST_LOADING__;
-  private readonly supersededSnapshots = new WeakSet<ModuleInfo>();
 
   constructor(HostInstance: ModuleFederation) {
     this.HostInstance = HostInstance;
@@ -157,10 +157,12 @@ export class SnapshotHandler {
   // eslint-disable-next-line max-lines-per-function
   async loadRemoteSnapshotInfo({
     moduleInfo,
+    remoteInfo,
     id,
     initiator = 'loadRemote',
   }: {
     moduleInfo: Remote;
+    remoteInfo?: RemoteInfo;
     id?: string;
     initiator?: ResourceLoadInitiator;
   }):
@@ -266,12 +268,14 @@ export class SnapshotHandler {
         id: id || moduleInfo.name,
       });
       mSnapshot = await loading;
-      // A registration or a retry may have taken over this URL while the
-      // request was pending.
       if (this.manifestLoading[manifestUrl] === loading) {
         gSnapshot = setGlobalSnapshotInfoByModuleInfo(snapshotKey, mSnapshot);
       } else {
-        this.supersededSnapshots.add(mSnapshot);
+        if (remoteInfo)
+          RemoteRegistration.of(remoteInfo)?.isolateAttempt(
+            remoteInfo,
+            loading,
+          );
         gSnapshot = getGlobalSnapshot();
       }
     }
@@ -288,12 +292,6 @@ export class SnapshotHandler {
       remoteSnapshot: mSnapshot,
       globalSnapshot: gSnapshot,
     };
-  }
-
-  // True when another request took over the manifest URL before the request
-  // behind this snapshot finished.
-  isSupersededSnapshot(remoteSnapshot: ModuleInfo): boolean {
-    return this.supersededSnapshots.has(remoteSnapshot);
   }
 
   getGlobalRemoteInfo(moduleInfo: Remote): {

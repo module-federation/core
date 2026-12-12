@@ -13,7 +13,6 @@ import {
   runtimeDescMap,
 } from '@module-federation/error-codes';
 import { getRemoteEntry } from '../utils/load';
-import { CurrentGlobal } from '../global';
 import { ModuleFederation } from '../core';
 import {
   RemoteEntryExports,
@@ -97,27 +96,16 @@ class Module {
   remoteEntryExports?: RemoteEntryExports;
   lib: RemoteEntryExports | undefined = undefined;
   host: ModuleFederation;
-  private readonly isDetached?: () => boolean;
-  private readonly onEntrySettled?: (
-    module: Module,
-    installedGlobal: boolean,
-  ) => void;
 
   constructor({
     remoteInfo,
     host,
-    isDetached,
-    onEntrySettled,
   }: {
     remoteInfo: RemoteInfo;
     host: ModuleFederation;
-    isDetached?: () => boolean;
-    onEntrySettled?: (module: Module, installedGlobal: boolean) => void;
   }) {
     this.remoteInfo = remoteInfo;
     this.host = host;
-    this.isDetached = isDetached;
-    this.onEntrySettled = onEntrySettled;
   }
 
   async getEntry(
@@ -131,33 +119,20 @@ class Module {
       url: this.remoteInfo.entry,
       expose,
     };
-    const globalName = this.remoteInfo
-      .entryGlobalName as keyof typeof CurrentGlobal;
-    const globalBefore = CurrentGlobal[globalName];
-    try {
-      const remoteEntryExports = await getRemoteEntry({
-        origin: this.host,
-        remoteInfo: this.remoteInfo,
-        remoteEntryExports: this.remoteEntryExports,
-        resourceContext: effectiveResourceContext,
-        isDetached: this.isDetached,
-      });
+    const remoteEntryExports = await getRemoteEntry({
+      origin: this.host,
+      remoteInfo: this.remoteInfo,
+      remoteEntryExports: this.remoteEntryExports,
+      resourceContext: effectiveResourceContext,
+    });
 
-      assert(
-        remoteEntryExports,
-        `remoteEntryExports is undefined \n ${safeToString(this.remoteInfo)}`,
-      );
+    assert(
+      remoteEntryExports,
+      `remoteEntryExports is undefined \n ${safeToString(this.remoteInfo)}`,
+    );
 
-      this.remoteEntryExports = remoteEntryExports;
-      return this.remoteEntryExports;
-    } finally {
-      this.onEntrySettled?.(
-        this,
-        !globalBefore &&
-          this.remoteEntryExports !== undefined &&
-          CurrentGlobal[globalName] === this.remoteEntryExports,
-      );
-    }
+    this.remoteEntryExports = remoteEntryExports;
+    return this.remoteEntryExports;
   }
 
   // eslint-disable-next-line @typescript-eslint/explicit-module-boundary-types
