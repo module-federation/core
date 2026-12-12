@@ -6,12 +6,7 @@ import {
   GlobalModuleInfo,
 } from '@module-federation/sdk';
 import { RUNTIME_004, runtimeDescMap } from '@module-federation/error-codes';
-import {
-  Global,
-  getInfoWithoutType,
-  globalLoading,
-  CurrentGlobal,
-} from '../global';
+import { Global, getInfoWithoutType, CurrentGlobal } from '../global';
 import {
   Options,
   UserOptions,
@@ -38,7 +33,7 @@ import {
   assert,
   error,
   getRemoteInfo,
-  getRemoteEntryUniqueKey,
+  clearGlobalEntry,
   getFMId,
   composeRemoteRequestId,
   matchRemoteWithNameAndExpose,
@@ -47,6 +42,7 @@ import {
 } from '../utils';
 import { DEFAULT_REMOTE_TYPE, DEFAULT_SCOPE } from '../constant';
 import { Module, ModuleOptions } from '../module';
+import { RemoteRegistration } from './registration';
 import { formatPreloadArgs, preloadAssets } from '../utils/preload';
 import {
   getAllSharedVersions,
@@ -69,6 +65,18 @@ export interface LoadRemoteMatch {
 export class RemoteHandler {
   host: ModuleFederation;
   idToRemoteMap: Record<string, { name: string; expose: string }>;
+
+  private readonly registrations = new Map<string, RemoteRegistration>();
+
+  private registrationFor(remoteInfo: RemoteInfo) {
+    let registration = this.registrations.get(remoteInfo.name);
+    if (!registration) {
+      registration = new RemoteRegistration(this.host);
+      this.registrations.set(remoteInfo.name, registration);
+    }
+    registration.bind(remoteInfo);
+    return registration;
+  }
 
   hooks = new PluginSystem({
     beforeRegisterRemote: new SyncWaterfallHook<{
@@ -426,6 +434,7 @@ export class RemoteHandler {
         const { ops, id: preloadId } = assetOps;
         const { remote, preloadConfig } = ops;
         const remoteInfo = getRemoteInfo(remote);
+        this.registrationFor(remoteInfo);
         try {
           const { globalSnapshot, remoteSnapshot } =
             await host.snapshotHandler.loadRemoteSnapshotInfo({
@@ -603,6 +612,7 @@ export class RemoteHandler {
 
     const { remote: rawRemote } = remoteSplitInfo;
     const remoteInfo = getRemoteInfo(rawRemote);
+    const registration = this.registrationFor(remoteInfo);
     await this.hooks.lifecycle.afterMatchRemote.emit({
       id: idRes,
       ...remoteSplitInfo,
@@ -624,7 +634,8 @@ export class RemoteHandler {
       remote && expose,
       `The 'beforeRequest' hook was executed, but it failed to return the correct 'remote' and 'expose' values while loading ${idRes}.`,
     );
-    let module: Module | undefined = host.moduleCache.get(remote.name);
+    const { moduleCache } = registration;
+    let module = moduleCache.get(remote.name);
 
     const moduleOptions: ModuleOptions = {
       host: host,
@@ -633,7 +644,7 @@ export class RemoteHandler {
 
     if (!module) {
       module = new Module(moduleOptions);
-      host.moduleCache.set(remote.name, module);
+      moduleCache.set(remote.name, module);
     }
     return {
       module,
@@ -741,29 +752,13 @@ export class RemoteHandler {
         }
       }
 
-      const loadedModule = host.moduleCache.get(remote.name);
-      if (loadedModule) {
-        const remoteInfo = loadedModule.remoteInfo;
-        const key = remoteInfo.entryGlobalName as keyof typeof CurrentGlobal;
-
-        if (CurrentGlobal[key]) {
-          if (
-            Object.getOwnPropertyDescriptor(CurrentGlobal, key)?.configurable
-          ) {
-            delete CurrentGlobal[key];
-          } else {
-            // @ts-ignore
-            CurrentGlobal[key] = undefined;
-          }
-        }
-        const remoteEntryUniqueKey = getRemoteEntryUniqueKey(
-          loadedModule.remoteInfo,
-        );
-
-        if (globalLoading[remoteEntryUniqueKey]) {
-          delete globalLoading[remoteEntryUniqueKey];
-        }
-
+      const registration = this.registrations.get(name);
+      this.registrations.delete(name);
+      const entryInfo = registration?.retire(name);
+      const remoteInfo = host.moduleCache.get(name)?.remoteInfo ?? entryInfo;
+      host.moduleCache.delete(name);
+      if (entryInfo) clearGlobalEntry(entryInfo);
+      if (remoteInfo) {
         // delete unloaded shared and instance
         let remoteInsId = remoteInfo.buildVersion
           ? composeKeyWithSeparator(remoteInfo.name, remoteInfo.buildVersion)
@@ -841,8 +836,6 @@ export class RemoteHandler {
           });
           CurrentGlobal.__FEDERATION__.__INSTANCES__.splice(remoteInsIndex, 1);
         }
-
-        host.moduleCache.delete(remote.name);
       }
     } catch (err) {
       logger.error(
