@@ -1,5 +1,21 @@
 # @module-federation/runtime
 
+## 2.9.7
+
+### Patch Changes
+
+- @module-federation/sdk@2.9.7
+- @module-federation/error-codes@2.9.7
+
+## 2.9.6
+
+### Patch Changes
+
+- ba09a8c: Return the existing `false` miss result when an asynchronous shared-module load has no provider getter. A miss does not publish a loading promise or mark a provider loaded. Existing factories, pending acquisitions, and rejected getter promises retain their current behavior.
+- d9bff6d: Keep completion of a local shared-module fallback from replacing a newer compatible provider's factory or metadata while that provider is loading or already in use.
+  - @module-federation/sdk@2.9.6
+  - @module-federation/error-codes@2.9.6
+
 ## 2.9.5
 
 ### Patch Changes

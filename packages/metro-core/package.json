@@ -1,6 +1,6 @@
 {
   "name": "@module-federation/metro",
-  "version": "2.9.5",
+  "version": "2.9.7",
   "description": "Module Federation for Metro bundler",
   "keywords": [
     "module-federation",
@@ -66,15 +66,16 @@
     "@expo/metro-runtime": "^5.0.4",
     "@module-federation/dts-plugin": "workspace:*",
     "@module-federation/runtime": "workspace:*",
-    "@module-federation/sdk": "workspace:*"
+    "@module-federation/sdk": "workspace:*",
+    "semver": "7.8.6"
   },
   "peerDependencies": {
     "@babel/types": "^7.25.0",
-    "metro": "^0.82.1",
-    "metro-config": "^0.82.1",
-    "metro-file-map": "^0.82.1",
-    "metro-resolver": "^0.82.1",
-    "metro-source-map": "^0.82.1",
+    "metro": "^0.82.1 || ^0.87.1",
+    "metro-config": "^0.82.1 || ^0.87.1",
+    "metro-file-map": "^0.82.1 || ^0.87.1",
+    "metro-resolver": "^0.82.1 || ^0.87.1",
+    "metro-source-map": "^0.82.1 || ^0.87.1",
     "react": ">=19.0.0",
     "react-native": ">=0.79.0"
   },
@@ -90,10 +91,17 @@
     "@rslib/core": "^0.23.2",
     "@typescript-eslint/eslint-plugin": "8.56.1",
     "@typescript-eslint/parser": "8.56.1",
+    "@types/babel__core": "7.20.5",
+    "@types/babel__traverse": "7.28.0",
+    "@types/connect": "3.4.38",
     "@types/node": "^20.19.5",
     "@types/react": "^19.1.0",
+    "@types/semver": "7.8.0",
+    "@types/yargs": "17.0.35",
     "memfs": "4.46.0",
     "metro": "^0.82.1",
+    "metro-082": "npm:metro@0.82.5",
+    "metro-087": "npm:metro@0.87.1",
     "metro-config": "^0.82.1",
     "metro-file-map": "^0.82.1",
     "metro-resolver": "^0.82.1",
