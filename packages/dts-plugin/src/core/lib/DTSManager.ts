@@ -37,6 +37,7 @@ import {
   isDebugMode,
   getTypesSource,
   resolveLocalTypesPath,
+  withDefaultProtocol,
 } from './utils';
 import { UpdateMode } from '../../server/constant';
 
@@ -240,13 +241,6 @@ class DTSManager {
       if (!manifestJson.metaData.types.zip) {
         throw new Error(`Can not get ${remoteInfo.name}'s types archive url!`);
       }
-      const addProtocol = (u: string): string => {
-        if (u.startsWith('//')) {
-          return `https:${u}`;
-        }
-        return u;
-      };
-
       let publicPath;
 
       if ('publicPath' in manifestJson.metaData) {
@@ -265,9 +259,8 @@ class DTSManager {
         publicPath = inferAutoPublicPath(remoteInfo.url);
       }
 
-      const normalizedPublicPath = addProtocol(publicPath).endsWith('/')
-        ? addProtocol(publicPath)
-        : `${addProtocol(publicPath)}/`;
+      const base = withDefaultProtocol(publicPath);
+      const normalizedPublicPath = base.endsWith('/') ? base : `${base}/`;
 
       remoteInfo.zipUrl = new URL(
         manifestJson.metaData.types.zip,

@@ -65,6 +65,8 @@ describe('local types source', () => {
       false,
     );
     expect(isLocalTypesSource('https://foo.it/@mf-types.zip')).toBe(false);
+    expect(isLocalTypesSource('//foo.it/@mf-types.zip')).toBe(false);
+    expect(isLocalTypesSource('https://bad host/@mf-types.zip')).toBe(false);
   });
 
   it('should treat file URLs and filesystem paths as local', () => {

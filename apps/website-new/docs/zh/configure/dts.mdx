@@ -354,7 +354,7 @@ export default createModuleFederationConfig({
 
 * 类型文件已经在本地磁盘上，例如生产者与消费者在同一个仓库中构建。`zip` 和 `api` 也可以设置为 `file://` URL 或文件系统路径，相对路径基于构建工具的 `context` 解析，执行 `mf dts` 时基于项目根目录解析。本地文件会被直接读取，因此 `maxRetries`、`timeout` 和 `family` 对它不生效。
 
-  只有在 `remoteTypeUrls` 中显式配置的路径才能用于读取本地文件。清单中的地址和自动推断的 URL 仍通过网络加载。如果本地 ZIP 文件无效，消费者会保留之前的类型声明。
+  以 `//` 开头的 URL 使用 HTTPS。只有在 `remoteTypeUrls` 中显式配置的路径才能用于读取本地文件。清单中的地址和自动推断的 URL 仍通过网络加载。如果本地 ZIP 文件无效，消费者会保留之前的类型声明。
 
 ```ts title="module-federation.config.ts"
 import { createModuleFederationConfig } from '@module-federation/enhanced';

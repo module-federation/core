@@ -157,6 +157,9 @@ export function cloneDeepOptions<T extends DTSManagerOptions>(options: T): T {
 
 const FILE_URL_PATTERN = /^file:/i;
 
+export const withDefaultProtocol = (url: string) =>
+  url.startsWith('//') ? `https:${url}` : url;
+
 export type TypesSource = string | { path: string };
 
 export const getTypesSource = (
@@ -173,18 +176,18 @@ export const getTypesSource = (
   ) {
     return { path: source };
   }
-  return source;
+  return withDefaultProtocol(source);
 };
 
 export const isLocalTypesSource = (source: string): boolean => {
+  if (source.startsWith('//')) return false;
   if (FILE_URL_PATTERN.test(source) || path.isAbsolute(source)) {
     return true;
   }
   try {
-    new URL(source);
-    return false;
+    return new URL(source, 'file:').protocol === 'file:';
   } catch {
-    return true;
+    return false;
   }
 };
 

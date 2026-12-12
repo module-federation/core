@@ -509,6 +509,27 @@ describe('DTSManager', () => {
           });
       };
 
+      it('uses HTTPS for protocol-relative archive and API URLs', async () => {
+        mockDownloads(httpZip, httpApi);
+
+        await createManager(`remote@${manifestUrl}`, {
+          remoteTypeUrls: {
+            remote: {
+              alias: 'remote',
+              zip: '//foo.it/types.zip',
+              api: '//foo.it/types.d.ts',
+            },
+          },
+        }).consumeTypes();
+
+        expect(readFileSync(join(output, 'index.d.ts'), 'utf-8')).toBe(
+          'export type Network = true;',
+        );
+        expect(readFileSync(join(output, 'apis.d.ts'), 'utf-8')).toBe(
+          "export type RemoteKeys = 'remote/http';",
+        );
+      });
+
       it('does not read an archive inferred from a bare absolute remote entry', async () => {
         mockDownloads(httpZip, httpApi);
 
