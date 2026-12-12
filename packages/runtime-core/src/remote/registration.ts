@@ -10,6 +10,7 @@ type EntryLoading = NonNullable<(typeof globalLoading)[string]>;
 const owners = new WeakMap<RemoteInfo, RemoteRegistration>();
 
 export class RemoteRegistration {
+  private supersededAttempts?: WeakMap<Promise<unknown>, RemoteRegistration>;
   private retiredModules?: Map<string, Module>;
   entries = globalLoading;
   private entry?: { info: RemoteInfo; key: string; loading: EntryLoading };
@@ -22,6 +23,26 @@ export class RemoteRegistration {
 
   bind(info: RemoteInfo) {
     owners.set(info, this);
+  }
+
+  // Callers sharing one superseded manifest still initialize its fallback once.
+  // The registration itself stays live for the retry.
+  isolateAttempt(info: RemoteInfo, loading: Promise<unknown>) {
+    if (this.retired) return;
+    this.supersededAttempts ??= new WeakMap();
+    let attempt = this.supersededAttempts.get(loading);
+    if (!attempt) {
+      attempt = new RemoteRegistration(this.host);
+      attempt.detach();
+      this.supersededAttempts.set(loading, attempt);
+    }
+    attempt.bind(info);
+  }
+
+  private detach() {
+    this.retiredModules = new Map();
+    this.entries = {};
+    return this.retiredModules;
   }
 
   get moduleCache() {
@@ -42,9 +63,8 @@ export class RemoteRegistration {
   // the host's live module cache and the normal cross-host entry cache.
   retire(name: string): RemoteInfo | undefined {
     const module = this.host.moduleCache.get(name);
-    this.retiredModules = new Map();
-    if (module) this.retiredModules.set(name, module);
-    this.entries = {};
+    const modules = this.detach();
+    if (module) modules.set(name, module);
     const { entry } = this;
     if (entry && globalLoading[entry.key] === entry.loading) {
       this.entries[entry.key] = entry.loading;

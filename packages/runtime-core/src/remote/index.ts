@@ -439,6 +439,7 @@ export class RemoteHandler {
           const { globalSnapshot, remoteSnapshot } =
             await host.snapshotHandler.loadRemoteSnapshotInfo({
               moduleInfo: remote,
+              remoteInfo,
               id: preloadId,
               initiator: 'preloadRemote',
             });
@@ -634,7 +635,7 @@ export class RemoteHandler {
       remote && expose,
       `The 'beforeRequest' hook was executed, but it failed to return the correct 'remote' and 'expose' values while loading ${idRes}.`,
     );
-    const { moduleCache } = registration;
+    const { moduleCache } = RemoteRegistration.of(remoteInfo) ?? registration;
     let module = moduleCache.get(remote.name);
 
     const moduleOptions: ModuleOptions = {
