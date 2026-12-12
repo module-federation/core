@@ -1,6 +1,6 @@
 export default async function probe() {
   await __webpack_require__.I('default');
-  const { bundlerRuntime, instance, shareScopeDispatch } =
+  const { bundlerRuntime, instance, declaredShareScopes } =
     __webpack_require__.federation;
   const values = [];
   for (const layer of ['server', 'client']) {
@@ -14,8 +14,9 @@ export default async function probe() {
   }
   return {
     supportsSharedIdentity: bundlerRuntime.supportsSharedIdentity,
+    supportsDeclaredShareScopes: bundlerRuntime.supportsDeclaredShareScopes,
     hasConsumes: typeof bundlerRuntime.consumes === 'function',
-    shareScopeDispatch,
+    declaredShareScopes,
     values,
   };
 }

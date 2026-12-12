@@ -319,13 +319,17 @@ class FederationRuntimePlugin {
       return;
     }
     const filePath = this.entryFilePath;
-    const outputFs = (compiler as unknown as { outputFileSystem?: unknown })
-      .outputFileSystem;
+    // The composed bootstrap is resolved as an input after dev middleware
+    // may have redirected asset output to a separate in-memory filesystem.
+    const candidate = (
+      composedSource === undefined
+        ? compiler.outputFileSystem
+        : compiler.inputFileSystem
+    ) as typeof fs | undefined;
     const fsLike =
-      outputFs &&
-      typeof (outputFs as typeof fs).readFileSync === 'function' &&
-      typeof (outputFs as typeof fs).writeFileSync === 'function'
-        ? (outputFs as typeof fs)
+      typeof candidate?.readFileSync === 'function' &&
+      typeof candidate.writeFileSync === 'function'
+        ? candidate
         : fs;
     try {
       fsLike.readFileSync(filePath);

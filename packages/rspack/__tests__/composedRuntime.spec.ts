@@ -203,51 +203,61 @@ describe('composed runtime', () => {
   it('runs a composed host against a composed remote with one shared singleton', () =>
     runHostAndRemote('run'));
 
-  it('runs layered native providers without a consumes adapter', async () => {
-    // Reuse manifest's locked layer preview; keep the default compiler on a release.
-    const manifestRequire = createRequire(
-      path.resolve(__dirname, '../../manifest/package.json'),
-    );
-    const rspackCore = path.dirname(
-      manifestRequire.resolve('@rspack/core/package.json'),
-    );
-    const out = 'layered-providers';
-    const [build] = await harness(
-      [
-        {
-          out,
-          target: 'node',
-          singleChunk: true,
-          mf: remote('node', {
-            exposes: { './Probe': './providers/probe.js' },
-            experiments: { optimization: { disableRemote: true } },
-          }),
-          provides: Object.fromEntries(
-            ['server', 'client'].map((layer) => [
-              path.join(__dirname, `composed-fixture/providers/${layer}.js`),
-              {
-                shareKey: 'layered-value',
-                shareScope: 'default',
-                layer,
-                version: '1.0.0',
-                eager: true,
+  it.each([false, true])(
+    'checks layered native providers without consumers (disableShared=%s)',
+    async (disableShared) => {
+      // Reuse manifest's locked layer preview; keep the default compiler on a release.
+      const manifestRequire = createRequire(
+        path.resolve(__dirname, '../../manifest/package.json'),
+      );
+      const rspackCore = path.dirname(
+        manifestRequire.resolve('@rspack/core/package.json'),
+      );
+      const out = `layered-providers-${disableShared}`;
+      const [build] = await harness(
+        [
+          {
+            out,
+            target: 'node',
+            singleChunk: true,
+            mf: remote('node', {
+              exposes: { './Probe': './providers/probe.js' },
+              experiments: {
+                optimization: { disableRemote: true, disableShared },
               },
-            ]),
-          ),
-        },
-      ],
-      { rspackCore },
-    );
-    expectComposed(build, 'remoteApp');
-    expect(parts(build, ['shared', 'consumes', 'remote'])).toEqual({
-      shared: true,
-      consumes: false,
-      remote: false,
-    });
+            }),
+            provides: Object.fromEntries(
+              ['server', 'client'].map((layer) => [
+                path.join(__dirname, `composed-fixture/providers/${layer}.js`),
+                {
+                  shareKey: 'layered-value',
+                  shareScope: 'default',
+                  layer,
+                  version: '1.0.0',
+                  eager: true,
+                },
+              ]),
+            ),
+          },
+        ],
+        { rspackCore, allowErrors: disableShared },
+      );
+      if (disableShared) {
+        expect(build.errors).toEqual([
+          expect.stringMatching(/provide-module.*disableShared/),
+        ]);
+        return;
+      }
+      expectComposed(build, 'remoteApp');
+      expect(parts(build, ['shared', 'consumes', 'remote'])).toEqual({
+        shared: true,
+        consumes: false,
+        remote: false,
+      });
 
-    const { stdout } = await promisify(execFile)(process.execPath, [
-      '-e',
-      `(async () => {
+      const { stdout } = await promisify(execFile)(process.execPath, [
+        '-e',
+        `(async () => {
         const assert = require('node:assert/strict');
         const { remoteApp: container } = require(process.argv[1]);
         assert.equal(typeof container?.init, 'function');
@@ -256,30 +266,30 @@ describe('composed runtime', () => {
         const probe = (await container.get('./Probe'))().default;
         console.log(JSON.stringify(await probe()));
       })().catch(error => { console.error(error); process.exitCode = 1; });`,
-      path.join(outRoot, out, 'remoteEntry.js'),
-    ]);
-    expect(JSON.parse(stdout)).toEqual({
-      supportsSharedIdentity: true,
-      hasConsumes: false,
-      shareScopeDispatch: 'declared',
-      values: ['server', 'client'],
-    });
-  });
+        path.join(outRoot, out, 'remoteEntry.js'),
+      ]);
+      expect(JSON.parse(stdout)).toEqual({
+        supportsSharedIdentity: true,
+        hasConsumes: false,
+        supportsDeclaredShareScopes: true,
+        declaredShareScopes: ['default'],
+        values: ['server', 'client'],
+      });
+    },
+  );
 
   // Before 2.0.0-beta.1, rspack's native runtime calls federation.runtime.init.
   it.each(
-    ['1.5.8', '1.7.9'].flatMap((version) =>
-      ['composed', 'full'].map((runtime) => ({ version, runtime })),
+    ['@rspack/core-1-5', '@rspack/core-1-7'].flatMap((compiler) =>
+      ['composed', 'full'].map((runtime) => ({ compiler, runtime })),
     ),
   )(
-    'runs a $runtime host and remote built with @rspack/core $version',
-    async ({ version, runtime }) => {
-      const store = path.resolve(__dirname, '../../../node_modules/.pnpm');
-      const dir = fs
-        .readdirSync(store)
-        .find((d) => d.startsWith(`@rspack+core@${version}_`))!;
-      const rspackCore = path.join(store, dir, 'node_modules/@rspack/core');
-      await runHostAndRemote(`rspack-${version}-${runtime}`, {
+    'runs a $runtime host and remote built with $compiler',
+    async ({ compiler, runtime }) => {
+      const rspackCore = path.dirname(
+        require.resolve(`${compiler}/package.json`),
+      );
+      await runHostAndRemote(`${path.basename(compiler)}-${runtime}`, {
         rspackCore,
         noVirtualModules: runtime === 'full',
       });

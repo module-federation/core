@@ -1,6 +1,6 @@
 {
   "name": "@module-federation/rspack",
-  "version": "2.9.5",
+  "version": "2.9.7",
   "license": "MIT",
   "keywords": [
     "Module Federation",
@@ -35,6 +35,8 @@
   "devDependencies": {
     "@module-federation/runtime": "workspace:*",
     "@rspack/core": "2.1.10",
+    "@rspack/core-1-5": "npm:@rspack/core@1.5.8",
+    "@rspack/core-1-7": "npm:@rspack/core@1.7.12",
     "typescript": "7.0.2"
   },
   "exports": {
