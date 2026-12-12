@@ -354,6 +354,31 @@ export default createModuleFederationConfig({
 });
 ```
 
+* Os arquivos de tipos já estão em disco, por exemplo quando o producer é compilado no mesmo repositório. `zip` e `api` também aceitam uma URL `file://` ou um caminho do sistema de arquivos. Um caminho relativo é resolvido a partir do `context` do bundler, ou da raiz do projeto ao executar `mf dts`. Um arquivo local é lido diretamente, portanto `maxRetries`, `timeout` e `family` não se aplicam a ele.
+
+  As URLs que começam com `//` usam HTTPS. Somente os caminhos que você configura em `remoteTypeUrls` permitem a leitura de arquivos locais. As entradas do manifesto e as URLs inferidas continuam usando a rede. Se o arquivo ZIP local for inválido, o host mantém as declarações anteriores.
+
+```ts title="module-federation.config.ts"
+import { createModuleFederationConfig } from '@module-federation/enhanced';
+
+export default createModuleFederationConfig({
+  remotes: {
+    'remote1-alias': 'remote1@http://localhost:8081/mf-manifest.json'
+  },
+  dts: {
+    consumeTypes: {
+      remoteTypeUrls: {
+        remote1: {
+          alias: 'remote1-alias',
+          api: '../remote1/dist/@mf-types.d.ts',
+          zip: '../remote1/dist/@mf-types.zip'
+        }
+      }
+    }
+  }
+});
+```
+
 ### family
 
 - Tipo: `0 | 4 | 6`
