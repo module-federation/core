@@ -71,6 +71,8 @@ export function getGlobalRemoteInfo(
   };
 }
 
+const loadsInErrorHook = new WeakSet<Promise<ModuleInfo>>();
+
 export class SnapshotHandler {
   loadingHostSnapshot: Promise<GlobalModuleInfo | void> | null = null;
   HostInstance: ModuleFederation;
@@ -296,6 +298,7 @@ export class SnapshotHandler {
     manifestUrl: string,
     moduleInfo: Remote,
     clearLoading: () => void,
+    setInErrorHook: (inErrorHook: boolean) => void,
     resourceOptions?: {
       initiator: ResourceLoadInitiator;
       id: string;
@@ -348,20 +351,24 @@ export class SnapshotHandler {
         manifestJson = (await res.json()) as Manifest;
       } catch (err) {
         loadError = err;
-        manifestJson =
-          (await this.HostInstance.remoteHandler.hooks.lifecycle.errorLoadRemote.emit(
-            {
-              id: manifestUrl,
-              error: err,
-              from: 'runtime',
-              lifecycle: 'afterResolve',
-              remote: remoteInfo,
-              origin: this.HostInstance,
-            },
-          )) as Manifest | undefined;
+        setInErrorHook(true);
+        try {
+          manifestJson =
+            (await this.HostInstance.remoteHandler.hooks.lifecycle.errorLoadRemote.emit(
+              {
+                id: manifestUrl,
+                error: err,
+                from: 'runtime',
+                lifecycle: 'afterResolve',
+                remote: remoteInfo,
+                origin: this.HostInstance,
+              },
+            )) as Manifest | undefined;
+        } finally {
+          setInErrorHook(false);
+        }
 
         if (!manifestJson) {
-          // Error observers may retry before this attempt has settled.
           clearLoading();
           await this.hooks.lifecycle.afterLoadManifest.emit({
             manifestUrl,
@@ -452,7 +459,7 @@ export class SnapshotHandler {
     },
   ): Promise<ModuleInfo> {
     const cached = this.manifestLoading[manifestUrl];
-    if (cached) {
+    if (cached && !loadsInErrorHook.has(cached)) {
       return cached;
     }
 
@@ -462,12 +469,17 @@ export class SnapshotHandler {
         delete this.manifestLoading[manifestUrl];
       }
     };
+    const setInErrorHook = (inErrorHook: boolean) => {
+      if (inErrorHook) loadsInErrorHook.add(loading);
+      else loadsInErrorHook.delete(loading);
+    };
 
     const asyncLoadProcess = async () => {
       const manifestJson = await this.getManifestJson(
         manifestUrl,
         moduleInfo,
         clearLoading,
+        setInErrorHook,
         resourceOptions,
       );
       let remoteSnapshot: ModuleInfo;
