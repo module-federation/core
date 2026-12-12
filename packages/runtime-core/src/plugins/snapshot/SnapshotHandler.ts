@@ -75,6 +75,8 @@ export class SnapshotHandler {
   loadingHostSnapshot: Promise<GlobalModuleInfo | void> | null = null;
   HostInstance: ModuleFederation;
   manifestCache: Map<string, Manifest> = new Map();
+  // Manifest URLs a snapshot override chose for a remote, by remote name.
+  private overriddenManifestUrls = new Map<string, Set<string>>();
   hooks = new PluginSystem({
     beforeLoadRemoteSnapshot: new AsyncHook<
       [
@@ -241,6 +243,12 @@ export class SnapshotHandler {
             globalRemoteSnapshot.remoteEntry ||
             '';
         snapshotKey = { ...moduleInfo, entry: manifestUrl };
+        let manifestUrls = this.overriddenManifestUrls.get(moduleInfo.name);
+        if (!manifestUrls) {
+          manifestUrls = new Set();
+          this.overriddenManifestUrls.set(moduleInfo.name, manifestUrls);
+        }
+        manifestUrls.add(manifestUrl);
       } else if (isRemoteInfoWithEntry(moduleInfo)) {
         manifestUrl = moduleInfo.entry;
       } else {
@@ -290,6 +298,21 @@ export class SnapshotHandler {
     remoteSnapshot: GlobalModuleInfo[string] | undefined;
   } {
     return getGlobalRemoteInfo(moduleInfo, this.HostInstance);
+  }
+
+  // Drop the manifests a removed remote loaded, so that the registration
+  // replacing it fetches them again.
+  removeManifests(remote: Remote): void {
+    const manifestUrls =
+      this.overriddenManifestUrls.get(remote.name) || new Set<string>();
+    this.overriddenManifestUrls.delete(remote.name);
+    if ('entry' in remote) {
+      manifestUrls.add(remote.entry);
+    }
+    manifestUrls.forEach((manifestUrl) => {
+      this.manifestCache.delete(manifestUrl);
+      delete this.manifestLoading[manifestUrl];
+    });
   }
 
   private async getManifestJson(

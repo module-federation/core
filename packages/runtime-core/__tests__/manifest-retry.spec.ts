@@ -102,6 +102,33 @@ function deferred() {
   return { promise, resolve };
 }
 
+const build = (request: number) => ({
+  entry: `/build-${request}.js`,
+  expose: './Card',
+});
+
+// Points `remoteName` at `overrideUrl` and serves a new build on every fetch.
+function overrideManifestUrl(overrideUrl: string) {
+  const fetched: string[] = [];
+  const plugin: ModuleFederationRuntimePlugin = {
+    name: 'override-manifest-url',
+    loadSnapshot(args) {
+      if (args.moduleInfo.name !== remoteName) return args;
+      return {
+        ...args,
+        remoteSnapshot: { remoteEntry: overrideUrl, version: overrideUrl },
+      };
+    },
+    async fetch(url) {
+      fetched.push(url);
+      const next = manifest();
+      next.metaData.remoteEntry.name = `build-${fetched.length}.js`;
+      return new Response(JSON.stringify(next));
+    },
+  };
+  return { plugin, fetched };
+}
+
 beforeEach(() => resetFederationGlobalInfo());
 afterEach(async () => {
   await Promise.all(servers.splice(0).map((close) => close()));
@@ -428,4 +455,78 @@ describe('manifest loading retry', () => {
       }
     });
   }
+
+  it.each(['pending', 'settled'] as const)(
+    'fetches an overridden manifest URL again when its remote is registered again with the first load %s',
+    async (state) => {
+      const configuredUrl = 'http://configured.invalid/mf-manifest.json';
+      const overrideUrl = 'http://override.invalid/mf-manifest.json';
+      const unrelatedUrl = 'http://unrelated.invalid/mf-manifest.json';
+      const override = overrideManifestUrl(overrideUrl);
+      const blocked = deferred();
+      const release = deferred();
+      const host = createHost(configuredUrl, [
+        override.plugin,
+        {
+          name: 'delay-first-manifest',
+          async afterLoadManifest({ manifestJson }) {
+            if (
+              state === 'pending' &&
+              manifestJson?.metaData.remoteEntry.name === 'build-2.js'
+            ) {
+              blocked.resolve();
+              await release.promise;
+            }
+          },
+        },
+      ]);
+      host.registerRemotes([{ name: 'unrelatedRemote', entry: unrelatedUrl }]);
+      await expect(host.loadRemote('unrelatedRemote/Card')).resolves.toEqual(
+        build(1),
+      );
+
+      const first = Promise.allSettled([host.loadRemote(remoteId)]);
+      try {
+        if (state === 'pending') {
+          await Promise.race([
+            blocked.promise,
+            first.then(() => {
+              throw new Error('The first load finished before the hook');
+            }),
+          ]);
+        } else {
+          expect((await first)[0]).toMatchObject({ value: build(2) });
+        }
+        const replacement = { name: remoteName, entry: configuredUrl };
+        host.registerRemotes([replacement], { force: true });
+        await expect(host.loadRemote(remoteId)).resolves.toEqual(build(3));
+        release.resolve();
+        expect((await first)[0].status).toBe('fulfilled');
+
+        // A host that configures a URL under a new remote name joins the load
+        // that owns the URL, or fetches it when no load does.
+        const observe = (url: string, name: string) =>
+          createHost(url, [override.plugin], name).loadRemote(`${name}/Card`);
+        await expect(observe(overrideUrl, 'overrideObserver')).resolves.toEqual(
+          build(3),
+        );
+
+        host.registerRemotes([replacement], { force: true });
+        await expect(host.loadRemote(remoteId)).resolves.toEqual(build(4));
+        await expect(
+          observe(unrelatedUrl, 'unrelatedObserver'),
+        ).resolves.toEqual(build(1));
+        expect(override.fetched).toEqual([
+          unrelatedUrl,
+          overrideUrl,
+          overrideUrl,
+          overrideUrl,
+        ]);
+      } finally {
+        release.resolve();
+        await first;
+      }
+    },
+    3000,
+  );
 });
