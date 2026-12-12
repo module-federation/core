@@ -7,10 +7,9 @@ it('loads the emitted shared fallback using the configured public path without a
   const root = path.resolve(__dirname, '../../../../..');
   const { stdout } = await promisify(execFile)(
     process.execPath,
-    [path.join(root, 'tools/repros/composed-shared-fallback.cjs')],
+    [path.join(root, 'tools/repros/shared-fallback-public-path.cjs')],
     {
       cwd: root,
-      env: { ...process.env, MF_REPRO_LEGACY: '1' },
       timeout: 60000,
     },
   );
