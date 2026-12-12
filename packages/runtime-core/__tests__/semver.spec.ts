@@ -245,7 +245,7 @@ describe('>=0.0.0 ranges', () => {
   test('keep the other comparators of an AND range', () => {
     expect(satisfy('1.2.3', '>=0.0.0 <2.0.0')).toBe(true);
     expect(satisfy('2.0.0', '>=0.0.0 <2.0.0')).toBe(false);
-    expect(satisfy('1.2.3', '>=0.0.1')).toBe(true);
+    expect(satisfy('0.0.0', '>=0.0.1')).toBe(false);
     expect(satisfy('1.2.3', '*')).toBe(true);
   });
 
