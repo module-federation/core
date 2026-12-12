@@ -6,7 +6,7 @@ import {
   GlobalModuleInfo,
 } from '@module-federation/sdk';
 import { RUNTIME_004, runtimeDescMap } from '@module-federation/error-codes';
-import { Global, getInfoWithoutType, CurrentGlobal } from '../global';
+import { getInfoWithoutType, CurrentGlobal } from '../global';
 import {
   Options,
   UserOptions,
@@ -735,10 +735,7 @@ export class RemoteHandler {
       ).key;
       delete CurrentGlobal.__FEDERATION__.moduleInfo[globalSnapshotKey];
 
-      if ('entry' in remote) {
-        host.snapshotHandler.manifestCache.delete(remote.entry);
-        delete Global.__FEDERATION__.__MANIFEST_LOADING__[remote.entry];
-      }
+      host.snapshotHandler.removeManifests(remote);
 
       const { hostGlobalSnapshot } = getGlobalRemoteInfo(remote, host);
       if (hostGlobalSnapshot) {
