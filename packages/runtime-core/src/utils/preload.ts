@@ -1,4 +1,8 @@
-import { createLink, createScript, safeToString } from '@module-federation/sdk';
+import {
+  createLink,
+  createScript,
+  safeToString,
+} from '@module-federation/sdk/core';
 import {
   PreloadAssets,
   PreloadAssetResult,
@@ -13,7 +17,7 @@ import {
 } from '../type';
 import { matchRemote } from './manifest';
 import { assert } from './logger';
-import { ModuleFederation } from '../core';
+import type { ModuleFederation } from '../index';
 import { getRemoteEntry, isEsmRemoteType } from './load';
 import { getPreloadedAsset, setPreloadedAsset } from '../global';
 
@@ -145,30 +149,33 @@ async function waitForRemoteEntryPreload(
   }
 }
 
-function waitForLinkPreload({
-  host,
-  remoteInfo,
-  url,
-  attrs,
-  context,
-  needDeleteLink,
-}: {
-  host: ModuleFederation;
-  remoteInfo: RemoteInfo;
-  url: string;
-  attrs: Record<string, string>;
-  context: ResourceLoadContext;
-  needDeleteLink?: boolean;
-}): Promise<PreloadAssetResult> {
+function waitForAssetPreload(
+  {
+    host,
+    remoteInfo,
+    url,
+    attrs,
+    context,
+    needDeleteLink,
+  }: {
+    host: ModuleFederation;
+    remoteInfo: RemoteInfo;
+    url: string;
+    attrs: Record<string, string>;
+    context: ResourceLoadContext;
+    needDeleteLink?: boolean;
+  },
+  type: 'link' | 'script',
+): Promise<PreloadAssetResult> {
   return new Promise((resolve) => {
-    const { link, needAttach } = createLink({
+    const options = {
       url,
       cb: () => {
         resolve(
           createAssetResult(context, url, needAttach ? 'success' : 'cached'),
         );
       },
-      onErrorCallback: (error) => {
+      onErrorCallback: (error: Error) => {
         resolve(
           createAssetResult(
             context,
@@ -179,79 +186,51 @@ function waitForLinkPreload({
         );
       },
       attrs,
-      createLinkHook: (hookUrl, hookAttrs) => {
-        const res = host.loaderHook.lifecycle.createLink.emit({
+    };
+    const createHook = (hookUrl: string, hookAttrs: Record<string, any>) => {
+      const res = host.loaderHook.lifecycle[
+        type === 'link' ? 'createLink' : 'createScript'
+      ].emit({
+        url: hookUrl,
+        attrs: hookAttrs,
+        remoteInfo,
+        resourceContext: {
+          ...context,
           url: hookUrl,
-          attrs: hookAttrs,
-          remoteInfo,
-          resourceContext: {
-            ...context,
-            url: hookUrl,
-          },
-        });
-        if (res instanceof HTMLLinkElement) {
-          return res;
-        }
+        },
+      });
+      if (
+        res instanceof (type === 'link' ? HTMLLinkElement : HTMLScriptElement)
+      ) {
         return res;
-      },
-      needDeleteLink,
-    });
+      }
+      return res;
+    };
+    const asset =
+      type === 'link'
+        ? createLink({
+            ...options,
+            createLinkHook: createHook as Parameters<
+              typeof createLink
+            >[0]['createLinkHook'],
+            needDeleteLink,
+          })
+        : createScript({
+            ...options,
+            createScriptHook: createHook as Parameters<
+              typeof createScript
+            >[0]['createScriptHook'],
+            needDeleteScript: true,
+          });
 
-    needAttach && document.head.appendChild(link);
-  });
-}
-
-function waitForScriptPreload({
-  host,
-  remoteInfo,
-  url,
-  attrs,
-  context,
-}: {
-  host: ModuleFederation;
-  remoteInfo: RemoteInfo;
-  url: string;
-  attrs: Record<string, string>;
-  context: ResourceLoadContext;
-}): Promise<PreloadAssetResult> {
-  return new Promise((resolve) => {
-    const { script, needAttach } = createScript({
-      url,
-      cb: () => {
-        resolve(
-          createAssetResult(context, url, needAttach ? 'success' : 'cached'),
-        );
-      },
-      onErrorCallback: (error) => {
-        resolve(
-          createAssetResult(
-            context,
-            url,
-            isTimeoutError(error) ? 'timeout' : 'error',
-            error,
-          ),
-        );
-      },
-      attrs,
-      createScriptHook: (hookUrl: string, hookAttrs: any) => {
-        const res = host.loaderHook.lifecycle.createScript.emit({
-          url: hookUrl,
-          attrs: hookAttrs,
-          remoteInfo,
-          resourceContext: {
-            ...context,
-            url: hookUrl,
-          },
-        });
-        if (res instanceof HTMLScriptElement) {
-          return res;
-        }
-        return res;
-      },
-      needDeleteScript: true,
-    });
-
-    needAttach && document.head.appendChild(script);
+    const { needAttach } = asset;
+    if (needAttach) {
+      document.head.appendChild(
+        type === 'link'
+          ? (asset as ReturnType<typeof createLink>).link
+          : (asset as ReturnType<typeof createScript>).script,
+      );
+    }
   });
 }
 
@@ -293,61 +272,42 @@ export function preloadAssets(
       );
     });
 
-    if (useLinkPreload) {
-      const defaultAttrs = {
-        rel: 'preload',
-        as: 'style',
-      };
-      cssAssets.forEach((cssUrl) => {
-        const context = createResourceContext(baseContext, 'css');
-        results.push(
-          preloadAssetOnce(context, cssUrl, recordPreloadedAssets, () =>
-            waitForLinkPreload({
+    const cssAttrs: Record<string, string> = useLinkPreload
+      ? { rel: 'preload', as: 'style' }
+      : { rel: 'stylesheet', type: 'text/css' };
+    cssAssets.forEach((cssUrl) => {
+      const context = createResourceContext(baseContext, 'css');
+      results.push(
+        preloadAssetOnce(context, cssUrl, recordPreloadedAssets, () =>
+          waitForAssetPreload(
+            {
               host,
               remoteInfo,
               url: cssUrl,
-              attrs: defaultAttrs,
+              attrs: cssAttrs,
+              needDeleteLink: useLinkPreload ? undefined : false,
               context,
-            }),
+            },
+            'link',
           ),
-        );
-      });
-    } else {
-      const defaultAttrs = {
-        rel: 'stylesheet',
-        type: 'text/css',
-      };
-      cssAssets.forEach((cssUrl) => {
-        const context = createResourceContext(baseContext, 'css');
-        results.push(
-          preloadAssetOnce(context, cssUrl, recordPreloadedAssets, () =>
-            waitForLinkPreload({
-              host,
-              remoteInfo,
-              url: cssUrl,
-              attrs: defaultAttrs,
-              needDeleteLink: false,
-              context,
-            }),
-          ),
-        );
-      });
-    }
+        ),
+      );
+    });
 
-    let preloadJsAsset = waitForScriptPreload;
+    let jsType: 'link' | 'script' = 'script';
     let defaultAttrs: Record<string, string> = {
       fetchpriority: 'high',
       type: 'text/javascript',
     };
 
     if (useLinkPreload) {
-      preloadJsAsset = waitForLinkPreload;
+      jsType = 'link';
       defaultAttrs = {
         rel: 'preload',
         as: 'script',
       };
     } else if (isEsmRemoteType(remoteInfo.type)) {
-      preloadJsAsset = waitForLinkPreload;
+      jsType = 'link';
       defaultAttrs = {
         rel: 'modulepreload',
         fetchpriority: 'high',
@@ -358,13 +318,16 @@ export function preloadAssets(
       const context = createResourceContext(baseContext, 'js');
       results.push(
         preloadAssetOnce(context, jsUrl, recordPreloadedAssets, () =>
-          preloadJsAsset({
-            host,
-            remoteInfo,
-            url: jsUrl,
-            attrs: defaultAttrs,
-            context,
-          }),
+          waitForAssetPreload(
+            {
+              host,
+              remoteInfo,
+              url: jsUrl,
+              attrs: defaultAttrs,
+              context,
+            },
+            jsType,
+          ),
         ),
       );
     });

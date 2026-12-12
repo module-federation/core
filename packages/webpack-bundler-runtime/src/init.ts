@@ -4,7 +4,7 @@ import {
   type ModuleFederationRuntimePlugin,
 } from '@module-federation/runtime';
 import { ShareArgs } from '@module-federation/runtime/types';
-import helpers from '@module-federation/runtime/helpers';
+import { getGlobalSnapshotInfoByModuleInfo } from '@module-federation/runtime-core';
 import { disambiguateSharedScopes } from '@module-federation/sdk';
 
 declare const FEDERATION_OPTIMIZE_NO_SHARED: boolean;
@@ -60,11 +60,10 @@ export function init({ webpackRequire }: { webpackRequire: WebpackRequire }) {
             });
 
             // read snapshot to override re-shake getter
-            const hostGlobalSnapshot =
-              helpers.global.getGlobalSnapshotInfoByModuleInfo({
-                name: origin.name,
-                version: version,
-              });
+            const hostGlobalSnapshot = getGlobalSnapshotInfoByModuleInfo({
+              name: origin.name,
+              version: version,
+            });
             if (!hostGlobalSnapshot || !('shared' in hostGlobalSnapshot)) {
               return args;
             }

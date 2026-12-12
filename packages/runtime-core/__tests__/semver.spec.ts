@@ -227,6 +227,33 @@ describe('pre-release', () => {
   });
 });
 
+describe('compact range boundaries', () => {
+  test.each([
+    ['^0.0.x', '0.0.0', true],
+    ['^0.0.x', '0.0.9', true],
+    ['^0.0.x', '0.1.0-0', false],
+    ['^0.0.1-beta.2', '0.0.1-beta.3', true],
+    ['^0.0.1-beta.2', '0.0.2-0', false],
+    ['^0.2.x', '0.2.9', true],
+    ['^0.2.x', '0.3.0-0', false],
+    ['^1.2.3-beta.2+build.4', '1.2.3-beta.3', true],
+    ['^1.2.3-beta.2+build.4', '2.0.0-0', false],
+    ['~0.0.1-beta.2', '0.0.2', true],
+    ['~0.0.1-beta.2', '0.1.0-0', false],
+    ['~>1.2.x', '1.2.9', true],
+    ['~>1.2.x', '1.3.0-0', false],
+    ['~1.x', '1.9.0', true],
+    ['~1.x', '2.0.0-0', false],
+    ['^0.0.1 || ~2.3', '0.0.1', true],
+    ['^0.0.1 || ~2.3', '2.3.9', true],
+    ['^0.0.1 || ~2.3', '2.4.0', false],
+    ['^1.2.3 <1.3.0', '1.2.9', true],
+    ['^1.2.3 <1.3.0', '1.3.0', false],
+  ] as const)('%s accepts %s: %s', (range, version, expected) => {
+    expect(satisfy(version, range)).toBe(expected);
+  });
+});
+
 describe('>=0.0.0 ranges', () => {
   test('match any release version', () => {
     expect(satisfy('1.2.3', '>=0.0.0')).toBe(true);

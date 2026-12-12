@@ -27,7 +27,7 @@ function bootstrap(
     },
   };
   const template = FederationRuntimePlugin.getTemplate(
-    { context: '/protocol-fixture' } as Compiler,
+    { context: '/protocol-fixture', options: { plugins: [] } } as Compiler,
     { name: 'protocol-host' },
     'bundler-runtime.js',
   );
