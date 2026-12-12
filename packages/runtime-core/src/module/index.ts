@@ -18,6 +18,7 @@ import {
   RemoteEntryExports,
   RemoteInfo,
   InitScope,
+  type Platform,
   ShareScopeMap,
   ResourceLoadContext,
 } from '../type';
@@ -88,6 +89,14 @@ export function createRemoteEntryInitOptions(
   };
 }
 
+// The public root supplies its evaluator for pre-platform hosts. Keep the same
+// constructor for instanceof checks without importing either loader here.
+let legacyPlatform: Platform | undefined;
+export function moduleWithLegacyPlatform(platform: Platform): typeof Module {
+  legacyPlatform = platform;
+  return Module;
+}
+
 class Module {
   remoteInfo: RemoteInfo;
   inited = false;
@@ -121,6 +130,7 @@ class Module {
     };
     const remoteEntryExports = await getRemoteEntry({
       origin: this.host,
+      fallbackPlatform: legacyPlatform,
       remoteInfo: this.remoteInfo,
       remoteEntryExports: this.remoteEntryExports,
       resourceContext: effectiveResourceContext,
