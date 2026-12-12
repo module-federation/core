@@ -293,10 +293,15 @@ const prefixSingletonFixtures: Fixture[] = [
 });
 
 const requiredVersionFixtures: Fixture[] = [
-  { shareKey: 'shared (custom)', shareScope: 'default', version: '1.2.3' },
+  {
+    shareKey: 'shared (custom)',
+    shareScope: 'default',
+    version: '1.2.3',
+    statsReaderDropsShare: true,
+  },
   { shareKey: '@scope/shared', shareScope: 'team = beta', version: '1.2.3' },
   { shareKey: 'shared', shareScope: 'default', version: false as const },
-].map(({ shareKey, shareScope, version }, index) => ({
+].map(({ shareKey, shareScope, version, statsReaderDropsShare }, index) => ({
   name: `manifest-required-version-range ${index}`,
   files: {
     'package.json': pkg('manifest-required-version-range', '1.0.0', {
@@ -344,15 +349,11 @@ const requiredVersionFixtures: Fixture[] = [
     for (const shared of manifest.shared)
       expect(shared.id).toBe(`container${index}:${shared.name}`);
   },
-  // The stats reader splits module identifiers on spaces. It loses a share
-  // whose key has a space, loses every share in a scope whose name has a
-  // space, and reads `version: false` as the string "false".
   statsReader: (manifest) => {
     unnamedExpose(manifest);
-    if (index === 0)
+    if (statsReaderDropsShare)
       manifest.shared = manifest.shared.filter(({ name }) => name !== shareKey);
-    if (index === 1) manifest.shared = [];
-    if (index === 2) row(manifest.shared, shareKey).version = 'false';
+    if (version === false) row(manifest.shared, shareKey).version = 'false';
   },
 }));
 
