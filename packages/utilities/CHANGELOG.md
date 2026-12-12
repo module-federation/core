@@ -1,5 +1,17 @@
 # @module-federation/utilities
 
+## 3.1.109
+
+### Patch Changes
+
+- @module-federation/sdk@2.9.7
+
+## 3.1.108
+
+### Patch Changes
+
+- @module-federation/sdk@2.9.6
+
 ## 3.1.107
 
 ### Patch Changes

@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { createContext, runInContext } from 'node:vm';
 import { vol } from 'memfs';
 import { afterEach, beforeEach, describe, expect, it, rs } from '@rstest/core';
 
@@ -86,6 +87,109 @@ describe('withModuleFederation', () => {
     delete (global as any).__METRO_FEDERATION_MANIFEST_PATH;
     vol.reset();
     rs.restoreAllMocks();
+  });
+
+  describe('expo/virtual/env in a bundle command', () => {
+    const upstream = { type: 'sourceFile', filePath: '/expo/virtual/env.js' };
+
+    afterEach(() => {
+      delete process.env.EXPO_PUBLIC_VALUE;
+      delete process.env.EXPO_NO_CLIENT_ENV_VARS;
+    });
+
+    function createConfig(command: string, owner: 'host' | 'remote') {
+      process.argv = ['node', 'cli', command];
+      return withModuleFederation(createMetroConfig(createProjectRoot()), {
+        ...getValidConfig(),
+        name: owner,
+        ...(owner === 'remote' ? { exposes: { './app': './index.js' } } : {}),
+        dts: false,
+      });
+    }
+
+    // resolves the module like Metro does and returns the source it bundles
+    async function bundleEnvModule(
+      config: ReturnType<typeof withModuleFederation>,
+    ) {
+      const bundler = {
+        getDependencyGraph: async () => ({
+          _fileSystem: { getSha1: () => 'source' },
+        }),
+        transformFile: async (
+          _file: string,
+          _options: unknown,
+          source?: Buffer,
+        ) => source?.toString(),
+      };
+      config.server.enhanceMiddleware(() => {}, {
+        getBundler: () => ({ getBundler: () => bundler }),
+      } as never);
+      await config.transformer.getTransformOptions(
+        [],
+        {} as never,
+        async () => [],
+      );
+      const resolved = config.resolver.resolveRequest!(
+        {
+          originModulePath: path.join(config.projectRoot, 'index.js'),
+          resolveRequest: () => upstream,
+        } as never,
+        'expo/virtual/env',
+        'ios',
+      );
+      return resolved === upstream
+        ? undefined
+        : bundler.transformFile((resolved as typeof upstream).filePath, {});
+    }
+
+    it.each([
+      ['host', 'remote'],
+      ['remote', 'host'],
+    ] as const)(
+      'gives each build its own variables when configs load %s then %s',
+      async (first, second) => {
+        const runtimeEnv = { EXPO_PUBLIC_VALUE: 'runtime' };
+        const realm = createContext({ process: { env: runtimeEnv } });
+        const configs = {} as Record<
+          string,
+          ReturnType<typeof withModuleFederation>
+        >;
+        for (const owner of [first, second]) {
+          process.env.EXPO_PUBLIC_VALUE = owner;
+          configs[owner] = createConfig(`bundle-mf-${owner}`, owner);
+        }
+        // a build that resolves the module later must not read this
+        process.env.EXPO_PUBLIC_VALUE = 'another-build';
+
+        const values: Record<string, string> = {};
+        for (const owner of [second, first]) {
+          const module = { exports: {} as { env: Record<string, string> } };
+          realm.module = module;
+          runInContext((await bundleEnvModule(configs[owner]))!, realm);
+          values[owner] = module.exports.env.EXPO_PUBLIC_VALUE;
+        }
+
+        expect(values).toEqual({ host: 'host', remote: 'remote' });
+        expect(runtimeEnv).toEqual({ EXPO_PUBLIC_VALUE: 'runtime' });
+      },
+    );
+
+    it("leaves Expo's module when the app opts out of client variables", async () => {
+      process.env.EXPO_PUBLIC_VALUE = 'host';
+      process.env.EXPO_NO_CLIENT_ENV_VARS = 'true';
+
+      expect(
+        await bundleEnvModule(createConfig('bundle-mf-host', 'host')),
+      ).toBeUndefined();
+    });
+
+    it("leaves Expo's module in the development server", async () => {
+      process.env.EXPO_PUBLIC_VALUE = 'host';
+
+      expect(
+        await bundleEnvModule(createConfig('start', 'host')),
+      ).toBeUndefined();
+    });
   });
 
   it('uses runtimePlugins in normalized federation config', () => {
