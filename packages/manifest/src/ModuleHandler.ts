@@ -326,12 +326,25 @@ class ModuleHandler {
       return;
     }
 
+    // Webpack's readable name separates the version from the request, while
+    // the opaque provider identifier may join them with `|`.
+    const sharedIdentifier =
+      moduleType === 'provide-module' &&
+      !this.isRspack &&
+      !identifier.includes(' [identity:') &&
+      mod.name?.startsWith('provide shared module ')
+        ? mod.name
+        : identifier;
+    const scopeTokenIndex = sharedIdentifier.startsWith('provide module ')
+      ? 2
+      : 3;
+
     const sharedManagerNormalizedOptions =
       this._sharedManager.normalizedOptions;
 
     const identity = getSharedIdentity(
-      identifier,
-      moduleType === 'provide-module' && !this.isRspack ? 2 : 3,
+      sharedIdentifier,
+      scopeTokenIndex,
       mod.layer,
     );
     const layered =
@@ -451,10 +464,10 @@ class ModuleHandler {
       // identifier(webpack) = provide module (default) react@18.2.0 = /temp/node_modules/react/index.js
       // A layered share inserts ` (layer)` after the scope in both bundlers.
       const { tokens } = splitSharedIdentifier(
-        identifier,
-        this.isRspack ? 3 : 2,
+        sharedIdentifier,
+        scopeTokenIndex,
       );
-      const nameAndVersion = this.isRspack ? tokens[4] : tokens[3];
+      const nameAndVersion = tokens[scopeTokenIndex + 1];
 
       const { name, version } = parseResolvedIdentifier(nameAndVersion);
 
@@ -680,12 +693,6 @@ class ModuleHandler {
 
     this._initializeExposesFromOptions(exposesMap);
 
-    const isSharedModule = (moduleType?: string) => {
-      return Boolean(
-        moduleType &&
-        ['provide-module', 'consume-shared-module'].includes(moduleType),
-      );
-    };
     const isContainerModule = (identifier: string) => {
       return identifier.startsWith('container entry');
     };
@@ -701,13 +708,21 @@ class ModuleHandler {
       }
     }
 
+    // A provider records the version it ships, while a consumer only knows the
+    // range it accepts. Collect providers first so their version wins.
+    for (const mod of this._modules) {
+      if (mod.identifier && mod.moduleType === 'provide-module') {
+        this._handleSharedModule(mod, sharedMap, exposesMap);
+      }
+    }
+
     this._modules.forEach((mod) => {
       const { identifier, reasons, nameForCondition, moduleType } = mod;
       if (!identifier) {
         return;
       }
 
-      if (isSharedModule(moduleType)) {
+      if (moduleType === 'consume-shared-module') {
         this._handleSharedModule(mod, sharedMap, exposesMap);
       }
 
