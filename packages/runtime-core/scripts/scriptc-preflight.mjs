@@ -11,6 +11,7 @@
  * (scriptc engine), but the harness still attempts to run on older Node.
  */
 import { spawnSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 
@@ -21,29 +22,36 @@ const fixturesDir = path.resolve(
 );
 const SCRIPTC_VERSION = '0.5.2';
 
+const builtEntry = path.resolve(__dirname, '../dist/index.cjs');
+const fixture = (file) => path.join(fixturesDir, file);
+
+// `compatible` fixtures must pass preflight; `incompatible` fixtures must be
+// rejected with SC1090. The built entry is the shipped runtime: it must have no
+// SC1090, although other, unrelated diagnostics can still reject it.
 const cases = [
   {
     name: 'hooks-compatible',
-    file: 'hooks-compatible.js',
-    expectSc1090: false,
+    entry: fixture('hooks-compatible.js'),
+    expect: 'pass',
   },
   {
     name: 'setShared-compatible',
-    file: 'setShared-compatible.js',
-    expectSc1090: false,
+    entry: fixture('setShared-compatible.js'),
+    expect: 'pass',
   },
   {
     name: 'hooks-incompatible',
-    file: 'hooks-incompatible.js',
-    expectSc1090: true,
+    entry: fixture('hooks-incompatible.js'),
+    expect: 'reject',
     minSc1090: 2,
   },
   {
     name: 'setShared-incompatible',
-    file: 'setShared-incompatible.js',
-    expectSc1090: true,
+    entry: fixture('setShared-incompatible.js'),
+    expect: 'reject',
     minSc1090: 2,
   },
+  { name: 'built runtime-core', entry: builtEntry, expect: 'no-sc1090' },
 ];
 
 function runScriptcCoverage(entry) {
@@ -80,6 +88,7 @@ function runScriptcCoverage(entry) {
 
   return {
     status: result.status,
+    signal: result.signal,
     error: result.error,
     stdout,
     stderr,
@@ -89,11 +98,30 @@ function runScriptcCoverage(entry) {
 }
 
 function sc1090Count(diagnosticsJson) {
-  if (!diagnosticsJson || !Array.isArray(diagnosticsJson.diagnostics)) {
-    return 0;
-  }
   return diagnosticsJson.diagnostics.filter((d) => d && d.code === 'SC1090')
     .length;
+}
+
+// scriptc exits 0 when preflight passes and 1 when it rejects the input with
+// diagnostics. Anything else is a compiler failure, not a preflight result.
+function preflightOutcome(run) {
+  if (run.error) return { error: String(run.error) };
+  if (run.signal) return { error: `scriptc was killed by ${run.signal}` };
+  const json = run.diagnosticsJson;
+  if (!json || !Array.isArray(json.diagnostics)) {
+    return { error: 'scriptc printed no diagnostics array' };
+  }
+  if (run.status === 0 && json.success === true) return { passed: true, json };
+  if (
+    run.status === 1 &&
+    json.success === false &&
+    json.phase === 'preflight'
+  ) {
+    return { passed: false, json };
+  }
+  return {
+    error: `unexpected scriptc result: exit ${run.status}, success=${json.success}, phase=${json.phase}`,
+  };
 }
 
 function main() {
@@ -103,47 +131,44 @@ function main() {
   console.log(`fixtures: ${fixturesDir}`);
 
   for (const testCase of cases) {
-    const entry = path.join(fixturesDir, testCase.file);
     process.stdout.write(`- ${testCase.name} ... `);
-    const run = runScriptcCoverage(entry);
-
-    if (run.error) {
-      console.log('ERROR');
-      console.error(run.error);
+    if (!existsSync(testCase.entry)) {
+      console.log(
+        `ERROR (${testCase.entry} is missing; build runtime-core first)`,
+      );
       failed += 1;
       continue;
     }
+    const run = runScriptcCoverage(testCase.entry);
+    const outcome = preflightOutcome(run);
 
-    if (!run.diagnosticsJson) {
-      console.log('ERROR (no diagnostics JSON)');
+    if (outcome.error) {
+      console.log(`ERROR (${outcome.error})`);
       console.error(run.combined.slice(0, 2000));
       failed += 1;
       continue;
     }
 
-    const count = sc1090Count(run.diagnosticsJson);
+    const count = sc1090Count(outcome.json);
+    const ok =
+      testCase.expect === 'pass'
+        ? outcome.passed && count === 0
+        : testCase.expect === 'reject'
+          ? !outcome.passed && count >= testCase.minSc1090
+          : count === 0;
 
-    if (testCase.expectSc1090) {
-      const min = testCase.minSc1090 ?? 1;
-      if (count < min) {
-        console.log(`FAIL (expected >= ${min} SC1090, got ${count})`);
-        failed += 1;
-        continue;
-      }
-      console.log(`ok (${count} SC1090 as expected)`);
-      continue;
-    }
-
-    if (count > 0 || run.diagnosticsJson.success === false) {
+    if (!ok) {
       console.log(
-        `FAIL (${count} SC1090, success=${run.diagnosticsJson.success})`,
+        `FAIL (${count} SC1090, preflight ${outcome.passed ? 'passed' : 'rejected'})`,
       );
-      console.error(JSON.stringify(run.diagnosticsJson.diagnostics, null, 2));
+      console.error(JSON.stringify(outcome.json.diagnostics, null, 2));
       failed += 1;
       continue;
     }
 
-    console.log('ok (0 SC1090)');
+    console.log(
+      `ok (${count} SC1090, preflight ${outcome.passed ? 'passed' : 'rejected'})`,
+    );
   }
 
   if (failed > 0) {

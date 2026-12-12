@@ -5,7 +5,7 @@ Minimal JS fixtures for Vercel Labs **scriptc 0.5.2** AOT preflight (SC1090).
 They encode the two Federation runtime patterns fixed for remoteEntry compatibility:
 
 1. Hook `emit` inheritance (TS2416) — compatible vs incompatible class graphs
-2. `setShared` optional `loading` / `get` (TS2739) — destructuring with vs without defaults
+2. `setShared` optional fields (TS2739): destructuring with or without defaults
 
 ## Run
 
@@ -15,9 +15,11 @@ pnpm --filter @module-federation/runtime-core run test:scriptc-preflight
 node packages/runtime-core/scripts/scriptc-preflight.mjs
 ```
 
-The harness installs/runs `scriptc@0.5.2` via `npx` and asserts:
+Build runtime-core first. The harness runs `scriptc@0.5.2` through `npx` and asserts:
 
-- compatible fixtures → **0** SC1090
-- incompatible fixtures → **≥ 2** SC1090 each (regression detectors)
+- each compatible fixture passes preflight with 0 SC1090
+- each incompatible fixture is rejected with at least 2 SC1090
+- the built `dist/index.cjs` has 0 SC1090; other, older diagnostics can still reject it
+- any other scriptc exit status, a signal, or missing diagnostics fails the run
 
 Ordinary TypeScript/runtime tests do not exercise scriptc; keep this harness when changing hook inheritance or `setShared` destructuring.

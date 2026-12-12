@@ -794,8 +794,8 @@ export class SharedHandler {
     loading = undefined,
     loaded,
     get = undefined,
-    treeShaking,
-    publishedTargets,
+    treeShaking = undefined,
+    publishedTargets = undefined,
   }: {
     pkgName: string;
     shared: Shared;
