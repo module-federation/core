@@ -120,6 +120,7 @@ describe('checkFederationGraph', () => {
   it.each([
     ['remote-module', 'remotes', 'remote', 'disableRemote'],
     ['consume-shared-module', 'consumes', 'shared', 'disableShared'],
+    ['provide-module', 'share-scope', 'shared', 'disableShared'],
   ] as const)(
     'rejects a real %s operation whose required capability is disabled',
     (type, adapter, capability, option) => {
@@ -143,7 +144,7 @@ describe('checkFederationGraph', () => {
   it('allows disabled handlers behind container and share-scope stubs', () => {
     expect(
       checkFederationGraph({
-        modules: [{ type: 'container-entry' }, { type: 'provide-module' }],
+        modules: [{ type: 'container-entry' }],
         externalUserRequests: [],
         composed: {
           // An adapter can be installed without any operation using it.

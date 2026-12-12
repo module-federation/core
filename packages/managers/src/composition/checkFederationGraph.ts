@@ -58,6 +58,7 @@ const resourcePath = (request: string) =>
 const CAPABILITY_OF_MODULE = {
   'remote-module': { capability: 'remote', option: 'disableRemote' },
   'consume-shared-module': { capability: 'shared', option: 'disableShared' },
+  'provide-module': { capability: 'shared', option: 'disableShared' },
 } as const;
 
 export function checkFederationGraph(
