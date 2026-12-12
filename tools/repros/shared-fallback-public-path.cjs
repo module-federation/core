@@ -6,6 +6,7 @@ const os = require('node:os');
 const path = require('node:path');
 const root =
   process.env.MF_REPRO_BUILD_ROOT || path.resolve(__dirname, '../..');
+const unusedShare = process.argv.includes('--unused-share');
 const publicPathControl = process.argv.includes('--public-path-control');
 // Match the compiler selected by the enhanced compatibility suites.
 const webpack = require(
@@ -41,12 +42,26 @@ async function main() {
     path.join(dir, 'src/node_modules/shared-lib/index.js'),
     "module.exports = { token: 'secondary-shared-fallback' };",
   );
+  const fallbackSource = `
+    function discoverShared() { return import('shared-lib'); }
+    module.exports = Promise.resolve().then(async () => {
+      const getter = __webpack_require__.federation.bundlerRuntime.getSharedFallbackGetter({
+        shareKey: 'shared-lib',
+        version: '1.0.0',
+        webpackRequire: __webpack_require__,
+        libraryType: 'commonjs-module',
+        factory: () => { throw new Error('unexpected local fallback'); },
+      });
+      const factory = await getter();
+      return { value: factory().token };
+    });
+  `;
+  const control = publicPathControl
+    ? 'globalThis.__mfPublicPathControl = __webpack_public_path__;\n'
+    : '';
   fs.writeFileSync(
     path.join(dir, 'src/index.js'),
-    (publicPathControl
-      ? 'globalThis.__mfPublicPathControl = __webpack_public_path__;\n'
-      : '') +
-      "function discoverShared() { return import('shared-lib'); } module.exports = Promise.resolve().then(async () => { const f = __webpack_require__.federation; const getter = f.bundlerRuntime.getSharedFallbackGetter({ shareKey: 'shared-lib', version: '1.0.0', webpackRequire: __webpack_require__, libraryType: 'commonjs-module', factory: () => { throw new Error('unexpected local fallback'); } }); const factory = await getter(); return { value: factory().token }; });",
+    unusedShare ? "module.exports = 'host started';" : control + fallbackSource,
   );
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   compiler = webpack({
@@ -66,7 +81,9 @@ async function main() {
       path: path.join(dir, 'dist'),
       filename: 'main.cjs',
       chunkFilename: '[id].js',
-      publicPath: `http://127.0.0.1:${server.address().port}/`,
+      publicPath: unusedShare
+        ? 'auto'
+        : `http://127.0.0.1:${server.address().port}/`,
       library: { type: 'commonjs-module' },
     },
     plugins: [
@@ -109,6 +126,14 @@ async function main() {
     'main compilation must have no asynchronous chunks',
   );
   const outputPath = compiler.options.output.path;
+  if (unusedShare) {
+    const result = require(path.join(outputPath, 'main.cjs'));
+    assert.equal(result, 'host started');
+    assert.deepEqual(requests, []);
+    console.log(result);
+    return;
+  }
+
   for (const entry of fs.readdirSync(outputPath, {
     recursive: true,
     withFileTypes: true,
