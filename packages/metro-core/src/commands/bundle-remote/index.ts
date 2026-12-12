@@ -180,7 +180,9 @@ async function bundleFederatedRemote(
 
   // wrap the resolveRequest with our own remapper
   // to replace the paths of remote/shared modules
-  const modulePathRemapper = createModulePathRemapper();
+  const modulePathRemapper = createModulePathRemapper(
+    rawConfig.server.unstable_serverRoot ?? rawConfig.projectRoot,
+  );
 
   const config = mergeConfig(rawConfig, {
     resolver: {
