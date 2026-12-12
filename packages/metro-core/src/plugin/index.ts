@@ -206,6 +206,9 @@ function augmentConfig(
           remoteEntry: remoteEntryPath,
           projectDir: config.projectRoot,
           tmpDir: tmpDirPath,
+          expoVirtualEnv: isUsingMFBundleCommand()
+            ? path.join(tmpDirPath, 'expo-virtual-env.js')
+            : undefined,
         },
         hacks: {
           patchHMRClient: flags.unstable_patchHMRClient,

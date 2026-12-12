@@ -2,6 +2,7 @@ import fs from 'fs';
 import http from 'http';
 import { execFile } from 'child_process';
 import { createRequire } from 'module';
+import { memfs } from 'memfs';
 import os from 'os';
 import path from 'path';
 import { promisify } from 'util';
@@ -191,6 +192,66 @@ describe('FederationCompositionPlugin', () => {
       experiments,
       ...extra,
     });
+
+  it('resolves a fresh composed entry when dev middleware replaces the output filesystem', async () => {
+    const context = fixture({ 'index.js': 'export default 1;' });
+    const { fs: output } = memfs();
+    const name = `dev_${path.basename(context)}`;
+    const { stats, outputPath } = await compile(context, {
+      mode: 'development',
+      plugins: [
+        host({ composedRuntime: true }, { name }),
+        {
+          apply(compiler) {
+            compiler.hooks.beforeRun.tap('in-memory output', () => {
+              compiler.outputFileSystem = output;
+            });
+          },
+        },
+      ],
+    });
+
+    expect(messages(stats.errors)).toEqual([]);
+    expect(moduleNames(stats).some((resource) => COMPOSE.test(resource))).toBe(
+      true,
+    );
+    expect(
+      output.readFileSync(path.join(outputPath, 'main.js'), 'utf8'),
+    ).toContain(name);
+  });
+
+  it('rejects a provider without consumers when sharing is disabled', async () => {
+    const context = fixture({
+      'index.js': 'export default 1;',
+      'value.js': 'export default 42;',
+    });
+    const { stats } = await compile(context, {
+      plugins: [
+        host(
+          {
+            composedRuntime: true,
+            optimization: { disableShared: true, disableRemote: true },
+          },
+          {
+            remotes: {},
+            exposes: { './Probe': './index.js' },
+            shared: {
+              './value.js': {
+                shareKey: 'value',
+                version: '1.0.0',
+                eager: true,
+                requiredVersion: false,
+              },
+            },
+          },
+        ),
+      ],
+    });
+
+    expect(messages(stats.errors)).toEqual([
+      expect.stringMatching(/provide-module.*disableShared/),
+    ]);
+  });
 
   it('restores a newly generated composed bootstrap from the next disk cache build', async () => {
     const context = fixture({ 'index.js': 'export default 1;' });

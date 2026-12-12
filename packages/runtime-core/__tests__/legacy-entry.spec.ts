@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, rs } from '@rstest/core';
 import {
   getRemoteEntry,
+  Module,
   resetFederationGlobalInfo,
   type ModuleFederation,
 } from '../src';
@@ -42,6 +43,19 @@ describe('public entry loader compatibility', () => {
 
     expect(loadEntry).toHaveBeenCalledWith(expect.objectContaining({ origin }));
     expect(loadPlatform).toHaveBeenCalledTimes(1);
+    expect(Object.hasOwn(origin, 'platform')).toBe(false);
+  });
+
+  it('loads the public Module through the same legacy evaluator', async () => {
+    const { origin } = legacyOrigin();
+    const entry = { init: rs.fn(), get: async () => () => 42 };
+    const load = rs.spyOn(universal, 'loadEntry').mockResolvedValue(entry);
+    const module = new Module({ host: origin, remoteInfo });
+    const loaded = await module.getEntry();
+
+    expect((await loaded.get('./answer'))()).toBe(42);
+    expect(await getRemoteEntry({ origin, remoteInfo })).toBe(loaded);
+    expect(load).toHaveBeenCalledTimes(1);
     expect(Object.hasOwn(origin, 'platform')).toBe(false);
   });
 

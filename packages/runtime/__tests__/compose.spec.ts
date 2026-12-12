@@ -52,6 +52,37 @@ describe('runtime/compose', () => {
     expect(init({ name: 'shared-current' })).toBe(first);
   });
 
+  it.each([
+    {
+      capability: 'remote',
+      options: {
+        remotes: [{ name: 'shop', entry: 'https://example.test/shop.js' }],
+      },
+    },
+    {
+      capability: 'shared',
+      options: { shared: { answer: { version: '1.0.0', lib: () => 42 } } },
+    },
+  ])(
+    'rejects public init requiring a missing $capability before mutation',
+    ({ capability, options }) => {
+      const name = 'public-reuse-' + capability;
+      const first = composeInit({ name, version: '1' }, {});
+      expect(() =>
+        init({
+          name,
+          version: '1',
+          ...options,
+          plugins: [{ name: 'must-not-register' }],
+        }),
+      ).toThrow('required ' + capability + ' capability');
+      expect(first.options.plugins).toEqual([]);
+      expect(first.options.remotes).toEqual([]);
+      expect(first.options.shared).toEqual({});
+      expect(init({ name, version: '1', remotes: [], shared: {} })).toBe(first);
+    },
+  );
+
   it('rejects adding an unavailable capability before changing the instance', () => {
     const first = composeInit({ name: 'immutable-composition' }, {});
 
