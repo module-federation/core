@@ -668,19 +668,14 @@ export class RemoteHandler {
     if (!module) {
       module = new Module({
         ...moduleOptions,
-        onEntrySettled: ({
-          remoteInfo: resolvedRemoteInfo,
-          remoteEntryExports,
-        }) => {
+        onEntrySettled: (
+          { remoteInfo: resolvedRemoteInfo },
+          installedGlobal,
+        ) => {
           if (this.isCurrentRegistration(rawRemote, registration)) {
             return;
           }
-          if (
-            remoteEntryExports &&
-            CurrentGlobal[
-              resolvedRemoteInfo.entryGlobalName as keyof typeof CurrentGlobal
-            ] === remoteEntryExports
-          ) {
+          if (installedGlobal) {
             clearRemoteEntry(resolvedRemoteInfo);
           }
           let retiredEntries = this.retiredRemoteEntries.get(remoteName);

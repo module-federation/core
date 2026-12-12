@@ -161,3 +161,65 @@ it.each(
     }
   },
 );
+
+it('keeps the active container when a retired load reuses it', async () => {
+  const name = 'retiredReuseRemote';
+  const globalName = 'retiredReuseContainer';
+  const baseUrl = 'http://mf-retired-reuse.invalid/';
+  const fixtureDir = mkdtempSync(path.join(tmpdir(), 'mf-retired-reuse-'));
+  const write = (file: string, value: string) =>
+    writeFileSync(
+      path.join(fixtureDir, file),
+      `globalThis[${JSON.stringify(globalName)}] = {
+        init() {},
+        get() { return () => ${JSON.stringify(value)}; }
+      };`,
+    );
+  write('old.js', 'old');
+  write('new.js', 'new');
+  write('other.js', 'other host ran its own script');
+  const remote = (file: string) => ({
+    name,
+    entry: baseUrl + file,
+    entryGlobalName: globalName,
+  });
+  const stopMock = mockScriptDomResponse({ baseDir: fixtureDir, baseUrl });
+  const matched = deferred();
+  const release = deferred();
+  const host = new ModuleFederation({
+    name: 'retiredReuseHost',
+    remotes: [remote('old.js')],
+    plugins: [
+      {
+        name: 'hold-old-match',
+        async afterMatchRemote({ remoteInfo }) {
+          if (remoteInfo?.entry === baseUrl + 'old.js') {
+            matched.resolve();
+            await release.promise;
+          }
+        },
+      },
+    ],
+  });
+  const original = host.loadRemote(`${name}/Card`);
+  try {
+    await Promise.race([matched.promise, original]);
+    host.registerRemotes([remote('new.js')], { force: true });
+    await expect(host.loadRemote(`${name}/Card`)).resolves.toBe('new');
+    release.resolve();
+    await original;
+
+    const otherHost = new ModuleFederation({
+      name: 'retiredReuseOtherHost',
+      remotes: [remote('other.js')],
+    });
+    await expect(otherHost.loadRemote(`${name}/Card`)).resolves.toBe('new');
+  } finally {
+    release.resolve();
+    await Promise.allSettled([original]);
+    Reflect.deleteProperty(CurrentGlobal, globalName);
+    stopMock();
+    removeScriptTags();
+    rmSync(fixtureDir, { recursive: true, force: true });
+  }
+});

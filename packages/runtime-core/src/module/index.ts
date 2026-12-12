@@ -13,6 +13,7 @@ import {
   runtimeDescMap,
 } from '@module-federation/error-codes';
 import { getRemoteEntry } from '../utils/load';
+import { CurrentGlobal } from '../global';
 import { ModuleFederation } from '../core';
 import {
   RemoteEntryExports,
@@ -96,7 +97,10 @@ class Module {
   remoteEntryExports?: RemoteEntryExports;
   lib: RemoteEntryExports | undefined = undefined;
   host: ModuleFederation;
-  private readonly onEntrySettled?: (module: Module) => void;
+  private readonly onEntrySettled?: (
+    module: Module,
+    installedGlobal: boolean,
+  ) => void;
 
   constructor({
     remoteInfo,
@@ -105,7 +109,7 @@ class Module {
   }: {
     remoteInfo: RemoteInfo;
     host: ModuleFederation;
-    onEntrySettled?: (module: Module) => void;
+    onEntrySettled?: (module: Module, installedGlobal: boolean) => void;
   }) {
     this.remoteInfo = remoteInfo;
     this.host = host;
@@ -123,6 +127,9 @@ class Module {
       url: this.remoteInfo.entry,
       expose,
     };
+    const globalName = this.remoteInfo
+      .entryGlobalName as keyof typeof CurrentGlobal;
+    const globalBefore = CurrentGlobal[globalName];
     try {
       const remoteEntryExports = await getRemoteEntry({
         origin: this.host,
@@ -139,7 +146,12 @@ class Module {
       this.remoteEntryExports = remoteEntryExports;
       return this.remoteEntryExports;
     } finally {
-      this.onEntrySettled?.(this);
+      this.onEntrySettled?.(
+        this,
+        !globalBefore &&
+          this.remoteEntryExports !== undefined &&
+          CurrentGlobal[globalName] === this.remoteEntryExports,
+      );
     }
   }
 
