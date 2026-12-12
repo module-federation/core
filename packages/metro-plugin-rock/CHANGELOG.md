@@ -1,5 +1,33 @@
 # @module-federation/metro-plugin-rock
 
+## 2.9.7
+
+### Patch Changes
+
+- @module-federation/metro@2.9.7
+
+## 2.9.6
+
+### Patch Changes
+
+- Updated dependencies [d429b9c]
+- Updated dependencies [9a8aaf3]
+- Updated dependencies [6076909]
+- Updated dependencies [ab0840f]
+  - @module-federation/metro@2.9.6
+
+## 2.9.5
+
+### Patch Changes
+
+- Updated dependencies [2d0f786]
+- Updated dependencies [7ed1f3f]
+- Updated dependencies [89d5987]
+- Updated dependencies [ce6960a]
+- Updated dependencies [e40b11f]
+- Updated dependencies [3342314]
+  - @module-federation/metro@2.9.5
+
 ## 2.9.4
 
 ### Patch Changes

@@ -8,7 +8,7 @@ import type {
   WebpackRequire,
 } from '../src/types';
 
-function setup(shareScopeKey: string | string[] = 'container', optedIn = true) {
+function setup(shareScopeKey: string | string[] = 'container') {
   const registered: string[] = [];
   const bound: string[] = [];
   const name = 'receiver';
@@ -52,17 +52,15 @@ function setup(shareScopeKey: string | string[] = 'container', optedIn = true) {
       instance,
       initOptions: { name },
       attachShareScopeMap,
-      ...(optedIn && { shareScopeDispatch: 'declared' }),
     },
   } as unknown as WebpackRequire;
   function init(
     shareScope: ShareScopeMap[string],
     initScope: InitContainerEntryOptions['initScope'],
     remoteEntryInitOptions?: RemoteEntryInitOptions,
-    additionalShareScopeKeys?: string[],
+    declaredShareScopes?: string[],
   ) {
-    webpackRequire.federation.additionalShareScopeKeys =
-      additionalShareScopeKeys;
+    webpackRequire.federation.declaredShareScopes = declaredShareScopes;
     return initContainerEntry({
       webpackRequire,
       shareScopeKey,
@@ -71,7 +69,14 @@ function setup(shareScopeKey: string | string[] = 'container', optedIn = true) {
       remoteEntryInitOptions,
     });
   }
-  return { init, instance, I, S: instance.shareScopeMap, registered, bound };
+  return {
+    init,
+    instance,
+    I,
+    S: instance.shareScopeMap,
+    registered,
+    bound,
+  };
 }
 
 function hostOptions(
@@ -86,15 +91,14 @@ function hostOptions(
 }
 
 describe('additional container share scopes', () => {
-  it.each<[string, string[] | undefined, boolean]>([
-    ['absent', undefined, true],
-    ['empty', [], true],
-    ['not opted in', ['extra'], false],
-    ['only owned', ['container'], true],
+  it.each<[string, string[] | undefined]>([
+    ['absent', undefined],
+    ['empty', []],
+    ['only owned', ['container']],
   ])(
     'keeps the synchronous primary binding when the extra list is %s',
-    (_label, list, optedIn) => {
-      const { init, S, bound, registered } = setup('container', optedIn);
+    (_label, list) => {
+      const { init, S, bound, registered } = setup();
       const map = { host: {} };
       expect(init(map.host, [], hostOptions('host', map), list)).toBe(true);
       expect(S['container']).toBe(map.host);

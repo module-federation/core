@@ -1,5 +1,37 @@
 # @module-federation/managers
 
+## 2.9.7
+
+### Patch Changes
+
+- @module-federation/sdk@2.9.7
+
+## 2.9.6
+
+### Patch Changes
+
+- @module-federation/sdk@2.9.6
+
+## 2.9.5
+
+### Patch Changes
+
+- 394619a: Preserve shorthand expose import arrays when normalizing manifest-enabled federation configuration.
+- 5c54699: Preserve same-version shared implementations in different scalar share scopes during Webpack runtime registration and manifest generation. Keep each scope’s assets separate while retaining legacy public shared IDs. Resolve aliased shared configuration by share key, scope, and layer, and preserve disabled version requirements. Emit the public share key in `mf-stats.json` and `mf-manifest.json` even when `disableAssetsAnalyze` is enabled.
+
+  Shares without their own scope inherit the plugin's scope. Both manifest readers use the matching prefix's options for subpath shares in default and custom scopes.
+
+- 394619a: Preserve shared and exposed module layers when reading Rspack and webpack stats or regenerating manifests. Keep public expose aliases, resolved imports, requirements, and chunk assets associated, including multi-import exposes and disabled asset analysis.
+
+  Support named expose layers in enhanced Webpack. Preserve module-rule precedence and assets for merged expose chunks, and accept the same layer configuration with manifests enabled or disabled.
+
+  Resolve relative shared requests and fallbacks with an explicit issuer layer from the importing module's directory.
+
+- Updated dependencies [394619a]
+- Updated dependencies [5c54699]
+- Updated dependencies [394619a]
+  - @module-federation/sdk@2.9.5
+
 ## 2.9.4
 
 ### Patch Changes
