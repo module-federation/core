@@ -13,6 +13,8 @@ declare module '@module-federation/runtime' {
         exports: RemoteEntryExports;
         init: Promise<void>;
         origin: string;
+        refreshProvider?: string;
+        refreshLoads?: { provider: string }[];
       };
     };
   }
