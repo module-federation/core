@@ -351,6 +351,32 @@ export default createModuleFederationConfig({
   }
 });
 ```
+
+* 类型文件已经在本地磁盘上，例如生产者与消费者在同一个仓库中构建。`zip` 和 `api` 也可以设置为 `file://` URL 或文件系统路径，相对路径基于构建工具的 `context` 解析，执行 `mf dts` 时基于项目根目录解析。本地文件会被直接读取，因此 `maxRetries`、`timeout` 和 `family` 对它不生效。
+
+```ts title="module-federation.config.ts"
+import { createModuleFederationConfig } from '@module-federation/enhanced';
+
+export default createModuleFederationConfig({
+  // ...
+  remotes: {
+    'remote1-alias': 'remote1@http://localhost:8081/mf-manifest.json'
+  },
+  dts:{
+    consumeTypes:{
+      remoteTypeUrls: {
+        // remote name
+        remote1:{
+          alias: 'remote1-alias',
+          api:'../remote1/dist/@mf-types.d.ts',
+          zip:'../remote1/dist/@mf-types.zip'
+        }
+      }
+    }
+  }
+});
+```
+
 ### family
 
 - 类型：`0 | 4 | 6`

@@ -1,5 +1,12 @@
 import { it, describe, expect, rs } from '@rstest/core';
-import { nativeFetch, cloneDeepOptions } from './utils';
+import path from 'path';
+import { pathToFileURL } from 'url';
+import {
+  nativeFetch,
+  cloneDeepOptions,
+  isLocalTypesSource,
+  resolveLocalTypesPath,
+} from './utils';
 import type { DTSManagerOptions } from '../interfaces/DTSManagerOptions';
 
 it('nativeFetch should merge MF_ENV_HEADERS into request headers', async () => {
@@ -47,6 +54,35 @@ it('nativeFetch should return arraybuffer when responseType is arraybuffer', asy
   expect(res.data).toBeInstanceOf(ArrayBuffer);
 
   rs.unstubAllGlobals();
+});
+
+describe('local types source', () => {
+  const context = path.resolve('host context');
+  const archive = path.resolve('remote dist', '@mf-types.zip');
+
+  it('should keep network URLs on the network path', () => {
+    expect(isLocalTypesSource('http://localhost:3001/@mf-types.zip')).toBe(
+      false,
+    );
+    expect(isLocalTypesSource('https://foo.it/@mf-types.zip')).toBe(false);
+  });
+
+  it('should treat file URLs and filesystem paths as local', () => {
+    expect(isLocalTypesSource(pathToFileURL(archive).href)).toBe(true);
+    expect(isLocalTypesSource(archive)).toBe(true);
+    expect(isLocalTypesSource('../remote/dist/@mf-types.zip')).toBe(true);
+    expect(isLocalTypesSource('dist/@mf-types.zip')).toBe(true);
+  });
+
+  it('should decode file URLs and resolve relative paths against the context', () => {
+    expect(resolveLocalTypesPath(pathToFileURL(archive).href, context)).toBe(
+      archive,
+    );
+    expect(resolveLocalTypesPath(archive, context)).toBe(archive);
+    expect(resolveLocalTypesPath('../remote/dist/@mf-types.zip', context)).toBe(
+      path.resolve(context, '../remote/dist/@mf-types.zip'),
+    );
+  });
 });
 
 describe('cloneDeepOptions', () => {

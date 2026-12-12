@@ -354,6 +354,31 @@ export default createModuleFederationConfig({
 });
 ```
 
+* The type files are already on disk, for example when the producer is built in the same repository. `zip` and `api` also accept a `file://` URL or a filesystem path. A relative path is resolved against the bundler `context`, or against the project root when running `mf dts`. A local file is read directly, so `maxRetries`, `timeout` and `family` do not apply to it.
+
+```ts title="module-federation.config.ts"
+import { createModuleFederationConfig } from '@module-federation/enhanced';
+
+export default createModuleFederationConfig({
+  // ...
+  remotes: {
+    'remote1-alias': 'remote1@http://localhost:8081/mf-manifest.json'
+  },
+  dts:{
+    consumeTypes:{
+      remoteTypeUrls: {
+        // remote name
+        remote1:{
+          alias: 'remote1-alias',
+          api:'../remote1/dist/@mf-types.d.ts',
+          zip:'../remote1/dist/@mf-types.zip'
+        }
+      }
+    }
+  }
+});
+```
+
 ### family
 
 - Type: `0 | 4 | 6`

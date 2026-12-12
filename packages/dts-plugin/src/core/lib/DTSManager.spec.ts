@@ -1,10 +1,12 @@
 import AdmZip from 'adm-zip';
 import dirTree from 'directory-tree';
-import { rmSync, existsSync } from 'fs';
+import { rmSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'fs';
 import { join } from 'path';
+import { pathToFileURL } from 'url';
 import { describe, expect, it, rs, beforeAll } from '@rstest/core';
 import { DTSManager } from './DTSManager';
 import { UpdateMode } from '../../server/constant';
+import { REMOTE_ALIAS_IDENTIFIER } from '../constant';
 import * as utils from './utils';
 
 const TEST_DIT_DIR = 'dist-test';
@@ -421,6 +423,68 @@ describe('DTSManager', () => {
           exclude: [/node_modules/, /dev-worker/, /plugins/, /server/],
         }),
       ).toMatchObject(expectedStructure);
+    });
+
+    it('consumes the archive and API types from local files without network requests', async () => {
+      const localSourceFolder = `${TEST_DIT_DIR}/local-remote-types`;
+      const localTypesFolder = `${TEST_DIT_DIR}/@mf-types-dts-test-consume-local-types`;
+      const localSourcePath = join(projectRoot, localSourceFolder);
+      const localTypesPath = join(projectRoot, localTypesFolder);
+      const declaration = 'export declare const local: string;';
+      mkdirSync(localSourcePath, { recursive: true });
+      const zip = new AdmZip();
+      zip.addFile('compiled-types/index.d.ts', Buffer.from(declaration));
+      zip.writeZip(join(localSourcePath, '@mf-types.zip'));
+      writeFileSync(
+        join(localSourcePath, '@mf-types.d.ts'),
+        `export type RemoteKeys = '${REMOTE_ALIAS_IDENTIFIER}/index';`,
+      );
+
+      const nativeFetchSpy = rs
+        .spyOn(utils, 'nativeFetch')
+        .mockRejectedValue(new Error('local source must not use network'));
+      nativeFetchSpy.mockClear();
+
+      try {
+        const localDtsManager = new DTSManager({
+          host: {
+            ...hostOptions,
+            typesFolder: localTypesFolder,
+            consumeAPITypes: true,
+            moduleFederationConfig: {
+              ...hostOptions.moduleFederationConfig,
+              remotes: {
+                'local-alias': 'localRemote@https://foo.it/mf-manifest.json',
+              },
+            },
+            remoteTypeUrls: {
+              localRemote: {
+                alias: 'local-alias',
+                zip: pathToFileURL(join(localSourcePath, '@mf-types.zip')).href,
+                api: `${localSourceFolder}/@mf-types.d.ts`,
+              },
+            },
+          },
+        });
+
+        await localDtsManager.consumeTypes();
+
+        expect(nativeFetchSpy).not.toHaveBeenCalled();
+        expect(
+          readFileSync(
+            join(localTypesPath, 'local-alias/compiled-types/index.d.ts'),
+            'utf-8',
+          ),
+        ).toBe(declaration);
+        expect(
+          readFileSync(join(localTypesPath, 'local-alias/apis.d.ts'), 'utf-8'),
+        ).toBe("export type RemoteKeys = 'local-alias/index';");
+        expect(
+          readFileSync(join(localTypesPath, 'index.d.ts'), 'utf-8'),
+        ).toContain("from './local-alias/apis.d.ts'");
+      } finally {
+        nativeFetchSpy.mockRestore();
+      }
     });
   });
 

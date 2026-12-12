@@ -1,12 +1,16 @@
 import AdmZip from 'adm-zip';
 import { resolve, join } from 'path';
-import { rm } from 'fs/promises';
+import { readFile, rm } from 'fs/promises';
 
 import { HostOptions } from '../interfaces/HostOptions';
 import { RemoteOptions } from '../interfaces/RemoteOptions';
 import { retrieveMfTypesPath } from './typeScriptCompiler';
 import { fileLog } from '../../server';
-import { nativeFetch } from './utils';
+import {
+  isLocalTypesSource,
+  nativeFetch,
+  resolveLocalTypesPath,
+} from './utils';
 import { TsConfigJson } from '../interfaces/TsConfigJson';
 import { logger } from '../../server';
 
@@ -48,6 +52,36 @@ export const retrieveTypesArchiveDestinationPath = (
     destinationFolder,
   );
 };
+const extractTypesArchive = async (
+  hostOptions: Required<HostOptions>,
+  destinationPath: string,
+  archive: Buffer,
+  source: string,
+) => {
+  try {
+    if (hostOptions.deleteTypesFolder) {
+      await rm(destinationPath, {
+        recursive: true,
+        force: true,
+      });
+    }
+  } catch (error) {
+    fileLog(
+      `Unable to remove types folder, ${error}`,
+      'downloadTypesArchive',
+      'error',
+    );
+  }
+
+  const zip = new AdmZip(archive);
+  zip.extractAllTo(destinationPath, true);
+  fileLog(
+    `zip.extractAllTo success destinationPath: ${destinationPath}; url: ${source}`,
+    'downloadTypesArchive',
+    'info',
+  );
+};
+
 export const downloadTypesArchive = (hostOptions: Required<HostOptions>) => {
   let retries = 0;
   return async ([destinationFolder, fileToDownload]: string[]): Promise<
@@ -57,6 +91,40 @@ export const downloadTypesArchive = (hostOptions: Required<HostOptions>) => {
       hostOptions,
       destinationFolder,
     );
+
+    // A local archive is read once: retries, the timeout and the
+    // content-type check only apply to a network response.
+    if (isLocalTypesSource(fileToDownload)) {
+      try {
+        const localPath = resolveLocalTypesPath(
+          fileToDownload,
+          hostOptions.context,
+        );
+        const archive = await readFile(localPath);
+        await extractTypesArchive(
+          hostOptions,
+          destinationPath,
+          archive,
+          localPath,
+        );
+        return [destinationFolder, destinationPath];
+      } catch (error: any) {
+        fileLog(
+          `Error during types archive read: ${
+            error?.message || 'unknown error'
+          }`,
+          'downloadTypesArchive',
+          'error',
+        );
+        logger.error(
+          `Failed to read types archive from "${fileToDownload}". Set FEDERATION_DEBUG=true for details.`,
+        );
+        if (hostOptions.abortOnError !== false) {
+          throw error;
+        }
+        return undefined;
+      }
+    }
 
     while (retries++ < hostOptions.maxRetries) {
       try {
@@ -75,27 +143,11 @@ export const downloadTypesArchive = (hostOptions: Required<HostOptions>) => {
           );
         }
 
-        try {
-          if (hostOptions.deleteTypesFolder) {
-            await rm(destinationPath, {
-              recursive: true,
-              force: true,
-            });
-          }
-        } catch (error) {
-          fileLog(
-            `Unable to remove types folder, ${error}`,
-            'downloadTypesArchive',
-            'error',
-          );
-        }
-
-        const zip = new AdmZip(Buffer.from(response.data));
-        zip.extractAllTo(destinationPath, true);
-        fileLog(
-          `zip.extractAllTo success destinationPath: ${destinationPath}; url: ${url}`,
-          'downloadTypesArchive',
-          'info',
+        await extractTypesArchive(
+          hostOptions,
+          destinationPath,
+          Buffer.from(response.data),
+          url,
         );
         return [destinationFolder, destinationPath];
       } catch (error: any) {

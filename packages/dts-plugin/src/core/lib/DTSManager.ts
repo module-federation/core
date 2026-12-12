@@ -1,5 +1,5 @@
 import path from 'path';
-import { cp, mkdir, rm } from 'fs/promises';
+import { cp, mkdir, readFile, rm } from 'fs/promises';
 import fs from 'fs';
 import {
   MANIFEST_EXT,
@@ -27,7 +27,13 @@ import {
   HOST_API_TYPES_FILE_NAME,
 } from '../constant';
 import { fileLog, logger } from '../../server';
-import { nativeFetch, cloneDeepOptions, isDebugMode } from './utils';
+import {
+  nativeFetch,
+  cloneDeepOptions,
+  isDebugMode,
+  isLocalTypesSource,
+  resolveLocalTypesPath,
+} from './utils';
 import { UpdateMode } from '../../server/constant';
 
 export const MODULE_DTS_MANAGER_IDENTIFIER = 'MF DTS Manager';
@@ -305,11 +311,19 @@ class DTSManager {
     }
     try {
       const url = apiTypeUrl;
-      const res = await nativeFetch(url, {
-        timeout: hostOptions.timeout,
-        family: hostOptions.family,
-      });
-      let apiTypeFile = res.data as string;
+      let apiTypeFile: string;
+      if (isLocalTypesSource(url)) {
+        apiTypeFile = await readFile(
+          resolveLocalTypesPath(url, hostOptions.context),
+          'utf-8',
+        );
+      } else {
+        const res = await nativeFetch(url, {
+          timeout: hostOptions.timeout,
+          family: hostOptions.family,
+        });
+        apiTypeFile = res.data as string;
+      }
       apiTypeFile = apiTypeFile.replaceAll(
         REMOTE_ALIAS_IDENTIFIER,
         remoteInfo.alias,

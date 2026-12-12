@@ -1,5 +1,6 @@
 import fs from 'fs';
 import path from 'path';
+import { fileURLToPath } from 'url';
 import { styleText } from 'node:util';
 import { moduleFederationPlugin, getProcessEnv } from '@module-federation/sdk';
 import { Agent } from 'undici';
@@ -153,6 +154,33 @@ export function cloneDeepOptions<T extends DTSManagerOptions>(options: T): T {
 
   return structuredClone(sanitize(options)) as T;
 }
+
+const FILE_URL_PATTERN = /^file:/i;
+
+/**
+ * A types source is local when it is a `file:` URL or a filesystem path.
+ * Any value that does not parse as a URL is a path.
+ */
+export const isLocalTypesSource = (source: string): boolean => {
+  if (FILE_URL_PATTERN.test(source) || path.isAbsolute(source)) {
+    return true;
+  }
+  try {
+    new URL(source);
+    return false;
+  } catch {
+    return true;
+  }
+};
+
+/**
+ * Resolves a local types source to a filesystem path.
+ * Relative paths resolve against the host context.
+ */
+export const resolveLocalTypesPath = (source: string, context: string) =>
+  FILE_URL_PATTERN.test(source)
+    ? fileURLToPath(source)
+    : path.resolve(context, source);
 
 const getEnvHeaders = (): Record<string, string> => {
   const headersStr = getProcessEnv()['MF_ENV_HEADERS'];
