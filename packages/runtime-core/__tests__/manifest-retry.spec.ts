@@ -460,7 +460,7 @@ describe('manifest loading retry', () => {
     });
   }
 
-  it.each(['pending', 'settled'] as const)(
+  it.each(['pending', 'released before replacement', 'settled'] as const)(
     'fetches an overridden manifest URL again when its remote is registered again with the first load %s',
     async (state) => {
       const configuredUrl = 'http://configured.invalid/mf-manifest.json';
@@ -475,7 +475,7 @@ describe('manifest loading retry', () => {
           name: 'delay-first-manifest',
           async afterLoadManifest({ manifestJson }) {
             if (
-              state === 'pending' &&
+              state !== 'settled' &&
               manifestJson?.metaData.remoteEntry.name === 'build-2.js'
             ) {
               blocked.resolve();
@@ -491,7 +491,7 @@ describe('manifest loading retry', () => {
 
       const first = Promise.allSettled([host.loadRemote(remoteId)]);
       try {
-        if (state === 'pending') {
+        if (state !== 'settled') {
           await Promise.race([
             blocked.promise,
             first.then(() => {
@@ -503,9 +503,13 @@ describe('manifest loading retry', () => {
         }
         const replacement = { name: remoteName, entry: configuredUrl };
         host.registerRemotes([replacement], { force: true });
+        if (state === 'released before replacement') {
+          release.resolve();
+          expect((await first)[0]).toMatchObject({ value: build(2) });
+        }
         await expect(host.loadRemote(remoteId)).resolves.toEqual(build(3));
         release.resolve();
-        expect((await first)[0].status).toBe('fulfilled');
+        expect((await first)[0]).toMatchObject({ value: build(2) });
 
         // A host that configures a URL under a new remote name joins the load
         // that owns the URL, or fetches it when no load does.

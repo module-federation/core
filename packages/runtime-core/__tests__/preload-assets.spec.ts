@@ -303,6 +303,32 @@ describe('preloadAssets', () => {
     });
   });
 
+  it('keeps browser script defaults when a hook returns a Node URL override', async () => {
+    const url = 'https://remote.test/browser.js';
+    const host = new ModuleFederation({
+      name: 'browser-preload-host',
+      plugins: [
+        {
+          name: 'node-entry-override',
+          createScript: () => ({ url: 'https://remote.test/node.js' }),
+        },
+      ],
+    });
+    const loading = preloadAssets(
+      createRemoteInfo('global'),
+      host,
+      { cssAssets: [], jsAssetsWithoutEntry: [url], entryAssets: [] },
+      false,
+      { initiator: 'loadRemote', id: 'preload-assets-remote/Expose' },
+    );
+    const script = document.querySelector<HTMLScriptElement>(
+      `script[src="${url}"]`,
+    );
+    script?.onload?.(new Event('load'));
+    expect(script?.getAttribute('fetchpriority')).toBe('high');
+    await expect(loading).resolves.toMatchObject([{ status: 'success', url }]);
+  });
+
   it('keeps applying stylesheets during loadRemote', async () => {
     const stylesheetUrl = 'https://remote.test/expose.css';
     const calls = await runPreload({
