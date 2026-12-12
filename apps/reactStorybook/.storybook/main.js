@@ -1,15 +1,31 @@
 const { dirname, join } = require('node:path');
 
-const nxModuleFederationConfig = require('../module-federation.config');
+const moduleFederationConfig = require('../module-federation.config');
+const { dependencies } = require('../package.json');
 
 module.exports = {
   stories: ['../src/app/**/*.mdx', '../src/app/**/*.stories.@(js|jsx|ts|tsx)'],
 
   addons: [
     {
-      name: getAbsolutePath('@module-federation/storybook-addon'),
+      name: require.resolve('@module-federation/storybook-addon'),
       options: {
-        nxModuleFederationConfig: { ...nxModuleFederationConfig },
+        moduleFederationConfig: {
+          ...moduleFederationConfig,
+          remotes: {
+            reactRemoteUI: 'reactRemoteUI@http://localhost:4201/remoteEntry.js',
+          },
+          shared: {
+            react: {
+              singleton: true,
+              requiredVersion: dependencies.react,
+            },
+            'react-dom': {
+              singleton: true,
+              requiredVersion: dependencies['react-dom'],
+            },
+          },
+        },
       },
     },
     getAbsolutePath('@chromatic-com/storybook'),
@@ -17,7 +33,7 @@ module.exports = {
   ],
 
   framework: {
-    name: getAbsolutePath('@storybook/nextjs'),
+    name: getAbsolutePath('@storybook/react-webpack5'),
     options: {},
   },
 
@@ -25,6 +41,17 @@ module.exports = {
 
   typescript: {
     reactDocgen: 'react-docgen-typescript',
+  },
+
+  webpackFinal: async (config) => {
+    config.module.rules.push({
+      test: /\.[jt]sx?$/,
+      include: join(__dirname, '../src'),
+      use: {
+        loader: require.resolve('babel-loader'),
+      },
+    });
+    return config;
   },
 };
 

@@ -2,7 +2,7 @@ import { PackageManagerTabs } from '@theme';
 
 # Vinext
 
-[Vinext](https://github.com/cloudflare/vinext) runs Next.js apps on Vite, so a Vinext app uses [`@module-federation/vite`](/integrations/build-tool/vite.html) instead of `@module-federation/nextjs-mf`. This works with the App Router: a Vinext host renders remote components on the server and hydrates them in the browser.
+[Vinext](https://github.com/cloudflare/vinext) runs Next.js apps on Vite, so a Vinext app uses [`@module-federation/vite`](/integrations/build-tool/vite.html). This works with the App Router: a Vinext host renders remote components on the server and hydrates them in the browser.
 
 :::info
 Server rendering of remotes comes from `@module-federation/vite`, not from Vinext. Vinext's own [Module Federation bridge](https://github.com/cloudflare/vinext#module-federation-client-side) is browser-only and only supplies the React hooks that remote client components use, as described in [Write remote components](#write-remote-components).

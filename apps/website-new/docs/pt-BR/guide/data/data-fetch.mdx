@@ -4,7 +4,7 @@ Remote módulos typically want para tratar dados fetching on their own: o consum
 
 In CSR scenarios, uma remote pode simply call `useEffect` inside o componente para fire o request. In SSR scenarios, however, `useEffect` does não run no servidor, so o remote cannot buscar dados no servidor antes renderização.
 
-Mainstream SSR frameworks (Next.js, Remix, Modern.js, etc.) geralmente forneça rota-level dados prefetching: quando uma rota matches, uma dados-carregamento função runs primeiro, e its dados é injected no matching rota componente. But este mechanism depends on each framework's own router, e módulos exposto by {props.name || 'Module Federation'} não live no host's rota tree, so este cannot ser reused diretamente.
+Mainstream SSR frameworks (Remix, Modern.js, etc.) geralmente forneça rota-level dados prefetching: quando uma rota matches, uma dados-carregamento função runs primeiro, e its dados é injected no matching rota componente. But este mechanism depends on each framework's own router, e módulos exposto by {props.name || 'Module Federation'} não live no host's rota tree, so este cannot ser reused diretamente.
 
 To solve este, {props.name || 'Module Federation'} fornece **componente-level** dados fetching capabilities, so developers pode buscar dados e render componentes em SSR scenarios.
 

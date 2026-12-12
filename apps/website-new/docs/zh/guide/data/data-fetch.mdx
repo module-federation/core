@@ -8,7 +8,7 @@ import Consumer from '@docs/zh/_components/data-fetch/consumer';
 
 在 CSR 场景下，远程模块直接在组件内通过 `useEffect` 发起请求即可。但在 SSR 场景下 `useEffect` 不会执行，远程模块就无法在服务端先拿到数据再渲染。
 
-主流的 SSR 框架（如 Next.js、Remix、Modern.js 等）通常会在路由层面提供数据预取能力：路由命中时先执行数据加载函数拿到数据，再注入对应的路由组件参与渲染。但这套机制依赖框架自身的路由系统，{props.name || 'Module Federation'} 暴露的模块并不在宿主的路由树中，无法直接复用。
+主流的 SSR 框架（如 Remix、Modern.js 等）通常会在路由层面提供数据预取能力：路由命中时先执行数据加载函数拿到数据，再注入对应的路由组件参与渲染。但这套机制依赖框架自身的路由系统，{props.name || 'Module Federation'} 暴露的模块并不在宿主的路由树中，无法直接复用。
 
 为了解决这一问题，{ props.name || 'Module Federation' } 提供了**组件**级别数据获取能力，以便开发者可以在 SSR 场景下获取数据并渲染组件。
 

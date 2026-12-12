@@ -22,7 +22,7 @@ import { generateTypesStats } from '../lib/generateTypesStats';
 import { InnerCallback } from 'tapable';
 
 const PLUGIN_NAME = 'FederatedTypesPlugin';
-const SUPPORTED_PLUGINS = ['ModuleFederationPlugin', 'NextFederationPlugin'];
+const SUPPORTED_PLUGINS = ['ModuleFederationPlugin'];
 
 let isServe = false;
 let typeDownloadCompleted = false;

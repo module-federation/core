@@ -44,12 +44,6 @@
       "type": "node-terminal"
     },
     {
-      "command": "pnpm run serve:next",
-      "name": "Run serve:next",
-      "request": "launch",
-      "type": "node-terminal"
-    },
-    {
       "command": "pnpm run serve:website",
       "name": "Run serve:website",
       "request": "launch",
@@ -76,18 +70,6 @@
     {
       "command": "pnpm run sync:pullMFTypes",
       "name": "Run sync:pullMFTypes",
-      "request": "launch",
-      "type": "node-terminal"
-    },
-    {
-      "command": "pnpm run app:next:dev",
-      "name": "Run app:next:dev",
-      "request": "launch",
-      "type": "node-terminal"
-    },
-    {
-      "command": "pnpm run app:next:prod",
-      "name": "Run app:next:prod",
       "request": "launch",
       "type": "node-terminal"
     },

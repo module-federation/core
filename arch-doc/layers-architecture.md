@@ -18,7 +18,7 @@ Module Federation is organized as a one-way contract pipeline. Authoring and fra
 | Foundation and legacy utilities | `sdk`, `error-codes`, `utilities`, `core` | Shared types, manifest/snapshot helpers, environment utilities, React helper utilities, normalized webpack-path access, canonical error formatting, and legacy/simple runtime compatibility surfaces. |
 | Runtime contract | `runtime-core`, `runtime`, `webpack-bundler-runtime`, `runtime-tools` | Container-compatible loading, shared dependency negotiation, instance/global state, runtime hooks, and webpack runtime bridging. |
 | Build integrations | `enhanced`, `rspack`, `rsbuild-plugin`, `rspress-plugin`, `esbuild`, `metro`, Metro adapter packages | Convert bundler/framework config into remote entries, container references, share providers/consumers, manifests, runtime modules, Metro/Rock/RNEF/RNC-CLI behavior, and platform-specific loading. |
-| Platform adapters | `nextjs-mf`, `node`, `modern-js`, `modern-js-v3`, bridge packages, `storybook-addon`, native-federation packages | Bind the build/runtime contract to framework lifecycles, SSR/server execution, React/Vue bridge rendering, native federation validation/type flows, Storybook, and application-specific conventions. |
+| Platform adapters | `node`, `modern-js`, `modern-js-v3`, bridge packages, `storybook-addon`, native-federation packages | Bind the build/runtime contract to framework lifecycles, SSR/server execution, React/Vue bridge rendering, native federation validation/type flows, Storybook, and application-specific conventions. |
 | Metadata and type tooling | `manifest`, `managers`, `dts-plugin`, `third-party-dts-extractor`, `typescript`, `cli`, `create-module-federation` | Generate and consume manifests/stats, derive normalized config, publish/consume federated types, and expose CLI/scaffolding flows. |
 | Observability and resilience | `observability-plugin`, `retry-plugin`, `devtools` | Runtime visibility, retry/fallback behavior, dependency graph UI, and browser extension/debugging surfaces. |
 | Validation and product surfaces | `apps/*`, `playground`, `website-new`, `treeshake-*`, `assemble-release-plan`, `webpack/` | Examples, e2e fixtures, docs/playground delivery, federated tree-shaking services/UI, release planning, and compatibility fixtures. |
@@ -43,7 +43,7 @@ flowchart LR
 
     subgraph Build["Build Integration Layer"]
         Enhanced["enhanced / rspack<br/>container, reference, share plugins"]
-        PlatformBuild["rsbuild, rspress, modern, next, node, metro, esbuild<br/>framework hooks"]
+        PlatformBuild["rsbuild, rspress, modern, node, metro, esbuild<br/>framework hooks"]
         RuntimeModules["generated runtime modules<br/>remote entries, share init, tree-shaking metadata"]
     end
 
@@ -105,7 +105,7 @@ sequenceDiagram
 
 ## Layer-Aware Sharing
 
-Shared `layer` and `issuerLayer` are build-time routing hints. They let framework integrations, especially Next.js and SSR-capable adapters, keep server/client or framework-specific sharing boundaries separate while still emitting ordinary shared records for the runtime.
+Shared `layer` and `issuerLayer` are build-time routing hints. They let framework integrations, especially SSR-capable adapters, keep server/client or framework-specific sharing boundaries separate while still emitting ordinary shared records for the runtime.
 
 ```mermaid
 flowchart LR
