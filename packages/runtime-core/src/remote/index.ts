@@ -66,6 +66,19 @@ export interface LoadRemoteMatch {
   remoteSnapshot?: ModuleInfo;
 }
 
+function clearRemoteEntry(remoteInfo: RemoteInfo): void {
+  const key = remoteInfo.entryGlobalName as keyof typeof CurrentGlobal;
+  if (CurrentGlobal[key]) {
+    if (Object.getOwnPropertyDescriptor(CurrentGlobal, key)?.configurable) {
+      delete CurrentGlobal[key];
+    } else {
+      // @ts-ignore
+      CurrentGlobal[key] = undefined;
+    }
+  }
+  delete globalLoading[getRemoteEntryUniqueKey(remoteInfo)];
+}
+
 interface RemoteRegistration {
   module?: Module;
 }
@@ -655,9 +668,20 @@ export class RemoteHandler {
     if (!module) {
       module = new Module({
         ...moduleOptions,
-        onEntrySettled: (resolvedRemoteInfo) => {
+        onEntrySettled: ({
+          remoteInfo: resolvedRemoteInfo,
+          remoteEntryExports,
+        }) => {
           if (this.isCurrentRegistration(rawRemote, registration)) {
             return;
+          }
+          if (
+            remoteEntryExports &&
+            CurrentGlobal[
+              resolvedRemoteInfo.entryGlobalName as keyof typeof CurrentGlobal
+            ] === remoteEntryExports
+          ) {
+            clearRemoteEntry(resolvedRemoteInfo);
           }
           let retiredEntries = this.retiredRemoteEntries.get(remoteName);
           if (!retiredEntries) {
@@ -805,23 +829,7 @@ export class RemoteHandler {
         remoteInfos.add(loadedModule.remoteInfo);
       }
       remoteInfos.forEach((remoteInfo) => {
-        const key = remoteInfo.entryGlobalName as keyof typeof CurrentGlobal;
-
-        if (CurrentGlobal[key]) {
-          if (
-            Object.getOwnPropertyDescriptor(CurrentGlobal, key)?.configurable
-          ) {
-            delete CurrentGlobal[key];
-          } else {
-            // @ts-ignore
-            CurrentGlobal[key] = undefined;
-          }
-        }
-        const remoteEntryUniqueKey = getRemoteEntryUniqueKey(remoteInfo);
-
-        if (globalLoading[remoteEntryUniqueKey]) {
-          delete globalLoading[remoteEntryUniqueKey];
-        }
+        clearRemoteEntry(remoteInfo);
 
         // delete unloaded shared and instance
         let remoteInsId = remoteInfo.buildVersion

@@ -96,7 +96,7 @@ class Module {
   remoteEntryExports?: RemoteEntryExports;
   lib: RemoteEntryExports | undefined = undefined;
   host: ModuleFederation;
-  private readonly onEntrySettled?: (remoteInfo: RemoteInfo) => void;
+  private readonly onEntrySettled?: (module: Module) => void;
 
   constructor({
     remoteInfo,
@@ -105,7 +105,7 @@ class Module {
   }: {
     remoteInfo: RemoteInfo;
     host: ModuleFederation;
-    onEntrySettled?: (remoteInfo: RemoteInfo) => void;
+    onEntrySettled?: (module: Module) => void;
   }) {
     this.remoteInfo = remoteInfo;
     this.host = host;
@@ -139,7 +139,7 @@ class Module {
       this.remoteEntryExports = remoteEntryExports;
       return this.remoteEntryExports;
     } finally {
-      this.onEntrySettled?.(this.remoteInfo);
+      this.onEntrySettled?.(this);
     }
   }
 

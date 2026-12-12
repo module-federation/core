@@ -49,14 +49,17 @@ function deferred() {
   return { promise, resolve };
 }
 
-it.each([
-  ['manifest', 'unchanged'],
-  ['manifest', 'changed'],
-  ['entry', 'unchanged'],
-  ['entry', 'changed'],
-] as const)(
-  'refreshes after superseding the %s load (%s entry URL)',
-  async (blockedAt, entryUrl) => {
+it.each(
+  (['manifest', 'entry'] as const).flatMap((blockedAt) =>
+    (['unchanged', 'changed'] as const).flatMap((entryUrl) =>
+      (['once', 'twice'] as const).map(
+        (registrations) => [blockedAt, entryUrl, registrations] as const,
+      ),
+    ),
+  ),
+)(
+  'refreshes after superseding the %s load (%s entry URL, registered %s)',
+  async (blockedAt, entryUrl, registrations) => {
     const fixtureDir = mkdtempSync(path.join(tmpdir(), 'mf-superseded-entry-'));
     let deployment = 'old';
     const entryName = () =>
@@ -140,7 +143,9 @@ it.each([
 
       deployment = 'new';
       writeContainer();
-      host.registerRemotes([{ name: remoteName, entry }], { force: true });
+      if (registrations === 'twice') {
+        host.registerRemotes([{ name: remoteName, entry }], { force: true });
+      }
       replacement = host.loadRemote(remoteId);
       await expect(replacement).resolves.toBe('new');
       await expect(host.loadRemote(remoteId)).resolves.toBe('new');
