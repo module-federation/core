@@ -2,4 +2,4 @@
 '@module-federation/runtime-core': patch
 ---
 
-Keep in-flight loads isolated from a replacement registration's module cache, including when the same remote configuration object is reused. Superseded callers share one module and initialize it once. When a superseded load's entry settles, the runtime clears the global container it installed, so the replacement loads its own container.
+When a host force-registers a remote, pending callers keep their original module and initialize it once. The replacement loads its own entry even when the original manifest started preloading it or the host reused the same configuration object. A late script from the old registration no longer displaces the active container for other hosts.

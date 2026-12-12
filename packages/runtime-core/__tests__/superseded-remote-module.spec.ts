@@ -148,6 +148,7 @@ it('initializes a superseded registration once for concurrent loads', async () =
   const bothMatched = deferred();
   const release = deferred();
   let matched = 0;
+  let entryCalls = 0;
   let initCalls = 0;
   const name = 'concurrentSupersededRemote';
   const oldEntry = 'https://remote.test/old.js';
@@ -164,12 +165,15 @@ it('initializes a superseded registration once for concurrent loads', async () =
           }
           return args;
         },
-        loadEntry: ({ remoteInfo }) => ({
-          init() {
-            initCalls++;
-          },
-          get: () => async () => remoteInfo.entry,
-        }),
+        loadEntry({ remoteInfo }) {
+          entryCalls++;
+          return {
+            init() {
+              initCalls++;
+            },
+            get: () => async () => remoteInfo.entry,
+          };
+        },
       },
     ],
   });
@@ -191,6 +195,7 @@ it('initializes a superseded registration once for concurrent loads', async () =
       oldEntry,
       oldEntry,
     ]);
+    expect(entryCalls).toBe(1);
     expect(initCalls).toBe(1);
   } finally {
     release.resolve();

@@ -52,16 +52,20 @@ function deferred() {
 it.each(
   (['manifest', 'entry'] as const).flatMap((blockedAt) =>
     (['unchanged', 'changed'] as const).flatMap((entryUrl) =>
-      (['once', 'twice'] as const).map(
-        (registrations) => [blockedAt, entryUrl, registrations] as const,
+      (['once', 'twice'] as const).flatMap((registrations) =>
+        (['default', 'disabled'] as const).map(
+          (preload) => [blockedAt, entryUrl, registrations, preload] as const,
+        ),
       ),
     ),
   ),
 )(
-  'refreshes after superseding the %s load (%s entry URL, registered %s)',
-  async (blockedAt, entryUrl, registrations) => {
+  'refreshes after superseding the %s load (%s entry URL, registered %s, preload %s)',
+  async (blockedAt, entryUrl, registrations, preload) => {
     const fixtureDir = mkdtempSync(path.join(tmpdir(), 'mf-superseded-entry-'));
     let deployment = 'old';
+    const entryLoads: string[] = [];
+    let preloaded = false;
     const entryName = () =>
       entryUrl === 'changed' ? `${deployment}.js` : 'remoteEntry.js';
     const containerScript = () =>
@@ -104,9 +108,7 @@ it.each(
         {
           name: 'hold-old-load',
           beforePreloadRemote({ preloadOps }) {
-            // Make the entry barrier follow Module creation, rather than the
-            // manifest plugin's earlier speculative entry preload.
-            preloadOps.length = 0;
+            if (preload === 'disabled') preloadOps.length = 0;
           },
           async afterLoadManifest({ manifestJson }) {
             if (
@@ -117,8 +119,13 @@ it.each(
               await releaseOldLoad.promise;
             }
           },
-          async loadEntry({ remoteInfo }) {
-            if (blockedAt === 'entry' && remoteInfo.buildVersion === 'old') {
+          afterResolve(args) {
+            if (deployment === 'old') preloaded = entryLoads.length > 0;
+            return args;
+          },
+          async loadEntry() {
+            entryLoads.push(deployment);
+            if (blockedAt === 'entry' && deployment === 'old') {
               oldLoadBlocked.resolve();
               await releaseOldLoad.promise;
             }
@@ -140,6 +147,7 @@ it.each(
       host.registerRemotes([{ name: remoteName, entry }], { force: true });
       releaseOldLoad.resolve();
       await expect(original).resolves.toBe('old');
+      expect(preloaded).toBe(preload === 'default');
 
       deployment = 'new';
       writeContainer();
@@ -149,6 +157,7 @@ it.each(
       replacement = host.loadRemote(remoteId);
       await expect(replacement).resolves.toBe('new');
       await expect(host.loadRemote(remoteId)).resolves.toBe('new');
+      expect(entryLoads).toEqual(['old', 'new']);
     } finally {
       releaseOldLoad.resolve();
       await Promise.allSettled([original, replacement]);
@@ -162,64 +171,140 @@ it.each(
   },
 );
 
-it('keeps the active container when a retired load reuses it', async () => {
-  const name = 'retiredReuseRemote';
-  const globalName = 'retiredReuseContainer';
-  const baseUrl = 'http://mf-retired-reuse.invalid/';
-  const fixtureDir = mkdtempSync(path.join(tmpdir(), 'mf-retired-reuse-'));
-  const write = (file: string, value: string) =>
-    writeFileSync(
-      path.join(fixtureDir, file),
-      `globalThis[${JSON.stringify(globalName)}] = {
+it.each(['before resolution', 'after script execution'])(
+  'keeps the active container when the old load is paused %s',
+  async (pause) => {
+    const name = 'retiredReuseRemote';
+    const globalName = 'retiredReuseContainer';
+    const baseUrl = 'http://mf-retired-reuse.invalid/';
+    const fixtureDir = mkdtempSync(path.join(tmpdir(), 'mf-retired-reuse-'));
+    const write = (file: string, value: string) =>
+      writeFileSync(
+        path.join(fixtureDir, file),
+        `globalThis[${JSON.stringify(globalName)}] = {
         init() {},
         get() { return () => ${JSON.stringify(value)}; }
       };`,
-    );
-  write('old.js', 'old');
-  write('new.js', 'new');
-  write('other.js', 'other host ran its own script');
-  const remote = (file: string) => ({
-    name,
-    entry: baseUrl + file,
-    entryGlobalName: globalName,
-  });
-  const stopMock = mockScriptDomResponse({ baseDir: fixtureDir, baseUrl });
-  const matched = deferred();
-  const release = deferred();
+      );
+    write('old.js', 'old');
+    write('other.js', 'other host ran its own script');
+    const remote = (file: string) => ({
+      name,
+      entry: baseUrl + file,
+      entryGlobalName: globalName,
+    });
+    const stopMock = mockScriptDomResponse({ baseDir: fixtureDir, baseUrl });
+    const paused = deferred();
+    const release = deferred();
+    let replaced = false;
+    const host = new ModuleFederation({
+      name: 'retiredReuseHost',
+      remotes: [remote('old.js')],
+      plugins: [
+        {
+          name: 'hold-old-match',
+          async afterMatchRemote({ remoteInfo }) {
+            if (
+              pause === 'before resolution' &&
+              remoteInfo?.entry === baseUrl + 'old.js'
+            ) {
+              paused.resolve();
+              await release.promise;
+            }
+          },
+          async afterLoadEntry() {
+            if (pause === 'after script execution' && !replaced) {
+              paused.resolve();
+              await release.promise;
+            }
+          },
+        },
+      ],
+    });
+    const original = host.loadRemote(`${name}/Card`);
+    try {
+      await Promise.race([paused.promise, original]);
+      replaced = true;
+      // Once the old script has executed, redeploy at the very same URL.
+      const nextFile = pause === 'after script execution' ? 'old.js' : 'new.js';
+      write(nextFile, 'new');
+      host.registerRemotes([remote(nextFile)], { force: true });
+      await expect(host.loadRemote(`${name}/Card`)).resolves.toBe('new');
+      release.resolve();
+      await expect(original).resolves.toBe('old');
+
+      const otherHost = new ModuleFederation({
+        name: 'retiredReuseOtherHost',
+        remotes: [remote('other.js')],
+      });
+      await expect(otherHost.loadRemote(`${name}/Card`)).resolves.toBe('new');
+    } finally {
+      release.resolve();
+      await Promise.allSettled([original]);
+      Reflect.deleteProperty(CurrentGlobal, globalName);
+      stopMock();
+      removeScriptTags();
+      rmSync(fixtureDir, { recursive: true, force: true });
+    }
+  },
+);
+
+it('shares a pending script element across separate registration loads', async () => {
+  const remote = {
+    name: 'sharedScriptRemote',
+    entry: 'https://shared-script.invalid/entry.js',
+    entryGlobalName: 'sharedScriptContainer',
+  };
+  const id = remote.name + '/Card';
+  const requested = deferred();
+  const replacementStarted = deferred();
+  let requests = 0;
+  let scripts = 0;
   const host = new ModuleFederation({
-    name: 'retiredReuseHost',
-    remotes: [remote('old.js')],
+    name: 'sharedScriptHost',
+    remotes: [remote],
     plugins: [
       {
-        name: 'hold-old-match',
-        async afterMatchRemote({ remoteInfo }) {
-          if (remoteInfo?.entry === baseUrl + 'old.js') {
-            matched.resolve();
-            await release.promise;
-          }
+        name: 'observe-shared-script',
+        loadEntry() {
+          if (++requests === 2) replacementStarted.resolve();
+        },
+        createScript() {
+          scripts++;
+          requested.resolve();
         },
       },
     ],
   });
-  const original = host.loadRemote(`${name}/Card`);
+  const original = host.loadRemote(id);
+  let replacement: Promise<unknown> | undefined;
   try {
-    await Promise.race([matched.promise, original]);
-    host.registerRemotes([remote('new.js')], { force: true });
-    await expect(host.loadRemote(`${name}/Card`)).resolves.toBe('new');
-    release.resolve();
-    await original;
-
-    const otherHost = new ModuleFederation({
-      name: 'retiredReuseOtherHost',
-      remotes: [remote('other.js')],
+    await Promise.race([requested.promise, original]);
+    host.registerRemotes([remote], { force: true });
+    replacement = host.loadRemote(id);
+    await Promise.race([replacementStarted.promise, replacement]);
+    // Dispatch load after both request hooks have reached the DOM loader.
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const script = document.querySelector<HTMLScriptElement>(
+      `script[src="${remote.entry}"]`,
+    );
+    Reflect.set(CurrentGlobal, remote.entryGlobalName, {
+      init() {},
+      get: () => () => 'shared',
     });
-    await expect(otherHost.loadRemote(`${name}/Card`)).resolves.toBe('new');
+    script?.onload?.(new Event('load'));
+    await expect(Promise.all([original, replacement])).resolves.toEqual([
+      'shared',
+      'shared',
+    ]);
+    expect(scripts).toBe(1);
+    const observer = new ModuleFederation({
+      name: 'sharedScriptObserver',
+      remotes: [{ ...remote, entry: 'https://shared-script.invalid/other.js' }],
+    });
+    await expect(observer.loadRemote(id)).resolves.toBe('shared');
   } finally {
-    release.resolve();
-    await Promise.allSettled([original]);
-    Reflect.deleteProperty(CurrentGlobal, globalName);
-    stopMock();
+    Reflect.deleteProperty(CurrentGlobal, remote.entryGlobalName);
     removeScriptTags();
-    rmSync(fixtureDir, { recursive: true, force: true });
   }
 });
