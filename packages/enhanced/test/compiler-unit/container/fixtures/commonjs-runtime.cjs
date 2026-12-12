@@ -67,8 +67,9 @@ async function compile(webpack, ModuleFederationPlugin, context, options) {
 
 async function main() {
   const previousCwd = process.cwd();
-  const context = fs.mkdtempSync(
-    path.join(os.tmpdir(), 'mf-commonjs-runtime-'),
+  // Webpack resolves symlinks, including macOS's /var temporary directory.
+  const context = fs.realpathSync(
+    fs.mkdtempSync(path.join(os.tmpdir(), 'mf-commonjs-runtime-')),
   );
   try {
     fs.writeFileSync(
