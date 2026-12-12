@@ -111,15 +111,8 @@ export function getSharedIdentity(
   const webpackConsume = identifier.startsWith('consume-shared-module|')
     ? identifier.split('|')
     : undefined;
-  // The layer is the last field. A `||` range or an array scope adds fields
-  // before it.
-  const webpackLayer = webpackConsume?.at(-1);
-  const layer = webpackConsume
-    ? (moduleLayer ??
-      (webpackLayer === 'undefined' || webpackLayer === 'null'
-        ? undefined
-        : webpackLayer))
-    : readableLayer;
+  // Native consume identifiers end with eager. Stats carry the actual layer.
+  const layer = webpackConsume ? (moduleLayer ?? undefined) : readableLayer;
   const suffix = identifier.match(/ \[identity:(.*)\]$/)?.[1];
   if (suffix) {
     const bytes = Buffer.from(suffix);
@@ -190,7 +183,11 @@ export function getSharedIdentity(
   return { key, name, layer, shareScope };
 }
 
-function getSharedModuleName(name: string, identifier?: string): string {
+function getSharedModuleName(
+  name: string,
+  identifier?: string,
+  moduleLayer?: string | null,
+): string {
   const identity = getSharedIdentity(
     identifier?.includes(' [identity:') ||
       identifier?.startsWith('consume-shared-module|') ||
@@ -198,6 +195,7 @@ function getSharedModuleName(name: string, identifier?: string): string {
       ? identifier
       : name,
     3,
+    moduleLayer,
   );
   return identity.layer !== undefined || identity.shareScope !== 'default'
     ? identity.key
@@ -262,7 +260,11 @@ export function getSharedModules(
           if (sharedModule.name === module.issuerName) {
             entryContentModuleNames.push(sharedModule.name!);
             sum.push([
-              getSharedModuleName(module.issuerName!, sharedModule.identifier),
+              getSharedModuleName(
+                module.issuerName!,
+                sharedModule.identifier,
+                sharedModule.layer,
+              ),
               module,
             ]);
             return sum;
@@ -294,6 +296,7 @@ export function getSharedModules(
                     getSharedModuleName(
                       entryReExportModule.name!,
                       entryReExportModule.identifier,
+                      entryReExportModule.layer,
                     ),
                     module,
                   ]);
