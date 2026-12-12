@@ -665,6 +665,29 @@ class ConsumeSharedPlugin {
           },
         );
 
+        // On a rebuild, a cached ConsumeSharedModule still carries the buildMeta copied
+        // from its fallback on the previous build. Webpack's export analysis would then
+        // treat it as an ES module with no exports of its own, so an export-star
+        // re-export of it loses the shared package's exports (#5273). Clear the copied
+        // metadata before FlagDependencyExportsPlugin (stage 0) runs; it is copied
+        // again at stage 10 below.
+        compilation.hooks.finishModules.tap(
+          {
+            name: PLUGIN_NAME,
+            stage: -1,
+          },
+          (modules) => {
+            for (const module of modules) {
+              if (
+                module instanceof ConsumeSharedModule &&
+                module.options.import
+              ) {
+                module.buildMeta = {};
+              }
+            }
+          },
+        );
+
         // Add finishModules hook to copy buildMeta/buildInfo from fallback modules *after* webpack's export analysis
         // Running earlier causes failures, so we intentionally execute later than plugins like FlagDependencyExportsPlugin.
         // This still follows webpack's pattern used by FlagDependencyExportsPlugin and InferAsyncModulesPlugin, but with a
