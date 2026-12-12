@@ -90,7 +90,10 @@ export function snapshotPlugin(): ModuleFederationRuntimePlugin {
             preloadAssets(
               remoteInfo,
               origin,
-              assets,
+              // A superseded load requests its entry through its own Module.
+              origin.snapshotHandler.isSupersededSnapshot(remoteSnapshot)
+                ? { ...assets, entryAssets: [] }
+                : assets,
               false,
               {
                 initiator: 'loadRemote',

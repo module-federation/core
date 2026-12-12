@@ -392,10 +392,6 @@ describe('manifest loading retry', () => {
         plugins: [
           {
             name: 'fallback-finishes-first',
-            beforePreloadRemote({ preloadOps }) {
-              // Leave entry loading to the Module of each load.
-              preloadOps.length = 0;
-            },
             async errorLoadRemote({ lifecycle, id }) {
               if (lifecycle === 'afterResolve' && id === remote.url) {
                 fallbackManifest.resolve();
