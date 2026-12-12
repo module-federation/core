@@ -28,6 +28,7 @@ const USE_EXPOSES =
 
 const bundlerRuntime = {
   supportsSharedIdentity: USE_SHARED,
+  supportsDeclaredShareScopes: USE_SHARED,
   remotes: USE_REMOTE ? remotes : undefined,
   consumes: USE_SHARED ? consumes : undefined,
   I: USE_SHARED ? initializeSharing : undefined,
