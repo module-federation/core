@@ -18,6 +18,7 @@ import {
   error,
   optionsToMFContext,
   getRemoteInfo,
+  getFMId,
 } from '../../utils';
 import {
   getGlobalSnapshot,
@@ -300,8 +301,8 @@ export class SnapshotHandler {
     return getGlobalRemoteInfo(moduleInfo, this.HostInstance);
   }
 
-  // Drop the manifests a removed remote loaded, so that the registration
-  // replacing it fetches them again.
+  // Drop the manifests a removed remote loaded and the snapshots published
+  // from them, so that the registration replacing it fetches them again.
   removeManifests(remote: Remote): void {
     const manifestUrls =
       this.overriddenManifestUrls.get(remote.name) || new Set<string>();
@@ -312,6 +313,7 @@ export class SnapshotHandler {
     manifestUrls.forEach((manifestUrl) => {
       this.manifestCache.delete(manifestUrl);
       delete this.manifestLoading[manifestUrl];
+      delete getGlobalSnapshot()[getFMId({ ...remote, entry: manifestUrl })];
     });
   }
 

@@ -107,13 +107,17 @@ const build = (request: number) => ({
   expose: './Card',
 });
 
-// Points `remoteName` at `overrideUrl` and serves a new build on every fetch.
-function overrideManifestUrl(overrideUrl: string) {
+// Points remotes configured at `configuredUrl` to `overrideUrl`, and serves a
+// new build on every fetch.
+function overrideManifestUrl(configuredUrl: string, overrideUrl: string) {
   const fetched: string[] = [];
   const plugin: ModuleFederationRuntimePlugin = {
     name: 'override-manifest-url',
     loadSnapshot(args) {
-      if (args.moduleInfo.name !== remoteName) return args;
+      const { moduleInfo } = args;
+      if (!('entry' in moduleInfo) || moduleInfo.entry !== configuredUrl) {
+        return args;
+      }
       return {
         ...args,
         remoteSnapshot: { remoteEntry: overrideUrl, version: overrideUrl },
@@ -462,7 +466,7 @@ describe('manifest loading retry', () => {
       const configuredUrl = 'http://configured.invalid/mf-manifest.json';
       const overrideUrl = 'http://override.invalid/mf-manifest.json';
       const unrelatedUrl = 'http://unrelated.invalid/mf-manifest.json';
-      const override = overrideManifestUrl(overrideUrl);
+      const override = overrideManifestUrl(configuredUrl, overrideUrl);
       const blocked = deferred();
       const release = deferred();
       const host = createHost(configuredUrl, [
@@ -529,4 +533,18 @@ describe('manifest loading retry', () => {
     },
     3000,
   );
+
+  it('fetches the manifest when a remote is registered at the URL it was overridden to', async () => {
+    const configuredUrl = 'http://configured.invalid/mf-manifest.json';
+    const overrideUrl = 'http://override.invalid/mf-manifest.json';
+    const override = overrideManifestUrl(configuredUrl, overrideUrl);
+    const host = createHost(configuredUrl, [override.plugin]);
+    await expect(host.loadRemote(remoteId)).resolves.toEqual(build(1));
+
+    host.registerRemotes([{ name: remoteName, entry: overrideUrl }], {
+      force: true,
+    });
+    await expect(host.loadRemote(remoteId)).resolves.toEqual(build(2));
+    expect(override.fetched).toEqual([overrideUrl, overrideUrl]);
+  });
 });
