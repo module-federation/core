@@ -1,5 +1,8 @@
 import helpersDefault, { type IGlobalUtils, type IShareUtils } from './helpers';
-import { Module as RemoteModule } from './module';
+import {
+  moduleWithLegacyPlatform,
+  type Module as RemoteModule,
+} from './module';
 import { UnavailableRemoteModule, disabledRemote } from './remote/disabled';
 import { disabledShared } from './shared/disabled';
 import { FederationCore, unavailablePlatform } from './core';
@@ -28,7 +31,7 @@ const Module = (
   typeof FEDERATION_OPTIMIZE_NO_REMOTE === 'boolean' &&
   FEDERATION_OPTIMIZE_NO_REMOTE
     ? UnavailableRemoteModule
-    : RemoteModule
+    : moduleWithLegacyPlatform(universal)
 ) as typeof RemoteModule;
 
 // The full root selects its built-in platform through ENV_TARGET. Keep its

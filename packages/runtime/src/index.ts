@@ -7,7 +7,7 @@ import {
 import { createInstance as createInstanceWith, initInstance } from './instance';
 import { getInstance as getComposedInstance } from './api';
 import {
-  assertExternalRuntimeCapabilities,
+  assertRuntimeCapabilities,
   constructWithExternalRuntimeValidation,
 } from './external-runtime';
 
@@ -47,10 +47,8 @@ export function createInstance(options: UserOptions): ModuleFederation {
 }
 
 export function init(options: UserOptions): ModuleFederation {
-  return initInstance(
-    options,
-    constructWithDebugOverride,
-    assertExternalRuntimeCapabilities,
+  return initInstance(options, constructWithDebugOverride, (instance) =>
+    assertRuntimeCapabilities(instance, options),
   );
 }
 
