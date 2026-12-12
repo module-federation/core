@@ -199,10 +199,15 @@ function waitForLinkPreload({
             url: hookUrl,
           },
         });
-        if (res instanceof HTMLLinkElement) {
+        if (!res) return;
+        if (
+          res instanceof HTMLLinkElement ||
+          'link' in res ||
+          'timeout' in res
+        ) {
           return res;
         }
-        return res;
+        return;
       },
       needDeleteLink,
     });
@@ -243,7 +248,7 @@ function waitForScriptPreload({
         );
       },
       attrs,
-      createScriptHook: (hookUrl: string, hookAttrs: any) => {
+      createScriptHook: (hookUrl, hookAttrs) => {
         const res = host.loaderHook.lifecycle.createScript.emit({
           url: hookUrl,
           attrs: hookAttrs,
@@ -253,10 +258,15 @@ function waitForScriptPreload({
             url: hookUrl,
           },
         });
-        if (res instanceof HTMLScriptElement) {
+        if (!res) return;
+        if (
+          res instanceof HTMLScriptElement ||
+          'script' in res ||
+          'timeout' in res
+        ) {
           return res;
         }
-        return res;
+        return;
       },
       needDeleteScript: true,
     });
