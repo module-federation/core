@@ -100,6 +100,11 @@
           "webpack": "5.104.1"
         }
       },
+      "metro-config@0.82.5": {
+        "dependencies": {
+          "metro-resolver": "0.82.5"
+        }
+      },
       "react-server-dom-webpack@19.2.4": {
         "peerDependencies": {
           "react": ">=18",
@@ -241,7 +246,7 @@
     "concurrently": "8.2.2",
     "copy-webpack-plugin": "11.0.0",
     "css-loader": "^6.11.0",
-    "cypress": "16.3.0",
+    "cypress": "16.4.0",
     "directory-tree": "3.5.2",
     "esbuild": "0.28.1",
     "eslint": "9.39.3",

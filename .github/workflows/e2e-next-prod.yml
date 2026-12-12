@@ -39,7 +39,7 @@ jobs:
             ${{ runner.os }}-turbo-
 
       - name: Install Cypress
-        run: npx cypress install
+        run: pnpm exec cypress install
 
       - name: Build shared packages
         run: pnpm run build:packages

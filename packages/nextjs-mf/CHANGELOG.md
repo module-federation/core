@@ -1,5 +1,48 @@
 # @module-federation/nextjs-mf
 
+## 8.9.4
+
+### Patch Changes
+
+- Updated dependencies [3365035]
+  - @module-federation/enhanced@2.9.7
+  - @module-federation/webpack-bundler-runtime@2.9.7
+  - @module-federation/node@2.7.57
+  - @module-federation/runtime@2.9.7
+  - @module-federation/sdk@2.9.7
+  - @module-federation/runtime-core@2.9.7
+
+## 8.9.3
+
+### Patch Changes
+
+- Updated dependencies [ba09a8c]
+- Updated dependencies [d9bff6d]
+- Updated dependencies [b14966f]
+  - @module-federation/runtime-core@2.9.6
+  - @module-federation/node@2.7.56
+  - @module-federation/runtime@2.9.6
+  - @module-federation/enhanced@2.9.6
+  - @module-federation/webpack-bundler-runtime@2.9.6
+  - @module-federation/sdk@2.9.6
+
+## 8.9.2
+
+### Patch Changes
+
+- Updated dependencies [d6cd24b]
+- Updated dependencies [394619a]
+- Updated dependencies [394619a]
+- Updated dependencies [5c54699]
+- Updated dependencies [394619a]
+- Updated dependencies [394619a]
+  - @module-federation/enhanced@2.9.5
+  - @module-federation/runtime-core@2.9.5
+  - @module-federation/webpack-bundler-runtime@2.9.5
+  - @module-federation/sdk@2.9.5
+  - @module-federation/node@2.7.55
+  - @module-federation/runtime@2.9.5
+
 ## 8.9.1
 
 ### Patch Changes
