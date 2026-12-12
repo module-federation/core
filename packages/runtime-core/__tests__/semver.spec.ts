@@ -253,3 +253,31 @@ describe('compact range boundaries', () => {
     expect(satisfy(version, range)).toBe(expected);
   });
 });
+
+describe('>=0.0.0 ranges', () => {
+  test('match any release version', () => {
+    expect(satisfy('1.2.3', '>=0.0.0')).toBe(true);
+    expect(satisfy('0.0.0', '>=0.0.0')).toBe(true);
+    expect(satisfy('1.2.3', '>= 0.0.0')).toBe(true);
+    expect(satisfy('1.2.3', '>=0')).toBe(true);
+    expect(satisfy('1.2.3', '>=0.0')).toBe(true);
+    expect(satisfy('1.2.3', '>=0.x')).toBe(true);
+  });
+
+  test('match in either side of an OR range', () => {
+    expect(satisfy('1.2.3', '>=0.0.0 || ^5.0.0')).toBe(true);
+    expect(satisfy('1.2.3', '^5.0.0 || >=0.0.0')).toBe(true);
+  });
+
+  test('keep the other comparators of an AND range', () => {
+    expect(satisfy('1.2.3', '>=0.0.0 <2.0.0')).toBe(true);
+    expect(satisfy('2.0.0', '>=0.0.0 <2.0.0')).toBe(false);
+    expect(satisfy('1.2.3', '>=0.0.1')).toBe(true);
+    expect(satisfy('1.2.3', '*')).toBe(true);
+  });
+
+  test('match pre-release versions like *', () => {
+    expect(satisfy('3.0.0-beta.1', '*')).toBe(true);
+    expect(satisfy('3.0.0-beta.1', '>=0.0.0')).toBe(true);
+  });
+});

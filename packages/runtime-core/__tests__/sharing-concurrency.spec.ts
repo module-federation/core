@@ -102,7 +102,7 @@ describe('shared acquisition callback boundaries', () => {
       const acquisition = deferred<Factory>();
       const entered = deferred<void>();
       let selected!: Shared;
-      let receiver: unknown;
+      let receivedSelected = false;
       let observedSelected: Shared | undefined;
       let resolutions = 0;
       const federation = new ModuleFederation({
@@ -112,7 +112,7 @@ describe('shared acquisition callback boundaries', () => {
             version: '1.0.0',
             shareConfig: { requiredVersion: false },
             get: function (this: unknown) {
-              receiver = this;
+              receivedSelected = this === selected;
               federation.options.name = 'renamed-during-get';
               entered.resolve();
               return acquisition.promise;
@@ -144,13 +144,13 @@ describe('shared acquisition callback boundaries', () => {
 
       const pending = federation.loadShare<SharedValue>('pkg');
       await entered.promise;
-      expect(receiver).toBe(selected);
+      expect(receivedSelected).toBe(true);
       const registered = federation.shareScopeMap.default.pkg['1.0.0'];
       expect(registered.from).toBe('renamed-during-get');
       expect(registered.loading).toBeInstanceOf(Promise);
 
-      // A local acquisition must update the current global record, even if
-      // another callback replaces it while this getter remains pending.
+      // A replacement made by a callback owns its own state. Completing the
+      // pending getter must only update the original registration.
       const replacement = { ...registered, from: 'replacement', useIn: [] };
       if (mode === 'local') {
         federation.shareScopeMap.default.pkg['1.0.0'] = replacement;
@@ -165,11 +165,13 @@ describe('shared acquisition callback boundaries', () => {
       expect(selected.loaded).toBe(true);
       expect(observedSelected).toBe(selected);
       if (mode === 'local') {
-        expect(resolutions).toBe(2);
+        expect(resolutions).toBe(1);
         expect(federation.shareScopeMap.default.pkg['1.0.0']).toBe(replacement);
-        expect(replacement.lib).toBe(factory);
-        expect(replacement.loaded).toBe(true);
-        expect(replacement.from).toBe(selected.from);
+        expect(registered.lib).toBe(factory);
+        expect(registered.loaded).toBe(true);
+        expect(replacement.lib).toBeFalsy();
+        expect(replacement.loaded).toBeFalsy();
+        expect(replacement.from).toBe('replacement');
       } else {
         expect(resolutions).toBe(1);
         expect(federation.shareScopeMap.default.pkg['1.0.0']).toBe(selected);

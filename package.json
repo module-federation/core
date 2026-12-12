@@ -100,6 +100,11 @@
           "webpack": "5.104.1"
         }
       },
+      "metro-config@0.82.5": {
+        "dependencies": {
+          "metro-resolver": "0.82.5"
+        }
+      },
       "react-server-dom-webpack@19.2.4": {
         "peerDependencies": {
           "react": ">=18",

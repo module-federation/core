@@ -389,38 +389,41 @@ export class SharedHandler {
         }
       }
 
+      if (typeof targetShared.get !== 'function') {
+        this.emitErrorLoadShare({
+          lifecycle: 'loadShare',
+          pkgName,
+          shareInfo: resolvedShareOptions,
+          recovered: true,
+          loadContext,
+        });
+        return false;
+      }
+      const publishedTargets: TreeShakingArgs[] | undefined = registeredShared
+        ? undefined
+        : [];
       const asyncLoadProcess = async () => {
         const factory = await targetShared.get!();
-        if (registeredShared) {
-          addUseIn(targetShared, host.options.name);
-          targetShared.loaded = true;
-          targetShared.lib = factory;
-        } else {
-          targetShared.lib = factory;
-          targetShared.loaded = true;
-          addUseIn(targetShared, host.options.name);
-          const { shared: gShared, useTreesShaking: gUseTreeShaking } =
-            getRegisteredShare(
-              this.shareScopeMap,
-              pkgName,
-              resolvedShareOptions,
-              this.hooks.lifecycle.resolveShare,
-              loadContext,
-            ) || {};
-          if (gShared) {
-            const targetGShared = directShare(gShared, gUseTreeShaking);
-            targetGShared.lib = factory;
-            targetGShared.loaded = true;
-            gShared.from = resolvedShareOptions.from;
+        addUseIn(targetShared, host.options.name);
+        targetShared.loaded = true;
+        targetShared.lib = factory;
+        // Only complete fallback records that still own this acquisition.
+        if (publishedTargets) {
+          for (const target of publishedTargets) {
+            if (target.loading === loading && !target.lib) {
+              target.lib = factory;
+              target.loaded = true;
+            }
           }
         }
         return factory as () => T;
       };
-      const loading = asyncLoadProcess();
+      const loading: Promise<() => T> = asyncLoadProcess();
       this.setShared({
         pkgName,
         loaded: false,
         shared: selectedShared,
+        publishedTargets,
         from: host.options.name,
         lib: null,
         loading,
@@ -744,6 +747,7 @@ export class SharedHandler {
     loaded,
     get,
     treeShaking,
+    publishedTargets,
   }: {
     pkgName: string;
     shared: Shared;
@@ -753,6 +757,7 @@ export class SharedHandler {
     loading?: Shared['loading'];
     get?: Shared['get'];
     treeShaking?: TreeShakingArgs;
+    publishedTargets?: TreeShakingArgs[];
   }): void {
     const { version, scope = 'default', ...shareInfo } = shared;
     const scopes: string[] = Array.isArray(scope) ? scope : [scope];
@@ -774,6 +779,9 @@ export class SharedHandler {
       merge(targetShared, 'loading', loading);
       merge(targetShared, 'get', get);
       merge(targetShared, 'lib', lib);
+      if (loading && targetShared.loading === loading) {
+        publishedTargets?.push(targetShared);
+      }
     };
     scopes.forEach((sc) => {
       const scope =
