@@ -97,6 +97,7 @@ class Module {
   remoteEntryExports?: RemoteEntryExports;
   lib: RemoteEntryExports | undefined = undefined;
   host: ModuleFederation;
+  private readonly isDetached?: () => boolean;
   private readonly onEntrySettled?: (
     module: Module,
     installedGlobal: boolean,
@@ -105,14 +106,17 @@ class Module {
   constructor({
     remoteInfo,
     host,
+    isDetached,
     onEntrySettled,
   }: {
     remoteInfo: RemoteInfo;
     host: ModuleFederation;
+    isDetached?: () => boolean;
     onEntrySettled?: (module: Module, installedGlobal: boolean) => void;
   }) {
     this.remoteInfo = remoteInfo;
     this.host = host;
+    this.isDetached = isDetached;
     this.onEntrySettled = onEntrySettled;
   }
 
@@ -136,6 +140,7 @@ class Module {
         remoteInfo: this.remoteInfo,
         remoteEntryExports: this.remoteEntryExports,
         resourceContext: effectiveResourceContext,
+        isDetached: this.isDetached,
       });
 
       assert(

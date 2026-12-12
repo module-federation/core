@@ -6,12 +6,7 @@ import {
   GlobalModuleInfo,
 } from '@module-federation/sdk';
 import { RUNTIME_004, runtimeDescMap } from '@module-federation/error-codes';
-import {
-  Global,
-  getInfoWithoutType,
-  globalLoading,
-  CurrentGlobal,
-} from '../global';
+import { Global, getInfoWithoutType, CurrentGlobal } from '../global';
 import {
   Options,
   UserOptions,
@@ -38,7 +33,7 @@ import {
   assert,
   error,
   getRemoteInfo,
-  getRemoteEntryUniqueKey,
+  clearRemoteEntry,
   getFMId,
   composeRemoteRequestId,
   matchRemoteWithNameAndExpose,
@@ -64,19 +59,6 @@ export interface LoadRemoteMatch {
   origin: ModuleFederation;
   remoteInfo: RemoteInfo;
   remoteSnapshot?: ModuleInfo;
-}
-
-function clearRemoteEntry(remoteInfo: RemoteInfo): void {
-  const key = remoteInfo.entryGlobalName as keyof typeof CurrentGlobal;
-  if (CurrentGlobal[key]) {
-    if (Object.getOwnPropertyDescriptor(CurrentGlobal, key)?.configurable) {
-      delete CurrentGlobal[key];
-    } else {
-      // @ts-ignore
-      CurrentGlobal[key] = undefined;
-    }
-  }
-  delete globalLoading[getRemoteEntryUniqueKey(remoteInfo)];
 }
 
 interface RemoteRegistration {
@@ -666,13 +648,16 @@ export class RemoteHandler {
     };
 
     if (!module) {
+      const isDetached = () =>
+        !this.isCurrentRegistration(rawRemote, registration);
       module = new Module({
         ...moduleOptions,
+        isDetached,
         onEntrySettled: (
           { remoteInfo: resolvedRemoteInfo },
           installedGlobal,
         ) => {
-          if (this.isCurrentRegistration(rawRemote, registration)) {
+          if (!isDetached()) {
             return;
           }
           if (installedGlobal) {
