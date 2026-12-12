@@ -147,6 +147,7 @@ export class SnapshotHandler {
   loaderHook: ModuleFederation['loaderHook'];
   manifestLoading: Record<string, Promise<ModuleInfo>> =
     Global.__FEDERATION__.__MANIFEST_LOADING__;
+  private readonly supersededSnapshots = new WeakSet<ModuleInfo>();
 
   constructor(HostInstance: ModuleFederation) {
     this.HostInstance = HostInstance;
@@ -265,11 +266,14 @@ export class SnapshotHandler {
         id: id || moduleInfo.name,
       });
       mSnapshot = await loading;
-      // The host may have registered this URL again while the request was pending.
-      gSnapshot =
-        this.manifestLoading[manifestUrl] === loading
-          ? setGlobalSnapshotInfoByModuleInfo(snapshotKey, mSnapshot)
-          : getGlobalSnapshot();
+      // A registration or a retry may have taken over this URL while the
+      // request was pending.
+      if (this.manifestLoading[manifestUrl] === loading) {
+        gSnapshot = setGlobalSnapshotInfoByModuleInfo(snapshotKey, mSnapshot);
+      } else {
+        this.supersededSnapshots.add(mSnapshot);
+        gSnapshot = getGlobalSnapshot();
+      }
     }
 
     await this.hooks.lifecycle.afterLoadSnapshot.emit({
@@ -284,6 +288,12 @@ export class SnapshotHandler {
       remoteSnapshot: mSnapshot,
       globalSnapshot: gSnapshot,
     };
+  }
+
+  // True when another request took over the manifest URL before the request
+  // behind this snapshot finished.
+  isSupersededSnapshot(remoteSnapshot: ModuleInfo): boolean {
+    return this.supersededSnapshots.has(remoteSnapshot);
   }
 
   getGlobalRemoteInfo(moduleInfo: Remote): {

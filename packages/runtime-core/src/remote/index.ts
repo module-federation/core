@@ -629,7 +629,7 @@ export class RemoteHandler {
         remoteInfo,
       });
 
-    const { remote, expose } = matchInfo;
+    const { remote, expose, remoteSnapshot } = matchInfo;
     assert(
       remote && expose,
       `The 'beforeRequest' hook was executed, but it failed to return the correct 'remote' and 'expose' values while loading ${idRes}.`,
@@ -638,6 +638,9 @@ export class RemoteHandler {
       rawRemote,
       registration,
     );
+    const isSupersededSnapshot =
+      !!remoteSnapshot &&
+      host.snapshotHandler.isSupersededSnapshot(remoteSnapshot);
     let module = isCurrentRegistration
       ? host.moduleCache.get(remote.name)
       : registration.module;
@@ -649,6 +652,7 @@ export class RemoteHandler {
 
     if (!module) {
       const isDetached = () =>
+        isSupersededSnapshot ||
         !this.isCurrentRegistration(rawRemote, registration);
       module = new Module({
         ...moduleOptions,
@@ -671,7 +675,7 @@ export class RemoteHandler {
           retiredEntries.add(resolvedRemoteInfo);
         },
       });
-      if (isCurrentRegistration) {
+      if (isCurrentRegistration && !isSupersededSnapshot) {
         host.moduleCache.set(remote.name, module);
       }
     }

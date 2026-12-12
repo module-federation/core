@@ -1,9 +1,14 @@
 import { once } from 'node:events';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from '@rstest/core';
 import type { Manifest } from '@module-federation/sdk';
 import { ModuleFederation, type ModuleFederationRuntimePlugin } from '../src';
-import { resetFederationGlobalInfo } from '../src/global';
+import { CurrentGlobal, resetFederationGlobalInfo } from '../src/global';
+import { mockScriptDomResponse } from './mock/mock-script';
+import { removeScriptTags } from './mock/utils';
 
 const remoteName = 'manifestRetryRemote';
 const remoteId = `${remoteName}/Card`;
@@ -352,6 +357,118 @@ describe('manifest loading retry', () => {
       release.resolve();
     }
   }, 3000);
+
+  it.each(['has loaded', 'is loading'] as const)(
+    'caches the retry entry when a superseded error fallback %s its own entry',
+    async (fallbackEntry) => {
+      const remote = await serveManifest({ status: 200, body: 'invalid JSON' });
+      const fixtureDir = mkdtempSync(path.join(tmpdir(), 'mf-manifest-retry-'));
+      // Both entries install the same container global.
+      const write = (file: string, value: string) =>
+        writeFileSync(
+          path.join(fixtureDir, file),
+          `globalThis[${JSON.stringify(remoteName)}] = {
+            init() {},
+            get() { return () => ${JSON.stringify(value)}; }
+          };`,
+        );
+      write('remote-entry.js', 'retry');
+      write('fallback-entry.js', 'fallback');
+      const stopMock = mockScriptDomResponse({
+        baseDir: fixtureDir,
+        baseUrl: new URL('.', remote.url).href,
+      });
+      const fallback = manifest();
+      fallback.metaData.remoteEntry.name = 'fallback-entry.js';
+      const fallbackManifest = deferred();
+      const releaseFallbackManifest = deferred();
+      const retryManifest = deferred();
+      const releaseRetryManifest = deferred();
+      const fallbackEntryLoaded = deferred();
+      const releaseFallbackEntry = deferred();
+      const host = new ModuleFederation({
+        name: 'supersededFallbackHost',
+        remotes: [{ name: remoteName, entry: remote.url }],
+        plugins: [
+          {
+            name: 'fallback-finishes-first',
+            beforePreloadRemote({ preloadOps }) {
+              // Leave entry loading to the Module of each load.
+              preloadOps.length = 0;
+            },
+            async errorLoadRemote({ lifecycle, id }) {
+              if (lifecycle === 'afterResolve' && id === remote.url) {
+                fallbackManifest.resolve();
+                await releaseFallbackManifest.promise;
+                return fallback;
+              }
+            },
+            async afterLoadManifest({ manifestJson }) {
+              if (
+                manifestJson?.metaData.remoteEntry.name === 'remote-entry.js'
+              ) {
+                retryManifest.resolve();
+                await releaseRetryManifest.promise;
+              }
+            },
+            async afterLoadEntry({ remoteInfo }) {
+              if (
+                fallbackEntry === 'is loading' &&
+                remoteInfo.entry.endsWith('fallback-entry.js')
+              ) {
+                fallbackEntryLoaded.resolve();
+                await releaseFallbackEntry.promise;
+              }
+            },
+          },
+        ],
+      });
+      const first = host.loadRemote(remoteId);
+      let retry: Promise<unknown> | undefined;
+      let timeout: ReturnType<typeof setTimeout> | undefined;
+      try {
+        await Promise.race([fallbackManifest.promise, first]);
+        retry = host.loadRemote(remoteId);
+        await Promise.race([retryManifest.promise, retry]);
+        releaseFallbackManifest.resolve();
+        // The fallback load now finishes or holds the container it installed.
+        await Promise.race([fallbackEntryLoaded.promise, first]);
+        releaseRetryManifest.resolve();
+        // A retry that joined the fallback's entry cannot settle before it.
+        const retrySettled = await Promise.race([
+          retry.then(() => true),
+          new Promise<boolean>((resolve) => {
+            timeout = setTimeout(() => resolve(false), 500);
+          }),
+        ]);
+        releaseFallbackEntry.resolve();
+        expect({
+          retrySettled,
+          first: await first,
+          retry: await retry,
+          later: await host.loadRemote(remoteId),
+          requests: remote.requests(),
+        }).toEqual({
+          retrySettled: true,
+          first: 'fallback',
+          retry: 'retry',
+          later: 'retry',
+          requests: 2,
+        });
+      } finally {
+        clearTimeout(timeout);
+        releaseFallbackManifest.resolve();
+        releaseRetryManifest.resolve();
+        releaseFallbackEntry.resolve();
+        await Promise.allSettled([first, retry]);
+        Reflect.deleteProperty(CurrentGlobal, remoteName);
+        stopMock();
+        removeScriptTags();
+        rmSync(fixtureDir, { recursive: true, force: true });
+      }
+    },
+    3000,
+  );
 
   it('does not publish an error fallback after the remote is registered again', async () => {
     const remote = await serveManifest('disconnect');
