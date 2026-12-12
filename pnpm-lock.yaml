@@ -4178,6 +4178,9 @@ importers:
       '@rspack/core':
         specifier: 2.1.10
         version: 2.1.10(@module-federation/runtime-tools@packages+runtime-tools)(@swc/helpers@0.5.24)
+      '@rspack/core-release':
+        specifier: npm:@rspack/core@2.3.3
+        version: '@rspack/core@2.3.3(@module-federation/runtime-tools@packages+runtime-tools)(@swc/helpers@0.5.24)'
       typescript:
         specifier: 7.0.2
         version: 7.0.2
