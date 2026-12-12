@@ -25,11 +25,8 @@ interface Context {
 }
 
 function getRuntimePluginPath(): string {
-  return require.resolve(
-    process.env.IS_ESM_BUILD === 'true'
-      ? '../runtimePlugin.mjs'
-      : '../runtimePlugin.js',
-  );
+  // The plugin is bundled with the ESM runtime, regardless of this wrapper's format.
+  return require.resolve('../runtimePlugin.mjs');
 }
 
 /**

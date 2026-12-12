@@ -380,7 +380,7 @@ export const deleteChunk = (
 };
 
 // Hoisted function to set up webpack script loader
-const NO_NODE_LOADER_MESSAGE =
+const NO_NODE_LOADER =
   'No Node script loader: the federation instance needs a node or universal platform to load remote entries in Node.';
 
 export const setupScriptLoader = (): void => {
@@ -393,27 +393,35 @@ export const setupScriptLoader = (): void => {
     if (!key || chunkId)
       throw new Error(`__webpack_require__.l name is required for ${url}`);
     const { instance, runtime } = __webpack_require__.federation;
-    const platform = instance?.platform as
-      | (ModuleFederation['platform'] & { loadScriptNode?: LoadScriptNode })
+    if (!instance) {
+      done(
+        new Error(
+          `Cannot load ${url}: there is no federation instance; the federation runtime has not been initialized.`,
+        ),
+      );
+      return;
+    }
+    // Older runtimes expose the loader on their namespace. An explicit platform
+    // remains authoritative, even when it intentionally has no Node loader.
+    const loader = (instance.platform ?? runtime) as
+      | { loadScriptNode?: LoadScriptNode }
       | undefined;
-    const info = { attrs: { globalName: key } };
-    (platform?.loadScriptNode
-      ? platform.loadScriptNode(url, info)
-      : runtime?.loadScriptNode
-        ? runtime.loadScriptNode(url, info)
-        : Promise.reject(new Error(NO_NODE_LOADER_MESSAGE))
-    )
-      .then((res) => {
-        const enhancedRemote =
-          __webpack_require__.federation.instance.initRawContainer(
-            key,
-            url,
-            res,
-          );
-        new Function('return globalThis')()[key] = enhancedRemote;
-        done(enhancedRemote);
-      })
-      .catch(done);
+    if (!loader?.loadScriptNode) {
+      done(new Error(NO_NODE_LOADER));
+      return;
+    }
+    try {
+      loader
+        .loadScriptNode(url, { attrs: { globalName: key } })
+        .then((res) => {
+          const enhancedRemote = instance.initRawContainer(key, url, res);
+          new Function('return globalThis')()[key] = enhancedRemote;
+          done(enhancedRemote);
+        })
+        .catch(done);
+    } catch (error) {
+      done(error);
+    }
   };
 };
 

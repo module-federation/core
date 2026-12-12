@@ -17,7 +17,7 @@ const nativeEsmCompiler = process.env.MF_RSPACK_ESM_CORE;
 const shared = {
   'shared-lib': { singleton: true, requiredVersion: '^1.0.0' },
 };
-const experiments = { composedRuntime: true };
+const experiments = {};
 const fullRoot =
   /\/(?:runtime|runtime-core|webpack-bundler-runtime)\/dist\/index\.(?:js|cjs)$/;
 
@@ -25,9 +25,7 @@ async function compileAndRun(
   expectedNativeEntry: string,
   rspackCore?: string,
   publicRoot = false,
-  full = false,
 ) {
-  const selectedExperiments = full ? { composedRuntime: false } : experiments;
   const outRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'mf-native-bridge-'));
   const server = http.createServer((request, response) => {
     const filename = path.join(
@@ -62,7 +60,7 @@ async function compileAndRun(
                 library: { type: 'commonjs-module', name: 'remoteApp' },
                 exposes: { './Button': './remote/Button.js' },
                 shared,
-                experiments: selectedExperiments,
+                experiments,
               },
             },
             {
@@ -79,7 +77,7 @@ async function compileAndRun(
                     '/remote/remoteEntry.js',
                 },
                 shared,
-                experiments: selectedExperiments,
+                experiments,
               },
             },
           ],
@@ -93,25 +91,18 @@ async function compileAndRun(
     for (const [index, build] of builds.entries()) {
       expect(build.errors).toEqual([]);
       expect(build.warnings).toEqual([]);
-      if (full) {
-        expect(build.bootstrapRequests).toEqual([]);
-        expect(build.modules).toContain(
-          expectedNativeEntry.split(path.sep).join('/'),
-        );
-      } else {
-        expect(build.bootstrapRequests).toEqual([
-          expectedNativeEntry.split(path.sep).join('/'),
-        ]);
-      }
+      expect(build.bootstrapRequests).toEqual([
+        expectedNativeEntry.split(path.sep).join('/'),
+      ]);
       expect(
         build.modules.filter((filename: string) =>
           filename.includes('/.federation/rspack/'),
         ),
-      ).toHaveLength(full ? 0 : 1);
+      ).toHaveLength(1);
       const fullRoots = build.modules.filter((filename: string) =>
         fullRoot.test(filename),
       );
-      if (full || (publicRoot && index === 1)) {
+      if (publicRoot && index === 1) {
         expect(fullRoots.length).toBeGreaterThan(0);
       } else {
         expect(fullRoots).toEqual([]);
@@ -146,7 +137,6 @@ async function compileAndRun(
       );
       expect(value.apiIdentity).toBe(true);
       expect(value.namespaceIdentity).toBe(true);
-      if (full) expect(value.generatedFullApiIdentity).toBe(true);
     }
   } finally {
     await new Promise<void>((resolve, reject) =>
@@ -194,20 +184,6 @@ it('preserves legacy default and named full-runtime imports with the installed n
         paths,
       ),
       nativeEsmCompiler,
-      true,
-    ),
-);
-
-(nativeEsmCompiler ? it : it.skip)(
-  'preserves full-runtime and public-instance identity without composition on the native public-entry compiler',
-  () =>
-    compileAndRun(
-      localRequire.resolve(
-        '@module-federation/webpack-bundler-runtime/bundler',
-        paths,
-      ),
-      nativeEsmCompiler,
-      true,
       true,
     ),
 );

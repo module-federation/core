@@ -18,6 +18,7 @@ import {
   type GraphModule,
   type Participant,
   type RuntimeFamily,
+  type RuntimeMode,
 } from '@module-federation/managers';
 import {
   composeKeyWithSeparator,
@@ -41,10 +42,10 @@ export interface ComposedEntry {
 
 interface Outcome {
   family?: RuntimeFamily;
+  mode: RuntimeMode;
   plan?: CompositionPlan;
   imports?: CompositionImports;
   entry?: ComposedEntry;
-  legacyReason?: string;
 }
 
 export interface CompositionSlot {
@@ -95,6 +96,21 @@ function slotOf(compiler: Compiler): CompositionSlot {
   });
 }
 
+/** The build id both bootstraps pass as options.id: only with one ModuleFederationPlugin. */
+export function buildIdOf(
+  compiler: Compiler,
+  { name }: { name?: string },
+): string | undefined {
+  const federationPlugins = compiler.options.plugins.filter(
+    (plugin) =>
+      !!plugin &&
+      (plugin as { name?: unknown }).name === 'ModuleFederationPlugin',
+  ).length;
+  return name && federationPlugins < 2
+    ? composeKeyWithSeparator(name, utils.getBuildVersion())
+    : undefined;
+}
+
 export const composedEntryOf = (compiler: Compiler) =>
   (compiler as SlotCompiler)[SLOT]?.entry;
 
@@ -116,16 +132,9 @@ class FederationCompositionPlugin {
   ) {}
 
   static registerOwner(compiler: Compiler, options: Options): void {
-    const parent = compiler.parentCompilation?.compiler as
-      | SlotCompiler
-      | undefined;
-    if (
-      compiler.parentCompilation &&
-      (options.experiments?.composedRuntime ||
-        parent?.[SLOT]?.owners?.some((owner) => owner.composedRuntime))
-    ) {
+    if (compiler.parentCompilation) {
       throw new Error(
-        `ModuleFederationPlugin ${JSON.stringify(options.name)} cannot own a federation runtime on a child compiler when it or its parent uses composedRuntime. Configure federation on the parent or use a separate top-level compiler.`,
+        `ModuleFederationPlugin ${JSON.stringify(options.name)} cannot own a federation runtime on a child compiler. Configure federation on the parent or use a separate top-level compiler.`,
       );
     }
     const slot = slotOf(compiler);
@@ -134,7 +143,7 @@ class FederationCompositionPlugin {
       name: options.name || '(unnamed)',
       anchor: options.implementation ?? __dirname,
       platform: options.experiments?.optimization?.target ?? 'universal',
-      composedRuntime: Boolean(options.experiments?.composedRuntime),
+      composedRuntime: true,
       externalRuntime: Boolean(options.experiments?.externalRuntime),
       provideExternalRuntime: Boolean(
         options.experiments?.provideExternalRuntime,
@@ -181,8 +190,11 @@ class FederationCompositionPlugin {
     const plan = this._plan;
     if (!plan) {
       return {
-        legacyReason:
-          'the federation plan never ran: ModuleFederationPlugin was applied after afterResolvers or to a child compiler',
+        mode: {
+          mode: 'legacy',
+          reason:
+            'the federation plan never ran: ModuleFederationPlugin was applied after afterResolvers or to a child compiler',
+        },
       };
     }
     const family =
@@ -196,49 +208,43 @@ class FederationCompositionPlugin {
       alias: compiler.options.resolve.alias as never,
       aliasExemptions: this._aliasTargets,
     });
-    if (mode.mode === 'legacy') return { family, legacyReason: mode.reason };
+    if (mode.mode !== 'composed') return { family, mode };
     const imports = resolveImports(plan, family);
     const composition = renderComposition(
       plan,
       imports,
-      this._buildId(compiler),
+      buildIdOf(compiler, this._options),
     );
     slot.entry = { ...this._createEntry(composition), adapters: plan.adapters };
-    return { family, plan, imports, entry: slot.entry };
-  }
-
-  private _buildId(compiler: Compiler): string | undefined {
-    const federationPlugins = compiler.options.plugins.filter(
-      (plugin) =>
-        !!plugin &&
-        (plugin as { name?: unknown }).name === 'ModuleFederationPlugin',
-    ).length;
-    const { name } = this._options;
-    return name && federationPlugins < 2
-      ? composeKeyWithSeparator(name, utils.getBuildVersion())
-      : undefined;
+    return { family, mode, plan, imports, entry: slot.entry };
   }
 
   private _check(
     compilation: Compilation,
-    { family, plan, imports, entry, legacyReason }: Outcome,
+    { family, mode, plan, imports, entry }: Outcome,
   ) {
-    if (legacyReason !== undefined) {
-      const disabled = this._options.experiments?.externalRuntime
-        ? (
-            ['disableRemote', 'disableShared', 'disableSnapshot'] as const
-          ).filter(
-            (option) => this._options.experiments?.optimization?.[option],
-          )
-        : [];
-      const optimizationNote = disabled.length
-        ? ` The ${disabled.join(', ')} options do not prune externally supplied runtime code; its provider controls its capabilities.`
-        : '';
-      compilation.warnings.push(
+    if (mode.mode === 'unsupported') {
+      compilation.errors.push(
         new WebpackError(
-          `experiments.composedRuntime is set, but this build uses the full federation runtime because ${legacyReason}.${optimizationNote}`,
+          `The federation runtime cannot be composed: ${mode.reason}.`,
         ),
       );
+      return;
+    }
+    if (mode.mode === 'legacy') {
+      const disabled = (
+        ['disableRemote', 'disableShared', 'disableSnapshot'] as const
+      ).filter((option) => this._options.experiments?.optimization?.[option]);
+      const optimizationNote = disabled.length
+        ? ` The ${disabled.join(', ')} options do not prune the full runtime selected for this build.`
+        : '';
+      if (!mode.requested || disabled.length) {
+        compilation.warnings.push(
+          new WebpackError(
+            `This build uses the full federation runtime because ${mode.reason}.${optimizationNote}`,
+          ),
+        );
+      }
     }
     compilation.hooks.finishModules.tap(PLUGIN_NAME, (modules) => {
       const findings = checkFederationGraph({

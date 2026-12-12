@@ -6,7 +6,7 @@
 
 :::warning 使用前提
 
-这些开关会真正移除代码，不是可以在页面运行后重新打开的功能开关。关闭某项能力后，如果代码仍然调用对应接口，运行时会直接报错。修改开关后必须重新构建和发布。
+这些选项会在构建时移除代码。组合式构建会拒绝需要已禁用能力的操作，包括没有本地消费者的共享依赖提供方。修改选项后需要重新构建并部署。
 
 :::
 
@@ -56,48 +56,30 @@ export default {
 
 上面的组合适用于一个非常精简的纯生产者：它只对外提供模块，不消费其他 Remote、不使用共享依赖，也不依赖 Manifest / Snapshot。实际项目应从默认值开始，只打开已经确认安全的选项。
 
-### 纯 Runtime 项目通过环境变量配置
+### 不使用 ModuleFederationPlugin 时按需组合 Runtime
 
-如果项目直接打包 `@module-federation/runtime` 或 `@module-federation/runtime-core`，没有使用上面的 `ModuleFederationPlugin`，可以用环境变量控制构建，并在打包配置中把环境变量替换为编译期布尔值。
+如果项目不使用 `ModuleFederationPlugin`，而是直接打包 Runtime，请使用 `@module-federation/runtime/compose` 的 ESM 入口，并导入项目需要的能力。省略的能力不会进入该 ESM 模块图，与优化模式无关。CommonJS 兼容入口不提供相同的结构性保证；在其他地方导入完整根入口也会引入其依赖。
 
-例如，一个不消费 Remote、不使用共享依赖和 Snapshot，也不包含 `exposes` 的项目可以这样构建：
+例如，一个只消费 Remote 的 Web Host：
 
-```bash
-FEDERATION_OPTIMIZE_NO_REMOTE=true \
-FEDERATION_OPTIMIZE_NO_SHARED=true \
-FEDERATION_OPTIMIZE_NO_SNAPSHOT_PLUGIN=true \
-FEDERATION_HAS_EXPOSES=false \
-pnpm build
+```ts
+import { init } from '@module-federation/runtime/compose';
+import { remote } from '@module-federation/runtime-core/remote';
+import { web } from '@module-federation/runtime-core/platform/web';
+
+const host = init({ name: 'host', remotes }, { remote, platform: web });
+await host.loadRemote('shop/Button');
 ```
 
-Webpack 配置需要显式完成替换：
+构建需要时，再从 `@module-federation/runtime-core/shared` 导入 `shared`，从 `@module-federation/runtime-core/snapshot` 导入 `snapshot`。`import { init } from '@module-federation/runtime'` 仍然提供完整的 Runtime。
 
-```ts title="webpack.config.ts"
-import webpack from 'webpack';
+其他应用模块可以从 `@module-federation/runtime/instance` 导入 `getInstance`、`loadRemote` 和注册 API，访问已初始化的组合实例，无需引入完整构造函数。
 
-const federationDefines = {
-  FEDERATION_OPTIMIZE_NO_REMOTE: JSON.stringify(
-    process.env.FEDERATION_OPTIMIZE_NO_REMOTE === 'true',
-  ),
-  FEDERATION_OPTIMIZE_NO_SHARED: JSON.stringify(
-    process.env.FEDERATION_OPTIMIZE_NO_SHARED === 'true',
-  ),
-  FEDERATION_OPTIMIZE_NO_SNAPSHOT_PLUGIN: JSON.stringify(
-    process.env.FEDERATION_OPTIMIZE_NO_SNAPSHOT_PLUGIN === 'true',
-  ),
-  FEDERATION_HAS_EXPOSES: JSON.stringify(
-    process.env.FEDERATION_HAS_EXPOSES !== 'false',
-  ),
-};
+能力和平台在创建实例时确定。使用相同名称和版本再次调用组合入口的 `init` 会复用兼容实例；不兼容的组合会在修改选项前报错。需要独立组合时，请使用不同名称或 `createInstance`。
 
-export default {
-  plugins: [new webpack.DefinePlugin(federationDefines)],
-};
-```
-
-Rspack 使用 `rspack.DefinePlugin` 传入同一份 `federationDefines`。Vite 可以把它传给顶层 `define` 配置。
-
-环境变量不能直接作为字符串留在运行时代码中，必须在构建时替换成 `true` 或 `false`，压缩工具才能删除对应代码。没有显式配置时，上述能力都会保持开启，兼容现有行为。
+:::info
+Enhanced 和 Rspack 不再注入能力相关的 define。为了兼容仍使用这些 define 的集成（例如 Vite），runtime-core 的公共根入口暂时保留已弃用的 `FEDERATION_OPTIMIZE_NO_REMOTE`、`FEDERATION_OPTIMIZE_NO_SHARED` 和 `FEDERATION_OPTIMIZE_NO_SNAPSHOT_PLUGIN` 读取逻辑。显式组合的 Runtime 不读取这些 define。`FEDERATION_HAS_EXPOSES` 和 `FEDERATION_BUILD_IDENTIFIER` 的读取逻辑已移除。
+:::
 
 ## 每个开关会移除什么
 
@@ -126,7 +108,7 @@ Rspack 使用 `rspack.DefinePlugin` 传入同一份 `federationDefines`。Vite �
 
 ### disableSnapshot
 
-移除 Manifest / Snapshot 与相关预加载能力。它通常能继续缩小体积，但影响范围比前三个开关更广。
+移除自动 Manifest / Snapshot 发现与相关预加载插件。启用远程能力的 Runtime 仍包含远程处理器使用的快照服务，因此该选项不保证删除全部快照相关模块。
 
 只有在使用普通 JavaScript Remote，并且不依赖类型同步、热更新、预加载、DevTools、动态发现或其他 Snapshot 能力时才建议开启。完整影响见 [Manifest / Snapshot 指南](/guide/basic/manifest-snapshot.html#disablesnapshot-的影响)。
 
@@ -172,7 +154,9 @@ optimization: {
 
 `externalRuntime` 会把运行时代码从各个 `remoteEntry.js` 中抽离，让多个构建复用同一份外部运行时。它主要减少重复下载；`disableRemote`、`disableShared` 和 `disableSnapshot` 则会直接删除确定不用的能力。
 
-两类优化可以组合：先删除不用的能力，再考虑用 `externalRuntime` 减少多个产物之间的重复代码。使用外部运行时时，必须确保页面会提前提供兼容的运行时，具体配置见 [experiments.externalRuntime](/configure/experiments.html#externalruntime)。
+构建会先校验已安装的运行时包，再选择回退路径。即使使用外部运行时，缺少组合所需的导出也会导致构建失败。
+
+`externalRuntime` 和 `provideExternalRuntime` 会选择完整运行时路径。消费方构建中的 `disableRemote`、`disableShared` 或 `disableSnapshot` 不会裁剪外部提供的运行时；同时配置时，构建会给出警告。提供方需要在页面加载前提供兼容的能力。运行时别名或 externals 等其他完整运行时回退也有相同限制。具体配置见 [experiments.externalRuntime](/configure/experiments.html#externalruntime)。
 
 ## 如何验证优化有效
 
@@ -184,7 +168,7 @@ optimization: {
 
 逐项构建并记录 `remoteEntry.js` 或实际承载运行时的文件大小。确认收益后再组合开关，这样更容易判断哪项优化有效，也更容易定位功能损失。
 
-仓库中的测试样例得到以下结果。为单独比较这两个开关，三次构建都使用 Web 目标并关闭了 Snapshot。数据仅用于说明相对收益，实际数值会随配置和版本变化：
+以下数据是旧版基于 define 的实现的历史测量值，并非上述组合 Runtime 的测量结果。为单独比较这两个开关，三次构建都使用 Web 目标并关闭了 Snapshot。用于体积预算前，请使用相同依赖和构建设置重新测量当前组合：
 
 | 配置                  | 原始大小 |      减少 |
 | --------------------- | -------: | --------: |

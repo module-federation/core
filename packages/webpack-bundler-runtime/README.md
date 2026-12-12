@@ -26,7 +26,9 @@ the full fallback entry.
 
 ## Usage
 
-The package needs to be used with webpack/rspack bundler. It will export federation object which includes runtime, instance, bundlerRuntime, initOptions, attachShareScopeMap, bundlerRuntimeOptions.
+The package needs to be used with webpack/rspack bundler. It exports a federation object with runtime, instance, bundlerRuntime, initOptions, attachShareScopeMap, and bundlerRuntimeOptions. The root includes every adapter and preserves the full runtime namespace as both the named `runtime` export and the default object's `runtime` property. `@module-federation/webpack-bundler-runtime/compose` exports `createFederation`, which the plugins use to build a federation object from only the adapters and capabilities a build needs.
+
+The composed object's `runtime` property contains an `init` compatibility shim for older Rspack native runtimes. It initializes the selected composition and shares its instance state with `@module-federation/runtime/instance`. It does not import the full root namespace. Existing integrations can keep using the legacy root; new composed bootstraps use the separate composition and adapter entries.
 
 After referencing, mount it to the corresponding bundler runtime, and then use the corresponding api/instance.
 

@@ -11,7 +11,9 @@ import { resolveRspackRuntimeImplementation } from '../src/ModuleFederationPlugi
 jest.setTimeout(120_000);
 
 const HARNESS = path.join(__dirname, 'composed-fixture/harness.mjs');
-const SHARED = { 'shared-lib': { singleton: true } };
+const SHARED = {
+  'shared-lib': { singleton: true, requiredVersion: '^1.0.0' },
+};
 const EXPOSES = { './Button': './remote/Button.js' };
 const COMPOSED_ENTRY =
   /\/node_modules\/\.federation\/rspack\/[\w.-]+\.[0-9a-f]{12}\.mjs$/;
@@ -80,11 +82,6 @@ async function harness(
   return results;
 }
 
-const composed = (experiments: Record<string, unknown> = {}) => ({
-  composedRuntime: true,
-  ...experiments,
-});
-
 const remote = (
   target: 'node' | 'web',
   extra: Record<string, unknown> = {},
@@ -121,7 +118,9 @@ function expectComposed(b: Build, name: string) {
     expect.stringMatching(new RegExp(`/${name}\\.[0-9a-f]{12}\\.mjs$`)),
   ]);
   expect(b.modules.filter((m) => LEGACY_ENTRY.test(m))).toEqual([]);
-  expect(b.warnings.filter((w) => w.includes('composedRuntime'))).toEqual([]);
+  expect(
+    b.warnings.filter((w) => w.includes('full federation runtime')),
+  ).toEqual([]);
 }
 
 function serve(root: string): Promise<http.Server> {
@@ -139,7 +138,18 @@ function serve(root: string): Promise<http.Server> {
   );
 }
 
-async function runHostAndRemote(out: string, rspackCore?: string) {
+async function runHostAndRemote(
+  out: string,
+  {
+    rspackCore,
+    noVirtualModules = false,
+    expectFullRuntime = noVirtualModules,
+  }: {
+    rspackCore?: string;
+    noVirtualModules?: boolean;
+    expectFullRuntime?: boolean;
+  } = {},
+) {
   const server = await serve(outRoot);
   try {
     const { port } = server.address() as { port: number };
@@ -149,21 +159,35 @@ async function runHostAndRemote(out: string, rspackCore?: string) {
           out: `${out}/remote`,
           target: 'node',
           singleChunk: true,
-          mf: remote('node', { shared: SHARED, experiments: composed() }),
+          noVirtualModules,
+          mf: remote('node', { shared: SHARED }),
         },
         {
           out: `${out}/host`,
           target: 'node',
+          noVirtualModules,
           mf: host(
-            { shared: SHARED, experiments: composed() },
+            { shared: SHARED },
             `http://127.0.0.1:${port}/${out}/remote/remoteEntry.js`,
           ),
         },
       ],
       { rspackCore },
     );
-    expectComposed(remoteBuild, 'remoteApp');
-    expectComposed(hostBuild, 'host');
+    if (expectFullRuntime) {
+      for (const build of [remoteBuild, hostBuild]) {
+        expect(composedEntries(build)).toEqual([]);
+        expect(build.modules.some((m) => LEGACY_ENTRY.test(m))).toBe(true);
+        expect(build.warnings).toEqual([
+          expect.stringContaining(
+            'This build uses the full federation runtime because this @rspack/core has no experiments.VirtualModulesPlugin',
+          ),
+        ]);
+      }
+    } else {
+      expectComposed(remoteBuild, 'remoteApp');
+      expectComposed(hostBuild, 'host');
+    }
 
     const { stdout } = await promisify(execFile)(process.execPath, [
       '-e',
@@ -180,7 +204,7 @@ async function runHostAndRemote(out: string, rspackCore?: string) {
   }
 }
 
-describe('experiments.composedRuntime', () => {
+describe('composed runtime', () => {
   it('runs a composed host against a composed remote with one shared singleton', () =>
     runHostAndRemote('run'));
 
@@ -204,7 +228,6 @@ describe('experiments.composedRuntime', () => {
             mf: remote('node', {
               exposes: { './Probe': './providers/probe.js' },
               experiments: {
-                composedRuntime: true,
                 optimization: { disableRemote: true, disableShared },
               },
             }),
@@ -260,14 +283,32 @@ describe('experiments.composedRuntime', () => {
     },
   );
 
+  // @rsbuild/core 1.3.21 uses Rspack 1.3.11 without VirtualModulesPlugin.
+  it('runs the full runtime on the minimum supported Rsbuild compiler', async () => {
+    const rspackCore = path.dirname(
+      require.resolve('@rspack/core-1-3/package.json'),
+    );
+    await runHostAndRemote('rsbuild-minimum', {
+      rspackCore,
+      expectFullRuntime: true,
+    });
+  });
+
   // Before 2.0.0-beta.1, rspack's native runtime calls federation.runtime.init.
-  it.each(['@rspack/core-1-5', '@rspack/core-1-7'])(
-    'runs a composed host and remote built with %s',
-    async (compiler) => {
+  it.each(
+    ['@rspack/core-1-5', '@rspack/core-1-7'].flatMap((compiler) =>
+      ['composed', 'full'].map((runtime) => ({ compiler, runtime })),
+    ),
+  )(
+    'runs a $runtime host and remote built with $compiler',
+    async ({ compiler, runtime }) => {
       const rspackCore = path.dirname(
         require.resolve(`${compiler}/package.json`),
       );
-      await runHostAndRemote(path.basename(compiler), rspackCore);
+      await runHostAndRemote(`${path.basename(compiler)}-${runtime}`, {
+        rspackCore,
+        noVirtualModules: runtime === 'full',
+      });
     },
   );
 
@@ -277,16 +318,14 @@ describe('experiments.composedRuntime', () => {
         out: 'graph/host',
         target: 'web',
         mf: host({
-          experiments: composed({
+          experiments: {
             optimization: { disableShared: true, disableSnapshot: true },
-          }),
+          },
         }),
       },
     ]);
     expectComposed(b, 'host');
-    expect(mainCode('graph/host')).toContain(
-      'typeof FEDERATION_BUILD_IDENTIFIER',
-    );
+    expect(mainCode('graph/host')).not.toContain('FEDERATION_BUILD_IDENTIFIER');
     expect(
       parts(b, [
         'remote',
@@ -313,7 +352,7 @@ describe('experiments.composedRuntime', () => {
       {
         out: 'graph/async-host',
         target: 'node',
-        mf: host({ experiments: composed({ asyncStartup: true }) }),
+        mf: host({ experiments: { asyncStartup: true } }),
       },
     ]);
     expectComposed(b, 'host');
@@ -326,9 +365,9 @@ describe('experiments.composedRuntime', () => {
         out: 'graph/remote',
         target: 'web',
         mf: remote('web', {
-          experiments: composed({
+          experiments: {
             optimization: { disableRemote: true, disableShared: true },
-          }),
+          },
         }),
       },
     ]);
@@ -360,7 +399,7 @@ describe('experiments.composedRuntime', () => {
         {
           out: 'check/externals',
           target: 'node',
-          mf: host({ shared: SHARED, experiments: composed() }),
+          mf: host({ shared: SHARED }),
           externalsPattern: '^@module-federation/runtime-core',
         },
       ],
@@ -379,7 +418,7 @@ describe('experiments.composedRuntime', () => {
         {
           out: 'check/remotes',
           target: 'node',
-          mf: { name: 'host', shared: SHARED, experiments: composed() },
+          mf: { name: 'host', shared: SHARED },
           referenceRemotes: { remoteApp: 'remoteApp@http://localhost/x.js' },
         },
       ],
@@ -412,7 +451,7 @@ describe('experiments.composedRuntime', () => {
         {
           out: 'check/rule-alias',
           target: 'node',
-          mf: host({ experiments: composed() }),
+          mf: host(),
           ruleAlias: { [sharedEntry]: path.join(replacement, 'shared.js') },
         },
       ],
@@ -432,7 +471,7 @@ describe('experiments.composedRuntime', () => {
         {
           out: 'check/absolute-external',
           target: 'node',
-          mf: host({ experiments: composed() }),
+          mf: host(),
           externalsPattern: `^${sharedEntry.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`,
         },
       ],
@@ -449,7 +488,7 @@ describe('experiments.composedRuntime', () => {
           target: 'node',
           mf: {
             name: 'host',
-            experiments: composed({ optimization: { disableRemote: true } }),
+            experiments: { optimization: { disableRemote: true } },
           },
           referenceRemotes: { remoteApp: 'remoteApp@http://localhost/x.js' },
         },
@@ -459,7 +498,7 @@ describe('experiments.composedRuntime', () => {
     expect(b.errors.join('\n')).toMatch(/disableRemote.*remote.*capability/);
   });
 
-  it('uses the minor fallback when the selected family has no runtime/bundler-interop export', async () => {
+  it('fails when the selected family has no runtime/bundler-interop export', async () => {
     const family = resolveRuntimeFamily(resolveRspackRuntimeImplementation());
     const familyRoot = path.join(outRoot, 'family-without-runtime-bundler');
     for (const [name, member] of Object.entries(family.members)) {
@@ -491,23 +530,26 @@ describe('experiments.composedRuntime', () => {
       path.join(familyRoot, 'node_modules/@module-federation/error-codes'),
       'junction',
     );
-    const [b] = await harness([
-      {
-        out: 'legacy/no-runtime-bundler',
-        target: 'web',
-        mf: host({
-          experiments: composed(),
-          implementation: path.join(
-            familyRoot,
-            'node_modules/@module-federation/runtime-tools',
-          ),
-        }),
-      },
-    ]);
-    expect(composedEntries(b)).toEqual([]);
-    expect(b.warnings.join('\n')).toMatch(
-      /runtime.*does not export "\.\/bundler-interop"/,
+    const [b] = await harness(
+      [
+        {
+          out: 'unsupported/no-runtime-bundler',
+          target: 'web',
+          mf: host({
+            implementation: path.join(
+              familyRoot,
+              'node_modules/@module-federation/runtime-tools',
+            ),
+          }),
+        },
+      ],
+      { allowErrors: true },
     );
+    expect(composedEntries(b)).toEqual([]);
+    expect(b.errors.join('\n')).toMatch(
+      /The federation runtime cannot be composed:.*runtime.*does not export "\.\/bundler-interop"/,
+    );
+    expect(b.warnings).toEqual([]);
   });
 
   it('keeps the full runtime and warns when @rspack/core has no VirtualModulesPlugin', async () => {
@@ -516,7 +558,11 @@ describe('experiments.composedRuntime', () => {
         out: 'legacy/host',
         target: 'web',
         noVirtualModules: true,
-        mf: host({ experiments: composed() }),
+        mf: host({
+          experiments: {
+            optimization: { disableShared: true, disableSnapshot: true },
+          },
+        }),
       },
     ]);
     expect(composedEntries(b)).toEqual([]);
@@ -526,29 +572,61 @@ describe('experiments.composedRuntime', () => {
     );
     expect(b.warnings).toEqual([
       expect.stringContaining(
-        'this @rspack/core has no experiments.VirtualModulesPlugin',
+        'This build uses the full federation runtime because this @rspack/core has no experiments.VirtualModulesPlugin',
       ),
     ]);
-  });
-
-  it('explains that disable options cannot prune an externally supplied runtime', async () => {
-    const [b] = await harness([
-      {
-        out: 'legacy/external-disabled-options',
-        target: 'web',
-        mf: host({
-          experiments: composed({
-            externalRuntime: true,
-            optimization: { disableShared: true, disableSnapshot: true },
-          }),
-        }),
-      },
-    ]);
-    expect(composedEntries(b)).toEqual([]);
     expect(b.warnings.join('\n')).toContain(
-      'The disableShared, disableSnapshot options do not prune externally supplied runtime code',
+      'The disableShared, disableSnapshot options do not prune the full runtime selected for this build',
     );
   });
+
+  it.each([
+    ['the composed bootstrap', {}],
+    [
+      'the full bootstrap a user alias selects',
+      {
+        alias: {
+          '@module-federation/runtime-core$': path.resolve(
+            __dirname,
+            '../../runtime-core/dist/index.js',
+          ),
+        },
+      },
+    ],
+  ])('registers the share scope of %s under name:version', async (_, extra) => {
+    const out = `build-id/${Object.keys(extra).length}`;
+    await harness([
+      { out, target: 'node', buildVersion: '9.9.9', mf: host(), ...extra },
+    ]);
+    const { stdout } = await promisify(execFile)(process.execPath, [
+      '-e',
+      'require(process.argv[1]).default.catch(() => {}); console.log(JSON.stringify(Object.keys(globalThis.__FEDERATION__.__SHARE__)))',
+      path.join(outRoot, out, 'main.js'),
+    ]);
+    expect(JSON.parse(stdout)).toEqual(['host:9.9.9']);
+  });
+
+  it.each(['externalRuntime', 'provideExternalRuntime'] as const)(
+    'explains that disable options cannot prune the full runtime requested by %s',
+    async (option) => {
+      const [b] = await harness([
+        {
+          out: `legacy/${option}-disabled-options`,
+          target: 'web',
+          mf: host({
+            experiments: {
+              [option]: true,
+              optimization: { disableShared: true, disableSnapshot: true },
+            },
+          }),
+        },
+      ]);
+      expect(composedEntries(b)).toEqual([]);
+      expect(b.warnings.join('\n')).toContain(
+        'The disableShared, disableSnapshot options do not prune the full runtime selected for this build',
+      );
+    },
+  );
 
   it('keeps the full runtime and warns when resolve.alias already maps the bundler runtime', async () => {
     const bundlerRuntime = require.resolve(
@@ -560,7 +638,7 @@ describe('experiments.composedRuntime', () => {
         out: 'user-alias/bundler-runtime',
         target: 'web',
         alias: { [bundlerRuntime]: bundlerRuntime },
-        mf: host({ experiments: composed() }),
+        mf: host(),
       },
     ]);
     expect(composedEntries(b)).toEqual([]);
@@ -580,7 +658,7 @@ describe('experiments.composedRuntime', () => {
         out: 'user-alias/runtime-core',
         target: 'web',
         alias: { '@module-federation/runtime-core$': runtimeCore },
-        mf: host({ experiments: composed() }),
+        mf: host(),
       },
     ]);
     expect(composedEntries(b)).toEqual([]);
@@ -592,10 +670,21 @@ describe('experiments.composedRuntime', () => {
     ]);
   });
 
-  it('keeps the full runtime without the experiment', async () => {
+  it('composes by default', async () => {
     const [b] = await harness([{ out: 'off/host', target: 'web', mf: host() }]);
+    expectComposed(b, 'host');
+    expect(b.warnings).toEqual([]);
+  });
+
+  it('keeps the full runtime, without a warning, for experiments.externalRuntime', async () => {
+    const [b] = await harness([
+      {
+        out: 'external/host',
+        target: 'web',
+        mf: host({ experiments: { externalRuntime: true } }),
+      },
+    ]);
     expect(composedEntries(b)).toEqual([]);
-    expect(mainCode('off/host')).not.toContain('FEDERATION_BUILD_IDENTIFIER');
     expect(b.modules.some((m) => LEGACY_ENTRY.test(m))).toBe(true);
     expect(b.warnings).toEqual([]);
   });
@@ -606,7 +695,7 @@ describe('experiments.composedRuntime', () => {
         {
           out: 'watch/host',
           target: 'web',
-          mf: host({ experiments: composed() }),
+          mf: host(),
         },
       ],
       { watch: true },
@@ -623,18 +712,18 @@ describe('experiments.composedRuntime', () => {
           out: 'multi/host',
           target: 'web',
           mf: host({
-            experiments: composed({
+            experiments: {
               optimization: { disableShared: true, disableSnapshot: true },
-            }),
+            },
           }),
         },
         {
           out: 'multi/remote',
           target: 'web',
           mf: remote('web', {
-            experiments: composed({
+            experiments: {
               optimization: { disableRemote: true, disableShared: true },
-            }),
+            },
           }),
         },
       ],
@@ -671,7 +760,7 @@ describe('experiments.composedRuntime', () => {
           cacheDir,
           buildVersion: 'buildVersion' in step ? step.buildVersion : undefined,
           mf: host({
-            experiments: composed({ optimization: plans[step.plan] }),
+            experiments: { optimization: plans[step.plan] },
           }),
         },
       ]);

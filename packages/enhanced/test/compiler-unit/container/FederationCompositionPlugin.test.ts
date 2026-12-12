@@ -1,6 +1,6 @@
+import { execFile } from 'child_process';
 import fs from 'fs';
 import http from 'http';
-import { execFile } from 'child_process';
 import { createRequire } from 'module';
 import { memfs } from 'memfs';
 import os from 'os';
@@ -200,7 +200,7 @@ describe('FederationCompositionPlugin', () => {
     const { stats, outputPath } = await compile(context, {
       mode: 'development',
       plugins: [
-        host({ composedRuntime: true }, { name }),
+        host({}, { name }),
         {
           apply(compiler) {
             compiler.hooks.beforeRun.tap('in-memory output', () => {
@@ -229,7 +229,6 @@ describe('FederationCompositionPlugin', () => {
       plugins: [
         host(
           {
-            composedRuntime: true,
             optimization: { disableShared: true, disableRemote: true },
           },
           {
@@ -288,10 +287,7 @@ describe('FederationCompositionPlugin', () => {
         },
         output: { path: path.join(context, 'dist') },
         plugins: [
-          host(
-            { composedRuntime: true, optimization: { disableShared } },
-            { name, remotes: {} },
-          ),
+          host({ optimization: { disableShared } }, { name, remotes: {} }),
           recordEntries,
         ],
       });
@@ -314,51 +310,45 @@ describe('FederationCompositionPlugin', () => {
     expect(entries[2].resource).not.toBe(entries[0].resource);
   });
 
-  it('selects the legacy bootstrap, unchanged, for an older runtime family', async () => {
+  it('fails the build for an older runtime family and names the required exports', async () => {
     const context = fixture({ 'index.js': 'export default 1;' });
-    const implementation = olderRuntimeTools();
-    const off = await compile(context, {
-      plugins: [host(undefined, { implementation })],
-    });
-    const on = await compile(context, {
-      plugins: [host({ composedRuntime: true }, { implementation })],
+    const { stats } = await compile(context, {
+      optimization: { minimize: false, emitOnErrors: true },
+      plugins: [host(undefined, { implementation: olderRuntimeTools() })],
     });
 
-    expect(messages(on.stats.errors)).toEqual([]);
-    expect(messages(on.stats.warnings)).toEqual([
-      expect.stringMatching(
-        /composedRuntime is set, but this build uses the full federation runtime because @module-federation\/webpack-bundler-runtime at .* does not export "\.\/compose"/,
+    expect(messages(stats.errors)).toEqual([
+      expect.stringContaining(
+        'does not export "./compose": the installed runtime family lacks the subpath exports this build needs; install aligned @module-federation runtime packages that provide the required composition exports',
       ),
     ]);
-    expect(moduleNames(on.stats).some((name) => COMPOSE.test(name))).toBe(
-      false,
-    );
-    expect(on.output).toEqual(off.output);
+  });
+
+  it('keeps the full bootstrap without a warning for experiments.externalRuntime', async () => {
+    const context = fixture({ 'index.js': 'export default 1;' });
+    const { stats } = await compile(context, {
+      plugins: [host({ externalRuntime: true })],
+    });
+
+    expect(messages(stats.warnings)).toEqual([]);
+    expect(moduleNames(stats).some((name) => COMPOSE.test(name))).toBe(false);
   });
 
   it.each(['require-only', 'missing'] as const)(
-    'selects the legacy bootstrap for a %s composition target',
+    'fails the build for a %s composition target',
     async (composition) => {
       const context = fixture({ 'index.js': 'export default 1;' });
       const implementation = customRuntime(context, composition);
-      const off = await compile(context, {
+      const { stats } = await compile(context, {
         plugins: [host(undefined, { implementation })],
       });
-      const on = await compile(context, {
-        plugins: [host({ composedRuntime: true }, { implementation })],
-      });
 
-      expect(messages(off.stats.errors)).toEqual([]);
-      expect(messages(on.stats.errors)).toEqual([]);
-      expect(messages(on.stats.warnings)).toEqual([
+      expect(messages(stats.errors)).toEqual([
         expect.stringMatching(
-          /uses the full federation runtime because @module-federation\/webpack-bundler-runtime\/compose cannot be imported for composition/,
+          /^The federation runtime cannot be composed: @module-federation\/webpack-bundler-runtime\/compose cannot be imported for composition/,
         ),
       ]);
-      expect(moduleNames(on.stats).some((name) => COMPOSE.test(name))).toBe(
-        false,
-      );
-      expect(on.output).toEqual(off.output);
+      expect(messages(stats.warnings)).toEqual([]);
     },
   );
 
@@ -371,7 +361,7 @@ describe('FederationCompositionPlugin', () => {
             ? callback(null, 'var {}')
             : callback(),
       ],
-      plugins: [host({ composedRuntime: true })],
+      plugins: [host()],
     });
 
     expect(messages(stats.warnings)).toEqual([
@@ -382,24 +372,26 @@ describe('FederationCompositionPlugin', () => {
     expect(moduleNames(stats).some((name) => COMPOSE.test(name))).toBe(false);
   });
 
-  it('explains that disable options cannot prune an externally supplied runtime', async () => {
-    const context = fixture({ 'index.js': 'export default 1;' });
-    const { stats } = await compile(context, {
-      plugins: [
-        host({
-          composedRuntime: true,
-          externalRuntime: true,
-          optimization: { disableShared: true, disableSnapshot: true },
-        }),
-      ],
-    });
-    expect(messages(stats.errors)).toEqual([]);
-    expect(messages(stats.warnings).join('\n')).toContain(
-      'The disableShared, disableSnapshot options do not prune externally supplied runtime code',
-    );
-  });
+  it.each(['externalRuntime', 'provideExternalRuntime'] as const)(
+    'explains that disable options cannot prune the full runtime requested by %s',
+    async (option) => {
+      const context = fixture({ 'index.js': 'export default 1;' });
+      const { stats } = await compile(context, {
+        plugins: [
+          host({
+            [option]: true,
+            optimization: { disableShared: true, disableSnapshot: true },
+          }),
+        ],
+      });
+      expect(messages(stats.errors)).toEqual([]);
+      expect(messages(stats.warnings).join('\n')).toContain(
+        'The disableShared, disableSnapshot options do not prune the full runtime selected for this build',
+      );
+    },
+  );
 
-  it('selects legacy when the user aliases a runtime package', async () => {
+  it('explains ineffective disable options when a user alias selects the full runtime', async () => {
     const context = fixture({ 'index.js': 'export default 1;' });
     const { stats } = await compile(context, {
       resolve: {
@@ -410,7 +402,11 @@ describe('FederationCompositionPlugin', () => {
           ),
         },
       },
-      plugins: [host({ composedRuntime: true })],
+      plugins: [
+        host({
+          optimization: { disableShared: true, disableSnapshot: true },
+        }),
+      ],
     });
 
     expect(messages(stats.warnings)).toEqual([
@@ -418,28 +414,65 @@ describe('FederationCompositionPlugin', () => {
         /because @module-federation\/runtime is aliased by resolve\.alias\["@module-federation\/runtime\$"\]/,
       ),
     ]);
+    expect(messages(stats.warnings).join('\n')).toContain(
+      'The disableShared, disableSnapshot options do not prune the full runtime selected for this build',
+    );
     expect(moduleNames(stats).some((name) => COMPOSE.test(name))).toBe(false);
   });
 
-  it('emits ENV_TARGET but no capability or build-id define when composed', async () => {
+  it.each([
+    ['the composed bootstrap', {}],
+    [
+      'the full bootstrap a user alias selects',
+      {
+        resolve: {
+          alias: {
+            '@module-federation/runtime$': path.join(
+              path.dirname(require.resolve('@module-federation/runtime')),
+              'index.js',
+            ),
+          },
+        },
+      },
+    ],
+  ])(
+    'registers the share scope of %s under name:version',
+    async (_, config) => {
+      const previous = process.env['MF_BUILD_VERSION'];
+      process.env['MF_BUILD_VERSION'] = '9.9.9';
+      try {
+        const context = fixture({ 'index.js': 'export default 1;' });
+        const { stats, outputPath } = await compile(context, {
+          ...config,
+          plugins: [host()],
+        });
+        expect(messages(stats.errors)).toEqual([]);
+        const { stdout } = await promisify(execFile)(process.execPath, [
+          '-e',
+          `require(${JSON.stringify(path.join(outputPath, 'main.js'))});
+          console.log(JSON.stringify(Object.keys(globalThis.__FEDERATION__.__SHARE__)));`,
+        ]);
+        expect(JSON.parse(stdout)).toEqual(['composition_host:9.9.9']);
+      } finally {
+        if (previous === undefined) delete process.env['MF_BUILD_VERSION'];
+        else process.env['MF_BUILD_VERSION'] = previous;
+      }
+    },
+  );
+
+  it('emits ENV_TARGET but no capability or build-id define', async () => {
     const context = fixture({
       'index.js':
         'export default [typeof FEDERATION_BUILD_IDENTIFIER, typeof FEDERATION_OPTIMIZE_NO_SHARED, ENV_TARGET];',
     });
-    const composed = await compile(context, {
-      plugins: [
-        host({ composedRuntime: true, optimization: { target: 'web' } }),
-      ],
-    });
-    const legacy = await compile(context, {
+    const { stats, output } = await compile(context, {
       plugins: [host({ optimization: { target: 'web' } })],
     });
 
-    expect(messages(composed.stats.errors)).toEqual([]);
-    expect(composed.output['main.js']).toContain(
+    expect(messages(stats.errors)).toEqual([]);
+    expect(output['main.js']).toContain(
       '[typeof FEDERATION_BUILD_IDENTIFIER, typeof FEDERATION_OPTIMIZE_NO_SHARED, "web"]',
     );
-    expect(legacy.output['main.js']).toContain('["string", "boolean", "web"]');
   });
 
   it('plans once across two copies of enhanced', async () => {
@@ -452,7 +485,6 @@ describe('FederationCompositionPlugin', () => {
           exposes: { './index': './index.js' },
           dts: false,
           manifest: false,
-          experiments: { composedRuntime: true },
         }),
         new OtherContainerReferencePlugin({
           remoteType: 'script',
@@ -476,9 +508,9 @@ describe('FederationCompositionPlugin', () => {
       family.members['@module-federation/runtime-tools']!.root;
     const { stats } = await compile(context, {
       plugins: [
-        host({ composedRuntime: true }, { name: 'first', implementation }),
+        host({}, { name: 'first', implementation }),
         host(
-          { composedRuntime: true },
+          {},
           {
             name: 'second',
             implementation: require.resolve(
@@ -506,7 +538,6 @@ describe('FederationCompositionPlugin', () => {
     ],
     ['externalRuntime', {}, { externalRuntime: true }],
     ['provideExternalRuntime', {}, { provideExternalRuntime: true }],
-    ['composedRuntime', {}, { composedRuntime: false }],
   ])(
     'rejects conflicting %s owners in either application order',
     async (_, left, right) => {
@@ -515,12 +546,8 @@ describe('FederationCompositionPlugin', () => {
       expect(OtherOwner).not.toBe(ModuleFederationPlugin);
       const failure = async (reverse: boolean) => {
         const owners = [
-          host({ composedRuntime: true, ...left }, { name: 'first' }),
-          host(
-            { composedRuntime: true, ...right },
-            { name: 'second' },
-            OtherOwner,
-          ),
+          host(left, { name: 'first' }),
+          host(right, { name: 'second' }, OtherOwner),
         ];
         try {
           await compile(context, {
@@ -545,8 +572,8 @@ describe('FederationCompositionPlugin', () => {
     const implementation = customRuntime(context, 'require-only');
     const failure = async (reverse: boolean) => {
       const owners = [
-        host({ composedRuntime: true }, { name: 'first' }),
-        host({ composedRuntime: true }, { name: 'second', implementation }),
+        host({}, { name: 'first' }),
+        host({}, { name: 'second', implementation }),
       ];
       try {
         await compile(context, {
@@ -575,7 +602,7 @@ describe('FederationCompositionPlugin', () => {
               };
             },
           },
-          host({ composedRuntime: true }),
+          host({}),
         ],
       }),
     ).rejects.toThrow(/Incompatible federation compiler composition contract/);
@@ -586,7 +613,7 @@ describe('FederationCompositionPlugin', () => {
     await expect(
       compile(context, {
         plugins: [
-          host({ composedRuntime: true }),
+          host({}),
           {
             apply(compiler) {
               FederationCompositionPlugin.register(compiler, {
@@ -609,7 +636,7 @@ describe('FederationCompositionPlugin', () => {
     let child: import('webpack').Compiler | undefined;
     const { stats } = await compile(context, {
       plugins: [
-        host({ composedRuntime: true }),
+        host({}),
         {
           apply(compiler) {
             compiler.hooks.thisCompilation.tap(
@@ -622,9 +649,7 @@ describe('FederationCompositionPlugin', () => {
                   [],
                 );
                 try {
-                  host({ composedRuntime: true }, { name: 'child' }).apply(
-                    child,
-                  );
+                  host({}, { name: 'child' }).apply(child);
                 } catch (error) {
                   childError = error;
                 }
@@ -648,7 +673,7 @@ describe('FederationCompositionPlugin', () => {
     });
     const { stats } = await compile(context, {
       plugins: [
-        host({ composedRuntime: true }),
+        host(),
         {
           apply(compiler) {
             new compiler.webpack.ExternalsPlugin('global', {
@@ -694,7 +719,7 @@ describe('FederationCompositionPlugin', () => {
           },
         ],
       },
-      plugins: [host({ composedRuntime: true })],
+      plugins: [host({})],
     });
     expect(messages(stats.errors).join('\n')).toContain(
       'unrelated-runtime-core',
@@ -713,7 +738,6 @@ describe('FederationCompositionPlugin', () => {
           exposes: { './index': './index.js' },
           dts: false,
           manifest: false,
-          experiments: { composedRuntime: true },
         }),
         // Claims ModuleFederationPlugin covers it, so nothing registers the remotes need.
         new ContainerReferencePlugin(
@@ -740,7 +764,7 @@ describe('FederationCompositionPlugin', () => {
         {
           apply(compiler) {
             compiler.hooks.afterResolvers.tap('Late', () =>
-              host({ composedRuntime: true }).apply(compiler),
+              host().apply(compiler),
             );
           },
         },
@@ -749,7 +773,7 @@ describe('FederationCompositionPlugin', () => {
 
     expect(messages(stats.warnings)).toEqual([
       expect.stringMatching(
-        /composedRuntime is set, but this build uses the full federation runtime because the federation plan never ran/,
+        /^This build uses the full federation runtime because the federation plan never ran/,
       ),
     ]);
   });
@@ -773,7 +797,7 @@ describe('FederationCompositionPlugin', () => {
     };
 
     await compile(context, {
-      plugins: [host({ composedRuntime: true }), late],
+      plugins: [host(), late],
     });
 
     expect(error?.message).toMatch(
@@ -794,18 +818,15 @@ describe('FederationCompositionPlugin', () => {
     });
     const { stats } = await compile(context, {
       plugins: [
-        host(
-          { composedRuntime: true },
-          {
-            library: { type: 'commonjs-module', name: 'composition_host' },
-            shared: {
-              'ui-lib': {
-                requiredVersion: '*',
-                treeShaking: { mode: 'runtime-infer' },
-              },
+        host(undefined, {
+          library: { type: 'commonjs-module', name: 'composition_host' },
+          shared: {
+            'ui-lib': {
+              requiredVersion: '*',
+              treeShaking: { mode: 'runtime-infer' },
             },
           },
-        ),
+        }),
       ],
     });
 
@@ -864,7 +885,6 @@ describe('FederationCompositionPlugin', () => {
         plugins: [
           host(
             {
-              composedRuntime: true,
               optimization: { disableRemote: true, target: 'node' },
             },
             {

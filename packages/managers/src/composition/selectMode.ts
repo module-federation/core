@@ -30,7 +30,13 @@ export interface ModeInputs {
 
 export type RuntimeMode =
   | { mode: 'composed' }
-  | { mode: 'legacy'; reason: string };
+  | {
+      mode: 'legacy';
+      reason: string;
+      /** Set when experiments.externalRuntime or provideExternalRuntime asks for the full runtime. */
+      requested?: true;
+    }
+  | { mode: 'unsupported'; reason: string };
 
 const hasOwn = (object: object, key: string) =>
   Object.prototype.hasOwnProperty.call(object, key);
@@ -39,9 +45,13 @@ export async function selectMode(
   family: RuntimeFamily,
   inputs: ModeInputs,
 ): Promise<RuntimeMode> {
+  const problem = familyProblem(family);
+  if (problem !== undefined) return { mode: 'unsupported', reason: problem };
+  const requested = experimentProblem(inputs);
+  if (requested !== undefined) {
+    return { mode: 'legacy', reason: requested, requested: true };
+  }
   const reason =
-    familyProblem(family) ??
-    experimentProblem(inputs) ??
     (await externalsProblem(inputs, family)) ??
     aliasProblem(inputs) ??
     (inputs.virtualModulesPlugin === false

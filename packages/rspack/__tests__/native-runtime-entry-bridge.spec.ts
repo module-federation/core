@@ -55,7 +55,7 @@ async function decide(
     },
   };
   new ComposedRuntimePlugin(
-    { name: 'native-entry-host', experiments: { composedRuntime: true } },
+    { name: 'native-entry-host', experiments: {} },
     {
       runtimeTools: implementation,
       bundlerRuntime: rootBundler,
@@ -65,7 +65,6 @@ async function decide(
         observedNativeAlias === undefined ? undefined : runtimeAliasKey,
     },
     'native-entry-host:1',
-    {},
   ).apply(compiler as never);
   taps.environment();
   await taps.beforeRun();
