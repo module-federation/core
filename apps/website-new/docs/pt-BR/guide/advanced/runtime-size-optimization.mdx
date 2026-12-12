@@ -6,7 +6,7 @@ Use `experiments.optimization` para remover, durante o build, recursos que uma a
 
 :::warning Antes de habilitar estas opções
 
-Estas opções removem código durante o build. Elas não são flags que podem ser reativadas depois que a página inicia. Chamar uma API cujo recurso foi removido gera um erro. Depois de alterar uma opção, faça um novo build e uma nova publicação.
+Estas opções removem código durante o build. Um build composto rejeita operações que exigem uma capacidade desabilitada, inclusive provedores sem consumidores locais. Depois de alterar uma opção, compile e publique novamente.
 
 :::
 
@@ -153,6 +153,8 @@ O consumo de módulos remotos deve permanecer habilitado.
 ## Diferença em relação a externalRuntime
 
 `externalRuntime` extrai o código de runtime de cada `remoteEntry.js` para que vários builds reutilizem um único runtime externo. Ele reduz principalmente downloads duplicados. `disableRemote`, `disableShared` e `disableSnapshot` removem recursos de que o build não precisa.
+
+O build valida os pacotes de runtime instalados antes de selecionar uma alternativa. Se faltarem as exportações necessárias para a composição, o build falha mesmo com um runtime externo.
 
 `externalRuntime` e `provideExternalRuntime` selecionam o caminho de runtime completo. As opções `disableRemote`, `disableShared` e `disableSnapshot` do consumidor não removem código do runtime fornecido. O build avisa quando essas opções são combinadas; o provedor deve disponibilizar capacidades compatíveis antes de a página carregar. Outros caminhos de runtime completo, incluindo aliases ou externals, têm a mesma limitação. Consulte [experiments.externalRuntime](/configure/experiments.html#externalruntime) para ver os detalhes de configuração.
 

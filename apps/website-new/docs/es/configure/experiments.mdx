@@ -78,15 +78,15 @@ Estas opciones eliminan en tiempo de build capacidades independientes de runtime
 - `disableRemote` elimina por completo la ruta de consumo de remotes, incluidos el registro, la carga de entradas, la precarga, la lectura y ejecución de módulos expuestos y la gestión de snapshots relacionada. No elimina los `exposes` ni el `container.get` generados para el producer actual. Úsala solo cuando el build nunca consuma ni registre remotes dinámicamente.
 - `disableShared` elimina el registro, la resolución y la carga de dependencias compartidas. Se conserva un share scope vacío mínimo para que un remote sin dependencias compartidas pueda inicializarse igualmente.
 
-Las opciones se pueden combinar. Llamar a una API de una capacidad desactivada lanza un error explícito. Mantén cada opción en su valor por defecto salvo que tengas la garantía de que el build no usa esa capacidad.
+Puedes combinar las opciones. Si activas `disableShared`, el build compuesto rechaza tanto a los proveedores como a los consumidores de dependencias compartidas, incluso si un proveedor no tiene consumidores locales. Cargar un remote o una dependencia compartida desactivados produce un error.
 
 ### target
 
 - Tipo: `'web' | 'node'`
 - Obligatorio: No
-- Valor por defecto: se infiere de la opción `target` de Webpack (normalmente `'web'`)
+- Valor por defecto: runtime universal
 
-Esta opción define la constante global `ENV_TARGET` durante el build, especificando el entorno de ejecución previsto.
+Define esta opción explícitamente para seleccionar la plataforma y establecer `ENV_TARGET`. Si la omites, el plugin deja `ENV_TARGET` sin definir y usa el runtime universal independientemente del destino del compilador.
 
 **Impacto:**
 
@@ -97,7 +97,7 @@ Esta opción define la constante global `ENV_TARGET` durante el build, especific
   - Garantiza que se usen los mecanismos de carga de remote entry específicos de Node.js (`loadEntryNode`).
   - Incluye en el bundle las funciones específicas de Node.js del SDK (`createScriptNode`, `loadScriptNode`), lo que permite que la aplicación federada funcione correctamente en Node.js.
 
-Se recomienda establecer este valor de forma explícita para garantizar que se apliquen las optimizaciones previstas, especialmente en escenarios universales o de renderizado del lado del servidor.
+Omite esta opción cuando el mismo bundle se ejecute en el navegador y en el servidor.
 
 ### Impacto de los flags de optimización en el tamaño de `remoteEntry.js`
 
@@ -114,6 +114,7 @@ La siguiente tabla recoge mediciones históricas de la implementación anterior 
 
 **Notas:**
 
+- El build valida los paquetes de runtime instalados antes de seleccionar una alternativa. Si faltan las exportaciones necesarias para la composición, el build falla incluso con un runtime externo.
 - `externalRuntime` y `provideExternalRuntime` seleccionan la ruta del runtime completo. Las opciones `disableRemote`, `disableShared` y `disableSnapshot` del build consumidor no eliminan capacidades del runtime proporcionado.
 - Un runtime externo puede reducir las descargas duplicadas, pero el proveedor debe suministrar un runtime con capacidades compatibles antes de que se cargue la página.
 - Desactiva solo capacidades que el build no vaya a usar y verifica los flujos reales de la aplicación después de cambiar las opciones.

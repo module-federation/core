@@ -78,15 +78,15 @@ These options remove independent runtime-core capabilities at build time:
 - `disableRemote` removes the complete remote consumption path, including registration, entry loading, preloading, reading and executing exposed modules, and related snapshot handling. It does not remove the `exposes` or `container.get` generated for the current producer. Use it only when the build never consumes or dynamically registers remotes.
 - `disableShared` removes shared dependency registration, resolution, and loading. A minimal empty share scope is retained so a remote without shared dependencies can still initialize.
 
-The options can be combined. Calling an API for a disabled capability throws an explicit error. Keep every option at its default unless the build is guaranteed not to use that capability.
+The options can be combined. A composed build rejects shared providers and consumers when `disableShared` is set, even if a provider has no local consumers. Loading a disabled remote or shared dependency at runtime throws an error.
 
 ### target
 
 - Type: `'web' | 'node'`
 - Required: No
-- Default: Inferred from Webpack's `target` option (usually `'web'`)
+- Default: universal runtime
 
-This option defines the `ENV_TARGET` global constant during the build, specifying the intended execution environment.
+Set this option explicitly to select a platform and define `ENV_TARGET`. If you omit it, the plugin leaves `ENV_TARGET` unset and uses a universal runtime regardless of the compiler target.
 
 **Impact:**
 
@@ -97,7 +97,7 @@ This option defines the `ENV_TARGET` global constant during the build, specifyin
   - Ensures Node.js-specific remote entry loading mechanisms are used (`loadEntryNode`).
   - Includes the necessary Node.js-specific functions from the SDK (`createScriptNode`, `loadScriptNode`) in the bundle, allowing the federated application to function correctly in Node.js.
 
-Explicitly setting this value is recommended to ensure the intended optimizations are applied, especially in universal or server-side rendering scenarios.
+Leave this option unset when the same bundle runs in the browser and on the server.
 
 ### Impact of Optimization Flags on `remoteEntry.js` Size
 
@@ -114,6 +114,7 @@ The following table contains historical measurements of the earlier define-based
 
 **Notes:**
 
+- The build validates the installed runtime packages before selecting a fallback. Missing composition exports fail the build even when you use an external runtime.
 - `externalRuntime` and `provideExternalRuntime` select the full-runtime path. A consuming build's `disableRemote`, `disableShared`, and `disableSnapshot` options do not prune the supplied runtime.
 - An external runtime can reduce duplicate downloads, but the provider must supply a runtime with compatible capabilities before the page loads.
 - Disable only capabilities that the build will definitely not use, and verify real application flows after changing the options.

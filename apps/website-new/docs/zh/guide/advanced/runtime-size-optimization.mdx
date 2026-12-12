@@ -6,7 +6,7 @@
 
 :::warning 使用前提
 
-这些开关会真正移除代码，不是可以在页面运行后重新打开的功能开关。关闭某项能力后，如果代码仍然调用对应接口，运行时会直接报错。修改开关后必须重新构建和发布。
+这些选项会在构建时移除代码。组合式构建会拒绝需要已禁用能力的操作，包括没有本地消费者的共享依赖提供方。修改选项后需要重新构建并部署。
 
 :::
 
@@ -153,6 +153,8 @@ optimization: {
 ## 与 externalRuntime 的区别
 
 `externalRuntime` 会把运行时代码从各个 `remoteEntry.js` 中抽离，让多个构建复用同一份外部运行时。它主要减少重复下载；`disableRemote`、`disableShared` 和 `disableSnapshot` 则会直接删除确定不用的能力。
+
+构建会先校验已安装的运行时包，再选择回退路径。即使使用外部运行时，缺少组合所需的导出也会导致构建失败。
 
 `externalRuntime` 和 `provideExternalRuntime` 会选择完整运行时路径。消费方构建中的 `disableRemote`、`disableShared` 或 `disableSnapshot` 不会裁剪外部提供的运行时；同时配置时，构建会给出警告。提供方需要在页面加载前提供兼容的能力。运行时别名或 externals 等其他完整运行时回退也有相同限制。具体配置见 [experiments.externalRuntime](/configure/experiments.html#externalruntime)。
 

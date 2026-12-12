@@ -6,7 +6,7 @@ Use `experiments.optimization` to remove capabilities that a build will definite
 
 :::warning Before you enable these options
 
-These options remove code at build time. They are not feature flags that can be re-enabled after the page starts. Calling an API whose capability was removed throws an error. Rebuild and redeploy after changing an option.
+These options remove code at build time. A composed build rejects operations that need a disabled capability, including shared providers without local consumers. Rebuild and redeploy after changing an option.
 
 :::
 
@@ -160,6 +160,8 @@ Remote consumption must remain enabled.
 ## Difference from externalRuntime
 
 `externalRuntime` extracts runtime code from each `remoteEntry.js` so multiple builds can reuse one external runtime. It mainly reduces duplicate downloads. `disableRemote`, `disableShared`, and `disableSnapshot` remove capabilities that the build does not need.
+
+The build validates the installed runtime packages before selecting a fallback. Missing composition exports fail the build even when you use an external runtime.
 
 `externalRuntime` and `provideExternalRuntime` select the full-runtime path. A consuming build's `disableRemote`, `disableShared`, or `disableSnapshot` options do not prune the supplied runtime. The build warns when these options are combined; the provider must supply compatible capabilities before the page loads. Other full-runtime fallbacks, including runtime aliases or externals, have the same limitation. See [experiments.externalRuntime](/configure/experiments.html#externalruntime) for configuration details.
 

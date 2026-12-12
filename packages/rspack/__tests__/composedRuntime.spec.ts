@@ -143,7 +143,12 @@ async function runHostAndRemote(
   {
     rspackCore,
     noVirtualModules = false,
-  }: { rspackCore?: string; noVirtualModules?: boolean } = {},
+    expectFullRuntime = noVirtualModules,
+  }: {
+    rspackCore?: string;
+    noVirtualModules?: boolean;
+    expectFullRuntime?: boolean;
+  } = {},
 ) {
   const server = await serve(outRoot);
   try {
@@ -169,7 +174,7 @@ async function runHostAndRemote(
       ],
       { rspackCore },
     );
-    if (noVirtualModules) {
+    if (expectFullRuntime) {
       for (const build of [remoteBuild, hostBuild]) {
         expect(composedEntries(build)).toEqual([]);
         expect(build.modules.some((m) => LEGACY_ENTRY.test(m))).toBe(true);
@@ -277,6 +282,17 @@ describe('composed runtime', () => {
       });
     },
   );
+
+  // @rsbuild/core 1.3.21 uses Rspack 1.3.11 without VirtualModulesPlugin.
+  it('runs the full runtime on the minimum supported Rsbuild compiler', async () => {
+    const rspackCore = path.dirname(
+      require.resolve('@rspack/core-1-3/package.json'),
+    );
+    await runHostAndRemote('rsbuild-minimum', {
+      rspackCore,
+      expectFullRuntime: true,
+    });
+  });
 
   // Before 2.0.0-beta.1, rspack's native runtime calls federation.runtime.init.
   it.each(

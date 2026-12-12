@@ -4184,6 +4184,9 @@ importers:
       '@rspack/core':
         specifier: 2.1.10
         version: 2.1.10(@module-federation/runtime-tools@packages+runtime-tools)(@swc/helpers@0.5.24)
+      '@rspack/core-1-3':
+        specifier: npm:@rspack/core@1.3.11
+        version: '@rspack/core@1.3.11(@swc/helpers@0.5.24)'
       '@rspack/core-1-5':
         specifier: npm:@rspack/core@1.5.8
         version: '@rspack/core@1.5.8(@emnapi/core@2.0.0-beta.3)(@emnapi/runtime@2.0.0-beta.3)(@swc/helpers@0.5.24)'
@@ -40273,6 +40276,15 @@ snapshots:
       caniuse-lite: 1.0.30001829
     optionalDependencies:
       '@swc/helpers': 0.5.17
+
+  '@rspack/core@1.3.11(@swc/helpers@0.5.24)':
+    dependencies:
+      '@module-federation/runtime-tools': 0.13.1
+      '@rspack/binding': 1.3.11
+      '@rspack/lite-tapable': 1.0.1
+      caniuse-lite: 1.0.30001829
+    optionalDependencies:
+      '@swc/helpers': 0.5.24
 
   '@rspack/core@1.3.15(@swc/helpers@0.5.17)':
     dependencies:
