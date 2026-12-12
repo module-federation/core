@@ -4184,6 +4184,12 @@ importers:
       '@rspack/core':
         specifier: 2.1.10
         version: 2.1.10(@module-federation/runtime-tools@packages+runtime-tools)(@swc/helpers@0.5.24)
+      '@rspack/core-1-5':
+        specifier: npm:@rspack/core@1.5.8
+        version: '@rspack/core@1.5.8(@emnapi/core@2.0.0-beta.3)(@emnapi/runtime@2.0.0-beta.3)(@swc/helpers@0.5.24)'
+      '@rspack/core-1-7':
+        specifier: npm:@rspack/core@1.7.12
+        version: '@rspack/core@1.7.12(@swc/helpers@0.5.24)'
       typescript:
         specifier: 7.0.2
         version: 7.0.2
@@ -40292,6 +40298,17 @@ snapshots:
       '@rspack/lite-tapable': 1.0.1
     optionalDependencies:
       '@swc/helpers': 0.5.17
+    transitivePeerDependencies:
+      - '@emnapi/core'
+      - '@emnapi/runtime'
+
+  '@rspack/core@1.5.8(@emnapi/core@2.0.0-beta.3)(@emnapi/runtime@2.0.0-beta.3)(@swc/helpers@0.5.24)':
+    dependencies:
+      '@module-federation/runtime-tools': 0.18.0
+      '@rspack/binding': 1.5.8(@emnapi/core@2.0.0-beta.3)(@emnapi/runtime@2.0.0-beta.3)
+      '@rspack/lite-tapable': 1.0.1
+    optionalDependencies:
+      '@swc/helpers': 0.5.24
     transitivePeerDependencies:
       - '@emnapi/core'
       - '@emnapi/runtime'
