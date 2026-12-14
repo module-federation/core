@@ -2,6 +2,7 @@ import type { BridgeStreamBrowserRuntime, BridgeStreamFrame } from './protocol';
 
 export interface BridgeBootstrapOptions {
   timeoutMs?: number;
+  claimTimeoutMs?: number;
   nonce?: string;
   maxQueuedBytes?: number;
 }
@@ -122,6 +123,7 @@ export function bridgeStreamBootstrap(
     };
   };
   const timeout = options.timeoutMs || 30000;
+  const claimTimeout = options.claimTimeoutMs || Math.min(timeout, 5000);
   const limit = options.maxQueuedBytes || 8 * 1024 * 1024;
   // This bootstrap is serialized into HTML and must remain self-contained.
   const frameError = (frame: Extract<BridgeStreamFrame, { type: 'error' }>) =>
@@ -137,6 +139,11 @@ export function bridgeStreamBootstrap(
     Boolean(
       state?.local ||
       document.getElementById(id)?.hasAttribute('data-mf-bridge-fallback'),
+    );
+  const hasCsrFallback = (id: string, state?: any) =>
+    Boolean(
+      state?.csrFallback ||
+      document.getElementById(id)?.hasAttribute('data-mf-bridge-csr-fallback'),
     );
   let redirecting = false;
   let leaving = false;
@@ -269,6 +276,8 @@ export function bridgeStreamBootstrap(
     activeIds.delete(id);
     stopObservingIfIdle();
     clearTimeout(state.timer);
+    clearTimeout(state.fallbackTimer);
+    state.fallbackTimer = undefined;
     releaseStyles(state);
     state.pending = [];
     state.queuedBytes = 0;
@@ -290,8 +299,19 @@ export function bridgeStreamBootstrap(
   const fail = (id: string, state: any, error: unknown) => {
     if (state.cancelled || state.complete) return;
     const local = isLocalRecovery(id, state);
+    const csrFallback = hasCsrFallback(id, state);
     teardown(id, state, error, false);
-    if (!local) fallback(error);
+    if (local) return;
+    if (csrFallback) {
+      if (!state.claimed) {
+        state.fallbackTimer = setTimeout(() => {
+          state.fallbackTimer = undefined;
+          if (!state.claimed && !state.cancelled) fallback(error);
+        }, claimTimeout);
+      }
+      return;
+    }
+    fallback(error);
   };
   const decodeFlight = (
     data: string,
@@ -446,6 +466,8 @@ export function bridgeStreamBootstrap(
     activeIds.delete(id);
     stopObservingIfIdle();
     clearTimeout(state.timer);
+    clearTimeout(state.fallbackTimer);
+    state.fallbackTimer = undefined;
     releaseStyles(state);
     const value = {
       snapshot: state.snapshot,
@@ -654,7 +676,12 @@ export function bridgeStreamBootstrap(
         return undefined;
       }
       state.container = container;
+      state.claimed = true;
+      clearTimeout(state.fallbackTimer);
+      state.fallbackTimer = undefined;
       if (container.hasAttribute('data-mf-bridge-fallback')) state.local = true;
+      if (container.hasAttribute('data-mf-bridge-csr-fallback'))
+        state.csrFallback = true;
       drain(id);
       return state;
     },
@@ -668,7 +695,7 @@ export function bridgeStreamBootstrap(
       const state = entries[id];
       if (!state || state.cancelled) return;
       if (state.complete) {
-        if (!isLocalRecovery(id, state)) {
+        if (!isLocalRecovery(id, state) && !hasCsrFallback(id, state)) {
           fallback(Error('Bridge frame after completion'));
         }
         return;

@@ -876,4 +876,91 @@ describe('Bridge local recovery isolation and stylesheet retries', () => {
     expect(retrySlot.textContent).toBe('Recovered');
     expect(replace).not.toHaveBeenCalled();
   });
+
+  it('defers ?csr=1 redirect for data-mf-bridge-csr-fallback until claimTimeoutMs and cancels it on claim', async () => {
+    const { dom, runtime, replace } = createNavigableDocument(
+      '<div id="main" data-mf-bridge-csr-fallback="">loading main</div>',
+      1000,
+    );
+    runtime.expect('main');
+    runtime.accept('main', { type: 'error', message: 'SSR 500', status: 500 });
+    await expect(runtime.get('main')!.done).rejects.toThrow('SSR 500');
+    // Must not redirect immediately while waiting for RemoteAppWrapper to hydrate and claim.
+    expect(replace).not.toHaveBeenCalled();
+    const container = dom.window.document.getElementById('main')!;
+    const claimed = runtime.claim('main', container);
+    expect(claimed).toBeDefined();
+    await expect(claimed!.done).rejects.toThrow('SSR 500');
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    expect(replace).not.toHaveBeenCalled();
+  });
+
+  it('falls back to ?csr=1 when a data-mf-bridge-csr-fallback container is never claimed before claimTimeoutMs', async () => {
+    const dom = new JSDOM(
+      '<!doctype html><html><body><div id="unclaimed" data-mf-bridge-csr-fallback="">loading</div></body></html>',
+      {
+        url: 'https://host.example/dashboard',
+        runScripts: 'dangerously',
+      },
+    );
+    documents.push(dom);
+    Object.assign(dom.window, { ReadableStream, TextEncoder });
+    const replace = rstest.fn();
+    Object.defineProperty(dom.window, 'location', {
+      configurable: true,
+      value: {
+        href: 'https://host.example/dashboard',
+        origin: 'https://host.example',
+        search: '',
+        replace,
+      },
+    });
+    dom.window.eval(
+      `(${bridgeStreamBootstrap.toString()})(${JSON.stringify({ timeoutMs: 1000, claimTimeoutMs: 20 })})`,
+    );
+    const runtime = (
+      dom.window as unknown as { __MF_BRIDGE_SSR__: BridgeStreamBrowserRuntime }
+    ).__MF_BRIDGE_SSR__;
+    runtime.expect('unclaimed');
+    runtime.accept('unclaimed', {
+      type: 'error',
+      message: 'Upstream 502',
+      status: 502,
+    });
+    await expect(runtime.get('unclaimed')!.done).rejects.toThrow(
+      'Upstream 502',
+    );
+    expect(replace).not.toHaveBeenCalled();
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    expect(replace).toHaveBeenCalledTimes(1);
+    expect(replace).toHaveBeenCalledWith(
+      'https://host.example/dashboard?csr=1',
+    );
+  });
+
+  it('does not trigger ?csr=1 when an already-claimed data-mf-bridge-csr-fallback session fails after ready', async () => {
+    const { dom, runtime, replace } = createNavigableDocument(
+      '<div id="stream" data-mf-bridge-csr-fallback="">loading</div>',
+      1000,
+    );
+    runtime.expect('stream');
+    const container = dom.window.document.getElementById('stream')!;
+    const session = runtime.claim('stream', container)!;
+    runtime.accept('stream', {
+      type: 'meta',
+      identifierPrefix: 'stream-',
+      hydration: 'progressive',
+    });
+    runtime.accept('stream', { type: 'html', html: '<p>shell</p>' });
+    runtime.accept('stream', { type: 'ready', snapshot: {} });
+    await session.ready!;
+    runtime.accept('stream', {
+      type: 'error',
+      message: 'Late stream error',
+      status: 500,
+    });
+    await expect(session.done).rejects.toThrow('Late stream error');
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    expect(replace).not.toHaveBeenCalled();
+  });
 });

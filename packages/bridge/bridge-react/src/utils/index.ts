@@ -75,6 +75,7 @@ export const getBridgeContainerAttrs = ({
   instanceId,
   ssr,
   hasFallback,
+  csrFallback,
   className,
   style,
 }: {
@@ -82,6 +83,7 @@ export const getBridgeContainerAttrs = ({
   instanceId?: string;
   ssr?: boolean;
   hasFallback?: boolean;
+  csrFallback?: boolean;
   className?: string;
   style?: CSSProperties;
 }) => ({
@@ -90,6 +92,7 @@ export const getBridgeContainerAttrs = ({
   'data-mf-bridge-root': instanceId,
   'data-mf-bridge-ssr': ssr ? '' : undefined,
   'data-mf-bridge-fallback': hasFallback ? '' : undefined,
+  'data-mf-bridge-csr-fallback': csrFallback ? '' : undefined,
   className: `${getRootDomDefaultClassName(moduleName)} ${className || ''}`,
   style,
 });
