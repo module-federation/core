@@ -10,6 +10,14 @@ export interface ReactRemoteErrorInfo {
   retry: () => void;
 }
 
+export type SSRFallbackMode = 'csr' | 'error' | 'document';
+
+export interface ReactRemoteSSRFallbackInfo {
+  moduleName: string;
+  error: Error;
+  mode: 'service' | 'bridge';
+}
+
 export interface CreateReactRemoteOptions<
   Source extends RemoteSource = RemoteSource,
   Export extends string = string,
@@ -22,6 +30,15 @@ export interface CreateReactRemoteOptions<
   loading?: React.ReactNode;
   fallback?: (info: ReactRemoteErrorInfo) => React.ReactNode;
   noSSR?: boolean;
+  /**
+   * Recovery strategy when remote SSR streaming or hydration fails in the browser.
+   * - `'csr'` (default): clean up failed SSR state and fall back in-place to CSR rendering.
+   * - `'error'`: skip CSR fallback and propagate to `fallback` (or document recovery without `fallback`).
+   * - `'document'`: skip CSR fallback and request full-document `?csr=1` recovery in Bridge SSR.
+   */
+  ssrFallback?: SSRFallbackMode;
+  /** Called when a remote SSR failure triggers automatic in-place CSR fallback. */
+  onSSRFallback?: (info: ReactRemoteSSRFallbackInfo) => void;
   dataFetchParams?: DataFetchParams;
   injectScript?: boolean;
   injectLink?: boolean;

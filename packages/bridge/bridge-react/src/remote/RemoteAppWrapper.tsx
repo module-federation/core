@@ -11,9 +11,15 @@ import {
   asError,
   defineNonEnumerableRenderMeta,
   getBridgeContainerAttrs,
+  LoggerInstance,
 } from '../utils';
 import { federationRuntime } from '../provider/plugin';
 import { BRIDGE_ROUTING, type BridgeRouting } from '../provider/routing';
+import type {
+  ReactRemoteSSRFallbackInfo,
+  SSRFallbackMode,
+} from '../reactRemoteTypes';
+import { getHttpErrorStatus } from '../ssr-stream/protocol';
 import type {
   BridgeProviderInstance,
   ErrorFallbackProps,
@@ -48,6 +54,10 @@ export interface RemoteAppWrapperProps {
   service?: BrowserServiceRequest;
   /** Resolve discovery while retaining an already streamed SSR container. */
   loadService?: () => Promise<BrowserServiceRequest | undefined>;
+  /** Recovery strategy when remote SSR streaming or hydration fails. Defaults to `'csr'`. */
+  ssrFallback?: SSRFallbackMode;
+  /** Invoked when a remote SSR failure triggers automatic in-place CSR fallback. */
+  onSSRFallback?: (info: ReactRemoteSSRFallbackInfo) => void;
 }
 
 const shallowEqualRecord = (
@@ -99,7 +109,9 @@ export const RemoteAppWrapper = forwardRef<
     props;
   const instance = props.instance || federationRuntime.instance;
   const instanceId = props.ssrInstanceId;
-  const [serverHTML] = useState(() => readRemoteSSRHTML(instanceId));
+  const [serverHTML, setServerHTML] = useState(() =>
+    readRemoteSSRHTML(instanceId),
+  );
   const dom = useRef<HTMLDivElement | null>(null);
   const latest = useRef(props);
   latest.current = props;
@@ -110,31 +122,75 @@ export const RemoteAppWrapper = forwardRef<
     update: () => void;
   };
   const ownerRef = useRef<Owner>();
-  const [prepared, setPrepared] = useState<Owner>();
+  const [prepared, setPrepared] = useState<{ owner: Owner }>();
   const [paintedOwner, setPaintedOwner] = useState<Owner>();
   const [error, setError] = useState<Error>();
 
   useEffect(() => {
     const element = dom.current!;
     const controller = new AbortController();
+    const ssrController = new AbortController();
     const initialProps = latest.current;
+    const ssrFallbackMode: SSRFallbackMode = initialProps.ssrFallback ?? 'csr';
     let hydration: ReturnType<typeof claimRemoteHydration>;
     let service: ReturnType<typeof receiveBridgeService> | undefined;
     let resolvedService: BrowserServiceRequest | undefined =
       initialProps.service;
     let localRecovery = Boolean(initialProps.hasFallback);
+    let attemptedSSR = false;
+    let isServiceSSR = Boolean(initialProps.service);
+    let isClientServiceSSR = false;
+    let csrFallbackStarted = false;
+    let runtimeFallback: ((error?: unknown) => void) | undefined;
     let renderedProps: RemoteAppWrapperProps | undefined;
     let clientRelease: (() => void) | undefined;
     let destroyed = false;
     let failed = false;
-    const handleFailure = (failure: unknown) => {
-      if (!owner.active || failed) return;
-      failed = true;
-      clientRelease?.();
-      if (localRecovery && !owner.provider) element.replaceChildren();
-      else if (!localRecovery) hydration?.runtime.fallback?.(failure);
-      setError(asError(failure));
+
+    const isSSRActive = () =>
+      owner.active && !controller.signal.aborted && !csrFallbackStarted;
+
+    const releaseClientScope = () => {
+      if (!clientRelease) return;
+      const release = clientRelease;
+      clientRelease = undefined;
+      try {
+        release();
+      } catch {
+        // Best-effort client scope cleanup.
+      }
     };
+
+    const releaseSSRSession = () => {
+      // Producer abort listeners may synchronously cancel hydration readers.
+      // Release transport ownership first so cleanup cannot trigger recovery.
+      if (service) {
+        const activeService = service;
+        service = undefined;
+        hydration = undefined;
+        activeService.release();
+        if (instanceId && element.id !== instanceId) element.id = instanceId;
+      } else if (hydration) {
+        const activeHydration = hydration;
+        hydration = undefined;
+        if (instanceId) activeHydration.runtime.release(instanceId, element);
+      }
+      if (!ssrController.signal.aborted) ssrController.abort();
+    };
+
+    const ensureValidProvider = (candidate: unknown): Provider => {
+      if (
+        !candidate ||
+        typeof (candidate as Provider).render !== 'function' ||
+        typeof (candidate as Provider).destroy !== 'function'
+      ) {
+        throw new Error(
+          `Bridge '${moduleName}' must provide render and destroy methods.`,
+        );
+      }
+      return candidate as Provider;
+    };
+
     const resolveFallbackService = (): BrowserServiceRequest | undefined =>
       resolvedService || resolveBrowserService(instance, moduleName);
     const getRenderInfo = () => {
@@ -158,6 +214,22 @@ export const RemoteAppWrapper = forwardRef<
       return info;
     };
     const initialParams = getRenderInfo();
+
+    const failTerminal = (failure: unknown) => {
+      if (!owner.active || controller.signal.aborted || failed) return;
+      failed = true;
+      releaseClientScope();
+      const shouldRequestDocumentRecovery =
+        (ssrFallbackMode === 'document' && !isClientServiceSSR) ||
+        !localRecovery;
+      if (shouldRequestDocumentRecovery) {
+        (hydration?.runtime.fallback || runtimeFallback)?.(failure);
+      } else if (!owner.provider) {
+        element.replaceChildren();
+      }
+      setError(asError(failure));
+    };
+
     const owner = {
       active: true,
       canRender: false,
@@ -205,14 +277,19 @@ export const RemoteAppWrapper = forwardRef<
             });
           })
           .catch((failure) => {
-            if (owner.active) setError(asError(failure));
+            if (owner.active) failTerminal(failure);
           });
       },
     };
     ownerRef.current = owner;
-    const destroy = async () => {
-      if (destroyed || !owner.provider) return;
+
+    const destroyProvider = async (forFallback = false) => {
+      if (destroyed || !owner.provider) {
+        releaseClientScope();
+        return;
+      }
       destroyed = true;
+      const target = owner.provider;
       const info = getRenderInfo();
       const context: BridgeOperationContext = {
         side: 'consumer',
@@ -222,29 +299,134 @@ export const RemoteAppWrapper = forwardRef<
       };
       instance?.bridgeHook?.lifecycle.beforeBridgeDestroy.emit(info, context);
       try {
-        await owner.provider.destroy({ moduleName, dom: element });
+        await target.destroy({ moduleName, dom: element });
       } finally {
-        clientRelease?.();
+        releaseClientScope();
+        if (forFallback) {
+          owner.provider = undefined;
+          destroyed = false;
+        }
       }
       instance?.bridgeHook?.lifecycle.afterBridgeDestroy.emit(info, {
         context,
       });
     };
+
+    const runCsrFallback = async () => {
+      if (!owner.active || controller.signal.aborted) return;
+      try {
+        try {
+          await destroyProvider(true);
+        } catch (destroyError) {
+          LoggerInstance.warn(
+            `Bridge '${moduleName}' failed to destroy SSR provider before CSR fallback:`,
+            destroyError,
+          );
+          owner.provider = undefined;
+          destroyed = false;
+        }
+        if (!owner.active || controller.signal.aborted) return;
+        element.replaceChildren();
+        element.removeAttribute('data-mf-bridge-ssr');
+        element.removeAttribute('data-mf-bridge-csr-fallback');
+        renderedProps = undefined;
+        setServerHTML(null);
+        setPaintedOwner(undefined);
+        setPrepared(undefined);
+        const fallbackFactory = loadProvider
+          ? await loadProvider()
+          : providerInfo;
+        if (!owner.active || controller.signal.aborted) return;
+        const fallbackProvider = await fallbackFactory?.();
+        if (!owner.active || controller.signal.aborted) {
+          if (
+            fallbackProvider &&
+            typeof fallbackProvider.destroy === 'function'
+          ) {
+            try {
+              await fallbackProvider.destroy({ moduleName, dom: element });
+            } catch {
+              // Best-effort cleanup after unmount during CSR fallback.
+            }
+          }
+          return;
+        }
+        const validFallbackProvider = ensureValidProvider(fallbackProvider);
+        owner.provider = validFallbackProvider;
+        if (!owner.active || controller.signal.aborted) {
+          await destroyProvider(false);
+          return;
+        }
+        setServerHTML(null);
+        setPrepared({ owner });
+      } catch (csrError) {
+        failTerminal(csrError);
+      }
+    };
+
+    const handleFailure = (failure: unknown) => {
+      if (!owner.active || controller.signal.aborted || failed) return;
+      if (csrFallbackStarted) return;
+      const canFallbackToCSR =
+        attemptedSSR &&
+        ssrFallbackMode === 'csr' &&
+        getHttpErrorStatus(failure) !== 409 &&
+        Boolean(loadProvider || providerInfo);
+      if (!canFallbackToCSR) {
+        failTerminal(failure);
+        return;
+      }
+      csrFallbackStarted = true;
+      owner.canRender = false;
+      const ssrError = asError(failure);
+      LoggerInstance.warn(
+        `Bridge '${moduleName}' SSR failed; falling back to CSR.`,
+        ssrError,
+      );
+      try {
+        latest.current.onSSRFallback?.({
+          moduleName,
+          error: ssrError,
+          mode: isServiceSSR ? 'service' : 'bridge',
+        });
+      } catch (callbackError) {
+        LoggerInstance.warn(
+          `Bridge '${moduleName}' onSSRFallback callback threw an error:`,
+          callbackError,
+        );
+      }
+      releaseSSRSession();
+      owner.queue = owner.queue.catch(() => {}).then(runCsrFallback);
+    };
+
     // Defer provider creation so StrictMode replay cannot create an orphan Root.
-    owner.queue = Promise.resolve()
-      .then(async () => {
+    owner.queue = Promise.resolve().then(async () => {
+      try {
         if (!owner.active) return;
         hydration = claimRemoteHydration(instanceId, element);
+        if (hydration) {
+          attemptedSSR = true;
+          runtimeFallback = hydration.runtime.fallback;
+          // Hide CSR loading placeholder as soon as the first styled HTML chunk paints.
+          void hydration.session.painted?.then(() => {
+            if (isSSRActive()) setPaintedOwner(owner);
+          });
+          // Observe post-ready progressive stream errors independently of ready.
+          void hydration.session.done.catch(handleFailure);
+        }
         const serviceOptions =
           initialProps.service || (await initialProps.loadService?.());
         if (serviceOptions) resolvedService = serviceOptions;
-        if (!owner.active) return;
+        if (!owner.active || (attemptedSSR && csrFallbackStarted)) return;
         if (!hydration && serviceOptions) {
           if (!instanceId)
             throw Error('Service hydration requires React 18 or newer.');
+          attemptedSSR = true;
+          isServiceSSR = true;
+          isClientServiceSSR = true;
           localRecovery = true;
           const { receiveBridgeService } = await import('../service/browser');
-          if (!owner.active) return;
+          if (!isSSRActive()) return;
           service = receiveBridgeService(
             element,
             instanceId,
@@ -258,23 +440,20 @@ export const RemoteAppWrapper = forwardRef<
               basename: initialProps.routing?.basename,
               memoryRoute: initialProps.routing?.memoryRoute,
               props: initialProps.remoteProps,
-              signal: controller.signal,
+              signal: ssrController.signal,
             },
             serviceOptions,
           );
           hydration = service;
           void service.done.catch(handleFailure);
-        }
-        if (hydration) {
-          // Hide CSR loading placeholder as soon as the first styled HTML chunk paints.
           void hydration.session.painted?.then(() => {
-            if (owner.active) setPaintedOwner(owner);
+            if (isSSRActive()) setPaintedOwner(owner);
           });
-          // Observe post-ready progressive stream errors independently of ready.
           void hydration.session.done.catch(handleFailure);
         }
         let factory;
         if (hydration && serviceOptions) {
+          isServiceSSR = true;
           const readyPromise =
             hydration.session.ready || hydration.session.done;
           const clientSource = hydration.session.clientReady
@@ -282,11 +461,11 @@ export const RemoteAppWrapper = forwardRef<
             : readyPromise.then((s) => s.client);
           const loadClientPromise = clientSource.then(
             async (selectedClient) => {
-              if (!owner.active) return undefined;
+              if (!isSSRActive()) return undefined;
               if (!selectedClient || !instance)
                 throw Error('Service response has no client description');
               const { loadServiceClient } = await import('../service/client');
-              if (!owner.active) return undefined;
+              if (!isSSRActive()) return undefined;
               return loadServiceClient(selectedClient, instance);
             },
           );
@@ -304,69 +483,79 @@ export const RemoteAppWrapper = forwardRef<
             throw err;
           }
           if (!selected) return;
-          if (!owner.active) {
+          if (!isSSRActive()) {
             selected.release();
             return;
           }
           clientRelease = selected.release;
           factory = selected.factory;
         } else factory = loadProvider ? await loadProvider() : providerInfo;
-        if (!owner.active) return;
+        if (!owner.active || (hydration && csrFallbackStarted)) {
+          releaseClientScope();
+          return;
+        }
         const provider = await factory?.();
-        if (
-          !provider ||
-          typeof provider.render !== 'function' ||
-          typeof provider.destroy !== 'function'
-        )
-          throw new Error(
-            `Bridge '${moduleName}' must provide render and destroy methods.`,
-          );
-        owner.provider = provider;
+        if (!owner.active || (hydration && csrFallbackStarted)) {
+          if (provider && typeof provider.destroy === 'function') {
+            try {
+              await provider.destroy({ moduleName, dom: element });
+            } catch {
+              // Best-effort cleanup if cancelled during provider instantiation.
+            }
+          }
+          releaseClientScope();
+          return;
+        }
+        const validProvider = ensureValidProvider(provider);
+        owner.provider = validProvider;
         if (!owner.active) {
-          await destroy();
+          await destroyProvider(false);
           return;
         }
         if (hydration) {
+          if (csrFallbackStarted) return;
           const claimed = hydration;
           const activeService = resolveFallbackService();
           await hydrateRemoteRoot(
-            provider,
+            validProvider,
             claimed.session,
-            activeService
-              ? defineNonEnumerableRenderMeta(
-                  { ...initialParams },
-                  initialParams.signal,
-                  activeService,
-                )
-              : initialParams,
-            () => owner.active,
+            defineNonEnumerableRenderMeta(
+              { ...initialParams },
+              ssrController.signal,
+              activeService ?? initialParams.service,
+            ),
+            isSSRActive,
             (failure) => {
-              if (!localRecovery) claimed.runtime.fallback?.(failure);
+              if (!isSSRActive()) return;
+              if (ssrFallbackMode === 'csr') handleFailure(failure);
+              else if (!localRecovery || ssrFallbackMode === 'document')
+                claimed.runtime.fallback?.(failure);
             },
           );
+          if (!isSSRActive()) return;
           renderedProps = initialProps;
         }
-        if (owner.active) setPrepared(owner);
-      })
-      .catch(handleFailure);
+        if (owner.active && !csrFallbackStarted) setPrepared({ owner });
+      } catch (failure) {
+        handleFailure(failure);
+      }
+    });
     return () => {
       owner.active = false;
-      // Producer abort listeners may synchronously cancel hydration readers.
-      // Mark transport cancellation first so that cleanup cannot trigger recovery.
-      service?.release();
-      if (!service && instanceId)
-        hydration?.runtime.release(instanceId, element);
+      releaseSSRSession();
       controller.abort();
-      void owner.queue.then(destroy).catch((failure) => console.error(failure));
+      void owner.queue
+        .then(() => destroyProvider(false))
+        .catch((failure) => console.error(failure));
     };
   }, [moduleName, providerInfo, loadProvider, instance, instanceId]);
 
   // This effect runs after React commits children=null on the mount container.
   // Only then may the producer Root own its children.
   useEffect(() => {
-    if (!prepared?.active) return;
-    prepared.canRender = true;
-    prepared.update();
+    if (!prepared?.owner.active) return;
+    prepared.owner.canRender = true;
+    prepared.owner.update();
   }, [prepared]);
 
   useEffect(() => {
@@ -374,12 +563,10 @@ export const RemoteAppWrapper = forwardRef<
   }, [props.remoteProps, props.routing, props.fallback]);
 
   if (error) throw error;
+  const preparedActive = Boolean(prepared?.owner.active);
   return (
     <>
-      {props.service &&
-      !prepared?.active &&
-      !paintedOwner?.active &&
-      !serverHTML
+      {props.service && !preparedActive && !paintedOwner?.active && !serverHTML
         ? loading
         : null}
       <div
@@ -393,13 +580,15 @@ export const RemoteAppWrapper = forwardRef<
           instanceId,
           ssr: Boolean(serverHTML),
           hasFallback: props.hasFallback,
+          csrFallback:
+            Boolean(serverHTML) && (props.ssrFallback ?? 'csr') === 'csr',
           className,
           style,
         })}
         suppressHydrationWarning={Boolean(serverHTML)}
         {...(serverHTML
           ? { dangerouslySetInnerHTML: serverHTML }
-          : { children: props.service || prepared?.active ? null : loading })}
+          : { children: props.service || preparedActive ? null : loading })}
       />
     </>
   );

@@ -24,6 +24,8 @@ export type {
   CreateReactRemoteOptions,
   ReactRemoteProps,
   ReactRemoteErrorInfo,
+  ReactRemoteSSRFallbackInfo,
+  SSRFallbackMode,
 } from './reactRemoteTypes';
 import type { RemoteAppWrapperProps } from './remote/RemoteAppWrapper';
 import { createLazyComponentResource } from './lazy/createLazyComponent';
@@ -283,6 +285,8 @@ function createConsumer<P extends object>(
             loadService={loadService}
             loading={getOptions().loading}
             hasFallback={Boolean(getOptions().fallback)}
+            ssrFallback={getOptions().ssrFallback}
+            onSSRFallback={getOptions().onSSRFallback}
             remoteProps={businessProps as Record<string, unknown>}
             routing={{
               basename: getOptions().basename,
