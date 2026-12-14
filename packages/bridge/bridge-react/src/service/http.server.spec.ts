@@ -923,4 +923,57 @@ describe('Pure static CSR direct mode & Producer CORS', () => {
       'https://producer.test/_modern/mf/service/App',
     );
   });
+
+  it('merges headers and serviceHeaders case-insensitively across layers without unioning forwardHeaders', async () => {
+    const { registerBridgeServices, getBridgeService } =
+      await import('./config');
+    const instance = {
+      options: {
+        remotes: [
+          {
+            name: 'weather',
+            alias: 'forecast',
+            entry: 'https://producer.test/mf-manifest.json',
+          },
+        ],
+      },
+    } as any;
+
+    registerBridgeServices(
+      instance,
+      {
+        '*': {
+          forwardHeaders: ['cookie', 'accept-language'],
+          headers: { 'X-Base': 'root', 'Accept-Language': 'en' },
+          serviceHeaders: {
+            Authorization: 'Bearer base-secret',
+            'X-Service-Trace': '1',
+          },
+        },
+        weather: {
+          headers: { 'accept-language': 'zh', 'x-remote': 'weather' },
+          serviceHeaders: { 'x-tenant': 'eu' },
+        },
+        'forecast/App': {
+          forwardHeaders: [],
+          serviceHeaders: { authorization: 'Bearer override-secret' },
+        },
+      },
+      { headers: { 'x-default': 'fallback' } },
+    );
+
+    const binding = getBridgeService(instance, 'forecast/App');
+    expect(binding.headers).toEqual({
+      'x-default': 'fallback',
+      'X-Base': 'root',
+      'accept-language': 'zh',
+      'x-remote': 'weather',
+    });
+    expect(binding.serviceHeaders).toEqual({
+      'X-Service-Trace': '1',
+      'x-tenant': 'eu',
+      authorization: 'Bearer override-secret',
+    });
+    expect(binding.forwardHeaders).toEqual([]);
+  });
 });

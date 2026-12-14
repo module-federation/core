@@ -40,7 +40,7 @@ bridgeServicePlugin({
 })
 ```
 
-`services` is optional. The browser appends the encoded resolved module ID to the prefix, such as `/_modern/mf/service/weather%2FApp`, and loads the real client provider. It never requests the producer URL directly. The ingress independently resolves the trusted remote's final Snapshot and chooses that upstream. Browser-safe timeouts may be included in generated configuration, while service credentials remain server-only.
+`services` is optional. By default the browser appends the encoded resolved module ID to the same-origin ingress prefix (such as `/_modern/mf/service/weather%2FApp`), and the ingress independently resolves the trusted remote's final Snapshot and forwards to the upstream producer without exposing `serviceHeaders` to browsers. For pure static CSR hosts without a server ingress, individual services or defaults may opt into `direct: true` (requiring Producer CORS and optional `credentials` / browser-safe `headers`) to call the Producer's `serviceBaseUrl + servicePath` directly. Browser-safe timeouts may be included in generated configuration, while `serviceHeaders` credentials remain server-only.
 
 The Node plugin examines the current expose after manifest resolution, then supplies a lightweight factory through runtime-core's `beforeLoadRemote` hook. It neither fetches SSR output during module loading nor loads the Node container. Ordinary exposes still load the real entry. Both paths share factory execution hooks, `onLoad`, `afterLoadRemote`, namespace/default behavior, deferred bundler factories and provenance. No virtual container or error recovery represents a successful Service load.
 

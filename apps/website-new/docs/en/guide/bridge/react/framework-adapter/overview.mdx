@@ -60,7 +60,7 @@ bridge: {
 
 ### Automatic Build-Time Bridge Protocol Detection
 
-`@module-federation/manifest` includes a static AST analyzer:
+`@module-federation/manifest` includes a static AST analyzer (opt-in via `manifest: { collectBridgeMetadata: true }` in standalone bundlers; framework plugins can enable it by default for producers):
 
 - When an expose module default-exports `createBridgeComponent(...)`, `createBridgeRscServerComponent(...)`, `createBridgeRscClientComponent(...)` (or a framework helper following the convention such as `createModernBridgeComponent(...)`), the compiler automatically annotates that expose with `render: 'bridge'` in `mf-manifest.json` without executing application code.
 - If your framework uses a custom producer factory name, you can also annotate `render: 'bridge'` via the `manifest.additionalData` hook so `createReactRemote` selects the Bridge renderer automatically.

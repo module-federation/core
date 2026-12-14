@@ -99,3 +99,9 @@ RSC Service App 在 `module-federation/bridge-ssr/producer/v1` 上新增以下�
 
 - [Edge RSC Service App 示例（`2heal1/mf-rsc-service-demo`）](https://github.com/2heal1/mf-rsc-service-demo)：部署在 Cloudflare Workers 上的完整参考工程，涵盖纯 Edge Worker RSC 生产者、RSC 流式宿主与经典非 RSC 混合宿主。
 - [MCP Apps × RSC Service App 示例（`2heal1/mf-mcp-apps-rsc-demo`）](https://github.com/2heal1/mf-mcp-apps-rsc-demo)：在豆包桌面端、ChatGPT、Claude Desktop 及浏览器 `origin: null` 沙箱 iframe 中，通过自定义 `fetchFlight` 流式加载远程 RSC Service App 并保留客户端状态的端到端示例。
+
+:::note 能力边界：`'use server'` Server Actions
+
+当前 RSC Service App 协议聚焦于跨应用首屏流式渲染（`acceptMode: 'html+flight'`）与客户端 `props` 刷新（`acceptMode: 'flight'`），默认不在同源 Service Ingress 中自动代理跨应用 `'use server'` Server Actions（`x-rsc-action`）；写操作请通过常规 API / 宿主 BFF 端点完成。
+
+:::

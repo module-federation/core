@@ -47,6 +47,8 @@ export type {
   CreateReactRemoteOptions,
   ReactRemoteProps,
   ReactRemoteErrorInfo,
+  ReactRemoteSSRFallbackInfo,
+  SSRFallbackMode,
   CreateReactRemote,
   ReactRemoteComponent,
   RemoteSource,

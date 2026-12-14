@@ -113,6 +113,8 @@ createReactRemote<Props = Record<string, unknown>>(
 | `basename` | `string` | 自动推导 | 宿主联动路由时的挂载路径前缀 |
 | `memoryRoute` | `BridgeMemoryRouteOptions` | `undefined` | 启用独立内存路由的配置对象，详见下方 [memoryRoute 选项](#memoryroute-选项) |
 | `noSSR` | `boolean` | `false` | 设为 `true` 时跳过服务端执行，仅在客户端加载渲染 |
+| `ssrFallback` | `'csr' \| 'error' \| 'document'` | `'csr'` | 远程流式 SSR 或 `hydrate()` 失败时的恢复策略：`'csr'`（组件级就地降级 CSR）、`'error'`（交由 `fallback` 或 ErrorBoundary 处理）、`'document'`（整页 `?csr=1` 恢复） |
+| `onSSRFallback` | `(info: ReactRemoteSSRFallbackInfo) => void` | `undefined` | 触发自动就地 CSR 降级时的观测回调，接收 `{ moduleName, error, mode }` |
 | `render` | `'component' \| 'bridge'` | 自动识别 | 显式指定渲染协议，仅用于未带协议元信息的旧版 Bridge 模块 |
 | `instance` | `ModuleFederation \| null` | 默认实例 | 指定使用的 MF Runtime 实例 |
 | `dataFetchParams` | `DataFetchParams` | `undefined` | 透传给普通组件数据获取函数的参数 |

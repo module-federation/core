@@ -68,7 +68,10 @@ export default defineConfig({
           name: 'remote1',
           exposes: {
             './export-app': './src/index.tsx',
-          }
+          },
+          manifest: {
+            collectBridgeMetadata: true,
+          },
         }),
       ]);
     },
@@ -533,11 +536,12 @@ The consumer reserves a request task before resolving a remote or invoking its
 loader. The reservation's `wait` applies the deadline while the remote type is
 unknown. A selected Bridge provider with `renderStream` activates the task once
 its mount inputs are known. An ordinary component or CSR-only provider releases
-it without creating a browser session. Thus all three inputs support Bridge SSR:
-`'shop/Product'`, `() => loadRemote('shop/Product')`, and `() => Shop` where `Shop`
-is an MF export already loaded through the same runtime. They keep the type
-inference and provenance requirements described above. Function inputs are not
-automatically treated as client-only.
+it without creating a browser session. Function inputs such as
+`() => loadRemote('shop/Product')`, `() => import('shop/Product')`, and
+`() => Shop` (where `Shop` is an MF export already loaded through the same
+runtime) all support Bridge SSR and keep the type inference and provenance
+requirements described above. Function inputs are not automatically treated as
+client-only.
 
 The browser receiver can queue output before a remote container arrives. A
 container marked by the server also waits for metadata that arrives after Host
@@ -553,12 +557,15 @@ while its browser provider loads. The Host can hydrate the mount container witho
 suspending on module classification. Pending business props updates then pass
 through the same provider after its initial hydration, preserving the server DOM.
 
-Stream failures, timeout, or a claimed hydration failure request a document
-reload with `csr=1`. The Host adapter must honor that parameter by rendering its
-CSR document. Recovery must not rerun the broken SSR response indefinitely.
-Preparation failures before Bridge activation continue through the ordinary
-consumer error and retry path. `noSSR` skips server loading and preserves the
-loading placeholder for client preparation. It also avoids a Bridge SSR task.
+Stream failures, timeout, or a `provider.hydrate()` failure default to
+in-place CSR fallback (`ssrFallback: 'csr'`, observable via `onSSRFallback`).
+Setting `ssrFallback: 'document'` requests a document reload with `csr=1` (the
+Host adapter must honor that parameter by rendering its CSR document so recovery
+does not rerun a broken SSR response indefinitely), while `ssrFallback: 'error'`
+propagates directly to `fallback` / the nearest ErrorBoundary. Preparation
+failures before Bridge activation continue through the ordinary consumer error
+and retry path. `noSSR` skips server loading and preserves the loading
+placeholder for client preparation. It also avoids a Bridge SSR task.
 
 ### Framework and version boundaries
 

@@ -524,6 +524,8 @@ describe('prefetchBridgeService & early CSR route claim', () => {
             service={{
               moduleName: 'weather/App',
               url: '/render',
+              credentials: 'include',
+              headers: { 'x-early-token': 'prefetched-1' },
             }}
             routing={{ basename: '/weather' }}
             loadProvider={async () => () => provider}
@@ -1389,6 +1391,258 @@ describe('Service App SSR automatic in-place CSR fallback', () => {
       view.unmount();
     } finally {
       consoleError.mockRestore();
+      global.fetch = originalFetch;
+    }
+  });
+
+  it('does not coalesce or claim prefetches across differing headers, credentials, acceptMode, or custom fetch, and keeps auth headers out of handle.key', async () => {
+    const originalFetch = global.fetch;
+    const seenHeaders: Array<Record<string, string>> = [];
+    const seenCredentials: Array<RequestCredentials | undefined> = [];
+    const makeStreamResponse = (
+      label: string,
+      identifierPrefix: string,
+      isFlightOnly = false,
+    ) => {
+      const encoder = new TextEncoder();
+      const lines = isFlightOnly
+        ? [
+            JSON.stringify({
+              type: 'meta',
+              protocol: BRIDGE_PRODUCER_PROTOCOL,
+              buildVersion: 'build-1',
+              mode: 'rsc',
+              hydration: 'flight',
+              identifierPrefix,
+              client,
+            }),
+            JSON.stringify({ type: 'flight', data: '0:"ok"\n' }),
+            JSON.stringify({ type: 'done' }),
+          ]
+        : [
+            JSON.stringify({
+              type: 'meta',
+              protocol: BRIDGE_PRODUCER_PROTOCOL,
+              buildVersion: 'build-1',
+              hydration: 'complete',
+              identifierPrefix,
+              client,
+            }),
+            JSON.stringify({
+              type: 'html',
+              html: `<button>${label}</button>`,
+            }),
+            JSON.stringify({
+              type: 'data',
+              snapshot: {},
+            }),
+            JSON.stringify({ type: 'done' }),
+          ];
+      return {
+        status: 200,
+        headers: { get: () => 'application/x-ndjson' },
+        body: new ReadableStream({
+          start(controller) {
+            controller.enqueue(encoder.encode(`${lines.join('\n')}\n`));
+            controller.close();
+          },
+        }),
+      } as unknown as Response;
+    };
+
+    global.fetch = jest.fn(async (_input, init) => {
+      const headers = (init?.headers || {}) as Record<string, string>;
+      const parsed = JSON.parse(String(init?.body || '{}'));
+      seenHeaders.push(headers);
+      seenCredentials.push(init?.credentials);
+      return makeStreamResponse(
+        headers['accept-language'] || headers['Accept-Language'] || 'default',
+        parsed.request.identifierPrefix,
+        parsed.request.acceptMode === 'flight',
+      );
+    });
+
+    try {
+      const en = prefetchBridgeService({
+        url: '/render',
+        moduleName: 'weather/App',
+        props: { city: 'tokyo' },
+        headers: {
+          'Accept-Language': 'en',
+          Authorization: 'Bearer secret-token',
+        },
+      });
+      const zh = prefetchBridgeService({
+        url: '/render',
+        moduleName: 'weather/App',
+        props: { city: 'tokyo' },
+        headers: {
+          'accept-language': 'zh',
+          authorization: 'Bearer secret-token',
+        },
+      });
+      // Same context with different header casing DOES coalesce.
+      const enSameCase = prefetchBridgeService({
+        url: '/render',
+        moduleName: 'weather/App',
+        props: { city: 'tokyo' },
+        headers: {
+          'accept-language': 'en',
+          authorization: 'Bearer secret-token',
+        },
+      });
+      const withCreds = prefetchBridgeService({
+        url: '/render',
+        moduleName: 'weather/App',
+        props: { city: 'tokyo' },
+        credentials: 'include',
+        headers: {
+          'accept-language': 'en',
+          authorization: 'Bearer secret-token',
+        },
+      });
+      const flightOnly = prefetchBridgeService({
+        url: '/render',
+        moduleName: 'weather/App',
+        props: { city: 'tokyo' },
+        request: { acceptMode: 'flight' },
+        headers: {
+          'accept-language': 'en',
+          authorization: 'Bearer secret-token',
+        },
+      });
+      const customFetchA = jest.fn(async (_input: any, init: any) => {
+        const parsed = JSON.parse(String(init?.body || '{}'));
+        return makeStreamResponse('custom-a', parsed.request.identifierPrefix);
+      });
+      const customFetchB = jest.fn(async (_input: any, init: any) => {
+        const parsed = JSON.parse(String(init?.body || '{}'));
+        return makeStreamResponse('custom-b', parsed.request.identifierPrefix);
+      });
+      const customA = prefetchBridgeService({
+        url: '/render',
+        moduleName: 'weather/App',
+        props: { city: 'tokyo' },
+        fetch: customFetchA as unknown as typeof fetch,
+      });
+      const customB = prefetchBridgeService({
+        url: '/render',
+        moduleName: 'weather/App',
+        props: { city: 'tokyo' },
+        fetch: customFetchB as unknown as typeof fetch,
+      });
+
+      expect(en).not.toBe(zh);
+      expect(enSameCase).toBe(en);
+      expect(withCreds).not.toBe(en);
+      expect(flightOnly).not.toBe(en);
+      expect(customA).not.toBe(customB);
+      expect(en.key).not.toContain('secret-token');
+      expect(en.key).not.toContain('Authorization');
+
+      await Promise.all([
+        en.done,
+        zh.done,
+        withCreds.done,
+        flightOnly.done,
+        customA.done,
+        customB.done,
+      ]);
+      expect(global.fetch).toHaveBeenCalledTimes(4);
+      expect(
+        seenHeaders.map((h) => h['Accept-Language'] || h['accept-language']),
+      ).toEqual(['en', 'zh', 'en', 'en']);
+      expect(seenCredentials[2]).toBe('include');
+      expect(customFetchA).toHaveBeenCalledTimes(1);
+      expect(customFetchB).toHaveBeenCalledTimes(1);
+    } finally {
+      clearPrefetchedBridgeServices();
+      global.fetch = originalFetch;
+    }
+  });
+
+  it('keeps the hydrated remote root alive on React onRecoverableError without destroying or falling back to CSR', async () => {
+    const originalFetch = global.fetch;
+    const consoleWarn = jest
+      .spyOn(console, 'warn')
+      .mockImplementation(() => {});
+    const encoder = new TextEncoder();
+    const html =
+      '<div data-testid="keep"><input value="typed" /><span>server</span></div>';
+    global.fetch = jest.fn(async (_input, init) => {
+      const parsed = JSON.parse(String(init?.body || '{}'));
+      return {
+        status: 200,
+        headers: { get: () => 'application/x-ndjson' },
+        body: new ReadableStream({
+          start(controller) {
+            controller.enqueue(
+              encoder.encode(
+                `${JSON.stringify({
+                  type: 'meta',
+                  protocol: BRIDGE_PRODUCER_PROTOCOL,
+                  buildVersion: 'build-1',
+                  hydration: 'complete',
+                  identifierPrefix: parsed.request.identifierPrefix,
+                  client,
+                })}\n${JSON.stringify({
+                  type: 'html',
+                  html,
+                })}\n${JSON.stringify({
+                  type: 'data',
+                  snapshot: {},
+                })}\n${JSON.stringify({ type: 'done' })}\n`,
+              ),
+            );
+            controller.close();
+          },
+        }),
+      } as unknown as Response;
+    });
+
+    const provider = {
+      hydrate: jest.fn((info: any) => {
+        info.rootOptions?.onRecoverableError?.(
+          new Error('Minor hydration text mismatch'),
+        );
+      }),
+      render: jest.fn(),
+      destroy: jest.fn(),
+    };
+    const release = jest.fn();
+    jest.mocked(loadServiceClient).mockResolvedValue({
+      factory: () => provider,
+      release,
+    });
+    const loadProvider = jest.fn(async () => () => createCsrProvider());
+    const onSSRFallback = jest.fn();
+
+    try {
+      const view = render(
+        <RemoteAppWrapper
+          moduleName="weather/App"
+          instance={instance}
+          ssrInstanceId="svc-recoverable-only"
+          service={{ moduleName: 'weather/App', url: '/render' }}
+          loadProvider={loadProvider}
+          onSSRFallback={onSSRFallback}
+          remoteProps={{ label: 'keep' }}
+        />,
+      );
+
+      await waitFor(() => expect(provider.hydrate).toHaveBeenCalledTimes(1));
+      await new Promise((resolve) => setTimeout(resolve, 30));
+
+      expect(provider.destroy).not.toHaveBeenCalled();
+      expect(loadProvider).not.toHaveBeenCalled();
+      expect(onSSRFallback).not.toHaveBeenCalled();
+      expect(
+        view.container.querySelector('[data-testid="keep"]'),
+      ).not.toBeNull();
+
+      view.unmount();
+    } finally {
+      consoleWarn.mockRestore();
       global.fetch = originalFetch;
     }
   });

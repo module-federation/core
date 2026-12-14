@@ -113,6 +113,8 @@ Import from `@module-federation/bridge-react` for automatic React Router `basena
 | `basename` | `string` | Inferred | Mount path prefix for host-linked routing |
 | `memoryRoute` | `BridgeMemoryRouteOptions` | `undefined` | Enables independent memory routing; see [memoryRoute Options](#memoryroute-options) |
 | `noSSR` | `boolean` | `false` | Skips server execution and renders only in the browser |
+| `ssrFallback` | `'csr' \| 'error' \| 'document'` | `'csr'` | Recovery strategy when remote SSR streaming or `hydrate()` fails: `'csr'` (in-place CSR fallback), `'error'` (propagate to `fallback` / ErrorBoundary), or `'document'` (full-page `?csr=1` recovery) |
+| `onSSRFallback` | `(info: ReactRemoteSSRFallbackInfo) => void` | `undefined` | Observer callback invoked when automatic in-place CSR fallback triggers (`{ moduleName, error, mode }`) |
 | `render` | `'component' \| 'bridge'` | Auto | Explicit renderer hint for unmarked legacy Bridge modules |
 | `instance` | `ModuleFederation \| null` | Default instance | Target MF Runtime instance |
 | `dataFetchParams` | `DataFetchParams` | `undefined` | Parameters forwarded to ordinary component data fetchers |

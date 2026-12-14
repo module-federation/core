@@ -60,7 +60,7 @@ bridge: {
 
 ### 编译期 Bridge 协议自动识别
 
-`@module-federation/manifest` 内置了静态 AST 分析器：
+`@module-federation/manifest` 内置了静态 AST 分析器（在独立构建器中需显式开启 `manifest: { collectBridgeMetadata: true }`；元框架插件可为生产者默认开启）：
 
 - 当开发者的 expose 文件默认导出了 `createBridgeComponent(...)`、`createBridgeRscServerComponent(...)`、`createBridgeRscClientComponent(...)`（或遵循命名约定的框架封装工厂，如 `createModernBridgeComponent(...)`）时，编译器无需执行业务代码即可自动在 `mf-manifest.json` 的对应 expose 上写入 `render: 'bridge'`。
 - 若你的框架提供了自定义名称的生产者封装函数，也可以通过 `manifest.additionalData` 钩子为对应 expose 补充 `render: 'bridge'`，从而让消费端 `createReactRemote` 自动走 Bridge 独立 Root 渲染路径。

@@ -172,9 +172,19 @@ function mergeHeaderRecords(
   ...layers: Array<Record<string, string> | undefined>
 ): Record<string, string> | undefined {
   let merged: Record<string, string> | undefined;
+  let canonicalKeys: Map<string, string> | undefined;
   for (const layer of layers) {
-    if (layer) {
-      merged = { ...merged, ...layer };
+    if (!layer) continue;
+    merged ||= {};
+    canonicalKeys ||= new Map();
+    for (const [key, value] of Object.entries(layer)) {
+      const lower = key.toLowerCase();
+      const previousKey = canonicalKeys.get(lower);
+      if (previousKey !== undefined && previousKey !== key) {
+        delete merged[previousKey];
+      }
+      canonicalKeys.set(lower, key);
+      merged[key] = value;
     }
   }
   return merged;
@@ -200,11 +210,18 @@ export function getBridgeService(instance: ModuleFederation, id: string) {
       services?.['*']?.headers,
       services?.[id]?.headers,
     );
+    const mergedServiceHeaders = mergeHeaderRecords(
+      services?.['*']?.serviceHeaders,
+      services?.[id]?.serviceHeaders,
+    );
     return {
       ...fallbackDefaults,
       ...services?.['*'],
       ...services?.[id],
       ...(mergedHeaders !== undefined ? { headers: mergedHeaders } : {}),
+      ...(mergedServiceHeaders !== undefined
+        ? { serviceHeaders: mergedServiceHeaders }
+        : {}),
       moduleName: id,
     };
   }
@@ -225,6 +242,14 @@ export function getBridgeService(instance: ModuleFederation, id: string) {
     services?.[alias]?.headers,
     services?.[id]?.headers,
   );
+  const mergedServiceHeaders = mergeHeaderRecords(
+    services?.['*']?.serviceHeaders,
+    services?.[remote.name]?.serviceHeaders,
+    remote.alias ? services?.[remote.alias]?.serviceHeaders : undefined,
+    services?.[canonical]?.serviceHeaders,
+    services?.[alias]?.serviceHeaders,
+    services?.[id]?.serviceHeaders,
+  );
   const merged = {
     ...fallbackDefaults,
     ...services?.['*'],
@@ -234,6 +259,9 @@ export function getBridgeService(instance: ModuleFederation, id: string) {
     ...services?.[alias],
     ...services?.[id],
     ...(mergedHeaders !== undefined ? { headers: mergedHeaders } : {}),
+    ...(mergedServiceHeaders !== undefined
+      ? { serviceHeaders: mergedServiceHeaders }
+      : {}),
   };
   return {
     ...merged,

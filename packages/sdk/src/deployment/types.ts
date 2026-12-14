@@ -241,6 +241,12 @@ export interface DeploymentClientOptions {
 export interface HttpDeploymentClientOptions {
   /** Base discovery endpoint URL handled by `createDiscoveryHandler` or compatible server. */
   endpoint: string;
+  /**
+   * Trusted absolute base URL (e.g. `'https://portal.internal'`) used to resolve
+   * a relative `endpoint` in Node / Edge SSR runtimes where `window.location.origin`
+   * is unavailable. Ignored when `endpoint` is already an absolute `http(s):` URL.
+   */
+  baseUrl?: string;
   /** Optional deployment source identifier forwarded as query param. */
   source?: string;
   /** Optional pinned deploymentId forwarded as query param. */
