@@ -1,0 +1,52 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="980" height="328" viewBox="0 0 980 328" fill="none">
+  <rect x="0.5" y="0.5" width="979" height="327" rx="12" fill="#141417" stroke="#27272a" />
+
+  <!-- Left: AI Host Window (Doubao / ChatGPT / Claude) -->
+  <path d="M24.7 23.4 L427.3 21.9 L427.7 305.1 L24.1 306.7" fill="#1c1c21" stroke="none" /><path d="M24.7 22.4 C106.2 20.9, 189.3 21.5, 428.5 21.4 M24.2 22.0 C153.3 22.4, 282.1 22.9, 427.6 22.4 M428.3 22.6 C429.5 84.5, 428.0 144.2, 427.5 306.1 M428.2 21.5 C427.3 101.9, 427.4 183.3, 428.1 305.5 M428.6 305.5 C327.4 305.9, 229.1 304.9, 24.7 305.9 M427.8 305.9 C293.3 304.7, 158.9 305.2, 24.3 306.4 M23.8 306.3 C24.2 225.0, 25.2 145.9, 25.0 21.5 M24.0 305.7 C22.6 217.5, 22.7 129.3, 23.5 22.4" fill="none" stroke="#d4d4d8" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+  <path d="M23.2 51.5 C106.0 52.4, 188.5 52.7, 427.6 51.5 M23.7 51.8 C165.7 53.2, 307.6 53.6, 427.7 51.9" fill="none" stroke="#52525b" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" />
+  <circle cx="40" cy="37" r="3.8" fill="#ff8787" />
+  <circle cx="53" cy="37" r="3.8" fill="#ffd43b" />
+  <circle cx="66" cy="37" r="3.8" fill="#69db7c" />
+  <text x="84" y="41" fill="#a1a1aa" font-family="'Inter', -apple-system, system-ui, sans-serif" font-size="12" font-weight="700">AI Host (Doubao / ChatGPT / Claude)</text>
+
+  <!-- Chat Tool Bubble -->
+  <path d="M43.2 65.1 L409.4 65.0 L409.7 109.4 L42.7 107.5" fill="#18181c" stroke="none" /><path d="M42.5 65.6 C118.1 66.3, 193.6 67.3, 409.9 65.2 M41.5 65.6 C136.3 66.9, 229.7 67.0, 410.4 65.7 M411.4 65.1 C410.1 74.5, 409.4 83.1, 409.7 108.5 M409.6 66.1 C410.6 80.9, 410.4 96.8, 409.6 108.3 M409.2 108.8 C328.4 109.2, 246.0 108.1, 42.7 108.3 M410.5 108.3 C267.3 109.3, 125.5 109.0, 42.1 108.3 M41.0 106.6 C40.7 92.4, 42.8 78.3, 43.2 66.6 M42.2 108.2 C41.8 93.6, 41.2 80.9, 42.7 66.6" fill="none" stroke="#52525b" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
+  <text x="58" y="92" fill="#a1a1aa" font-family="'SF Mono', 'JetBrains Mono', monospace" font-size="11">tool: inspect_revenue({ region: &quot;APAC&quot; })</text>
+
+  <!-- Sandboxed Iframe -->
+  <path d="M42.4 123.4 L410.3 122.9 L410.2 288.2 L40.9 287.2" fill="#132742" stroke="none" /><path d="M42.5 122.4 C118.9 121.7, 196.1 121.6, 411.0 122.0 M42.4 121.9 C189.3 122.7, 335.3 122.4, 410.2 121.7 M410.4 123.0 C409.4 179.0, 408.3 237.8, 410.0 287.8 M410.1 122.2 C409.9 180.3, 410.6 239.7, 409.7 288.7 M410.3 287.1 C324.0 289.1, 240.1 288.2, 41.2 287.5 M410.1 287.9 C317.2 288.4, 225.0 288.3, 41.9 287.5 M40.5 289.0 C41.7 228.9, 42.9 171.6, 42.3 121.0 M42.8 287.2 C41.3 231.2, 42.5 173.5, 41.8 122.1" fill="none" stroke="#4dabf7" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="7 4" />
+  <text x="58" y="146" fill="#74c0fc" font-family="'SF Mono', 'JetBrains Mono', monospace" font-size="11" font-weight="700">Sandbox Iframe (origin: null)</text>
+  <rect x="310" y="130" width="86" height="22" rx="11" fill="#18181c" stroke="#228be6" stroke-width="1.2" /><text x="353" y="144.8" text-anchor="middle" fill="#74c0fc" font-family="'SF Mono', 'JetBrains Mono', monospace" font-size="10.5" font-weight="600">Thin Shell</text>
+
+  <path d="M59.5 161.4 L394.4 160.6 L395.5 270.9 L59.5 271.0" fill="#18181c" stroke="none" /><path d="M58.6 159.0 C129.3 159.1, 201.6 158.6, 393.2 160.6 M58.2 159.8 C143.2 160.5, 229.8 160.7, 393.6 159.7 M392.9 160.9 C393.3 205.2, 392.9 247.5, 392.5 272.5 M393.3 159.6 C393.6 183.6, 393.9 207.7, 393.4 271.2 M394.5 271.8 C318.5 273.5, 240.4 272.6, 58.3 271.6 M394.3 271.7 C317.8 271.7, 242.1 271.7, 58.4 271.5 M58.4 271.8 C58.5 230.6, 57.8 189.3, 58.0 158.8 M58.1 272.0 C58.4 232.7, 58.5 193.8, 58.6 159.4" fill="none" stroke="#51cf66" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
+  <rect x="74" y="174" width="110" height="14" rx="4" fill="#1c4b82" />
+  <rect x="194" y="174" width="96" height="14" rx="4" fill="#1e4d2b" />
+  <rect x="74" y="198" width="304" height="24" rx="4" fill="#27272a" />
+  <rect x="74" y="232" width="184" height="26" rx="5" fill="#132a1c" stroke="#2f9e44" />
+  <text x="84" y="249" fill="#8ce99a" font-family="'SF Mono', 'JetBrains Mono', monospace" font-size="10" font-weight="600">Client State Kept ✓</text>
+
+  <!-- Middle: MCP Server (top) & Flight Stream (bottom) -->
+  <path d="M472.0 41.3 L644.5 38.8 L646.2 129.4 L470.7 128.7" fill="#1c1c21" stroke="none" /><path d="M473.0 39.7 C509.6 41.0, 546.8 41.4, 646.9 38.9 M471.7 40.7 C535.4 39.2, 599.3 39.5, 646.5 40.6 M647.4 39.8 C645.1 73.4, 645.7 104.4, 647.1 126.7 M645.3 39.6 C646.3 61.9, 646.3 83.5, 645.8 127.4 M645.3 128.5 C602.3 126.7, 555.2 129.0, 472.1 128.6 M645.4 128.3 C593.8 128.4, 541.4 128.9, 472.7 128.2 M472.8 128.5 C470.6 104.4, 472.0 82.9, 472.0 40.1 M472.3 127.9 C471.3 98.7, 472.2 69.2, 471.3 39.3" fill="none" stroke="#52525b" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
+  <text x="559" y="70" text-anchor="middle" fill="#f4f4f5" font-family="'Inter', -apple-system, system-ui, sans-serif" font-size="13" font-weight="700">MCP Server</text>
+  <text x="559" y="92" text-anchor="middle" fill="#71717a" font-family="'SF Mono', 'JetBrains Mono', monospace" font-size="10">ui:// static shell</text>
+  <rect x="495" y="100" width="128" height="22" rx="11" fill="#132a1c" stroke="#2f9e44" stroke-width="1.2" /><text x="559" y="114.8" text-anchor="middle" fill="#8ce99a" font-family="'SF Mono', 'JetBrains Mono', monospace" font-size="10.5" font-weight="600">0 Server Restart</text>
+  <path d="M469.2 83.8 C462.2 84.6, 453.9 83.9, 435.3 85.2 M469.3 84.4 C462.0 84.3, 453.5 84.6, 434.3 84.1" fill="none" stroke="#52525b" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" /><path d="M442.4 80.4 C440.3 81.3, 438.8 81.4, 434.1 84.3 M442.0 80.3 C439.1 81.5, 435.8 83.2, 434.1 84.2" fill="none" stroke="#52525b" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" /><path d="M442.2 87.8 C440.3 87.2, 439.0 86.2, 434.6 83.6 M442.2 87.7 C439.8 86.5, 437.0 85.0, 434.1 84.2" fill="none" stroke="#52525b" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
+
+  <!-- Direct Flight Stream Arrow Iframe <-> RSC Producer -->
+  <path d="M415.1 206.6 C473.8 208.1, 534.4 206.3, 688.7 206.4 M415.8 206.4 C478.3 206.1, 541.7 206.2, 687.8 206.2" fill="none" stroke="#4dabf7" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" /><path d="M679.7 209.4 C681.7 209.2, 683.3 207.7, 688.3 205.7 M679.7 210.0 C683.3 208.0, 686.4 206.7, 688.2 206.2" fill="none" stroke="#4dabf7" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" /><path d="M679.9 202.0 C681.7 203.4, 683.1 204.2, 687.8 206.4 M679.6 202.5 C682.1 203.5, 684.3 204.6, 688.2 206.2" fill="none" stroke="#4dabf7" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" />
+  <text x="559" y="194" text-anchor="middle" fill="#74c0fc" font-family="'SF Mono', 'JetBrains Mono', monospace" font-size="10.5" font-weight="600">acceptMode: &quot;flight&quot;</text>
+  <text x="559" y="226" text-anchor="middle" fill="#71717a" font-family="'SF Mono', 'JetBrains Mono', monospace" font-size="10">CSP connectDomains</text>
+
+  <!-- Right: Standalone RSC Service App -->
+  <path d="M696.8 40.8 L955.6 41.5 L955.9 288.8 L697.0 287.7" fill="#132742" stroke="none" /><path d="M695.5 41.2 C753.8 39.7, 813.3 39.0, 956.4 39.7 M696.5 40.3 C769.5 41.1, 841.6 41.3, 956.5 39.9 M955.6 38.9 C955.9 119.7, 956.3 200.4, 956.9 288.3 M955.7 39.7 C956.9 132.2, 956.2 224.5, 956.4 287.9 M956.3 287.8 C858.2 287.7, 756.9 287.7, 697.0 288.8 M956.5 288.4 C889.2 288.0, 821.6 287.8, 696.0 287.7 M696.7 287.5 C694.9 226.7, 695.1 165.4, 695.3 40.8 M696.6 288.6 C696.0 237.3, 696.1 185.0, 696.0 39.6" fill="none" stroke="#4dabf7" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" />
+  <text x="826" y="74" text-anchor="middle" fill="#74c0fc" font-family="'Inter', -apple-system, system-ui, sans-serif" font-size="14.5" font-weight="700">RSC Service App</text>
+  <text x="826" y="96" text-anchor="middle" fill="#a1a1aa" font-family="'SF Mono', 'JetBrains Mono', monospace" font-size="10.5">Node / Edge Worker</text>
+
+  <path d="M717.2 113.0 L937.4 115.0 L937.0 187.2 L716.1 185.3" fill="#18181c" stroke="none" /><path d="M717.1 115.0 C766.1 114.1, 818.2 115.5, 937.2 114.1 M715.9 113.7 C794.1 114.6, 872.3 114.1, 936.2 113.6 M935.6 114.2 C936.4 137.9, 935.6 160.1, 934.5 186.9 M935.7 114.5 C936.2 129.2, 936.2 144.4, 936.6 186.0 M935.0 186.7 C886.7 185.6, 835.9 187.5, 716.0 186.5 M936.6 186.0 C874.4 185.6, 814.6 185.2, 715.4 186.0 M715.9 186.2 C715.2 169.2, 715.6 150.6, 715.5 114.3 M716.3 185.3 C716.6 162.8, 716.3 138.3, 716.1 114.5" fill="none" stroke="#4dabf7" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
+  <text x="826" y="142" text-anchor="middle" fill="#f4f4f5" font-family="'Inter', -apple-system, system-ui, sans-serif" font-size="12.5" font-weight="600">Heavy SDKs &amp; DB on Server</text>
+  <rect x="758" y="154" width="136" height="22" rx="11" fill="#132742" stroke="#228be6" stroke-width="1.2" /><text x="826" y="168.8" text-anchor="middle" fill="#74c0fc" font-family="'SF Mono', 'JetBrains Mono', monospace" font-size="10.5" font-weight="600">0 Server Leak</text>
+
+  <path d="M717.5 197.4 L935.7 197.1 L934.7 270.9 L715.1 270.4" fill="#132a1c" stroke="none" /><path d="M717.2 196.7 C766.4 198.2, 820.6 197.2, 935.5 198.4 M715.7 198.3 C775.6 197.5, 835.6 196.9, 936.4 197.6 M937.2 199.5 C936.4 215.1, 934.9 231.7, 936.5 269.9 M936.5 197.9 C936.4 220.1, 936.1 241.0, 935.3 270.5 M936.1 269.9 C862.4 268.6, 786.6 269.4, 716.9 270.1 M936.4 269.3 C853.2 270.8, 771.6 270.0, 716.3 269.8 M716.8 270.7 C715.6 252.8, 716.1 235.6, 717.2 197.5 M716.3 269.3 C715.8 244.4, 716.0 218.1, 715.5 197.7" fill="none" stroke="#51cf66" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
+  <text x="826" y="226" text-anchor="middle" fill="#8ce99a" font-family="'Inter', -apple-system, system-ui, sans-serif" font-size="12.5" font-weight="700">Independent UI Release</text>
+  <text x="826" y="250" text-anchor="middle" fill="#a1a1aa" font-family="'SF Mono', 'JetBrains Mono', monospace" font-size="10.5">v1 → v2 live hot-swap</text>
+</svg>

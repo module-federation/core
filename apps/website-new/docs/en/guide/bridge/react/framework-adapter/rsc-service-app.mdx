@@ -1,0 +1,101 @@
+import ThemeDiagram from '@components/ThemeDiagram';
+
+# RSC Service App Integration
+
+This guide explains how a meta-framework integrates React Server Components (RSC) remote Service Apps using `@module-federation/bridge-react/rsc-server` and `@module-federation/bridge-react/rsc-client`, allowing an RSC producer to stream into both RSC hosts and classic non-RSC hosts over a single protocol.
+
+:::tip Built-in Reference Implementation
+
+Modern.js ships with compile-time dual-sided RSC expose generation, shared-dependency guardrails, and Node / Edge Worker hosting out of the box. See the [Modern.js RSC Service App Guide](https://modernjs.dev/guides/advanced-features/module-federation/service-app/rsc.html).
+
+:::
+
+## Multiplexed Streaming and Flight-Only Refreshes
+
+RSC Service Apps extend the `module-federation/bridge-ssr/producer/v1` NDJSON protocol with two delivery modes to avoid duplicate first-screen requests while keeping client-side prop updates stateful:
+
+<ThemeDiagram
+  light="/guide/bridge/rsc-service-flow-en-light.svg"
+  dark="/guide/bridge/rsc-service-flow-en-dark.svg"
+  alt="RSC Service App multiplexed html+flight first-screen streaming and flight-only client refresh protocol"
+/>
+
+- **First-screen multiplexing (`acceptMode: 'html+flight'`)**: The producer tees a single Flight stream (`flightStream.tee()`) so one branch renders SSR HTML while the other encodes `flight` frames onto the same NDJSON response. The browser hydrates the initial shell from inline bootstrap data with **zero extra network round-trips**, while inner `<Suspense>` boundaries continue streaming.
+- **Prop updates and CSR mounts (`acceptMode: 'flight'`)**: When props change on a mounted instance (or a pure CSR host mounts it), `/rsc-client` posts to the same-origin ingress with `acceptMode: 'flight'`. The producer skips `decodeRscStream` and `renderHtmlStream` completely, streaming pure Flight frames that apply via `React.startTransition` without losing local Client Component state.
+
+## Server Factory Integration
+
+Import `createBridgeRscServerComponent` from `@module-federation/bridge-react/rsc-server` (pure WinterTC, zero `node:*` or `Buffer` — identical on Node and Edge Workers) and supply your framework's RSC render, decode, and HTML streaming callbacks:
+
+```ts title="framework/rsc/server-entry.ts"
+import { createBridgeRscServerComponent } from '@module-federation/bridge-react/rsc-server';
+import { renderToReadableStream } from 'react-dom/server.edge';
+
+export default createBridgeRscServerComponent({
+  isService: true,
+  // 1. Render the producer's Server Component tree to a Web ReadableStream<Uint8Array> Flight stream
+  renderRscStream(info) {
+    return renderProducerRscToFlightStream(info);
+  },
+  // 2. Decode Flight into a React payload for HTML SSR (automatically skipped when acceptMode === 'flight')
+  decodeRscStream(stream, info) {
+    return createFromReadableStream(stream, { ssrManifest });
+  },
+  // 3. Render the decoded RSC shell to an HTML stream (automatically skipped when acceptMode === 'flight')
+  async renderHtmlStream(element, info) {
+    const controller = new AbortController();
+    const stream = await renderToReadableStream(element, {
+      identifierPrefix: info.identifierPrefix,
+      nonce: info.nonce,
+      signal: controller.signal,
+    });
+    return { stream, abort: (reason) => controller.abort(reason) };
+  },
+  stylesheets: (info) => collectProducerCss(info),
+});
+```
+
+- **Automatic manifest detection**: `@module-federation/manifest` recognizes both `createBridgeRscServerComponent` and `createBridgeRscClientComponent`, tagging the expose with `render: 'bridge'` and preserving `isService: true` for your plugin's `servicePath` injection.
+- **Full Service Handler compatibility**: Plugs directly into `createBridgeServiceHandler` (`/service-node` and `/service-edge`), response caching (`cache`), and `AbortSignal` cancellation.
+
+## Browser Factory Integration
+
+Your build plugin should emit a **zero-server-code** browser entry for each RSC Service expose (using `import type` only so server code and secrets never enter client bundles), powered by `createBridgeRscClientComponent` from `@module-federation/bridge-react/rsc-client`:
+
+```ts title="framework/rsc/client-entry.ts"
+import { createRoot, hydrateRoot } from 'react-dom/client';
+import { createFromReadableStream } from 'react-server-dom-rspack/client.browser';
+import { createBridgeRscClientComponent } from '@module-federation/bridge-react/rsc-client';
+
+export default createBridgeRscClientComponent({
+  isService: true,
+  decodeRscStream: (stream) => createFromReadableStream(stream),
+  hydrateRoot,
+  createRoot,
+  // Optional: custom Flight fetcher; defaults to the host's same-origin ingressPath with acceptMode: 'flight'
+});
+```
+
+### Hydration and Stateful Update Behavior
+
+- **Initial shell hydration**: Resolves the initial Flight shell and calls `hydrateRoot` synchronously while inner `<Suspense>` boundaries keep streaming.
+- **Stateful refreshes**: Prop changes fetch `acceptMode: 'flight'` through the same-origin ingress and apply updates inside `React.startTransition` to preserve local Client Component state. Superseded in-flight requests are aborted cleanly before handing payloads to React.
+- **Shared dependency boundaries**: Share `react`, `react-dom`, and `react-dom/client` (or `'react-dom/'`) as singletons on the client so producers do not bundle a duplicate `react-dom/client`. Keep `react-server-dom-rspack` out of MF `shared`.
+
+## Protocol Extensions and Frame Limits
+
+RSC Service Apps extend `module-federation/bridge-ssr/producer/v1` with the following metadata and frame fields:
+
+| Field / Frame | Values | Description |
+| :--- | :--- | :--- |
+| `meta.mode` | `'ssr' \| 'rsc'` | Distinguishes classic SSR Service Apps from RSC Service Apps |
+| `meta.hydration` | `'progressive' \| 'complete' \| 'flight'` | RSC mode uses `'flight'`, hydrated by `/rsc-client` from inline Flight frames |
+| Request `acceptMode` | `'html+flight' \| 'flight'` | First-screen SSR requests send `'html+flight'`; client refreshes and CSR mounts send `'flight'` |
+| `flight` frame | `{ type: 'flight', encoding: 'utf8' \| 'base64', data }` | Carries Flight payload bytes with UTF-8 / base64 encoding and UTF-8 BOM preservation |
+
+- **Frame and buffer budgets**: Serialized Flight frames enforce `maxFrameBytes` (default 2 MiB, automatically chunking large payloads along valid UTF-8 / base64 boundaries) and `maxBufferedBytes` (default 4 MiB), matching standard Service App backpressure and timeout limits.
+
+## End-to-End Reference Examples
+
+- [Edge RSC Service App Demo (`2heal1/mf-rsc-service-demo`)](https://github.com/2heal1/mf-rsc-service-demo): Live reference workspace on Cloudflare Workers demonstrating pure Edge Worker RSC producers consumed by both an Edge RSC host and a classic non-RSC host.
+- [MCP Apps × RSC Service App Demo (`2heal1/mf-mcp-apps-rsc-demo`)](https://github.com/2heal1/mf-mcp-apps-rsc-demo): End-to-end demo loading a remote RSC Service App inside SEP-1865 MCP Apps (`origin: null` sandboxed iframes for Doubao Desktop, ChatGPT, Claude Desktop, and a browser `AppBridge` playground) via custom `fetchFlight`.
