@@ -260,9 +260,66 @@ it('does not hydrate or insert late output after unmounting a pending session', 
   expect(live.host.innerHTML).toBe('');
 });
 
-it('requests document recovery when the claimed provider rejects hydration', async () => {
+it('falls back in-place to CSR when the claimed provider rejects hydration, and escalates to document recovery when CSR fallback is disabled or also fails', async () => {
   const failure = new Error('Cannot restore the remote loader snapshot');
   const live = await setup('failed-remote', failure);
+  const fallback = jest
+    .spyOn(live.runtime, 'fallback')
+    .mockImplementation(() => {});
+  const consoleWarn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+  const onSSRFallback = jest.fn();
+  try {
+    live.sendHTML();
+    await act(async () => {
+      const root = hydrateRoot(
+        live.host,
+        <Boundary>
+          <RemoteAppWrapper
+            moduleName="shop/App"
+            ssrInstanceId={live.id}
+            providerInfo={live.factory}
+            onSSRFallback={onSSRFallback}
+            routing={{ basename: '/inventory' }}
+            remoteProps={{ title: 'initial' }}
+            loading={<p>loading</p>}
+          />
+        </Boundary>,
+      );
+      roots.push(root);
+      await tick();
+      await tick();
+    });
+    expect(fallback).not.toHaveBeenCalled();
+    expect(live.host.querySelector('[role="alert"]')).toBeNull();
+    expect(live.hydrate).toHaveBeenCalledTimes(1);
+    expect(live.destroy).toHaveBeenCalledTimes(1);
+    expect(live.render).toHaveBeenCalledTimes(1);
+    expect(onSSRFallback).toHaveBeenCalledWith({
+      moduleName: 'shop/App',
+      error: failure,
+      mode: 'bridge',
+    });
+    expect(
+      live.host
+        .querySelector(`#${live.id}`)
+        ?.hasAttribute('data-mf-bridge-ssr'),
+    ).toBe(false);
+    const button = live.host.querySelector('button')!;
+    expect(button.textContent).toBe('initial: 0');
+    fireEvent.click(button);
+    expect(button.textContent).toBe('initial: 1');
+    expect(consoleWarn.mock.calls.flat().join(' ')).toContain(
+      "Bridge 'shop/App' SSR failed; falling back to CSR.",
+    );
+  } finally {
+    consoleWarn.mockRestore();
+    fallback.mockRestore();
+  }
+});
+
+it('requests document recovery when ssrFallback="error" and the claimed provider rejects hydration', async () => {
+  const failure = new Error('Cannot restore the remote loader snapshot');
+  const live = await setup('failed-remote-error-mode', failure);
   const fallback = jest
     .spyOn(live.runtime, 'fallback')
     .mockImplementation(() => {});
@@ -270,8 +327,28 @@ it('requests document recovery when the claimed provider rejects hydration', asy
     .spyOn(console, 'error')
     .mockImplementation(() => {});
   try {
+    live.host
+      .querySelector(`#${live.id}`)!
+      .removeAttribute('data-mf-bridge-csr-fallback');
     live.sendHTML();
-    await live.mount();
+    await act(async () => {
+      const root = hydrateRoot(
+        live.host,
+        <Boundary>
+          <RemoteAppWrapper
+            moduleName="shop/App"
+            ssrInstanceId={live.id}
+            providerInfo={live.factory}
+            ssrFallback="error"
+            routing={{ basename: '/inventory' }}
+            remoteProps={{ title: 'initial' }}
+            loading={<p>loading</p>}
+          />
+        </Boundary>,
+      );
+      roots.push(root);
+      await tick();
+    });
     expect(fallback).toHaveBeenCalledTimes(1);
     expect(fallback).toHaveBeenCalledWith(failure);
     expect(live.host.querySelector('[role="alert"]')?.textContent).toBe(
@@ -283,6 +360,54 @@ it('requests document recovery when the claimed provider rejects hydration', asy
     expect(consoleError.mock.calls.flat().join(' ')).toContain(failure.message);
   } finally {
     consoleError.mockRestore();
+    fallback.mockRestore();
+  }
+});
+
+it('escalates to document recovery once when CSR fallback itself fails on a non-fallback Bridge SSR mount', async () => {
+  const failure = new Error('Hydration crashed');
+  const csrFailure = new Error('CSR render also failed');
+  const live = await setup('failed-both-ssr-csr', failure);
+  const fallback = jest
+    .spyOn(live.runtime, 'fallback')
+    .mockImplementation(() => {});
+  const consoleWarn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+  const consoleError = jest
+    .spyOn(console, 'error')
+    .mockImplementation(() => {});
+  const loadProvider = jest
+    .fn()
+    .mockResolvedValueOnce(live.factory)
+    .mockRejectedValueOnce(csrFailure);
+  try {
+    live.sendHTML();
+    await act(async () => {
+      const root = hydrateRoot(
+        live.host,
+        <Boundary>
+          <RemoteAppWrapper
+            moduleName="shop/App"
+            ssrInstanceId={live.id}
+            loadProvider={loadProvider}
+            routing={{ basename: '/inventory' }}
+            remoteProps={{ title: 'initial' }}
+            loading={<p>loading</p>}
+          />
+        </Boundary>,
+      );
+      roots.push(root);
+      await tick();
+      await tick();
+    });
+    expect(loadProvider).toHaveBeenCalledTimes(2);
+    expect(fallback).toHaveBeenCalledTimes(1);
+    expect(fallback).toHaveBeenCalledWith(csrFailure);
+    expect(live.host.querySelector('[role="alert"]')?.textContent).toBe(
+      csrFailure.message,
+    );
+  } finally {
+    consoleError.mockRestore();
+    consoleWarn.mockRestore();
     fallback.mockRestore();
   }
 });
@@ -339,7 +464,91 @@ it('releases transport ownership before producer abort listeners cancel pending 
 });
 
 it.each(['before-ready', 'after-ready'] as const)(
-  'isolates a fallback-owned RemoteAppWrapper SSR failure (%s) locally without calling runtime.fallback',
+  'recovers a Bridge SSR stream error (%s) in-place via CSR without calling runtime.fallback (with and without hasFallback)',
+  async (phase) => {
+    const live = await setup(`csr-recover-${phase}`);
+    const fallbackSpy = jest
+      .spyOn(live.runtime, 'fallback')
+      .mockImplementation(() => {});
+    const consoleWarn = jest
+      .spyOn(console, 'warn')
+      .mockImplementation(() => {});
+    const consoleError = jest
+      .spyOn(console, 'error')
+      .mockImplementation(() => {});
+    const onSSRFallback = jest.fn();
+    try {
+      if (phase === 'before-ready') {
+        live.runtime.accept(live.id, {
+          type: 'error',
+          message: 'Sidebar unavailable',
+          status: 500,
+        });
+      } else {
+        live.sendHTML();
+      }
+      await act(async () => {
+        const root = hydrateRoot(
+          live.host,
+          <Boundary>
+            <RemoteAppWrapper
+              moduleName="shop/App"
+              ssrInstanceId={live.id}
+              providerInfo={live.factory}
+              onSSRFallback={onSSRFallback}
+              routing={{ basename: '/inventory' }}
+              remoteProps={{ title: 'initial' }}
+              loading={<p>loading</p>}
+            />
+          </Boundary>,
+        );
+        roots.push(root);
+        await tick();
+        await tick();
+      });
+      if (phase === 'after-ready') {
+        expect(live.hydrate).toHaveBeenCalledTimes(1);
+        expect(live.render).not.toHaveBeenCalled();
+        await act(async () => {
+          live.runtime.accept(live.id, {
+            type: 'error',
+            message: 'Sidebar stream failed after ready',
+            status: 500,
+          });
+          await tick();
+          await tick();
+        });
+        expect(live.destroy).toHaveBeenCalledTimes(1);
+      }
+      expect(fallbackSpy).not.toHaveBeenCalled();
+      expect(live.host.querySelector('[role="alert"]')).toBeNull();
+      expect(live.render).toHaveBeenCalledTimes(1);
+      expect(onSSRFallback).toHaveBeenCalledTimes(1);
+      expect(onSSRFallback.mock.calls[0][0]).toMatchObject({
+        moduleName: 'shop/App',
+        mode: 'bridge',
+      });
+      expect(
+        live.host
+          .querySelector(`#${live.id}`)
+          ?.hasAttribute('data-mf-bridge-ssr'),
+      ).toBe(false);
+      const button = live.host.querySelector('button')!;
+      expect(button.textContent).toBe('initial: 0');
+      fireEvent.click(button);
+      expect(button.textContent).toBe('initial: 1');
+      // Must not trigger React double-createRoot warning when recovering after hydration.
+      expect(consoleError).not.toHaveBeenCalled();
+    } finally {
+      consoleError.mockRestore();
+      consoleWarn.mockRestore();
+      fallbackSpy.mockRestore();
+    }
+  },
+);
+
+it.each(['before-ready', 'after-ready'] as const)(
+  'isolates a fallback-owned RemoteAppWrapper SSR failure (%s) locally without calling runtime.fallback when ssrFallback="error"',
   async (phase) => {
     const live = await setup(`local-${phase}`);
     const fallbackSpy = jest
@@ -356,15 +565,16 @@ it.each(['before-ready', 'after-ready'] as const)(
             ssrInstanceId={live.id}
             providerInfo={live.factory}
             hasFallback
+            ssrFallback="error"
             routing={{ basename: '/inventory' }}
             remoteProps={{ title: 'initial' }}
             loading={<p>loading</p>}
           />
         </Boundary>
       );
-      live.host
-        .querySelector(`#${live.id}`)!
-        .setAttribute('data-mf-bridge-fallback', '');
+      const container = live.host.querySelector(`#${live.id}`)!;
+      container.setAttribute('data-mf-bridge-fallback', '');
+      container.removeAttribute('data-mf-bridge-csr-fallback');
       if (phase === 'before-ready') {
         live.runtime.accept(live.id, {
           type: 'error',
@@ -390,6 +600,7 @@ it.each(['before-ready', 'after-ready'] as const)(
         });
       }
       expect(fallbackSpy).not.toHaveBeenCalled();
+      expect(live.render).not.toHaveBeenCalled();
       expect(live.host.querySelector('[role="alert"]')?.textContent).toContain(
         phase === 'before-ready'
           ? 'Sidebar unavailable'
@@ -401,6 +612,122 @@ it.each(['before-ready', 'after-ready'] as const)(
     }
   },
 );
+
+it('does not fall back to CSR for HTTP 409 conflict frames in Bridge SSR', async () => {
+  const live = await setup('bridge-conflict-409');
+  const fallbackSpy = jest
+    .spyOn(live.runtime, 'fallback')
+    .mockImplementation(() => {});
+  const consoleError = jest
+    .spyOn(console, 'error')
+    .mockImplementation(() => {});
+  const onSSRFallback = jest.fn();
+  try {
+    live.runtime.accept(live.id, {
+      type: 'error',
+      message: 'Version conflict',
+      status: 409,
+    });
+    await act(async () => {
+      const root = hydrateRoot(
+        live.host,
+        <Boundary>
+          <RemoteAppWrapper
+            moduleName="shop/App"
+            ssrInstanceId={live.id}
+            providerInfo={live.factory}
+            hasFallback
+            onSSRFallback={onSSRFallback}
+            routing={{ basename: '/inventory' }}
+            remoteProps={{ title: 'initial' }}
+            loading={<p>loading</p>}
+          />
+        </Boundary>,
+      );
+      roots.push(root);
+      await tick();
+      await tick();
+    });
+    expect(onSSRFallback).not.toHaveBeenCalled();
+    expect(fallbackSpy).not.toHaveBeenCalled();
+    expect(live.render).not.toHaveBeenCalled();
+    expect(live.host.querySelector('[role="alert"]')?.textContent).toContain(
+      'Version conflict',
+    );
+  } finally {
+    consoleError.mockRestore();
+    fallbackSpy.mockRestore();
+  }
+});
+
+it('does not instantiate or destroy an orphan SSR provider when session.done rejects while async loadProvider is pending', async () => {
+  const live = await setup('bridge-async-load-race');
+  const fallbackSpy = jest
+    .spyOn(live.runtime, 'fallback')
+    .mockImplementation(() => {});
+  const consoleWarn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+  let resolveInitialLoad!: (factory: () => BridgeProviderInstance) => void;
+  let loadCalls = 0;
+  const loadProvider = jest.fn(() => {
+    loadCalls++;
+    if (loadCalls === 1) {
+      return new Promise<() => BridgeProviderInstance>((resolve) => {
+        resolveInitialLoad = resolve;
+      });
+    }
+    return Promise.resolve(live.factory);
+  });
+  try {
+    await act(async () => {
+      const root = hydrateRoot(
+        live.host,
+        <Boundary>
+          <RemoteAppWrapper
+            moduleName="shop/App"
+            ssrInstanceId={live.id}
+            loadProvider={loadProvider}
+            routing={{ basename: '/inventory' }}
+            remoteProps={{ title: 'initial' }}
+            loading={<p>loading</p>}
+          />
+        </Boundary>,
+      );
+      roots.push(root);
+      await tick();
+    });
+    expect(loadProvider).toHaveBeenCalledTimes(1);
+    expect(live.factory).not.toHaveBeenCalled();
+
+    // Server error frame arrives while initial async loadProvider() is still pending.
+    await act(async () => {
+      live.runtime.accept(live.id, {
+        type: 'error',
+        message: 'Stream failed during loadProvider',
+        status: 500,
+      });
+      await tick();
+    });
+
+    // Resolve the now-abandoned initial loadProvider(): it must exit without
+    // instantiating or destroying an unused SSR provider, then CSR fallback runs once.
+    await act(async () => {
+      resolveInitialLoad(live.factory);
+      await tick();
+      await tick();
+    });
+
+    expect(fallbackSpy).not.toHaveBeenCalled();
+    expect(live.hydrate).not.toHaveBeenCalled();
+    expect(live.destroy).not.toHaveBeenCalled();
+    expect(live.factory).toHaveBeenCalledTimes(1);
+    expect(live.render).toHaveBeenCalledTimes(1);
+    expect(live.host.querySelector('button')?.textContent).toBe('initial: 0');
+  } finally {
+    resolveInitialLoad?.(live.factory);
+    consoleWarn.mockRestore();
+    fallbackSpy.mockRestore();
+  }
+});
 
 it('skips redundant provider.render() after SSR hydration when Host re-renders with shallowly equal remoteProps and routing', async () => {
   const hydrateSpy = jest.fn(async () => {});

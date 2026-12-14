@@ -497,3 +497,195 @@ describe('legacy MF 2.x / Vmok v1 global ModuleFederation constructor compatibil
     }
   });
 });
+
+describe('bridgeServicePlugin CSR fallback (createServiceLazyModule) stylesheet injection and error reporting', () => {
+  afterEach(() => {
+    document.head.innerHTML = '';
+  });
+
+  it('injects remote sync CSS stylesheets on CSR fallback via beforeLoadRemote (MF 3.x) even when preload links exist, without duplicating active stylesheets', async () => {
+    const { default: bridgeServicePlugin } =
+      await import('../src/service/runtime-plugin');
+    const render = jest.fn();
+    const destroy = jest.fn();
+    jest.mocked(sdk.loadScript).mockImplementation(async () => {
+      (globalThis as any)[name] = {
+        init() {},
+        get: async () => () => ({
+          default: () => ({ render, destroy }),
+        }),
+      };
+    });
+    // Simulate a prior parallel preload link emitted before Service SSR failed.
+    const preloadLink = document.createElement('link');
+    preloadLink.rel = 'preload';
+    preloadLink.as = 'style';
+    preloadLink.href = 'https://service.test/css-v1/static/css/App.css';
+    document.head.appendChild(preloadLink);
+
+    const remoteSnapshot = {
+      ...snapshot('css-v1'),
+      serviceBaseUrl: 'https://service.test/',
+      modules: [
+        {
+          moduleName: 'App',
+          modulePath: './App',
+          render: 'bridge',
+          servicePath: 'render',
+          assets: {
+            js: { sync: [], async: [] },
+            css: {
+              sync: ['static/css/App.css', 'static/css/shared.css'],
+              async: [],
+            },
+          },
+        },
+      ],
+    } as any;
+    const host = createInstance({
+      name: 'host-csr-css-mf3',
+      remotes: [{ name, entry: remoteSnapshot.version }],
+      shareStrategy: 'loaded-first',
+      plugins: [
+        bridgeServicePlugin({ ingressPath: '/_modern/mf/service' }),
+        {
+          name: 'fixture-snap-css',
+          loadSnapshot: (args) => ({ ...args, remoteSnapshot }),
+        },
+      ],
+    });
+    const mod = await host.loadRemote<{
+      default: () => Promise<{ render: jest.Mock; destroy: jest.Mock }>;
+    }>(`${name}/App`);
+    const provider = await mod!.default();
+    expect(typeof provider.render).toBe('function');
+    expect(typeof provider.destroy).toBe('function');
+
+    const stylesheets = Array.from(
+      document.head.querySelectorAll<HTMLLinkElement>('link[rel="stylesheet"]'),
+    ).map((el) => el.href);
+    expect(stylesheets).toEqual([
+      'https://service.test/css-v1/static/css/App.css',
+      'https://service.test/css-v1/static/css/shared.css',
+    ]);
+
+    // Invoking CSR fallback a second time must not duplicate stylesheet links.
+    const provider2 = await mod!.default();
+    expect(
+      document.head.querySelectorAll('link[rel="stylesheet"]'),
+    ).toHaveLength(2);
+    await provider.destroy({
+      moduleName: `${name}/App`,
+      dom: document.createElement('div'),
+    });
+    await provider2.destroy({
+      moduleName: `${name}/App`,
+      dom: document.createElement('div'),
+    });
+    expect(destroy).toHaveBeenCalledTimes(2);
+  });
+
+  it('throws a clear error when CSR fallback snapshot is missing remoteEntry', async () => {
+    const { default: bridgeServicePlugin } =
+      await import('../src/service/runtime-plugin');
+    const host = createInstance({
+      name: 'host-csr-missing-entry',
+      remotes: [],
+      shareStrategy: 'loaded-first',
+    });
+    const plugin = bridgeServicePlugin({ ingressPath: '/_modern/mf/service' });
+    const incompleteSnapshot = {
+      version: 'https://service.test/no-entry/mf-manifest.json',
+      buildVersion: 'no-entry-v1',
+      publicPath: 'https://service.test/no-entry/',
+      serviceBaseUrl: 'https://service.test/',
+      modules: [
+        {
+          moduleName: 'App',
+          modulePath: './App',
+          render: 'bridge',
+          servicePath: 'render',
+        },
+      ],
+      remotesInfo: {},
+      shared: [],
+    } as any;
+    const loaded = plugin.beforeLoadRemote!({
+      remote: { name } as any,
+      expose: './App',
+      remoteSnapshot: incompleteSnapshot,
+      origin: host,
+    } as any) as { factory: () => { default: () => Promise<unknown> } };
+    const mod = loaded.factory();
+    await expect(mod.default()).rejects.toThrow(
+      `Service App '${name}' cannot load CSR client without a resolved remoteEntry in its snapshot.`,
+    );
+  });
+
+  it('injects remote sync CSS stylesheets on CSR fallback in legacy MF 2.x loadEntry path (no beforeLoadRemote)', async () => {
+    const { default: bridgeServicePlugin } =
+      await import('../src/service/runtime-plugin');
+    const render = jest.fn();
+    const destroy = jest.fn();
+    jest.mocked(sdk.loadScript).mockImplementation(async () => {
+      (globalThis as any)[name] = {
+        init() {},
+        get: async () => () => ({
+          default: () => ({ render, destroy }),
+        }),
+      };
+    });
+    const remoteSnapshot = {
+      ...snapshot('legacy-css-v1'),
+      serviceBaseUrl: 'https://service.test/',
+      modules: [
+        {
+          moduleName: 'App',
+          modulePath: './App',
+          render: 'bridge',
+          servicePath: 'render',
+          assets: {
+            js: { sync: [], async: [] },
+            css: { sync: ['static/css/LegacyApp.css'], async: [] },
+          },
+        },
+      ],
+    } as any;
+    const host = createInstance({
+      name: 'host-csr-css-mf2',
+      remotes: [{ name, entry: remoteSnapshot.version }],
+      shareStrategy: 'loaded-first',
+    });
+    // Simulate legacy MF 2.x host lacking `beforeLoadRemote` hook.
+    delete (host.remoteHandler.hooks.lifecycle as any).beforeLoadRemote;
+    const plugin = bridgeServicePlugin({ ingressPath: '/_modern/mf/service' });
+    const legacyHooks = (plugin as any).apply(host);
+    expect(typeof legacyHooks?.loadEntry).toBe('function');
+    legacyHooks.afterResolve({
+      remote: { name },
+      expose: './App',
+      remoteSnapshot,
+    });
+    const virtualContainer = await legacyHooks.loadEntry({
+      remoteInfo: {
+        name,
+        entry: 'https://service.test/legacy-css-v1/entry.js',
+      },
+    });
+    const factory = await virtualContainer.get('./App');
+    const mod = factory();
+    const provider = await mod.default();
+    expect(typeof provider.render).toBe('function');
+    const stylesheets = Array.from(
+      document.head.querySelectorAll<HTMLLinkElement>('link[rel="stylesheet"]'),
+    ).map((el) => el.href);
+    expect(stylesheets).toEqual([
+      'https://service.test/legacy-css-v1/static/css/LegacyApp.css',
+    ]);
+    await provider.destroy({
+      moduleName: `${name}/App`,
+      dom: document.createElement('div'),
+    });
+    expect(destroy).toHaveBeenCalledTimes(1);
+  });
+});

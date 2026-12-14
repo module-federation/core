@@ -1,7 +1,7 @@
 import React from 'react';
 import { act, render, waitFor, fireEvent } from '@testing-library/react';
 import { renderToString } from 'react-dom/server';
-import { hydrateRoot, type Root } from 'react-dom/client';
+import { createRoot, hydrateRoot, type Root } from 'react-dom/client';
 import { RemoteAppWrapper } from '../src/remote/RemoteAppWrapper';
 import {
   clearPrefetchedBridgeServices,
@@ -734,6 +734,662 @@ describe('prefetchBridgeService & early CSR route claim', () => {
     } finally {
       global.fetch = originalFetch;
       delete (window as any).__MF_BRIDGE_PREFETCH__;
+    }
+  });
+});
+
+describe('Service App SSR automatic in-place CSR fallback', () => {
+  class ErrorBoundary extends React.Component<
+    React.PropsWithChildren,
+    { error: Error | null }
+  > {
+    state = { error: null as Error | null };
+    static getDerivedStateFromError(error: Error) {
+      return { error };
+    }
+    render() {
+      return this.state.error ? (
+        <p role="alert">{this.state.error.message}</p>
+      ) : (
+        this.props.children
+      );
+    }
+  }
+
+  function createCsrProvider(
+    renderSpy = jest.fn(),
+    destroySpy = jest.fn(),
+  ): BridgeProviderInstance {
+    let csrRoot: Root | undefined;
+    return {
+      render: jest.fn((info) => {
+        renderSpy(info);
+        if (!csrRoot) csrRoot = createRoot(info.dom);
+        csrRoot.render(<Counter label={`csr-${info.label as string}`} />);
+      }),
+      destroy: jest.fn((info) => {
+        destroySpy(info);
+        csrRoot?.unmount();
+        csrRoot = undefined;
+      }),
+    };
+  }
+
+  afterEach(() => {
+    clearPrefetchedBridgeServices();
+    delete window.__MF_BRIDGE_SSR__;
+  });
+
+  it.each([
+    [
+      'network TypeError (Failed to fetch)',
+      async () => {
+        throw new TypeError('Failed to fetch');
+      },
+    ],
+    [
+      'HTTP 500 response',
+      async () =>
+        ({
+          status: 500,
+          headers: { get: () => 'text/plain' },
+          body: null,
+        }) as unknown as Response,
+    ],
+    [
+      'HTTP 502 response',
+      async () =>
+        ({
+          status: 502,
+          headers: { get: () => 'text/html' },
+          body: null,
+        }) as unknown as Response,
+    ],
+    [
+      'unexpected Content-Type',
+      async () =>
+        ({
+          status: 200,
+          headers: { get: () => 'text/html; charset=utf-8' },
+          body: new ReadableStream({
+            start(c) {
+              c.enqueue(new TextEncoder().encode('<html>bad gateway</html>'));
+              c.close();
+            },
+          }),
+        }) as unknown as Response,
+    ],
+    [
+      'mid-stream truncation without done frame',
+      async (_url: unknown, init: RequestInit | undefined) => {
+        const input = JSON.parse(init!.body as string);
+        const encoder = new TextEncoder();
+        return {
+          status: 200,
+          headers: { get: () => 'application/x-ndjson' },
+          body: new ReadableStream<Uint8Array>({
+            start(controller) {
+              controller.enqueue(
+                encoder.encode(
+                  JSON.stringify({
+                    type: 'meta',
+                    protocol: BRIDGE_PRODUCER_PROTOCOL,
+                    buildVersion: 'build-1',
+                    client,
+                    identifierPrefix: input.request.identifierPrefix,
+                    hydration: 'progressive',
+                  }) + '\n',
+                ),
+              );
+              controller.enqueue(
+                encoder.encode(
+                  JSON.stringify({
+                    type: 'html',
+                    html: '<p>partial SSR</p>',
+                  }) + '\n',
+                ),
+              );
+              controller.error(new Error('network stream reset'));
+            },
+          }),
+        } as unknown as Response;
+      },
+    ],
+    [
+      'server error frame in NDJSON stream',
+      async (_url: unknown, init: RequestInit | undefined) => {
+        const input = JSON.parse(init!.body as string);
+        const encoder = new TextEncoder();
+        return {
+          status: 200,
+          headers: { get: () => 'application/x-ndjson' },
+          body: new ReadableStream<Uint8Array>({
+            start(controller) {
+              controller.enqueue(
+                encoder.encode(
+                  JSON.stringify({
+                    type: 'meta',
+                    protocol: BRIDGE_PRODUCER_PROTOCOL,
+                    buildVersion: 'build-1',
+                    client,
+                    identifierPrefix: input.request.identifierPrefix,
+                    hydration: 'progressive',
+                  }) + '\n',
+                ),
+              );
+              controller.enqueue(
+                encoder.encode(
+                  JSON.stringify({
+                    type: 'error',
+                    message: 'Producer SSR crashed',
+                    status: 500,
+                  }) + '\n',
+                ),
+              );
+              controller.close();
+            },
+          }),
+        } as unknown as Response;
+      },
+    ],
+  ])(
+    'automatically falls back to in-place CSR on %s',
+    async (_label, fetchImpl) => {
+      const originalFetch = global.fetch;
+      const consoleWarn = jest
+        .spyOn(console, 'warn')
+        .mockImplementation(() => {});
+      global.fetch = jest.fn(fetchImpl as any);
+      const selectedRelease = jest.fn();
+      jest.mocked(loadServiceClient).mockResolvedValue({
+        factory: () => ({
+          hydrate: jest.fn(),
+          render: jest.fn(),
+          destroy: jest.fn(),
+        }),
+        release: selectedRelease,
+      });
+      const renderSpy = jest.fn();
+      const destroySpy = jest.fn();
+      const csrProvider = createCsrProvider(renderSpy, destroySpy);
+      const loadProvider = jest.fn(async () => () => csrProvider);
+      const onSSRFallback = jest.fn();
+      const service = { moduleName: 'weather/App', url: '/render' };
+      try {
+        const view = render(
+          <React.StrictMode>
+            <ErrorBoundary>
+              <RemoteAppWrapper
+                moduleName="weather/App"
+                instance={instance}
+                ssrInstanceId="service-auto-csr"
+                service={service}
+                loadProvider={loadProvider}
+                onSSRFallback={onSSRFallback}
+                remoteProps={{ label: 'weather' }}
+                loading={<span data-testid="svc-loading">Loading</span>}
+              />
+            </ErrorBoundary>
+          </React.StrictMode>,
+        );
+        await waitFor(() =>
+          expect(view.container.querySelector('button')?.textContent).toBe(
+            'csr-weather: 0',
+          ),
+        );
+        expect(view.queryByTestId('svc-loading')).toBeNull();
+        expect(view.container.querySelector('[role="alert"]')).toBeNull();
+        expect(loadProvider).toHaveBeenCalledTimes(1);
+        expect(renderSpy).toHaveBeenCalledTimes(1);
+        // Render params passed to CSR provider must carry a live (non-aborted) signal
+        // and no stale SSR hydration snapshot/updates/flight metadata.
+        const renderArg = renderSpy.mock.calls[0][0];
+        expect(renderArg.signal?.aborted).toBe(false);
+        expect(renderArg.snapshot).toBeUndefined();
+        expect(renderArg.updates).toBeUndefined();
+        expect(renderArg.flight).toBeUndefined();
+        expect(onSSRFallback).toHaveBeenCalledTimes(1);
+        expect(onSSRFallback.mock.calls[0][0]).toMatchObject({
+          moduleName: 'weather/App',
+          mode: 'service',
+        });
+        expect(consoleWarn.mock.calls.flat().join(' ')).toContain(
+          "Bridge 'weather/App' SSR failed; falling back to CSR.",
+        );
+        // Verify interactivity and subsequent prop updates on the CSR root.
+        const button = view.container.querySelector('button')!;
+        fireEvent.click(button);
+        await waitFor(() => expect(button.textContent).toBe('csr-weather: 1'));
+        view.rerender(
+          <React.StrictMode>
+            <ErrorBoundary>
+              <RemoteAppWrapper
+                moduleName="weather/App"
+                instance={instance}
+                ssrInstanceId="service-auto-csr"
+                service={service}
+                loadProvider={loadProvider}
+                onSSRFallback={onSSRFallback}
+                remoteProps={{ label: 'updated' }}
+                loading={<span data-testid="svc-loading">Loading</span>}
+              />
+            </ErrorBoundary>
+          </React.StrictMode>,
+        );
+        await waitFor(() => expect(button.textContent).toBe('csr-updated: 1'));
+        view.unmount();
+        await waitFor(() => expect(destroySpy).toHaveBeenCalledTimes(1));
+      } finally {
+        consoleWarn.mockRestore();
+        global.fetch = originalFetch;
+      }
+    },
+  );
+
+  it('destroys partially hydrated SSR provider and clears DOM before CSR fallback when hydrateRemoteRoot throws or post-ready stream fails', async () => {
+    for (const failureMode of ['hydrate-throws', 'post-ready-error'] as const) {
+      delete window.__MF_BRIDGE_SSR__;
+      const originalFetch = global.fetch;
+      const consoleWarn = jest
+        .spyOn(console, 'warn')
+        .mockImplementation(() => {});
+      const consoleError = jest
+        .spyOn(console, 'error')
+        .mockImplementation(() => {});
+      let triggerLateError!: () => void;
+      const lateGate = new Promise<void>((resolve) => {
+        triggerLateError = resolve;
+      });
+      global.fetch = jest.fn(async (_url, init) => {
+        const input = JSON.parse(init!.body as string);
+        const encoder = new TextEncoder();
+        return {
+          status: 200,
+          headers: { get: () => 'application/x-ndjson' },
+          body: new ReadableStream<Uint8Array>({
+            async start(controller) {
+              const send = (frame: unknown) =>
+                controller.enqueue(
+                  encoder.encode(JSON.stringify(frame) + '\n'),
+                );
+              send({
+                type: 'meta',
+                protocol: BRIDGE_PRODUCER_PROTOCOL,
+                buildVersion: 'build-1',
+                client,
+                identifierPrefix: input.request.identifierPrefix,
+                hydration: 'progressive',
+              });
+              send({
+                type: 'html',
+                html: renderToString(
+                  <Counter label={input.request.props.label} />,
+                ),
+              });
+              send({ type: 'ready', snapshot: {} });
+              if (failureMode === 'post-ready-error') {
+                await lateGate;
+                send({
+                  type: 'error',
+                  message: 'Deferred stream exploded',
+                  status: 500,
+                });
+              } else {
+                send({ type: 'done' });
+              }
+              controller.close();
+            },
+          }),
+        } as unknown as Response;
+      });
+
+      const events: string[] = [];
+      let ssrRoot: Root | undefined;
+      const ssrProvider: BridgeProviderInstance = {
+        hydrate: jest.fn((info) => {
+          events.push('ssr-hydrate');
+          ssrRoot = hydrateRoot(
+            info.dom,
+            <Counter label={info.label as string} />,
+          );
+          if (failureMode === 'hydrate-throws') {
+            throw new Error('hydrateRemoteRoot exploded');
+          }
+        }),
+        render: jest.fn(),
+        destroy: jest.fn(() => {
+          events.push('ssr-destroy');
+          ssrRoot?.unmount();
+          ssrRoot = undefined;
+        }),
+      };
+      const ssrClientRelease = jest.fn(() => {
+        events.push('ssr-client-release');
+      });
+      jest.mocked(loadServiceClient).mockResolvedValue({
+        factory: () => ssrProvider,
+        release: ssrClientRelease,
+      });
+
+      const csrProvider = createCsrProvider(
+        () => events.push('csr-render'),
+        () => events.push('csr-destroy'),
+      );
+      const loadProvider = jest.fn(async () => () => csrProvider);
+
+      try {
+        const view = render(
+          <ErrorBoundary>
+            <RemoteAppWrapper
+              moduleName="weather/App"
+              instance={instance}
+              ssrInstanceId={`svc-${failureMode}`}
+              service={{ moduleName: 'weather/App', url: '/render' }}
+              loadProvider={loadProvider}
+              remoteProps={{ label: failureMode }}
+            />
+          </ErrorBoundary>,
+        );
+        if (failureMode === 'post-ready-error') {
+          await waitFor(() =>
+            expect(ssrProvider.hydrate).toHaveBeenCalledTimes(1),
+          );
+          await act(async () => {
+            triggerLateError();
+          });
+        }
+        await waitFor(() =>
+          expect(view.container.querySelector('button')?.textContent).toBe(
+            `csr-${failureMode}: 0`,
+          ),
+        );
+        expect(loadProvider).toHaveBeenCalledTimes(1);
+        expect(ssrProvider.destroy).toHaveBeenCalledTimes(1);
+        expect(ssrClientRelease).toHaveBeenCalledTimes(1);
+        // Must destroy old SSR root and release its client scope BEFORE CSR render!
+        expect(events).toEqual([
+          'ssr-hydrate',
+          'ssr-destroy',
+          'ssr-client-release',
+          'csr-render',
+        ]);
+        // Must not emit React double-createRoot error.
+        expect(
+          consoleError.mock.calls
+            .flat()
+            .join(' ')
+            .includes('already been passed to createRoot'),
+        ).toBe(false);
+        view.unmount();
+        await waitFor(() => expect(events).toContain('csr-destroy'));
+      } finally {
+        triggerLateError();
+        consoleError.mockRestore();
+        consoleWarn.mockRestore();
+        global.fetch = originalFetch;
+      }
+    }
+  });
+
+  it('retries CSR fallback only once and propagates terminal error to ErrorBoundary when CSR loadProvider or render also fails', async () => {
+    for (const csrFailStage of ['loadProvider', 'render'] as const) {
+      delete window.__MF_BRIDGE_SSR__;
+      const originalFetch = global.fetch;
+      const consoleWarn = jest
+        .spyOn(console, 'warn')
+        .mockImplementation(() => {});
+      const consoleError = jest
+        .spyOn(console, 'error')
+        .mockImplementation(() => {});
+      global.fetch = jest.fn(async () => {
+        throw new TypeError('Failed to fetch');
+      });
+      const renderSpy = jest.fn(() => {
+        throw new Error('CSR render failed');
+      });
+      const loadProvider =
+        csrFailStage === 'loadProvider'
+          ? jest.fn(async () => {
+              throw new Error('CSR bundle 404');
+            })
+          : jest.fn(async () => () => ({
+              render: renderSpy,
+              destroy: jest.fn(),
+            }));
+      const onSSRFallback = jest.fn();
+      try {
+        const view = render(
+          <ErrorBoundary>
+            <RemoteAppWrapper
+              moduleName="weather/App"
+              instance={instance}
+              ssrInstanceId={`svc-both-fail-${csrFailStage}`}
+              service={{ moduleName: 'weather/App', url: '/render' }}
+              loadProvider={loadProvider}
+              onSSRFallback={onSSRFallback}
+              hasFallback
+              remoteProps={{ label: 'fail' }}
+            />
+          </ErrorBoundary>,
+        );
+        await waitFor(() =>
+          expect(
+            view.container.querySelector('[role="alert"]')?.textContent,
+          ).toBe(
+            csrFailStage === 'loadProvider'
+              ? 'CSR bundle 404'
+              : 'CSR render failed',
+          ),
+        );
+        // Must attempt CSR fallback strictly ONCE (no infinite loop).
+        expect(loadProvider).toHaveBeenCalledTimes(1);
+        expect(onSSRFallback).toHaveBeenCalledTimes(1);
+        if (csrFailStage === 'render') {
+          expect(renderSpy).toHaveBeenCalledTimes(1);
+        }
+        view.unmount();
+      } finally {
+        consoleError.mockRestore();
+        consoleWarn.mockRestore();
+        global.fetch = originalFetch;
+      }
+    }
+  });
+
+  it('does not fall back to CSR on HTTP 409 conflict and propagates 409 directly to ErrorBoundary', async () => {
+    const originalFetch = global.fetch;
+    const consoleError = jest
+      .spyOn(console, 'error')
+      .mockImplementation(() => {});
+    global.fetch = jest.fn(
+      async () =>
+        ({
+          status: 409,
+          headers: { get: () => 'text/plain' },
+          body: null,
+        }) as unknown as Response,
+    );
+    const loadProvider = jest.fn(async () => () => createCsrProvider());
+    const onSSRFallback = jest.fn();
+    try {
+      const view = render(
+        <ErrorBoundary>
+          <RemoteAppWrapper
+            moduleName="weather/App"
+            instance={instance}
+            ssrInstanceId="svc-conflict-409"
+            service={{ moduleName: 'weather/App', url: '/render' }}
+            loadProvider={loadProvider}
+            onSSRFallback={onSSRFallback}
+            hasFallback
+            remoteProps={{ label: 'conflict' }}
+          />
+        </ErrorBoundary>,
+      );
+      await waitFor(() =>
+        expect(
+          view.container.querySelector('[role="alert"]')?.textContent,
+        ).toContain('409'),
+      );
+      expect(loadProvider).not.toHaveBeenCalled();
+      expect(onSSRFallback).not.toHaveBeenCalled();
+      view.unmount();
+    } finally {
+      consoleError.mockRestore();
+      global.fetch = originalFetch;
+    }
+  });
+
+  it('does not trigger CSR fallback when component unmounts while Service SSR fetch is in-flight', async () => {
+    const originalFetch = global.fetch;
+    let rejectFetch!: (reason: unknown) => void;
+    const fetchStarted = new Promise<void>((resolve) => {
+      global.fetch = jest.fn((_url, init) => {
+        resolve();
+        return new Promise((_res, reject) => {
+          rejectFetch = reject;
+          init?.signal?.addEventListener(
+            'abort',
+            () => reject(init.signal?.reason || new Error('Aborted')),
+            { once: true },
+          );
+        });
+      });
+    });
+    const loadProvider = jest.fn(async () => () => createCsrProvider());
+    const onSSRFallback = jest.fn();
+    try {
+      const view = render(
+        <ErrorBoundary>
+          <RemoteAppWrapper
+            moduleName="weather/App"
+            instance={instance}
+            ssrInstanceId="svc-unmount-abort"
+            service={{ moduleName: 'weather/App', url: '/render' }}
+            loadProvider={loadProvider}
+            onSSRFallback={onSSRFallback}
+            remoteProps={{ label: 'abort' }}
+          />
+        </ErrorBoundary>,
+      );
+      await fetchStarted;
+      view.unmount();
+      rejectFetch(new Error('Aborted'));
+      await new Promise((resolve) => setTimeout(resolve, 25));
+      expect(loadProvider).not.toHaveBeenCalled();
+      expect(onSSRFallback).not.toHaveBeenCalled();
+    } finally {
+      global.fetch = originalFetch;
+    }
+  });
+
+  it('falls back to CSR when loadServiceClient fails on the server-selected client version', async () => {
+    const originalFetch = global.fetch;
+    const consoleWarn = jest
+      .spyOn(console, 'warn')
+      .mockImplementation(() => {});
+    global.fetch = jest.fn(async (_url, init) => {
+      const input = JSON.parse(init!.body as string);
+      const encoder = new TextEncoder();
+      return {
+        status: 200,
+        headers: { get: () => 'application/x-ndjson' },
+        body: new ReadableStream<Uint8Array>({
+          start(controller) {
+            const send = (frame: unknown) =>
+              controller.enqueue(encoder.encode(JSON.stringify(frame) + '\n'));
+            send({
+              type: 'meta',
+              protocol: BRIDGE_PRODUCER_PROTOCOL,
+              buildVersion: 'build-1',
+              client,
+              identifierPrefix: input.request.identifierPrefix,
+              hydration: 'progressive',
+            });
+            send({ type: 'html', html: '<p>SSR shell</p>' });
+            send({ type: 'ready', snapshot: {} });
+            send({ type: 'done' });
+            controller.close();
+          },
+        }),
+      } as unknown as Response;
+    });
+    jest
+      .mocked(loadServiceClient)
+      .mockRejectedValueOnce(new Error('selected client entry 404'));
+    const csrProvider = createCsrProvider();
+    const loadProvider = jest.fn(async () => () => csrProvider);
+    const onSSRFallback = jest.fn();
+    try {
+      const view = render(
+        <ErrorBoundary>
+          <RemoteAppWrapper
+            moduleName="weather/App"
+            instance={instance}
+            ssrInstanceId="svc-client-404"
+            service={{ moduleName: 'weather/App', url: '/render' }}
+            loadProvider={loadProvider}
+            onSSRFallback={onSSRFallback}
+            remoteProps={{ label: 'client404' }}
+          />
+        </ErrorBoundary>,
+      );
+      await waitFor(() =>
+        expect(view.container.querySelector('button')?.textContent).toBe(
+          'csr-client404: 0',
+        ),
+      );
+      expect(loadProvider).toHaveBeenCalledTimes(1);
+      expect(onSSRFallback).toHaveBeenCalledWith(
+        expect.objectContaining({
+          moduleName: 'weather/App',
+          mode: 'service',
+        }),
+      );
+      view.unmount();
+    } finally {
+      consoleWarn.mockRestore();
+      global.fetch = originalFetch;
+    }
+  });
+
+  it('respects ssrFallback="error" opt-out in Service App SSR', async () => {
+    const originalFetch = global.fetch;
+    const consoleError = jest
+      .spyOn(console, 'error')
+      .mockImplementation(() => {});
+    global.fetch = jest.fn(async () => {
+      throw new TypeError('Failed to fetch');
+    });
+    const loadProvider = jest.fn(async () => () => createCsrProvider());
+    const onSSRFallback = jest.fn();
+    try {
+      const view = render(
+        <ErrorBoundary>
+          <RemoteAppWrapper
+            moduleName="weather/App"
+            instance={instance}
+            ssrInstanceId="svc-opt-out"
+            service={{ moduleName: 'weather/App', url: '/render' }}
+            loadProvider={loadProvider}
+            onSSRFallback={onSSRFallback}
+            ssrFallback="error"
+            hasFallback
+            remoteProps={{ label: 'opt-out' }}
+          />
+        </ErrorBoundary>,
+      );
+      await waitFor(() =>
+        expect(
+          view.container.querySelector('[role="alert"]')?.textContent,
+        ).toBe('Failed to fetch'),
+      );
+      expect(loadProvider).not.toHaveBeenCalled();
+      expect(onSSRFallback).not.toHaveBeenCalled();
+      view.unmount();
+    } finally {
+      consoleError.mockRestore();
+      global.fetch = originalFetch;
     }
   });
 });

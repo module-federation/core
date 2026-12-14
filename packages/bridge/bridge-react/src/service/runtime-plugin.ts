@@ -5,6 +5,8 @@ import type {
   ModuleFederationRuntimePlugin,
 } from '@module-federation/enhanced/runtime';
 import {
+  getResourceUrl,
+  isStaticResourcesEqual,
   loadScript,
   type Manifest,
   type ModuleInfo,
@@ -51,6 +53,10 @@ function findSnapshotModule(snapshot: unknown, expose: string) {
         modulePath?: string;
         render?: string;
         servicePath?: string;
+        assets?: {
+          css?: { sync?: string[]; async?: string[] };
+          js?: { sync?: string[]; async?: string[] };
+        };
       }>;
     }
   ).modules.find(
@@ -59,6 +65,90 @@ function findSnapshotModule(snapshot: unknown, expose: string) {
       normalizeExposeKey(item.modulePath) === target ||
       normalizeExposeKey(item.moduleName) === target,
   );
+}
+
+function canResolveSnapshotAssetUrl(
+  snapshot: ModuleInfo,
+  asset: string,
+): boolean {
+  if (/^(?:https?:)?\/\//i.test(asset)) return true;
+  if ('getPublicPath' in snapshot && Boolean(snapshot.getPublicPath))
+    return true;
+  if (
+    'publicPath' in snapshot &&
+    typeof snapshot.publicPath === 'string' &&
+    snapshot.publicPath !== '' &&
+    snapshot.publicPath !== 'auto'
+  ) {
+    return true;
+  }
+  if (
+    'version' in snapshot &&
+    typeof snapshot.version === 'string' &&
+    /^(?:https?:)?\/\//i.test(snapshot.version)
+  ) {
+    return true;
+  }
+  if (
+    'remoteEntry' in snapshot &&
+    typeof snapshot.remoteEntry === 'string' &&
+    /^(?:https?:)?\/\//i.test(snapshot.remoteEntry)
+  ) {
+    return true;
+  }
+  return false;
+}
+
+function ensureServiceClientStylesheets(
+  snapshot: ModuleInfo,
+  expose: string,
+): void {
+  if (typeof document === 'undefined' || !document.head) return;
+  const metadata = findSnapshotModule(snapshot, expose);
+  const syncCss = metadata?.assets?.css?.sync;
+  if (!syncCss?.length) return;
+  const browserSnapshot =
+    'ssrPublicPath' in snapshot
+      ? { ...snapshot, ssrPublicPath: undefined }
+      : snapshot;
+  const rawNonce =
+    document.querySelector<HTMLScriptElement>('script[nonce]')?.nonce;
+  const nonce = rawNonce && rawNonce !== 'undefined' ? rawNonce : undefined;
+  const existingLinks = Array.from(
+    document.querySelectorAll<HTMLLinkElement>('link[href]'),
+  );
+  for (const asset of syncCss) {
+    if (!asset || !canResolveSnapshotAssetUrl(browserSnapshot, asset)) continue;
+    const resolved = getResourceUrl(browserSnapshot, asset);
+    if (!resolved) continue;
+    let url: string;
+    try {
+      url = new URL(resolved, document.baseURI).href;
+    } catch {
+      continue;
+    }
+    const exists = existingLinks.some((link) => {
+      const rel = link.rel.toLowerCase().split(/\s+/);
+      const media = link.media.trim().toLowerCase();
+      const type = link.type.trim().toLowerCase().split(';', 1)[0].trim();
+      return (
+        rel.indexOf('stylesheet') !== -1 &&
+        rel.indexOf('alternate') === -1 &&
+        !link.disabled &&
+        !link.hasAttribute('disabled') &&
+        (!media || media === 'all') &&
+        (!type || type === 'text/css') &&
+        (link.href === url || isStaticResourcesEqual(link.href, url))
+      );
+    });
+    if (exists) continue;
+    const link = document.createElement('link');
+    link.rel = 'stylesheet';
+    link.href = url;
+    if (nonce) link.nonce = nonce;
+    document.head.appendChild(link);
+    existingLinks.push(link);
+  }
 }
 
 function enrichSnapshotFromManifest(
@@ -125,18 +215,30 @@ function createServiceLazyModule(
   origin: ModuleFederation,
 ) {
   // Discover Service identity without evaluating a stale client application.
-  // CSR-only mounts use this lazy fallback. SSR mounts load from the stream.
+  // CSR-only mounts and SSR->CSR fallbacks use this lazy client loader.
+  const clientExpose = expose === './' ? '.' : expose;
   const module = {
     default: async () => {
+      if (
+        !snapshot ||
+        !('remoteEntry' in snapshot) ||
+        typeof snapshot.remoteEntry !== 'string' ||
+        !snapshot.remoteEntry
+      ) {
+        throw new Error(
+          `Service App '${name}' cannot load CSR client without a resolved remoteEntry in its snapshot.`,
+        );
+      }
       const selected = await loadServiceClient(
         {
           name,
-          expose,
+          expose: clientExpose,
           snapshot,
         },
         origin,
       );
       try {
+        ensureServiceClientStylesheets(snapshot, clientExpose);
         const provider = selected.factory();
         const destroy = provider.destroy.bind(provider);
         provider.destroy = async (info) => {

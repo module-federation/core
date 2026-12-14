@@ -23,6 +23,8 @@ export const RemoteAppWrapper = forwardRef<
         instanceId: id,
         ssr: Boolean(props.ssrProvider),
         hasFallback: props.hasFallback,
+        csrFallback:
+          Boolean(props.ssrProvider) && (props.ssrFallback ?? 'csr') === 'csr',
         className: props.className,
         style: props.style,
       })}
