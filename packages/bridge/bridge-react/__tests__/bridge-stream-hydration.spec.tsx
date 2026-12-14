@@ -660,6 +660,75 @@ it('does not fall back to CSR for HTTP 409 conflict frames in Bridge SSR', async
   }
 });
 
+it('does not instantiate or destroy an orphan SSR provider when session.done rejects while async loadProvider is pending', async () => {
+  const live = await setup('bridge-async-load-race');
+  const fallbackSpy = jest
+    .spyOn(live.runtime, 'fallback')
+    .mockImplementation(() => {});
+  const consoleWarn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+  let resolveInitialLoad!: (factory: () => BridgeProviderInstance) => void;
+  let loadCalls = 0;
+  const loadProvider = jest.fn(() => {
+    loadCalls++;
+    if (loadCalls === 1) {
+      return new Promise<() => BridgeProviderInstance>((resolve) => {
+        resolveInitialLoad = resolve;
+      });
+    }
+    return Promise.resolve(live.factory);
+  });
+  try {
+    await act(async () => {
+      const root = hydrateRoot(
+        live.host,
+        <Boundary>
+          <RemoteAppWrapper
+            moduleName="shop/App"
+            ssrInstanceId={live.id}
+            loadProvider={loadProvider}
+            routing={{ basename: '/inventory' }}
+            remoteProps={{ title: 'initial' }}
+            loading={<p>loading</p>}
+          />
+        </Boundary>,
+      );
+      roots.push(root);
+      await tick();
+    });
+    expect(loadProvider).toHaveBeenCalledTimes(1);
+    expect(live.factory).not.toHaveBeenCalled();
+
+    // Server error frame arrives while initial async loadProvider() is still pending.
+    await act(async () => {
+      live.runtime.accept(live.id, {
+        type: 'error',
+        message: 'Stream failed during loadProvider',
+        status: 500,
+      });
+      await tick();
+    });
+
+    // Resolve the now-abandoned initial loadProvider(): it must exit without
+    // instantiating or destroying an unused SSR provider, then CSR fallback runs once.
+    await act(async () => {
+      resolveInitialLoad(live.factory);
+      await tick();
+      await tick();
+    });
+
+    expect(fallbackSpy).not.toHaveBeenCalled();
+    expect(live.hydrate).not.toHaveBeenCalled();
+    expect(live.destroy).not.toHaveBeenCalled();
+    expect(live.factory).toHaveBeenCalledTimes(1);
+    expect(live.render).toHaveBeenCalledTimes(1);
+    expect(live.host.querySelector('button')?.textContent).toBe('initial: 0');
+  } finally {
+    resolveInitialLoad?.(live.factory);
+    consoleWarn.mockRestore();
+    fallbackSpy.mockRestore();
+  }
+});
+
 it('skips redundant provider.render() after SSR hydration when Host re-renders with shallowly equal remoteProps and routing', async () => {
   const hydrateSpy = jest.fn(async () => {});
   const renderSpy = jest.fn(async () => {});

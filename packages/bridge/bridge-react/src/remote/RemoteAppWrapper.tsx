@@ -417,7 +417,7 @@ export const RemoteAppWrapper = forwardRef<
         const serviceOptions =
           initialProps.service || (await initialProps.loadService?.());
         if (serviceOptions) resolvedService = serviceOptions;
-        if (!owner.active || (attemptedSSR && csrFallbackStarted)) return;
+        if (!owner.active || csrFallbackStarted) return;
         if (!hydration && serviceOptions) {
           if (!instanceId)
             throw Error('Service hydration requires React 18 or newer.');
@@ -490,12 +490,12 @@ export const RemoteAppWrapper = forwardRef<
           clientRelease = selected.release;
           factory = selected.factory;
         } else factory = loadProvider ? await loadProvider() : providerInfo;
-        if (!owner.active || (hydration && csrFallbackStarted)) {
+        if (!owner.active || csrFallbackStarted) {
           releaseClientScope();
           return;
         }
         const provider = await factory?.();
-        if (!owner.active || (hydration && csrFallbackStarted)) {
+        if (!owner.active || csrFallbackStarted) {
           if (provider && typeof provider.destroy === 'function') {
             try {
               await provider.destroy({ moduleName, dom: element });
