@@ -1,5 +1,3 @@
-import { loadServiceClient } from './client';
-import { adoptEarlyBridgeServicePrefetches } from './browser';
 import type {
   ModuleFederation,
   ModuleFederationRuntimePlugin,
@@ -229,6 +227,7 @@ function createServiceLazyModule(
           `Service App '${name}' cannot load CSR client without a resolved remoteEntry in its snapshot.`,
         );
       }
+      const { loadServiceClient } = await import('./client');
       const selected = await loadServiceClient(
         {
           name,
@@ -336,7 +335,18 @@ export default function bridgeServicePlugin(
       if (typeof options.ingressPath === 'string' && options.ingressPath) {
         registerBridgeServiceIngress(instance, options.ingressPath);
       }
-      adoptEarlyBridgeServicePrefetches();
+      const earlyPrefetches =
+        typeof window !== 'undefined'
+          ? (window as unknown as Record<string, unknown>)
+              .__MF_BRIDGE_PREFETCH__
+          : undefined;
+      if (Array.isArray(earlyPrefetches) && earlyPrefetches.length > 0) {
+        void import('./browser').then(
+          ({ adoptEarlyBridgeServicePrefetches }) => {
+            adoptEarlyBridgeServicePrefetches();
+          },
+        );
+      }
       const hasBeforeLoadRemote =
         typeof instance.remoteHandler?.hooks?.lifecycle?.beforeLoadRemote
           ?.on === 'function';

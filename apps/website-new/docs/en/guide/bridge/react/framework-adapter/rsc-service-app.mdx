@@ -99,3 +99,9 @@ RSC Service Apps extend `module-federation/bridge-ssr/producer/v1` with the foll
 
 - [Edge RSC Service App Demo (`2heal1/mf-rsc-service-demo`)](https://github.com/2heal1/mf-rsc-service-demo): Live reference workspace on Cloudflare Workers demonstrating pure Edge Worker RSC producers consumed by both an Edge RSC host and a classic non-RSC host.
 - [MCP Apps × RSC Service App Demo (`2heal1/mf-mcp-apps-rsc-demo`)](https://github.com/2heal1/mf-mcp-apps-rsc-demo): End-to-end demo loading a remote RSC Service App inside SEP-1865 MCP Apps (`origin: null` sandboxed iframes for Doubao Desktop, ChatGPT, Claude Desktop, and a browser `AppBridge` playground) via custom `fetchFlight`.
+
+:::note Scope Boundary: `'use server'` Server Actions
+
+The current RSC Service App protocol covers cross-app streaming SSR (`acceptMode: 'html+flight'`) and client-side `props` refreshes (`acceptMode: 'flight'`). Cross-app `'use server'` Server Actions (`x-rsc-action`) are not automatically proxied through the Service ingress; perform mutations through standard HTTP / host BFF endpoints.
+
+:::

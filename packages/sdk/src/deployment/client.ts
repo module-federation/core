@@ -527,6 +527,7 @@ export function createHttpDeploymentClient(
 ): DeploymentClient {
   const {
     endpoint,
+    baseUrl,
     source,
     deploymentId,
     fetch: customFetch,
@@ -604,12 +605,20 @@ export function createHttpDeploymentClient(
       ctx.transactionId,
       ctx.sid,
     );
-    const baseOrigin =
-      typeof window !== 'undefined' && window.location?.origin
-        ? window.location.origin
-        : 'http://localhost';
     const isAbsoluteEndpoint = /^https?:\/\//i.test(endpoint);
-    const url = new URL(endpoint, baseOrigin);
+    const hasBrowserOrigin =
+      typeof window !== 'undefined' &&
+      Boolean(window.location?.origin) &&
+      window.location.origin !== 'null';
+    const resolvedBaseUrl = isAbsoluteEndpoint
+      ? undefined
+      : baseUrl || (hasBrowserOrigin ? window.location.origin : undefined);
+    if (!isAbsoluteEndpoint && !resolvedBaseUrl && !customFetch) {
+      throw new Error(
+        `createHttpDeploymentClient requires an absolute endpoint URL or a trusted "baseUrl" option outside browsers (received "${endpoint}").`,
+      );
+    }
+    const url = new URL(endpoint, resolvedBaseUrl || 'http://localhost');
 
     if (source) url.searchParams.set('source', source);
     if (deploymentId) url.searchParams.set('deploymentId', deploymentId);
@@ -617,6 +626,9 @@ export function createHttpDeploymentClient(
     if (expectedSid) url.searchParams.set('sid', expectedSid);
     if (ctx.phase !== 'completion') {
       url.searchParams.set('pathname', ctx.pathname || '/');
+      if (ctx.search) {
+        url.searchParams.set('search', ctx.search);
+      }
       if (ctx.basename && ctx.basename !== '/') {
         url.searchParams.set('basename', ctx.basename);
       }
@@ -626,9 +638,10 @@ export function createHttpDeploymentClient(
       url.searchParams.set('includeShared', String(includeShared));
     }
 
-    const requestUrl = isAbsoluteEndpoint
-      ? url.toString()
-      : `${url.pathname}${url.search}${url.hash}`;
+    const requestUrl =
+      isAbsoluteEndpoint || Boolean(baseUrl)
+        ? url.toString()
+        : `${url.pathname}${url.search}${url.hash}`;
 
     const consumerChain = ctx.consumer ? buildConsumerChain(ctx) : undefined;
     const requestInit: RequestInit & { priority?: string } = {

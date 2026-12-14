@@ -59,11 +59,15 @@ import {
   createReactRemote,
   ReactRemote,
   type CreateReactRemoteOptions,
+  type ReactRemoteSSRFallbackInfo,
+  type SSRFallbackMode,
   type BridgeMemoryRoute,
 } from '@module-federation/bridge-react';
 import {
   createReactRemote as createBaseRemote,
   ReactRemote as BaseRemote,
+  type ReactRemoteSSRFallbackInfo as BaseSSRFallbackInfo,
+  type SSRFallbackMode as BaseSSRFallbackMode,
 } from '@module-federation/bridge-react/base';
 import { createBridgeComponent as create18, normalizeBridgeMemoryRoute as normalize18, bridgeMemoryEntryToPath as toPath18, type BridgeMemoryRoute as MemoryRoute18 } from '@module-federation/bridge-react/v18';
 import { createBridgeComponent as create19, normalizeBridgeMemoryRoute as normalize19 } from '@module-federation/bridge-react/v19';
@@ -88,7 +92,15 @@ import dataMiddleware from '@module-federation/bridge-react/data-fetch-server-mi
 bridgePlugin(); lazyPlugin();
 type MiddlewareArguments = Parameters<typeof dataMiddleware>;
 const mem18: MemoryRoute18 = { entryPath: '/ok' };
-void [normalize18(mem18), normalize19(mem18), normalizeServer(mem18), toPath18('/ok')];
+const ssrFallbackMode: SSRFallbackMode = 'csr';
+const baseFallbackMode: BaseSSRFallbackMode = ssrFallbackMode;
+const fallbackInfo: ReactRemoteSSRFallbackInfo = {
+  moduleName: 'shop/Card',
+  error: new Error('ssr failed'),
+  mode: 'service',
+};
+const baseFallbackInfo: BaseSSRFallbackInfo = fallbackInfo;
+void [normalize18(mem18), normalize19(mem18), normalizeServer(mem18), toPath18('/ok'), baseFallbackMode, baseFallbackInfo];
 
 const runtimePlugin: ModuleFederationRuntimePlugin = lazyLoadComponentPlugin();
 const runtimeInstance: ModuleFederation = createInstance({

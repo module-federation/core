@@ -206,42 +206,54 @@ export const GET = createDiscoveryHandler({
 
 ```tsx title="2. 免路由 Agentic 客户端：直接读取部署平台并以 memoryRoute 多卡渲染"
 import { useEffect, useState } from 'react';
-import { registerRemotes } from '@module-federation/enhanced/runtime';
+import { loadRemote, registerRemotes } from '@module-federation/enhanced/runtime';
 import { helpers } from '@module-federation/runtime';
 import { ReactRemote } from '@module-federation/bridge-react';
-import type { DeploymentSnapshot } from '@module-federation/sdk';
+import type { DeploymentClientEagerResult } from '@module-federation/sdk';
+
+const toRemoteId = (moduleName: string, expose: string) => {
+  const clean = expose.replace(/^\.\//, '');
+  return !clean || clean === '.' ? moduleName : `${moduleName}/${clean}`;
+};
 
 export function AgenticCanvas() {
-  const [snapshot, setSnapshot] = useState<DeploymentSnapshot | null>(null);
+  const [catalog, setCatalog] = useState<DeploymentClientEagerResult | null>(
+    null,
+  );
 
   useEffect(() => {
     fetch('/api/discover?source=workspace')
       .then((res) => res.json())
-      .then((snap: DeploymentSnapshot) => {
+      .then((result: DeploymentClientEagerResult) => {
         // 一次性注入预编译好的模块快照并动态注册所有远程入口
-        helpers.global.addGlobalSnapshot(snap.moduleInfo);
+        if (result.moduleInfo) {
+          helpers.global.addGlobalSnapshot(result.moduleInfo);
+        }
         registerRemotes(
-          snap.routes.map((r) => ({ name: r.moduleName, entry: r.versionOrUrl })),
+          result.routes.map((r) =>
+            /^https?:\/\//i.test(r.versionOrUrl)
+              ? { name: r.moduleName, entry: r.versionOrUrl }
+              : { name: r.moduleName, version: r.versionOrUrl },
+          ),
         );
-        setSnapshot(snap);
+        setCatalog(result);
       });
   }, []);
 
-  if (!snapshot) return <p>正在同步部署平台应用目录...</p>;
+  if (!catalog) return <p>正在同步部署平台应用目录...</p>;
 
   return (
     <div className="agent-grid">
-      {snapshot.routes.map((app) => (
-        <ReactRemote
-          key={`${app.moduleName}/${app.expose}`}
-          remote={() =>
-            import(
-              /* webpackIgnore: true */ `${app.moduleName}/${app.expose.replace(/^\.\//, '')}`
-            )
-          }
-          memoryRoute={{ entryPath: '/' }}
-        />
-      ))}
+      {catalog.routes.map((app) => {
+        const remoteId = toRemoteId(app.moduleName, app.expose);
+        return (
+          <ReactRemote
+            key={remoteId}
+            remote={() => loadRemote(remoteId)}
+            memoryRoute={{ entryPath: '/' }}
+          />
+        );
+      })}
     </div>
   );
 }

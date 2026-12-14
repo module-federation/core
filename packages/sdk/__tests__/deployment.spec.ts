@@ -1204,4 +1204,48 @@ describe('@module-federation/sdk deployment helpers', () => {
       expect.objectContaining({ route: 'offer/*', moduleName: 'offer' }),
     ]);
   });
+
+  it('resolves relative endpoints with trusted baseUrl outside browsers, rejects bare relative URLs with global fetch, and forwards ctx.search on root GET', async () => {
+    const seenUrls: string[] = [];
+    const clientWithBase = createHttpDeploymentClient({
+      endpoint: '/api/deployments/discover',
+      baseUrl: 'https://discovery.internal:8443',
+      source: 'portal',
+      fetch: (async (input: RequestInfo | URL) => {
+        seenUrls.push(String(input));
+        return new Response(
+          JSON.stringify({
+            phase: 'initial',
+            sid: 'sid-search-1',
+            routes: [],
+            hasCompletion: false,
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        );
+      }) as typeof fetch,
+    });
+
+    await clientWithBase.getApplications(
+      makeCtx({
+        pathname: '/shop/items',
+        search: '?tab=sale&sort=asc',
+        phase: 'initial',
+      }),
+    );
+
+    expect(seenUrls).toHaveLength(1);
+    const parsed = new URL(seenUrls[0]);
+    expect(parsed.origin).toBe('https://discovery.internal:8443');
+    expect(parsed.pathname).toBe('/api/deployments/discover');
+    expect(parsed.searchParams.get('pathname')).toBe('/shop/items');
+    expect(parsed.searchParams.get('search')).toBe('?tab=sale&sort=asc');
+
+    const bareRelativeClient = createHttpDeploymentClient({
+      endpoint: '/api/deployments/discover',
+      source: 'portal',
+    });
+    await expect(
+      bareRelativeClient.getApplications(makeCtx({ pathname: '/' })),
+    ).rejects.toThrow(/absolute endpoint URL or a trusted "baseUrl"/);
+  });
 });

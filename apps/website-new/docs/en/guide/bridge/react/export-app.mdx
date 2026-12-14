@@ -95,6 +95,9 @@ export default defineConfig({
         './UserCard': './src/export-card.tsx',
         './App': './src/export-app.tsx',
       },
+      manifest: {
+        collectBridgeMetadata: true,
+      },
       shared: {
         react: { singleton: true },
         'react-dom/': { singleton: true },
@@ -118,6 +121,9 @@ export default {
         './UserCard': './src/export-card.tsx',
         './App': './src/export-app.tsx',
       },
+      manifest: {
+        collectBridgeMetadata: true,
+      },
       shared: {
         react: { singleton: true },
         'react-dom/': { singleton: true },
@@ -140,6 +146,9 @@ module.exports = {
       exposes: {
         './UserCard': './src/export-card.tsx',
         './App': './src/export-app.tsx',
+      },
+      manifest: {
+        collectBridgeMetadata: true,
       },
       shared: {
         react: { singleton: true },
@@ -179,7 +188,7 @@ export default defineConfig({
   </Tab>
 </Tabs>
 
-At build time, Module Federation detects default `createBridgeComponent` exports and writes `render: 'bridge'` into `mf-manifest.json` so consumers automatically render them in an isolated Root.
+With `manifest: { collectBridgeMetadata: true }` enabled, Module Federation detects default `createBridgeComponent` exports at build time and writes `render: 'bridge'` into `mf-manifest.json` so consumers automatically render them in an isolated Root. (Modern.js enables this by default for producers; for standalone Vite producers without static metadata collection, pass `render: 'bridge'` on the consumer.)
 
 :::note Exposing Multiple Bridge Modules
 

@@ -527,9 +527,16 @@ export const RemoteAppWrapper = forwardRef<
             isSSRActive,
             (failure) => {
               if (!isSSRActive()) return;
-              if (ssrFallbackMode === 'csr') handleFailure(failure);
-              else if (!localRecovery || ssrFallbackMode === 'document')
-                claimed.runtime.fallback?.(failure);
+              // React invokes `onRecoverableError` only after it has already
+              // locally recovered the hydrated root (e.g. browser extension
+              // mutations or minor text/attribute mismatches). Keep the live
+              // hydrated root instead of tearing down and remounting CSR;
+              // genuine stream, `$!`, or hydrate() failures already route to
+              // `handleFailure` via `session.done` / `hydrateRemoteRoot`.
+              LoggerInstance.warn(
+                `Bridge '${moduleName}' reported a recoverable hydration mismatch:`,
+                asError(failure),
+              );
             },
           );
           if (!isSSRActive()) return;

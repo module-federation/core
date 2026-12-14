@@ -86,8 +86,18 @@ export interface EarlyBridgeServicePrefetchRecord {
   timer?: ReturnType<typeof setTimeout>;
 }
 
+interface PrefetchRequestIdentity {
+  key: string;
+  acceptMode: 'html+flight' | 'flight';
+  credentials: RequestCredentials;
+  transportHeaders: Array<[string, string]>;
+  requestHeaders: Array<[string, string]>;
+  customFetch?: typeof fetch;
+}
+
 interface PrefetchEntry {
   key: string;
+  identity: PrefetchRequestIdentity;
   sessionId: string;
   runtime: BridgeStreamBrowserRuntime;
   session: BridgeBrowserSession;
@@ -104,7 +114,73 @@ interface PrefetchEntry {
   handle: BridgeServicePrefetchHandle;
 }
 
-const prefetchEntries = new Map<string, PrefetchEntry>();
+const prefetchEntries = new Set<PrefetchEntry>();
+
+function normalizeHeaderEntries(
+  headers: Record<string, string> | undefined,
+): Array<[string, string]> {
+  if (!headers) return [];
+  const deduped = new Map<string, string>();
+  for (const [name, value] of Object.entries(headers)) {
+    if (value === undefined) continue;
+    deduped.set(name.toLowerCase(), String(value));
+  }
+  return [...deduped.entries()].sort(([a], [b]) => a.localeCompare(b));
+}
+
+function headerEntriesEqual(
+  left: Array<[string, string]>,
+  right: Array<[string, string]>,
+): boolean {
+  if (left.length !== right.length) return false;
+  for (let i = 0; i < left.length; i++) {
+    if (left[i][0] !== right[i][0] || left[i][1] !== right[i][1]) return false;
+  }
+  return true;
+}
+
+function buildPrefetchRequestIdentity(params: {
+  key: string;
+  acceptMode?: BridgeSSRRequest['acceptMode'];
+  credentials?: RequestCredentials;
+  transportHeaders?: Record<string, string>;
+  requestHeaders?: Record<string, string>;
+  customFetch?: typeof fetch;
+}): PrefetchRequestIdentity {
+  return {
+    key: params.key,
+    acceptMode: params.acceptMode === 'flight' ? 'flight' : 'html+flight',
+    credentials: params.credentials ?? 'same-origin',
+    transportHeaders: normalizeHeaderEntries(params.transportHeaders),
+    requestHeaders: normalizeHeaderEntries(params.requestHeaders),
+    customFetch: params.customFetch,
+  };
+}
+
+function isSamePrefetchRequest(
+  left: PrefetchRequestIdentity,
+  right: PrefetchRequestIdentity,
+): boolean {
+  return (
+    left.key === right.key &&
+    left.acceptMode === right.acceptMode &&
+    left.credentials === right.credentials &&
+    left.customFetch === right.customFetch &&
+    headerEntriesEqual(left.transportHeaders, right.transportHeaders) &&
+    headerEntriesEqual(left.requestHeaders, right.requestHeaders)
+  );
+}
+
+function findMatchingPrefetchEntry(
+  identity: PrefetchRequestIdentity,
+): PrefetchEntry | undefined {
+  for (const entry of prefetchEntries) {
+    if (isSamePrefetchRequest(entry.identity, identity)) {
+      return entry;
+    }
+  }
+  return undefined;
+}
 
 function hasPreloadedOrLoadedAsset(
   tag: 'link' | 'script',
@@ -302,9 +378,7 @@ function evictUnclaimedPrefetch(entry: PrefetchEntry, reason: unknown) {
   entry.aborted = true;
   clearTimeout(entry.ttlTimer);
   detachExternalSignal(entry);
-  if (prefetchEntries.get(entry.key) === entry) {
-    prefetchEntries.delete(entry.key);
-  }
+  prefetchEntries.delete(entry);
   entry.runtime.release(entry.sessionId);
   entry.aborter.abort(reason);
 }
@@ -330,9 +404,17 @@ function startPrefetchSession(
     memoryRoute,
     props,
   });
+  const identity = buildPrefetchRequestIdentity({
+    key,
+    acceptMode: options.request?.acceptMode,
+    credentials: options.credentials,
+    transportHeaders: options.headers,
+    requestHeaders: options.request?.headers,
+    customFetch: adopted ? undefined : options.fetch,
+  });
 
   const now = Date.now();
-  const existing = prefetchEntries.get(key);
+  const existing = findMatchingPrefetchEntry(identity);
   if (existing) {
     if (
       !existing.claimed &&
@@ -355,17 +437,12 @@ function startPrefetchSession(
   }
 
   while (prefetchEntries.size >= MAX_PREFETCH_ENTRIES) {
-    const oldestKey = prefetchEntries.keys().next().value;
-    if (oldestKey === undefined) break;
-    const oldest = prefetchEntries.get(oldestKey);
-    if (oldest) {
-      evictUnclaimedPrefetch(
-        oldest,
-        new Error('Bridge service prefetch evicted by capacity limit.'),
-      );
-    } else {
-      prefetchEntries.delete(oldestKey);
-    }
+    const oldest = prefetchEntries.values().next().value;
+    if (!oldest) break;
+    evictUnclaimedPrefetch(
+      oldest,
+      new Error('Bridge service prefetch evicted by capacity limit.'),
+    );
   }
 
   const rawTtl = options.ttlMs ?? DEFAULT_PREFETCH_TTL_MS;
@@ -391,6 +468,7 @@ function startPrefetchSession(
 
   const entry: PrefetchEntry = {
     key,
+    identity,
     sessionId,
     runtime,
     session,
@@ -490,9 +568,7 @@ function startPrefetchSession(
       entry.failed = true;
       clearTimeout(entry.ttlTimer);
       detachExternalSignal(entry);
-      if (prefetchEntries.get(key) === entry) {
-        prefetchEntries.delete(key);
-      }
+      prefetchEntries.delete(entry);
       runtime.release(sessionId);
       return;
     }
@@ -518,7 +594,7 @@ function startPrefetchSession(
   };
 
   if (!entry.aborted && !entry.failed) {
-    prefetchEntries.set(key, entry);
+    prefetchEntries.add(entry);
   }
   return entry.handle;
 }
@@ -626,7 +702,15 @@ export function receiveBridgeService(
     memoryRoute: request.memoryRoute,
     props: request.props,
   });
-  const prefetched = prefetchEntries.get(key);
+  const identity = buildPrefetchRequestIdentity({
+    key,
+    acceptMode: request.acceptMode,
+    credentials: options.credentials,
+    transportHeaders: options.headers,
+    requestHeaders: request.headers,
+    customFetch: options.fetch,
+  });
+  const prefetched = findMatchingPrefetchEntry(identity);
   if (prefetched) {
     if (
       !prefetched.claimed &&
@@ -635,7 +719,7 @@ export function receiveBridgeService(
       Date.now() <= prefetched.expiresAt
     ) {
       prefetched.claimed = true;
-      prefetchEntries.delete(key);
+      prefetchEntries.delete(prefetched);
       clearTimeout(prefetched.ttlTimer);
       const nonce = prefetched.nonce || resolveDocumentNonce(request.nonce);
       startParallelAssetPreloads(options.preloadAssets, nonce);

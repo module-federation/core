@@ -216,22 +216,35 @@ export const handleServiceRequest = createBridgeServiceHandler({
 });
 ```
 
-```ts title="2. 宿主服务：用 SSR 控制器合流多个远程子应用"
+```ts title="2. 宿主服务：用 Service Plugin 与 SSR 控制器合流多个远程子应用"
+import { createInstance } from '@module-federation/enhanced/runtime';
+import bridgeServicePlugin from '@module-federation/bridge-react/service-runtime-plugin';
 import {
   BridgeSSRContext,
   createBridgeSSRController,
 } from '@module-federation/bridge-react/ssr-edge';
 
-const controller = createBridgeSSRController({
-  hostOrigin: new URL(request.url).origin,
-  // 可选：在 Edge 环境中注入 Service Binding 实现零公网跳数调用
-  resolveFetch: ({ moduleName }) =>
-    moduleName === 'rsc_products'
-      ? env.PRODUCTS_WORKER.fetch.bind(env.PRODUCTS_WORKER)
-      : fetch,
+// 可选：在 Edge 环境中通过 Service Plugin 的 resolveFetch 注入 Service Binding 实现零公网跳数调用
+const runtime = createInstance({
+  name: 'host',
+  remotes: [{ name: 'rsc_products', entry: 'https://products.example.com/mf-manifest.json' }],
+  plugins: [
+    bridgeServicePlugin({
+      resolveFetch: ({ remoteName }) =>
+        remoteName === 'rsc_products'
+          ? env.PRODUCTS_WORKER.fetch.bind(env.PRODUCTS_WORKER)
+          : undefined,
+    }),
+  ],
 });
 
-// 1) 用 <BridgeSSRContext.Provider value={controller}> 包裹宿主 React 树渲染出 hostHtmlStream
+const controller = createBridgeSSRController({
+  request,
+  shellEndMarker: '<!--mf-shell-end-->',
+  identifierPrefix: 'host-',
+});
+
+// 1) 在模板中放置 shellEndMarker，并用 <BridgeSSRContext.Provider value={controller.context}> 包裹宿主 React 树渲染出 hostHtmlStream
 // 2) 将宿主流交给 controller 无阻塞交错合入所有远程帧：
 return new Response(controller.processReadableStream(hostHtmlStream), {
   headers: { 'content-type': 'text/html; charset=utf-8' },

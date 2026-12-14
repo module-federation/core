@@ -95,6 +95,9 @@ export default defineConfig({
         './UserCard': './src/export-card.tsx',
         './App': './src/export-app.tsx',
       },
+      manifest: {
+        collectBridgeMetadata: true,
+      },
       shared: {
         react: { singleton: true },
         'react-dom/': { singleton: true },
@@ -118,6 +121,9 @@ export default {
         './UserCard': './src/export-card.tsx',
         './App': './src/export-app.tsx',
       },
+      manifest: {
+        collectBridgeMetadata: true,
+      },
       shared: {
         react: { singleton: true },
         'react-dom/': { singleton: true },
@@ -140,6 +146,9 @@ module.exports = {
       exposes: {
         './UserCard': './src/export-card.tsx',
         './App': './src/export-app.tsx',
+      },
+      manifest: {
+        collectBridgeMetadata: true,
       },
       shared: {
         react: { singleton: true },
@@ -179,7 +188,7 @@ export default defineConfig({
   </Tab>
 </Tabs>
 
-构建时，Module Federation 会自动识别 `createBridgeComponent` 的默认导出，并在 `mf-manifest.json` 中标记 `render: 'bridge'`，供消费端自动选择独立容器渲染路径。
+开启 `manifest: { collectBridgeMetadata: true }` 后，构建时 Module Federation 会自动识别 `createBridgeComponent` 的默认导出，并在 `mf-manifest.json` 中标记 `render: 'bridge'`，供消费端自动选择独立容器渲染路径。（Modern.js 内置插件对生产者默认开启；使用 Vite 等暂未开启静态扫描的生产者时，可在消费端 `createReactRemote` 传入 `render: 'bridge'`。）
 
 :::note 暴露多个 Bridge 模块
 
