@@ -31,9 +31,7 @@ for (let i = 0; i < 10; i++) {
 }
 assert.equal(refs.filter((ref) => ref.deref()).length, 0);
 
-function consumer(name) {
-  const source = `module.exports = {init() {}, get:async () => () => ${JSON.stringify(name)}}`;
-  const url = 'data:text/javascript,' + encodeURIComponent(source);
+function consumer(name, url) {
   return new FederationKernel(
     {
       name,
@@ -43,8 +41,15 @@ function consumer(name) {
     { remote, platform: node },
   );
 }
-const a = consumer('A');
-const b = consumer('B');
+
+const a = consumer(
+  'A',
+  "data:text/javascript,module.exports = { init() {}, get: async () => () => 'A' }",
+);
+const b = consumer(
+  'B',
+  "data:text/javascript,module.exports = { init() {}, get: async () => () => 'B' }",
+);
 assert.equal(await a.loadRemote('catalog/first'), 'A');
 assert.equal(await b.loadRemote('catalog/second'), 'B');
 assert.equal(await a.loadRemote('catalog/third'), 'A');
