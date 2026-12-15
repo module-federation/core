@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
+import { availableParallelism } from 'node:os';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
@@ -79,7 +80,13 @@ function main() {
   for (const packageName of filteredTargets) {
     args.push(`--filter=${packageName}`);
   }
-  args.push('--concurrency=20');
+  // Each test task can start its own worker pool and compiler processes.
+  const cpus = availableParallelism();
+  const concurrency = Math.min(20, Math.max(1, Math.floor(cpus / 2)));
+  console.log(
+    `[affected-tests] Running up to ${concurrency} Turbo tasks on ${cpus} CPUs`,
+  );
+  args.push(`--concurrency=${concurrency}`);
   if (skipCache) {
     args.push('--force');
   }
