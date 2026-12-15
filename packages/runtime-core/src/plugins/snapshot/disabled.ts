@@ -1,12 +1,10 @@
 import type { SnapshotHandlerContract } from '../../type';
-import { PluginSystem } from '../../utils/hooks';
+import { createSnapshotHooks } from '../../utils/hooks/handlerHooks';
 
 export class DisabledSnapshotHandler implements SnapshotHandlerContract {
   manifestCache: SnapshotHandlerContract['manifestCache'] = new Map();
 
-  hooks: SnapshotHandlerContract['hooks'] = new PluginSystem(
-    {} as SnapshotHandlerContract['hooks']['lifecycle'],
-  );
+  hooks = createSnapshotHooks();
 
   loadRemoteSnapshotInfo(): never {
     throw new Error('Snapshot loading requires the remote capability.');
