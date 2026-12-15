@@ -330,6 +330,61 @@ describe('evaluated entry cache identity', () => {
     expect(await (await restored.get('./Button'))()).toEqual({ value: 'A' });
   });
 
+  it.each(['old first', 'new first', 'removed'])(
+    'starts a replacement before the old script finishes (%s)',
+    async (first) => {
+      const scripts: HTMLScriptElement[] = [];
+      const append = rs
+        .spyOn(document.head, 'appendChild')
+        .mockImplementation((element) => {
+          if (element instanceof HTMLScriptElement) scripts.push(element);
+          return element;
+        });
+      const finish = (index: number, value: string) => {
+        Reflect.set(CurrentGlobal, 'catalog', container(value));
+        scripts[index].dispatchEvent(new Event('load'));
+      };
+      try {
+        const site = host('site', web);
+        const old = site.loadRemote('catalog/Button');
+        await rs.waitFor(() => expect(scripts).toHaveLength(1));
+        site.registerRemotes(
+          [{ ...remoteInfo, entry: 'https://example.test/new.js' }],
+          { force: true },
+        );
+        const replacement = site.loadRemote('catalog/Button');
+        await rs.waitFor(() => expect(scripts).toHaveLength(2));
+        expect(scripts[1].src).toBe('https://example.test/new.js');
+        if (first === 'old first') {
+          finish(0, 'old');
+          finish(1, 'new');
+        } else {
+          finish(1, 'new');
+          expect(await replacement).toEqual({ value: 'new' });
+          if (first === 'removed') {
+            site.registerRemotes([remoteInfo], { force: true });
+          }
+          finish(0, 'old');
+        }
+        expect(await old).toEqual({ value: 'old' });
+        expect(await replacement).toEqual({ value: 'new' });
+        if (first === 'removed') {
+          expect(Reflect.get(CurrentGlobal, 'catalog')).toBeUndefined();
+          return;
+        }
+        expect(await site.loadRemote('catalog/Next')).toEqual({ value: 'new' });
+        expect(
+          await (
+            await Reflect.get(CurrentGlobal, 'catalog').get('./Next')
+          )(),
+        ).toEqual({ value: 'new' });
+      } finally {
+        append.mockRestore();
+        Reflect.deleteProperty(CurrentGlobal, 'catalog');
+      }
+    },
+  );
+
   it('isolates concurrent script rewrites that publish under the same global name', async () => {
     const loaded: string[] = [];
     const makeHost = (name: string) =>
