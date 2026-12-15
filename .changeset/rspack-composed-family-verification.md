@@ -8,4 +8,4 @@ Use the same resolved runtime family and import conditions for the composed boot
 
 Explain in the external-runtime fallback warning when requested disable options cannot prune runtime code supplied by another provider.
 
-Reject ignored and redirected bootstrap imports during compilation. Resolve the kernel through the same external provider as the full runtime.
+Check resolved bootstrap imports even when the compiler and plugin load separate Rspack bindings. Reject ignored and redirected imports during compilation. Resolve the kernel through the same external provider as the full runtime.

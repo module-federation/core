@@ -204,13 +204,19 @@ export class ComposedRuntimePlugin {
   }
 }
 
+// A second Rspack binding can create modules with different constructors.
+type ResolvedModule = Module & {
+  resource?: string;
+  rawRequest?: string;
+  userRequest?: string;
+};
+
 function checkGraph(
   compilation: Compilation,
-  modules: Iterable<Module>,
+  modules: Iterable<ResolvedModule>,
   { family, plan, imports, bootstrapPath }: Composition,
 ) {
-  const { ExternalModule, NormalModule, WebpackError } =
-    compilation.compiler.webpack;
+  const { WebpackError } = compilation.compiler.webpack;
   const bootstrapDir = path.dirname(bootstrapPath!) + path.sep;
   const summary: GraphModule[] = [];
   const externalUserRequests: string[] = [];
@@ -225,15 +231,13 @@ function checkGraph(
   let bootstraps = 0;
   const bootstrapImports: { request: string; resource?: string }[] = [];
   for (const module of modules) {
-    if (module instanceof ExternalModule) {
+    const identifier = module.identifier();
+    if (identifier.startsWith('external ') && module.userRequest) {
       externalUserRequests.push(module.userRequest);
-    } else if (module.identifier().startsWith('container entry ')) {
+    } else if (identifier.startsWith('container entry ')) {
       summary.push({ type: 'container-entry' });
     } else {
-      const { resource, rawRequest } = module as Module & {
-        resource?: string;
-        rawRequest?: string;
-      };
+      const { resource, rawRequest } = module;
       if (resource?.startsWith(bootstrapDir)) {
         bootstraps++;
         for (const {
@@ -242,11 +246,8 @@ function checkGraph(
         } of compilation.moduleGraph.getOutgoingConnections(module)) {
           const { request } = dependency;
           if (request !== undefined) {
-            bootstrapImports.push({
-              request,
-              resource:
-                target instanceof NormalModule ? target.resource : undefined,
-            });
+            const resolved: ResolvedModule | null = target;
+            bootstrapImports.push({ request, resource: resolved?.resource });
           }
         }
       }

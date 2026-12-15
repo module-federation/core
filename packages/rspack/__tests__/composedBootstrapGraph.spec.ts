@@ -11,7 +11,13 @@ const bundlerRoot = members['@module-federation/webpack-bundler-runtime']!.root;
 const remotesAdapter = path.join(bundlerRoot, 'dist/adapters/remotes.js');
 const harness = path.join(__dirname, 'composed-fixture/harness.mjs');
 
-async function compile(alias: Record<string, string | false> = {}) {
+async function compile(
+  options: {
+    alias?: Record<string, string | false>;
+    separateBinding?: boolean;
+    externalsPattern?: string;
+  } = {},
+) {
   const outRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'mf-bootstrap-graph-'));
   try {
     const { stdout } = await promisify(execFile)(process.execPath, [
@@ -22,7 +28,7 @@ async function compile(alias: Record<string, string | false> = {}) {
           {
             out: 'host',
             target: 'node',
-            alias,
+            ...options,
             mf: {
               name: 'bootstrap_graph',
               experiments: { composedRuntime: true },
@@ -51,8 +57,24 @@ describe('composed bootstrap graph', () => {
     expect(await compile()).toEqual([]);
   });
 
+  it('accepts resolved imports from a separate Rspack binding', async () => {
+    expect(await compile({ separateBinding: true })).toEqual([]);
+  });
+
+  it('detects runtime externals from a separate Rspack binding', async () => {
+    const errors = await compile({
+      separateBinding: true,
+      externalsPattern: '^@module-federation/runtime-core/kernel$',
+    });
+    expect(errors).toEqual([
+      expect.stringContaining(
+        '"@module-federation/runtime-core/kernel" is external',
+      ),
+    ]);
+  });
+
   it('rejects an ignored adapter import', async () => {
-    const errors = await compile({ [remotesAdapter]: false });
+    const errors = await compile({ alias: { [remotesAdapter]: false } });
     expect(errors).toContainEqual(
       expect.stringContaining(
         'bootstrap import "@module-federation/webpack-bundler-runtime/adapters/remotes" did not resolve',
@@ -62,7 +84,7 @@ describe('composed bootstrap graph', () => {
 
   it('rejects an adapter replaced by a file in the same runtime package', async () => {
     const errors = await compile({
-      [remotesAdapter]: path.join(bundlerRoot, 'dist/remotes.js'),
+      alias: { [remotesAdapter]: path.join(bundlerRoot, 'dist/remotes.js') },
     });
     expect(errors).toContainEqual(
       expect.stringContaining(
