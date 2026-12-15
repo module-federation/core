@@ -76,29 +76,40 @@ export class RemoteHandler {
     remotes: UserOptions['remotes'],
     plugins?: UserOptions['plugins'],
   ): void {
-    const { host } = this;
-    if (!host.capabilities || host.capabilities.snapshot) return;
-    const unresolved = remotes?.find(needsSnapshot);
-    if (!unresolved) return;
+    // Before plugin installation we can only reject inputs that no hook
+    // could rewrite. The final check runs on the transformed batch.
+    if (!remotes?.length || this.host.capabilities?.snapshot) return;
     if (
-      host.sharedHandler?.hooks.lifecycle.afterResolve.listeners.size ||
-      this.hooks.lifecycle.loadEntry.listeners.size ||
+      this.host.hooks.lifecycle.beforeInit.listeners.size ||
+      this.hooks.lifecycle.beforeRegisterRemote.listeners.size ||
       [...(plugins || []), ...getGlobalHostPlugins()].some(
-        (plugin) => plugin?.afterResolve || plugin?.loadEntry,
+        (plugin) =>
+          plugin?.beforeInit ||
+          plugin?.beforeRegisterRemote ||
+          plugin?.afterResolve ||
+          plugin?.loadEntry,
       )
     )
       return;
-    missingSnapshot(unresolved);
+    this.validateResolvedRemotes(remotes);
+  }
+
+  private validateResolvedRemotes(remotes: Remote[]) {
+    const { host } = this;
+    if (
+      !host.capabilities ||
+      host.capabilities.snapshot ||
+      host.sharedHandler?.hooks.lifecycle.afterResolve.listeners.size ||
+      this.hooks.lifecycle.loadEntry.listeners.size
+    )
+      return;
+    const unresolved = remotes.find(needsSnapshot);
+    if (unresolved) missingSnapshot(unresolved);
   }
 
   formatAndRegisterRemote(globalOptions: Options, userOptions: UserOptions) {
-    const userRemotes = userOptions.remotes || [];
-    this.validateRemotes(userRemotes);
-
-    return userRemotes.reduce((res, remote) => {
-      this.registerRemote(remote, res, { force: false });
-      return res;
-    }, globalOptions.remotes);
+    this.registerBatch(userOptions.remotes || [], globalOptions.remotes);
+    return globalOptions.remotes;
   }
 
   setIdToRemoteMap(id: string, remoteMatchInfo: LoadRemoteMatch) {
@@ -367,13 +378,7 @@ export class RemoteHandler {
   }
 
   registerRemotes(remotes: Remote[], options?: { force?: boolean }): void {
-    const { host } = this;
-    this.validateRemotes(remotes);
-    remotes.forEach((remote) => {
-      this.registerRemote(remote, host.options.remotes, {
-        force: options?.force,
-      });
-    });
+    this.registerBatch(remotes, this.host.options.remotes, options?.force);
   }
 
   initRawContainer(
@@ -500,65 +505,60 @@ export class RemoteHandler {
     targetRemotes: Remote[],
     options?: { force?: boolean },
   ): void {
-    const { host } = this;
-    const normalizeRemote = () => {
-      if (remote.alias) {
-        // Validate if alias equals the prefix of remote.name and remote.alias, if so, throw an error
-        // As multi-level path references cannot guarantee unique names, alias being a prefix of remote.name is not supported
-        const findEqual = targetRemotes.find(
+    this.registerBatch([remote], targetRemotes, options?.force);
+  }
+
+  private registerBatch(remotes: Remote[], target: Remote[], force = false) {
+    if (!remotes.length) return;
+    const origin = this.host;
+    const { beforeRegisterRemote, registerRemote } = this.hooks.lifecycle;
+    const prepared = remotes.map(
+      (remote) =>
+        beforeRegisterRemote.emit({ remote: { ...remote }, origin }).remote,
+    );
+    this.validateResolvedRemotes(prepared);
+
+    // Validate aliases against the projected list, including earlier members
+    // of this batch, without evicting any live modules until all are valid.
+    const projected = target.slice();
+    const changes: { remote: Remote; previous?: Remote }[] = [];
+    for (const remote of prepared) {
+      const index = projected.findIndex((item) => item.name === remote.name);
+      if (index !== -1 && !force) continue;
+      const previous = index === -1 ? undefined : projected.splice(index, 1)[0];
+      const { alias } = remote;
+      if (alias) {
+        const conflict = projected.find(
           (item) =>
-            remote.alias &&
-            (item.name.startsWith(remote.alias) ||
-              item.alias?.startsWith(remote.alias)),
+            item.name.startsWith(alias) || item.alias?.startsWith(alias),
         );
         assert(
-          !findEqual,
-          `The alias ${remote.alias} of remote ${
-            remote.name
-          } is not allowed to be the prefix of ${
-            findEqual && findEqual.name
-          } name or alias`,
+          !conflict,
+          `The alias ${alias} of remote ${remote.name} is not allowed to be the prefix of ${conflict?.name} name or alias`,
         );
       }
-      // Set the remote entry to a complete path
-      if ('entry' in remote) {
-        if (
-          host.platform.isBrowser() &&
-          typeof window !== 'undefined' &&
-          !remote.entry.startsWith('http')
-        ) {
-          remote.entry = new URL(remote.entry, window.location.origin).href;
-        }
+      if (
+        'entry' in remote &&
+        origin.platform.isBrowser() &&
+        typeof window !== 'undefined' &&
+        !remote.entry.startsWith('http')
+      ) {
+        remote.entry = new URL(remote.entry, window.location.origin).href;
       }
-      if (!remote.shareScope) {
-        remote.shareScope = DEFAULT_SCOPE;
-      }
-      if (!remote.type) {
-        remote.type = DEFAULT_REMOTE_TYPE;
-      }
-    };
-    this.hooks.lifecycle.beforeRegisterRemote.emit({ remote, origin: host });
-    this.validateRemotes([remote]);
-    const registeredRemote = targetRemotes.find(
-      (item) => item.name === remote.name,
-    );
-    if (!registeredRemote) {
-      normalizeRemote();
-      targetRemotes.push(remote);
-      this.hooks.lifecycle.registerRemote.emit({ remote, origin: host });
-    } else {
-      const messages = [
-        `The remote "${remote.name}" is already registered.`,
-        'Please note that overriding it may cause unexpected errors.',
-      ];
-      if (options?.force) {
-        // remove registered remote
-        this.removeRemote(registeredRemote);
-        normalizeRemote();
-        targetRemotes.push(remote);
-        this.hooks.lifecycle.registerRemote.emit({ remote, origin: host });
-        warn(messages.join(' '));
-      }
+      remote.shareScope ||= DEFAULT_SCOPE;
+      remote.type ||= DEFAULT_REMOTE_TYPE;
+      projected.push(remote);
+      changes.push({ remote, previous });
+    }
+
+    for (const { remote, previous } of changes) {
+      if (previous) this.removeRemote(previous);
+      target.push(remote);
+      registerRemote.emit({ remote, origin });
+      if (previous)
+        warn(
+          `The remote "${remote.name}" is already registered. Please note that overriding it may cause unexpected errors.`,
+        );
     }
   }
 
