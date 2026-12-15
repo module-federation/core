@@ -4,6 +4,7 @@ import {
   createIifeDebugConfig,
   packageDirFromMetaUrl,
   readPackageVersion,
+  shareCjsDeclarations,
 } from '../../tools/scripts/tsdown/config-helpers.mjs';
 
 const packageDir = packageDirFromMetaUrl(import.meta.url);
@@ -44,6 +45,7 @@ const buildConfig = {
     copyLicense: true,
     unbundle: true,
   }),
+  plugins: [shareCjsDeclarations()],
   inputOptions: ((options, format, { cjsDts }) => {
     if (format === 'cjs' && !cjsDts) {
       options.preserveEntrySignatures = 'strict';
