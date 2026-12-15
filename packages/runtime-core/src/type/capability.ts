@@ -15,7 +15,8 @@ export type RemoteHandlerContract = Pick<
   | 'registerRemotes'
   | 'initRawContainer'
   | 'getRemoteModuleAndOptions'
->;
+> &
+  Partial<Pick<RemoteHandler, 'validateRemotes'>>;
 
 export type SharedHandlerContract = Pick<
   SharedHandler,

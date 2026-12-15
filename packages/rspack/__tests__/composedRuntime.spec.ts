@@ -600,6 +600,20 @@ describe('experiments.composedRuntime', () => {
     expect(b.warnings).toEqual([]);
   });
 
+  it('keeps the kernel external with the provider', async () => {
+    const [b] = await harness([
+      {
+        out: 'external/host',
+        target: 'web',
+        mf: host({ experiments: composed({ externalRuntime: true }) }),
+      },
+    ]);
+    expect(composedEntries(b)).toEqual([]);
+    expect(
+      b.modules.filter((m) => /runtime-core\/dist\/kernel\./.test(m)),
+    ).toEqual([]);
+  });
+
   it('stays composed, without a warning, across a watch rebuild', async () => {
     const builds = await harness(
       [

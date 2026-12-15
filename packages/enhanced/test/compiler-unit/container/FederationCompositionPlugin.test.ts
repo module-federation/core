@@ -193,6 +193,19 @@ describe('FederationCompositionPlugin', () => {
       ...extra,
     });
 
+  it('keeps the kernel external with the provider', async () => {
+    const context = fixture({ 'index.js': 'export default 1;' });
+    const { stats } = await compile(context, {
+      plugins: [host({ composedRuntime: true, externalRuntime: true })],
+    });
+    expect(messages(stats.errors)).toEqual([]);
+    expect(
+      moduleNames(stats).filter((name) =>
+        /runtime-core\/dist\/kernel\./.test(name),
+      ),
+    ).toEqual([]);
+  });
+
   it('resolves a fresh composed entry when dev middleware replaces the output filesystem', async () => {
     const context = fixture({ 'index.js': 'export default 1;' });
     const { fs: output } = memfs();

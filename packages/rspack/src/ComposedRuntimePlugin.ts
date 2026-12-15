@@ -209,7 +209,8 @@ function checkGraph(
   modules: Iterable<Module>,
   { family, plan, imports, bootstrapPath }: Composition,
 ) {
-  const { ExternalModule, WebpackError } = compilation.compiler.webpack;
+  const { ExternalModule, NormalModule, WebpackError } =
+    compilation.compiler.webpack;
   const bootstrapDir = path.dirname(bootstrapPath!) + path.sep;
   const summary: GraphModule[] = [];
   const externalUserRequests: string[] = [];
@@ -222,6 +223,7 @@ function checkGraph(
     return owners.get(directory);
   };
   let bootstraps = 0;
+  const bootstrapImports: { request: string; resource?: string }[] = [];
   for (const module of modules) {
     if (module instanceof ExternalModule) {
       externalUserRequests.push(module.userRequest);
@@ -232,7 +234,22 @@ function checkGraph(
         resource?: string;
         rawRequest?: string;
       };
-      if (resource?.startsWith(bootstrapDir)) bootstraps++;
+      if (resource?.startsWith(bootstrapDir)) {
+        bootstraps++;
+        for (const {
+          dependency,
+          module: target,
+        } of compilation.moduleGraph.getOutgoingConnections(module)) {
+          const { request } = dependency;
+          if (request !== undefined) {
+            bootstrapImports.push({
+              request,
+              resource:
+                target instanceof NormalModule ? target.resource : undefined,
+            });
+          }
+        }
+      }
       summary.push({
         type: module.type,
         resource,
@@ -245,7 +262,13 @@ function checkGraph(
     modules: summary,
     externalUserRequests,
     family,
-    composed: { adapters: plan!.adapters, plan, imports, bootstraps },
+    composed: {
+      adapters: plan!.adapters,
+      plan,
+      imports,
+      bootstraps,
+      bootstrapImports,
+    },
   });
   for (const message of findings.errors)
     compilation.errors.push(new WebpackError(message));

@@ -25,6 +25,8 @@ import {
 } from '@module-federation/sdk';
 import { normalizeWebpackPath } from '@module-federation/sdk/normalize-webpack-path';
 
+import type FederationRuntimePlugin from './FederationRuntimePlugin';
+
 const WebpackError = require(
   normalizeWebpackPath('webpack/lib/WebpackError'),
 ) as typeof import('webpack/lib/WebpackError');
@@ -53,6 +55,7 @@ export interface CompositionSlot {
   owners: CompositionOwner[];
   sealed: boolean;
   planner?: object;
+  runtime?: FederationRuntimePlugin;
   entry?: ComposedEntry;
 }
 
@@ -152,19 +155,32 @@ class FederationCompositionPlugin {
     slot.participants.push(participant);
   }
 
-  apply(compiler: Compiler): void {
+  static runtimeOf(compiler: Compiler): FederationRuntimePlugin | undefined {
+    return slotOf(compiler).runtime;
+  }
+
+  static setRuntime(
+    compiler: Compiler,
+    runtime: FederationRuntimePlugin,
+  ): void {
+    slotOf(compiler).runtime = runtime;
+  }
+
+  apply(compiler: Compiler, phase: 'apply' | 'afterResolvers' = 'apply'): void {
     const slot = slotOf(compiler);
     if (slot.planner) return;
     slot.planner = this;
 
-    compiler.hooks.afterResolvers.tap(PLUGIN_NAME, () => {
+    const seal = () => {
       slot.sealed = true;
       this._family = validateOwners(slot);
       this._plan = planComposition(
         slot.participants,
         this._options.experiments?.optimization?.target ?? 'universal',
       );
-    });
+    };
+    if (phase === 'afterResolvers') seal();
+    else compiler.hooks.afterResolvers.tap(PLUGIN_NAME, seal);
     compiler.hooks.beforeCompile.tapPromise(PLUGIN_NAME, async () => {
       this._selecting ??= this._select(compiler, slot);
       this._outcome = await this._selecting;
@@ -248,7 +264,7 @@ class FederationCompositionPlugin {
           plan,
           imports,
           adapters: entry.adapters,
-          bootstraps: countBootstraps(compilation),
+          ...summarizeBootstraps(compilation),
         },
       });
       for (const message of findings.errors)
@@ -372,14 +388,31 @@ function summarize(compilation: Compilation, modules: Iterable<Module>) {
 const isContainerEntry = (module: Module) =>
   module.identifier().startsWith(CONTAINER_ENTRY_PREFIX);
 
-function countBootstraps(compilation: Compilation): number {
+function summarizeBootstraps(compilation: Compilation) {
+  const { moduleGraph } = compilation;
+  const { NormalModule } = compilation.compiler.webpack;
   const bootstraps = new Set<Module>();
   for (const dependency of compilation.globalEntry.includeDependencies) {
     if (dependency.type !== 'federation runtime dependency') continue;
-    const module = compilation.moduleGraph.getModule(dependency);
+    const module = moduleGraph.getModule(dependency);
     if (module) bootstraps.add(module);
   }
-  return bootstraps.size;
+  const bootstrapImports: { request: string; resource?: string }[] = [];
+  for (const bootstrap of bootstraps) {
+    for (const { dependency, module } of moduleGraph.getOutgoingConnections(
+      bootstrap,
+    )) {
+      const request = (dependency as { request?: string } | null)?.request;
+      if (request !== undefined) {
+        bootstrapImports.push({
+          request,
+          resource:
+            module instanceof NormalModule ? module.resource : undefined,
+        });
+      }
+    }
+  }
+  return { bootstraps: bootstraps.size, bootstrapImports };
 }
 
 export default FederationCompositionPlugin;
