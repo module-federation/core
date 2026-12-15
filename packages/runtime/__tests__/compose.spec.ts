@@ -1,14 +1,15 @@
-import { afterEach, describe, expect, it } from '@rstest/core';
+import { afterEach, describe, expect, it, rs } from '@rstest/core';
 import {
   CurrentGlobal,
   FederationKernel,
 } from '@module-federation/runtime-core/kernel';
 import { init as composeInit } from '../src/compose';
-import { init } from '../src/index';
+import { init, registerShared } from '../src/index';
 import { remote } from '@module-federation/runtime-core/remote';
 import { shared } from '@module-federation/runtime-core/shared';
 import { snapshot } from '@module-federation/runtime-core/snapshot';
 import { web } from '@module-federation/runtime-core/platform/web';
+import { node } from '@module-federation/runtime-core/platform/node';
 
 function registerForeignInstance(name: string) {
   const foreign = new FederationKernel({ name });
@@ -118,6 +119,14 @@ describe('runtime/compose', () => {
     expect(composeInit({ name: first.name }, {})).toBe(first);
   });
 
+  it('rejects public share registration when the current instance has no shared capability', () => {
+    const first = composeInit({ name: 'public-register-shared' }, {});
+    expect(() =>
+      registerShared({ answer: { version: '1.0.0', lib: () => 42 } }),
+    ).toThrow('Shared dependency loading is disabled');
+    expect(first.options.shared).toEqual({});
+  });
+
   it('rejects adding snapshot plugins to an already constructed composition', () => {
     const first = composeInit(
       { name: 'immutable-snapshot' },
@@ -127,6 +136,34 @@ describe('runtime/compose', () => {
       composeInit({ name: first.name }, { remote, snapshot, platform: web }),
     ).toThrow('the requested snapshot capability is unavailable');
     expect(first.options.plugins).toEqual([]);
+  });
+
+  it('rejects adding a manifest through public or composed init before applying plugins', () => {
+    const name = 'public-reuse-without-snapshot';
+    const capabilities = { remote, platform: node };
+    const first = composeInit({ name }, capabilities);
+    const apply = rs.fn();
+    const options = {
+      name,
+      remotes: [
+        {
+          name: 'shop',
+          entry: 'https://example.test/shop.js?fallback=shop.json',
+        },
+        { name: 'app', entry: 'https://example.test/mf-manifest.json?build=2' },
+      ],
+      plugins: [{ name: 'must-not-apply', apply }],
+    };
+
+    expect(() => init(options)).toThrow('requires the snapshot capability');
+    expect(() => composeInit(options, capabilities)).toThrow(
+      'requires the snapshot capability',
+    );
+    expect(apply).not.toHaveBeenCalled();
+    expect(first.options.plugins).toEqual([]);
+    expect(first.options.remotes).toEqual([]);
+    expect(init({ name, remotes: [options.remotes[0]] })).toBe(first);
+    expect(first.options.remotes.map(({ name }) => name)).toEqual(['shop']);
   });
 
   it('accepts compatible subsets and equivalent built-in package copies', () => {

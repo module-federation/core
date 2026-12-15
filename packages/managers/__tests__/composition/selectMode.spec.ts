@@ -25,6 +25,17 @@ const unsupportedReason = async (family: ReturnType<typeof composable>) => {
 };
 
 describe('selectMode', () => {
+  it('can opt out even if composition exports are missing', async () => {
+    const root = composableFamily(tempDir(), {
+      [RUNTIME]: { exports: dualExports(['.']) },
+    });
+    expect(
+      await selectMode(resolveRuntimeFamily(root), {
+        experiments: { composedRuntime: false },
+      }),
+    ).toMatchObject({ mode: 'legacy', requested: true });
+  });
+
   it('composes a family that exports every required subpath', async () => {
     expect(await selectMode(composable(), {})).toEqual({ mode: 'composed' });
   });

@@ -1,7 +1,11 @@
 import { composeKeyWithSeparator } from '@module-federation/sdk/core';
 import { DEFAULT_REMOTE_TYPE, DEFAULT_SCOPE } from '../constant';
 import type { ModuleFederation } from '../index';
-import { globalLoading, getRemoteEntryExports } from '../global';
+import {
+  ENTRY_CACHE_STATE,
+  globalLoading,
+  getRemoteEntryExports,
+} from '../global';
 import {
   Remote,
   RemoteEntryExports,
@@ -10,6 +14,7 @@ import {
   Platform,
 } from '../type';
 import { error } from './logger';
+import { isRemoteInfoWithEntry } from './tool';
 import { platformIdentity } from './composition';
 import {
   RUNTIME_001,
@@ -17,7 +22,20 @@ import {
   runtimeDescMap,
 } from '@module-federation/error-codes';
 
-const ENTRY_CACHE_STATE = Symbol.for('module-federation.entry-cache/1');
+export function needsSnapshot(remote: Remote): boolean {
+  return (
+    !isRemoteInfoWithEntry(remote) ||
+    !remote.entry ||
+    /^[^?#]*\.json(?:$|[?#])/i.test(remote.entry)
+  );
+}
+
+export function missingSnapshot(remote: Remote): never {
+  throw new Error(
+    `Remote "${remote.name}" requires the snapshot capability. Use a script entry or a resolver.`,
+  );
+}
+
 type EntryPromise = Promise<RemoteEntryExports | void>;
 type EntryLoadResult = Parameters<
   ModuleFederation['loaderHook']['lifecycle']['afterLoadEntry']['emit']
@@ -27,44 +45,38 @@ type HookEvaluator = {
   platform: string | Platform;
   hooks: unknown[][];
 };
-type EntryCacheState = {
-  platforms: WeakMap<object, number>;
-  nextPlatform: number;
+export type EntryCacheState = {
+  privateCaches: WeakMap<object, typeof globalLoading>;
+  claimedEntries: WeakSet<RemoteEntryExports>;
+  publishing: Map<string, EntryPromise>;
   evaluators: WeakMap<ModuleFederation, HookEvaluator>;
   loads: WeakMap<
     EntryPromise,
-    { identity: EvaluatorIdentity; origin: ModuleFederation; remoteKey: string }
+    { identity: EvaluatorIdentity; owner: WeakSet<ModuleFederation> }
   >;
 };
 
 function entryCacheState(): EntryCacheState {
-  const cache = globalLoading as typeof globalLoading & {
-    [ENTRY_CACHE_STATE]?: EntryCacheState;
-  };
-  if (!cache[ENTRY_CACHE_STATE]) {
-    Object.defineProperty(cache, ENTRY_CACHE_STATE, {
-      value: {
-        platforms: new WeakMap(),
-        nextPlatform: 0,
-        evaluators: new WeakMap(),
-        loads: new WeakMap(),
-      },
-    });
-  }
-  return cache[ENTRY_CACHE_STATE]!;
+  return (globalLoading[ENTRY_CACHE_STATE] ??= {
+    privateCaches: new WeakMap(),
+    claimedEntries: new WeakSet(),
+    publishing: new Map(),
+    evaluators: new WeakMap(),
+    loads: new WeakMap(),
+  });
 }
 
 function evaluatorIdentity(
   platform: Platform,
-  origin?: ModuleFederation,
+  origin: ModuleFederation,
 ): EvaluatorIdentity {
   const identity = platformIdentity(platform);
-  if (!origin) return identity;
+  const { lifecycle } = origin.loaderHook;
   const hooks = [
     origin.remoteHandler?.hooks.lifecycle.loadEntry,
-    origin.loaderHook.lifecycle.createScript,
-    origin.loaderHook.lifecycle.fetch,
-    origin.loaderHook.lifecycle.loadEntryError,
+    lifecycle.createScript,
+    lifecycle.fetch,
+    lifecycle.loadEntryError,
   ].map((hook) => Array.from<unknown>(hook?.listeners || []));
   if (hooks.every((listeners) => !listeners.length)) return identity;
 
@@ -108,87 +120,84 @@ export function isEsmRemoteType(type: RemoteInfo['type']): boolean {
   return type === 'esm' || type === 'module';
 }
 
-export function handleRemoteEntryLoaded(
-  name: string,
-  globalName: string,
-  entry: string,
-): RemoteEntryExports {
-  const { remoteEntryKey, entryExports } = getRemoteEntryExports(
-    name,
-    globalName,
-  );
-
-  if (!entryExports) {
-    error(RUNTIME_001, runtimeDescMap, {
-      remoteName: name,
-      remoteEntryUrl: entry,
-      remoteEntryKey,
-    });
+export async function loadGlobalEntry(
+  { name, entryGlobalName, entry }: RemoteInfo,
+  load: () => Promise<void>,
+): Promise<RemoteEntryExports> {
+  const { claimedEntries, publishing } = entryCacheState();
+  const read = () => getRemoteEntryExports(name, entryGlobalName);
+  const { remoteEntryKey } = read();
+  for (;;) {
+    const pending = publishing.get(remoteEntryKey);
+    if (!pending) break;
+    await pending.catch(() => undefined);
   }
+  const previous = read().entryExports;
+  if (previous && !claimedEntries.has(previous)) return previous;
 
-  return entryExports;
-}
-
-export function getRemoteEntryUniqueKey(
-  remoteInfo: RemoteInfo,
-  platform?: Platform,
-  origin?: ModuleFederation,
-): string {
-  return entryKey(remoteInfo, platform && evaluatorIdentity(platform, origin));
-}
-
-function entryKey(
-  remoteInfo: RemoteInfo,
-  identity?: EvaluatorIdentity,
-): string {
-  const { entry, name } = remoteInfo;
-  const key = composeKeyWithSeparator(name, entry);
-  if (identity === undefined) return key;
-
-  const state = entryCacheState();
-  let namespace: string;
-  if (typeof identity === 'string') {
-    namespace = `key:${identity}`;
-  } else {
-    let id = state.platforms.get(identity);
-    if (id === undefined) {
-      id = state.nextPlatform++;
-      state.platforms.set(identity, id);
+  const loading = load().then(() => {
+    const result = read().entryExports;
+    if (!result || result === previous) {
+      error(RUNTIME_001, runtimeDescMap, {
+        remoteName: name,
+        remoteEntryUrl: entry,
+        remoteEntryKey,
+      });
     }
-    namespace = `platform:${id}`;
+    claimedEntries.add(result);
+    return result;
+  });
+  publishing.set(remoteEntryKey, loading);
+  try {
+    return await loading;
+  } finally {
+    publishing.delete(remoteEntryKey);
   }
-  const scopedKey = `__FEDERATION_EVALUATOR__${JSON.stringify([namespace, key])}`;
-  if (globalLoading[scopedKey]) return scopedKey;
+}
 
+export function getRemoteEntryUniqueKey(remoteInfo: RemoteInfo): string {
+  return composeKeyWithSeparator(remoteInfo.name, remoteInfo.entry);
+}
+
+function entrySlot(remoteInfo: RemoteInfo, identity: EvaluatorIdentity) {
+  const state = entryCacheState();
+  const key = getRemoteEntryUniqueKey(remoteInfo);
+  if (typeof identity !== 'string') {
+    let cache = state.privateCaches.get(identity);
+    if (!cache) {
+      cache = Object.create(null) as typeof globalLoading;
+      state.privateCaches.set(identity, cache);
+    }
+    return { cache, key };
+  }
+
+  const scopedKey = `__FEDERATION_EVALUATOR__${JSON.stringify([identity, key])}`;
   const loading = globalLoading[key];
-  // Keep the established key for the first evaluator. A differently evaluated
-  // entry, including an older unlabelled cache entry, is never silently reused.
-  return !loading || state.loads.get(loading)?.identity === identity
-    ? key
-    : scopedKey;
+  const scoped =
+    globalLoading[scopedKey] ||
+    (loading && state.loads.get(loading)?.identity !== identity);
+  return { cache: globalLoading, key: scoped ? scopedKey : key };
 }
 
 export function removeRemoteEntry(
   origin: ModuleFederation,
   remoteInfo: RemoteInfo,
 ): void {
-  const selectedKey = getRemoteEntryUniqueKey(
-    remoteInfo,
-    origin.platform,
-    origin,
-  );
-  const remoteKey = entryKey(remoteInfo);
-  const loads = entryCacheState().loads;
-  for (const [key, promise] of Object.entries(globalLoading)) {
-    const load = promise && loads.get(promise);
-    // Include older pipelines owned by this host after dynamic plugin changes.
-    // Promise metadata prevents removing another evaluator that reused a key.
-    if (
-      key === selectedKey ||
-      (load?.origin === origin && load.remoteKey === remoteKey)
-    ) {
-      delete globalLoading[key];
-    }
+  const state = entryCacheState();
+  const hooks = state.evaluators.get(origin);
+  if (hooks) {
+    const entries = state.privateCaches.get(hooks);
+    if (entries) delete entries[getRemoteEntryUniqueKey(remoteInfo)];
+  }
+  const platform = platformIdentity(origin.platform);
+  const { cache, key } = entrySlot(remoteInfo, platform);
+  const loading = cache[key];
+  if (
+    loading &&
+    (state.loads.get(loading)?.owner.has(origin) ||
+      evaluatorIdentity(origin.platform, origin) === platform)
+  ) {
+    delete cache[key];
   }
 }
 
@@ -215,7 +224,7 @@ export async function getRemoteEntry(params: {
     throw new Error('Remote entry loading requires an instance platform.');
   }
   const identity = evaluatorIdentity(platform, origin);
-  const uniqueKey = entryKey(remoteInfo, identity);
+  const { cache, key: uniqueKey } = entrySlot(remoteInfo, identity);
   // Completion observers remain live even when the evaluation hooks are frozen.
   const notify = (
     details: Omit<EntryLoadResult, 'origin' | 'remoteInfo' | 'resourceContext'>,
@@ -235,7 +244,7 @@ export async function getRemoteEntry(params: {
     return remoteEntryExports;
   }
 
-  if (!globalLoading[uniqueKey]) {
+  if (!cache[uniqueKey]) {
     const loadEntryHook = origin.remoteHandler?.hooks.lifecycle.loadEntry;
     // Keep the selected evaluation pipeline stable while the entry is in
     // flight. Later registrations affect future loads; observers remain live.
@@ -253,6 +262,12 @@ export async function getRemoteEntry(params: {
         if (res) {
           return res;
         }
+        if (
+          origin.capabilities?.remote &&
+          !origin.capabilities.snapshot &&
+          needsSnapshot(remoteInfo)
+        )
+          missingSnapshot(remoteInfo);
         return platform.loadEntry({
           remoteInfo,
           remoteEntryExports,
@@ -291,7 +306,7 @@ export async function getRemoteEntry(params: {
               origin,
               remoteInfo,
               remoteEntryExports,
-              globalLoading,
+              globalLoading: cache,
               uniqueKey,
             });
 
@@ -309,24 +324,23 @@ export async function getRemoteEntry(params: {
         throw loadError;
       });
 
-    globalLoading[uniqueKey] = loading;
+    cache[uniqueKey] = loading;
     entryCacheState().loads.set(loading, {
       identity,
-      origin,
-      remoteKey: entryKey(remoteInfo),
+      owner: new WeakSet([origin]),
     });
     // Clear rejected entries so a later call can retry. Keep the original
     // promise identity in the cache (do not replace with a cleanup thenable).
     // Identity check: an older rejection must not delete a newer in-flight request.
     loading.then(undefined, () => {
-      if (globalLoading[uniqueKey] === loading) {
-        delete globalLoading[uniqueKey];
+      if (cache[uniqueKey] === loading) {
+        delete cache[uniqueKey];
       }
     });
   }
 
-  const remoteEntryLoading = globalLoading[uniqueKey];
-  if (entryCacheState().loads.get(remoteEntryLoading)?.origin !== origin) {
+  const remoteEntryLoading = cache[uniqueKey];
+  if (!entryCacheState().loads.get(remoteEntryLoading)?.owner.has(origin)) {
     try {
       const result = await remoteEntryLoading;
       await notify({ remoteEntryExports: result });

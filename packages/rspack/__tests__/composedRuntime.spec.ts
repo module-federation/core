@@ -670,6 +670,19 @@ describe('composed runtime', () => {
     ]);
   });
 
+  it('uses the full runtime when composition is explicitly disabled', async () => {
+    const [b] = await harness([
+      {
+        out: 'full/host',
+        target: 'web',
+        mf: host({ experiments: { composedRuntime: false } }),
+      },
+    ]);
+    expect(composedEntries(b)).toEqual([]);
+    expect(b.modules.some((m) => LEGACY_ENTRY.test(m))).toBe(true);
+    expect(b.warnings).toEqual([]);
+  });
+
   it('composes by default', async () => {
     const [b] = await harness([{ out: 'off/host', target: 'web', mf: host() }]);
     expectComposed(b, 'host');
@@ -684,6 +697,9 @@ describe('composed runtime', () => {
         mf: host({ experiments: { externalRuntime: true } }),
       },
     ]);
+    expect(
+      b.modules.filter((m) => /runtime-core\/dist\/kernel\./.test(m)),
+    ).toEqual([]);
     expect(composedEntries(b)).toEqual([]);
     expect(b.modules.some((m) => LEGACY_ENTRY.test(m))).toBe(true);
     expect(b.warnings).toEqual([]);

@@ -81,16 +81,9 @@ export class ModuleFederationPlugin implements RspackPluginInstance {
   private _statsPlugin?: StatsPlugin;
 
   constructor(options: moduleFederationPlugin.ModuleFederationPluginOptions) {
-    if (
-      options.experiments &&
-      Object.prototype.hasOwnProperty.call(
-        options.experiments,
-        'composedRuntime',
-      )
-    ) {
-      throw new Error(
-        'experiments.composedRuntime has been removed. Runtime composition is enabled by default; remove this option from your configuration.',
-      );
+    const composed = options.experiments?.composedRuntime;
+    if (composed !== undefined && typeof composed !== 'boolean') {
+      throw new TypeError('experiments.composedRuntime must be a boolean.');
     }
     this._options = options;
   }
@@ -176,6 +169,7 @@ export class ModuleFederationPlugin implements RspackPluginInstance {
       const Externals = compiler.webpack.ExternalsPlugin;
       new Externals(compiler.options.externalsType || 'global', {
         '@module-federation/runtime-core': '_FEDERATION_RUNTIME_CORE',
+        '@module-federation/runtime-core/kernel': '_FEDERATION_RUNTIME_CORE',
       }).apply(compiler);
     }
 

@@ -324,11 +324,32 @@ describe('FederationCompositionPlugin', () => {
     ]);
   });
 
+  it('uses the full runtime when composition is explicitly disabled', async () => {
+    const context = fixture({ 'index.js': 'export default 1;' });
+    const { stats } = await compile(context, {
+      plugins: [host({ composedRuntime: false })],
+    });
+    expect(messages(stats.errors)).toEqual([]);
+    expect(messages(stats.warnings)).toEqual([]);
+    expect(moduleNames(stats).some((name) => COMPOSE.test(name))).toBe(false);
+    expect(
+      moduleNames(stats).some((name) =>
+        /webpack-bundler-runtime\/dist\/index\./.test(name),
+      ),
+    ).toBe(true);
+  });
+
   it('keeps the full bootstrap without a warning for experiments.externalRuntime', async () => {
     const context = fixture({ 'index.js': 'export default 1;' });
     const { stats } = await compile(context, {
       plugins: [host({ externalRuntime: true })],
     });
+    expect(messages(stats.errors)).toEqual([]);
+    expect(
+      moduleNames(stats).filter((name) =>
+        /runtime-core\/dist\/kernel\./.test(name),
+      ),
+    ).toEqual([]);
 
     expect(messages(stats.warnings)).toEqual([]);
     expect(moduleNames(stats).some((name) => COMPOSE.test(name))).toBe(false);

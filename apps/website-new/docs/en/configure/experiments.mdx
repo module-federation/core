@@ -2,6 +2,10 @@
 
 The `experiments` configuration enables advanced and experimental capabilities in the plugin.
 
+## composedRuntime
+
+Composition is enabled by default. Set `experiments.composedRuntime: false` to use the full runtime without checking composition exports. The `disable*` options cannot prune this build. Recreate the compiler after changing runtime aliases or the result of a dynamic external.
+
 ## asyncStartup
 
 - Type: `boolean`

@@ -4,6 +4,13 @@ import { promisify } from 'node:util';
 import { describe, expect, it } from '@rstest/core';
 
 describe('runtime capability boundaries', () => {
+  it('releases short-lived hosts and isolates Node script rewrites', async () => {
+    await promisify(execFile)(process.execPath, [
+      '--expose-gc',
+      path.join(__dirname, 'fixtures/entry-lifetime.mjs'),
+    ]);
+  });
+
   it('excludes share selection and semver from an unoptimized remote-only bundle', async () => {
     const { stdout } = await promisify(execFile)(
       process.execPath,

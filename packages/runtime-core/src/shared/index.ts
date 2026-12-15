@@ -1,14 +1,12 @@
-import { createHooks } from '../utils/hooks/createHooks';
+import { createSharedHooks } from '../utils/hooks/handlerHooks';
 import {
   RUNTIME_005,
   RUNTIME_006,
   runtimeDescMap,
 } from '@module-federation/error-codes';
-import { Federation } from '../global';
 import {
   Options,
   ShareScopeMap,
-  ShareInfos,
   Shared,
   RemoteEntryExports,
   UserOptions,
@@ -24,13 +22,6 @@ import {
 } from '../type';
 import type { ModuleFederation } from '../index';
 import {
-  PluginSystem,
-  AsyncHook,
-  AsyncWaterfallHook,
-  SyncWaterfallHook,
-  SyncHook,
-} from '../utils/hooks';
-import {
   formatShareConfigs,
   getRegisteredShare,
   getTargetSharedOptions,
@@ -44,105 +35,13 @@ import {
   getOwnEntry,
   defineEntry,
 } from '../utils/shareRegistry';
-import {
-  assert,
-  error,
-  addUniqueItem,
-  optionsToMFContext,
-  warn,
-} from '../utils';
+import { assert, error, optionsToMFContext, warn } from '../utils';
 import { DEFAULT_SCOPE } from '../constant';
-import type { LoadRemoteMatch } from '../remote';
-import { createRemoteEntryInitOptions } from '../module';
 
 export class SharedHandler {
   host: ModuleFederation;
   shareScopeMap: ShareScopeMap;
-  hooks = new PluginSystem(
-    createHooks({
-      beforeRegisterShare: SyncWaterfallHook<{
-        pkgName: string;
-        shared: Shared;
-        origin: ModuleFederation;
-      }>,
-      afterRegisterShare: SyncHook<
-        [
-          {
-            pkgName: string;
-            scope: string;
-            shared: Shared;
-            previousShared?: Shared;
-            registeredShared?: Shared;
-            shareScopeMap: ShareScopeMap;
-            trigger: SharedLoadTrigger;
-            origin: ModuleFederation;
-          },
-        ],
-        void
-      >,
-      afterResolve: AsyncWaterfallHook<LoadRemoteMatch>,
-      beforeLoadShare: AsyncWaterfallHook<{
-        pkgName: string;
-        shareInfo?: Shared;
-        shared: Options['shared'];
-        origin: ModuleFederation;
-        loadContext?: SharedLoadContext;
-      }>,
-      // not used yet
-      loadShare: [AsyncHook<[ModuleFederation, string, ShareInfos]>],
-      afterLoadShare: SyncHook<
-        [
-          {
-            pkgName: string;
-            shareInfo?: Partial<Shared>;
-            selectedShared?: Partial<Shared>;
-            shared: Options['shared'];
-            shareScopeMap: ShareScopeMap;
-            lifecycle: 'loadShare' | 'loadShareSync';
-            loadContext?: SharedLoadContext;
-            origin: ModuleFederation;
-          },
-        ],
-        void
-      >,
-      errorLoadShare: SyncHook<
-        [
-          {
-            pkgName: string;
-            shareInfo?: Partial<Shared>;
-            shared: Options['shared'];
-            shareScopeMap: ShareScopeMap;
-            lifecycle: 'loadShare' | 'loadShareSync';
-            origin: ModuleFederation;
-            error?: unknown;
-            recovered?: boolean;
-            loadContext?: SharedLoadContext;
-          },
-        ],
-        void
-      >,
-      resolveShare: SyncWaterfallHook<{
-        shareScopeMap: ShareScopeMap;
-        scope: string;
-        pkgName: string;
-        version: string;
-        shareInfo: Shared;
-        GlobalFederation: Federation;
-        resolver: () =>
-          | { shared: Shared; useTreesShaking: boolean }
-          | undefined;
-        loadContext?: SharedLoadContext;
-      }>,
-      // maybe will change, temporarily for internal use only
-      initContainerShareScopeMap: SyncWaterfallHook<{
-        shareScope: ShareScopeMap[string];
-        options: Options;
-        origin: ModuleFederation;
-        scopeName: string;
-        hostShareScopeMap?: ShareScopeMap;
-      }>,
-    }),
-  );
+  hooks = createSharedHooks();
   initTokens: InitTokens;
   constructor(host: ModuleFederation) {
     this.host = host;

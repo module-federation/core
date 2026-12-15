@@ -10,9 +10,9 @@
 '@module-federation/managers': major
 ---
 
-Runtime composition is now the default. Remove `experiments.composedRuntime` from your configuration. `ModuleFederationPlugin` generates an ESM bootstrap that imports the selected runtime capabilities. Omit `experiments.optimization.target` for universal output or set it explicitly to `web` or `node`.
+Runtime composition is now the default. Set `experiments.composedRuntime: false` to keep the full runtime during migration. This opt-out skips the composition export checks. `ModuleFederationPlugin` generates an ESM bootstrap that imports the selected runtime capabilities. Omit `experiments.optimization.target` for universal output or set it explicitly to `web` or `node`.
 
-The plugin validates the installed runtime packages before choosing a bootstrap. Missing composition exports fail the build even with `externalRuntime` or `provideExternalRuntime`. With compatible packages, those options, runtime externals, user runtime aliases and Rspack without `experiments.VirtualModulesPlugin` select the full runtime. The plugin warns when `disable*` options cannot prune that runtime. Explicit external-runtime requests without those options stay silent.
+When composition is enabled, the plugin validates the installed runtime packages before choosing a bootstrap. Missing composition exports fail the build even with `externalRuntime` or `provideExternalRuntime`. With compatible packages, those options, runtime externals, user runtime aliases and Rspack without `experiments.VirtualModulesPlugin` select the full runtime. The plugin warns when `disable*` options cannot prune that runtime. Explicit external-runtime requests without those options stay silent.
 
 ### Removed APIs and build constants
 

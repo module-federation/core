@@ -94,17 +94,6 @@ class ModuleFederationPlugin implements WebpackPluginInstance {
    * @param {moduleFederationPlugin.ModuleFederationPluginOptions} options options
    */
   constructor(options: moduleFederationPlugin.ModuleFederationPluginOptions) {
-    if (
-      options.experiments &&
-      Object.prototype.hasOwnProperty.call(
-        options.experiments,
-        'composedRuntime',
-      )
-    ) {
-      throw new Error(
-        'experiments.composedRuntime has been removed. Runtime composition is enabled by default; remove this option from your configuration.',
-      );
-    }
     validate(options);
     this._options = options;
   }
@@ -173,6 +162,7 @@ class ModuleFederationPlugin implements WebpackPluginInstance {
       const Externals = compiler.webpack.ExternalsPlugin || ExternalsPlugin;
       new Externals(compiler.options.externalsType || 'global', {
         '@module-federation/runtime-core': '_FEDERATION_RUNTIME_CORE',
+        '@module-federation/runtime-core/kernel': '_FEDERATION_RUNTIME_CORE',
       }).apply(compiler);
     }
 

@@ -98,7 +98,7 @@ Structural exclusion applies to the ESM entries. CommonJS subpaths preserve comp
 
 ### Measuring compositions
 
-The bundle-size workflow runs for stacked PRs as well as PRs targeting main. Its runtime consumer matrix builds a full-runtime control and the default, all-off, remotes-only, shared-only, and exposes-only compositions with both Webpack and Rspack. It covers explicit web and Node evaluators and the omitted-target universal evaluator. Each revision uses its own built runtime family with the same compiler versions.
+The bundle-size workflow runs for stacked PRs as well as PRs targeting main. Its runtime consumer matrix builds the full runtime with standard resolution and with ESM resolution. It compares both controls with the default, all-off, remotes-only, shared-only, and exposes-only compositions with both Webpack and Rspack. It covers explicit web and Node evaluators and the omitted-target universal evaluator. Each revision uses its own built runtime family with the same compiler versions.
 
 Production measurements include every emitted JavaScript asset, including asynchronous chunks, with raw bytes and the sum of per-asset gzip sizes. Separate structural builds disable minification, used-export analysis, side-effect pruning, and module concatenation, then assert the actual capability graph and absence of full runtime roots. Node rows execute a local/shared-value fixture; remote-network execution remains covered by the compiler integration suites.
 
@@ -126,17 +126,21 @@ Capabilities are fixed at construction. Composed `init` validates the requested 
 
 Built-in capabilities have stable contract identifiers so equivalent installed copies can cooperate. A custom capability can provide an `id` only when it promises interchangeable behavior. Custom platforms are isolated by object identity unless they provide an `entryCacheKey`, which promises compatible evaluation and realm semantics. When overriding a built-in `loadEntry`, remove its inherited key or choose a new one. Change identities when changing these contracts.
 
-Remote entry promises remain in the shared loading cache, with evaluator-specific keys when required. Equivalent platform identities without custom evaluation hooks deduplicate loads across hosts. Custom `loadEntry`, `createScript`, `fetch`, or `loadEntryError` pipelines are scoped to their host, and an in-flight request retains its selected evaluation and recovery listeners. Error hooks receive the actual selected key, and rejection cleanup, remote replacement, and global reset handle scoped entries as well as the original name/URL key.
+The entry cache shares promises across hosts with the same stable platform key. Each custom platform without a key and each host-specific evaluation pipeline has a weakly keyed cache. The cache records its creator weakly so a resolved promise cannot keep a discarded host alive through its metadata. Changing a `loadEntry`, `createScript`, `fetch`, or `loadEntryError` listener selects a new pipeline. A retry must delete the supplied key from the supplied cache.
 
-Promise-cache isolation does not isolate the JavaScript global namespace. Built-in script loaders preserve reuse of an existing `entryGlobalName`, including legacy and cooperative plugin loaders. Separate script evaluation requires distinct entry global names or a custom loader that supplies its own container; unknown external/global provenance remains a compatibility boundary.
+The built-in Node and web loaders serialize scripts that publish to the same global name. A cached promise returns the exports its evaluator loaded. A different evaluator runs its own script even when another evaluator left exports in the global slot. Legacy preloads and globals supplied by plugins remain available to all hosts. Use different global names when those providers need isolation.
+
+A host without the snapshot capability can load direct script entries. A manifest or version-only remote requires a snapshot implementation or an explicit resolver. Validate new remotes before installing plugins or replacing an existing registration. If a resolver declines the entry, the loader rejects it before fetching a script.
 
 ### Compiler composition contract
 
-Enhanced and Rspack use the same managers planner, family resolver, and ESM import resolver. The runtime family includes `runtime-tools`, `webpack-bundler-runtime`, `runtime`, `runtime-core`, and `sdk`; `runtime/compose` and `runtime/bundler` are both required. Mode selection and bootstrap rendering use the same cached resolutions.
+Enhanced and Rspack use the same planner and resolve the ESM exports of the selected runtime packages. The export checks establish that each required entry exists. Keep the packages aligned and verify custom providers against the runtime contracts. Recreate a watch compiler if aliases or dynamic externals change the selected runtime.
 
-Every explicit owner on an Enhanced compiler registers before runtime hooks are deduplicated. Owners must agree on the resolved family, target platform, and external-runtime policy. Standalone federation plugins contribute adapter requirements. A capability is disabled only when every explicit options participant disables it; a real remote or shared-consumption module cannot subsequently require that disabled capability. Empty share-scope and container stubs remain valid.
+Composition is the default in the major release. Set `experiments.composedRuntime: false` to use the full runtime and skip composition export checks. The full runtime retains all capabilities even if the build requests pruning.
 
-The final module graph checks actual package ownership and requests, including absolute externals, renamed replacements, mixed ESM/CommonJS copies, missing adapters, and multiple bootstraps. Known aliases or externals select a full-runtime fallback; the warning names the reason and explains when disable options cannot prune that fallback. Unsupported families fail in the major release. Ordinary child compilers remain supported, but explicitly assigning another federation runtime owner to a child is rejected before inherited options can be changed.
+An explicit federation plugin supplies the compiler target, runtime plugins, build ID, and external-runtime policy. Standalone plugins contribute adapter requirements in any registration order. They supply a fallback owner only if no explicit owner registers. Explicit owners must agree on the runtime family, platform, and policy.
+
+Each composed build must have one bootstrap. Its outgoing dependencies must resolve to the selected implementation files. Ignored imports, replacement files, missing adapters, and foreign runtime packages fail the build. A separate import of an adapter elsewhere in the application cannot satisfy the bootstrap check.
 
 ```mermaid
 classDiagram
@@ -294,7 +298,7 @@ class RemoteHandler {
 
 The `@module-federation/runtime` package provides singleton management and simplified APIs:
 
-Application modules using a composed instance can import `getInstance`, `loadRemote`, `loadShare`, and the registration APIs from `@module-federation/runtime/instance`. This entry delegates to the same bundle-local instance as the public root and `runtime/compose`, without importing the full constructor. It does not initialize an instance. `createInstance` registers an independent instance without replacing the bundle's default; a finder passed to `getInstance` can locate it.
+The last successful `init` selects the default instance for that runtime module, even when it reuses a registered host. `createInstance` registers a separate host. Resetting the registry clears access to the old default. Use the same module format for `runtime/compose` and `runtime/instance`. ESM and CommonJS have separate defaults. Across formats, pass a finder such as `getInstance(host => host.name === 'shop')` and call methods on the returned host.
 
 ### Singleton Pattern Implementation
 ```typescript

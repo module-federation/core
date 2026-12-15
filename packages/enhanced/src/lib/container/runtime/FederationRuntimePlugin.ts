@@ -129,8 +129,6 @@ const {
 } = resolveRuntimePaths();
 const federationGlobal = getFederationGlobalScope(RuntimeGlobals);
 
-const onceForCompiler = new WeakSet<Compiler>();
-const onceForCompilerEntryMap = new WeakMap<Compiler, string>();
 const fallbackWarnings = new WeakMap<Compiler, Set<string>>();
 
 function warn(compiler: Compiler, message: string) {
@@ -159,6 +157,7 @@ function resolveRuntimePluginPath(compiler: Compiler, entry: string) {
 }
 
 class FederationRuntimePlugin {
+  private readonly ownerOptions?: moduleFederationPlugin.ModuleFederationPluginOptions;
   options?: moduleFederationPlugin.ModuleFederationPluginOptions;
   entryFilePath: string;
   bundlerRuntimePath: string;
@@ -167,7 +166,8 @@ class FederationRuntimePlugin {
   federationRuntimeDependency?: FederationRuntimeDependency; // Add this line
 
   constructor(options?: moduleFederationPlugin.ModuleFederationPluginOptions) {
-    this.options = options ? { ...options } : undefined;
+    this.ownerOptions = options ? { ...options } : undefined;
+    this.options = this.ownerOptions;
     this.entryFilePath = '';
     this.bundlerRuntimePath = BundlerRuntimePath;
     this.runtimePath = RuntimePath;
@@ -276,13 +276,7 @@ class FederationRuntimePlugin {
       return '';
     }
 
-    const existedFilePath = onceForCompilerEntryMap.get(compiler);
-
-    if (existedFilePath) {
-      return existedFilePath;
-    }
-
-    const entryFilePath = FederationRuntimePlugin.entryFilePathFor(
+    return FederationRuntimePlugin.entryFilePathFor(
       this.options,
       FederationRuntimePlugin.getTemplate(
         compiler,
@@ -290,10 +284,6 @@ class FederationRuntimePlugin {
         this.bundlerRuntimePath,
       ),
     );
-
-    onceForCompilerEntryMap.set(compiler, entryFilePath);
-
-    return entryFilePath;
   }
 
   static entryFilePathFor(
@@ -347,7 +337,14 @@ class FederationRuntimePlugin {
     }
   }
 
-  getDependency(compiler: Compiler) {
+  getDependency(compiler: Compiler): FederationRuntimeDependency {
+    const runtime = FederationCompositionPlugin.runtimeOf(compiler);
+    if (runtime && runtime !== this) {
+      const dependency = runtime.getDependency(compiler);
+      this.entryFilePath = runtime.entryFilePath;
+      return dependency;
+    }
+
     if (this.federationRuntimeDependency)
       return this.federationRuntimeDependency;
 
@@ -514,47 +511,60 @@ class FederationRuntimePlugin {
     if (useSharedContainerPlugin) {
       return;
     }
-    const useModuleFederationPlugin = compiler.options.plugins.find(
-      (p): p is WebpackPluginInstance & { _options?: any } => {
-        if (typeof p !== 'object' || !p) {
-          return false;
-        }
-        return p['name'] === 'ModuleFederationPlugin';
-      },
-    );
+    new HoistContainerReferences().apply(compiler);
 
-    if (useModuleFederationPlugin && !this.options) {
-      this.options = useModuleFederationPlugin._options;
-    }
-
-    const useContainerPlugin = compiler.options.plugins.find(
-      (p): p is WebpackPluginInstance & { _options?: any } => {
-        if (typeof p !== 'object' || !p) {
-          return false;
-        }
-
-        return p['name'] === 'ContainerPlugin';
-      },
-    );
-
-    if (useContainerPlugin && !this.options) {
-      this.options = useContainerPlugin._options;
-    }
-
-    if (!useContainerPlugin && !useModuleFederationPlugin) {
-      this.options = {
+    let options = this.ownerOptions;
+    if (!options) {
+      const plugin = (name: string) =>
+        compiler.options.plugins.find(
+          (
+            candidate,
+          ): candidate is WebpackPluginInstance & {
+            _options?: typeof this.options;
+          } =>
+            typeof candidate === 'object' &&
+            !!candidate &&
+            candidate['name'] === name,
+        );
+      options = {
         remotes: {},
-        ...this.options,
+        ...(plugin('ModuleFederationPlugin') ?? plugin('ContainerPlugin'))
+          ?._options,
       };
     }
-    if (this.options && !this.options?.name) {
-      //! the instance may get the same one if the name is the same https://github.com/module-federation/core/blob/main/packages/runtime/src/index.ts#L18
-      this.options.name =
-        compiler.options.output.uniqueName ||
-        `container_${createHash(`${compiler.options.name ?? ''} ${compiler.context}`).slice(0, 8)}`;
-    }
 
-    const resolvedPaths = resolveRuntimePaths(this.options?.implementation);
+    this.options = options;
+    options.name ||=
+      compiler.options.output.uniqueName ||
+      `container_${createHash(`${compiler.options.name ?? ''} ${compiler.context}`).slice(0, 8)}`;
+
+    if (
+      this.ownerOptions ||
+      compiler.parentCompilation ||
+      FederationCompositionPlugin.runtimeOf(compiler)
+    ) {
+      this.install(compiler, options);
+    } else {
+      compiler.hooks.afterResolvers.tap(
+        { name: this.constructor.name, stage: -Infinity },
+        () => this.install(compiler, options, 'afterResolvers'),
+      );
+    }
+  }
+
+  private install(
+    compiler: Compiler,
+    options: moduleFederationPlugin.ModuleFederationPluginOptions,
+    phase: 'apply' | 'afterResolvers' = 'apply',
+  ) {
+    const runtime = FederationCompositionPlugin.runtimeOf(compiler);
+    if (runtime) {
+      this.entryFilePath = runtime.entryFilePath;
+      return;
+    }
+    FederationCompositionPlugin.setRuntime(compiler, this);
+
+    const resolvedPaths = resolveRuntimePaths(options.implementation);
     this.bundlerRuntimePath = resolvedPaths.bundlerRuntimePath;
     this.runtimePath = resolvedPaths.runtimePath;
     this.runtimeToolsPath = resolvedPaths.runtimeToolsPath;
@@ -563,75 +573,60 @@ class FederationRuntimePlugin {
 
     new EmbedFederationRuntimePlugin().apply(compiler);
 
-    new HoistContainerReferences().apply(compiler);
-
-    // Every explicit owner must reach the shared planner, even when another
-    // runtime plugin copy already installed the compiler hooks.
-    const options = this.options;
-    if (options) {
-      new FederationCompositionPlugin(
-        options,
-        (composition) => {
-          const source = FederationRuntimePlugin.getTemplate(
-            compiler,
-            options,
-            undefined,
-            composition,
+    new FederationCompositionPlugin(
+      options,
+      (composition) => {
+        const source = FederationRuntimePlugin.getTemplate(
+          compiler,
+          options,
+          undefined,
+          composition,
+        );
+        const entryPath = FederationRuntimePlugin.entryFilePathFor(
+          options,
+          source,
+        );
+        if (!options.virtualRuntimeEntry) {
+          // Mark the generated file immutable before webpack snapshots it in make.
+          compiler.immutablePaths.add(
+            new RegExp(`^${entryPath.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`),
           );
-          const entryPath = FederationRuntimePlugin.entryFilePathFor(
-            options,
-            source,
-          );
-          if (!options.virtualRuntimeEntry) {
-            // A changed template gets a different path. Mark this exact file
-            // immutable before Compilation snapshots a file created in make.
-            compiler.immutablePaths.add(
-              new RegExp(
-                `^${entryPath.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`,
-              ),
-            );
-          }
-          return {
-            path: entryPath,
-            source,
-          };
-        },
-        [
-          resolvedPaths.runtimePath,
-          options.implementation || resolvedPaths.runtimeToolsPath,
-        ],
-      ).apply(compiler);
-    }
+        }
+        return {
+          path: entryPath,
+          source,
+        };
+      },
+      [
+        resolvedPaths.runtimePath,
+        options.implementation || resolvedPaths.runtimeToolsPath,
+      ],
+    ).apply(compiler, phase);
 
-    // dont run multiple times on every apply()
-    if (!onceForCompiler.has(compiler)) {
-      // Both bootstrap templates contain ESM imports. Their generated .js file
-      // must not inherit `type: commonjs` from the working directory's package.
-      // Keep automatic parsing so extensionless runtimePlugins still resolve,
-      // and read the composed path after beforeCompile selects its template.
-      compiler.options.module.rules.push({
-        include: (resource) =>
-          Boolean(resource) &&
-          (resource === this.entryFilePath ||
-            resource === composedEntryOf(compiler)?.path),
-        type: 'javascript/auto',
-      });
-      this.prependEntry(compiler);
-      this.injectRuntime(compiler);
-      this.setRuntimeAlias(compiler);
-      compiler.hooks.thisCompilation.tap(
-        this.constructor.name,
-        (compilation: Compilation) => {
-          for (const message of fallbackWarnings.get(compiler) ?? []) {
-            const warning = new compiler.webpack.WebpackError(message);
-            warning.name = 'FederationRuntimePluginWarning';
-            warning.hideStack = true;
-            compilation.warnings.push(warning);
-          }
-        },
-      );
-      onceForCompiler.add(compiler);
-    }
+    // Both bootstrap templates contain ESM imports. Their generated .js file
+    // must not inherit `type: commonjs` from the working directory's package.
+    // Keep automatic parsing so extensionless runtimePlugins still resolve.
+    compiler.options.module.rules.push({
+      include: (resource) =>
+        Boolean(resource) &&
+        (resource === this.entryFilePath ||
+          resource === composedEntryOf(compiler)?.path),
+      type: 'javascript/auto',
+    });
+    this.prependEntry(compiler);
+    this.injectRuntime(compiler);
+    this.setRuntimeAlias(compiler);
+    compiler.hooks.thisCompilation.tap(
+      this.constructor.name,
+      (compilation: Compilation) => {
+        for (const message of fallbackWarnings.get(compiler) ?? []) {
+          const warning = new compiler.webpack.WebpackError(message);
+          warning.name = 'FederationRuntimePluginWarning';
+          warning.hideStack = true;
+          compilation.warnings.push(warning);
+        }
+      },
+    );
   }
 }
 

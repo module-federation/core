@@ -15,27 +15,25 @@ export function getGlobalFederationInstance(
       if (!GMInstance) {
         return false;
       }
-      if (
+      return (
         GMInstance.options.name === name &&
-        !GMInstance.options.version &&
-        !version
-      ) {
-        return true;
-      }
-
-      if (
-        GMInstance.options.name === name &&
-        version &&
-        GMInstance.options.version === version
-      ) {
-        return true;
-      }
-      return false;
+        (GMInstance.options.version || '') === (version || '')
+      );
     },
   );
 }
 
-export let bundleInstance: ModuleFederation | null = null;
+let bundleInstance: ModuleFederation | null = null;
+
+export function getBundleInstance() {
+  if (
+    bundleInstance &&
+    !CurrentGlobal.__FEDERATION__.__INSTANCES__.includes(bundleInstance)
+  ) {
+    bundleInstance = null;
+  }
+  return bundleInstance;
+}
 
 export function createInstance<T extends ModuleFederation>(
   options: UserOptions,
@@ -54,17 +52,10 @@ export function initInstance<T extends ModuleFederation>(
   construct: (options: UserOptions) => T,
   validate?: (instance: ModuleFederation) => void,
 ): T {
-  // A global reset or remote removal can unregister the cached instance.
-  if (
-    bundleInstance &&
-    !CurrentGlobal.__FEDERATION__.__INSTANCES__.includes(bundleInstance)
-  ) {
-    bundleInstance = null;
-  }
   const instance = getGlobalFederationInstance(
     options.name,
     options.version,
-    bundleInstance,
+    getBundleInstance(),
   );
   const normalizedOptions = { ...options, id: options.id || '' };
   if (!instance) {
@@ -72,8 +63,6 @@ export function initInstance<T extends ModuleFederation>(
   }
   validate?.(instance);
   instance.initOptions(normalizedOptions);
-  if (!bundleInstance) {
-    bundleInstance = instance;
-  }
+  bundleInstance = instance;
   return instance as T;
 }

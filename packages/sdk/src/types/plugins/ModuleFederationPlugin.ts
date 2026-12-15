@@ -488,6 +488,8 @@ export interface ModuleFederationPluginOptions {
   dts?: boolean | PluginDtsOptions;
   virtualRuntimeEntry?: boolean;
   experiments?: {
+    /** Set to false to use the full runtime. Composition is enabled by default. */
+    composedRuntime?: boolean;
     externalRuntime?: boolean;
     provideExternalRuntime?: boolean;
     asyncStartup?: boolean;

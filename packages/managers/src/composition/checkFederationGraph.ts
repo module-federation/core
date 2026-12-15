@@ -4,7 +4,10 @@ import {
   type RuntimeFamily,
 } from './family';
 import type { AdapterName, CompositionPlan } from './plan';
-import type { CompositionImports } from './resolveImports';
+import {
+  RUNTIME_INTEROP_REQUEST,
+  type CompositionImports,
+} from './resolveImports';
 
 export interface GraphModule {
   /** The module type; the caller passes 'container-entry' for a ContainerEntryModule. */
@@ -29,6 +32,8 @@ export interface FederationGraphSummary {
     plan?: Pick<CompositionPlan, 'remote' | 'shared'>;
     /** The exact paths selected for the bootstrap and public runtime root. */
     imports?: CompositionImports;
+    /** Original requests and resolved resources on the bootstrap's outgoing edges. */
+    bootstrapImports?: readonly { request: string; resource?: string }[];
   };
 }
 
@@ -49,11 +54,12 @@ const familyPackageOf = (request: string) =>
     (pkg) => request === pkg || request.startsWith(`${pkg}/`),
   );
 
+const withForwardSlashes = (file: string) => file.replace(/\\/g, '/');
+
 const resourcePath = (request: string) =>
-  request
-    .slice(request.lastIndexOf('!') + 1)
-    .split(/[?#]/)[0]
-    .replace(/\\/g, '/');
+  withForwardSlashes(
+    request.slice(request.lastIndexOf('!') + 1).split(/[?#]/)[0],
+  );
 
 const CAPABILITY_OF_MODULE = {
   'remote-module': { capability: 'remote', option: 'disableRemote' },
@@ -101,6 +107,7 @@ export function checkFederationGraph(
     const familyRoots = Object.values(summary.family?.members ?? {}).map(
       ({ root }) => `${resourcePath(root).replace(/\/$/, '')}/`,
     );
+    const externalResources = new Set<string>();
     for (const request of [...new Set(summary.externalUserRequests)].sort()) {
       const resource = resourcePath(request);
       if (
@@ -108,12 +115,35 @@ export function checkFederationGraph(
         importedPackages.has(resource) ||
         familyRoots.some((root) => resource.startsWith(root))
       ) {
+        externalResources.add(resource);
         errors.push(
           `"${request}" is external, but the composed federation bootstrap imports the runtime. Remove it from externals, or set experiments.externalRuntime to externalize the whole runtime.`,
         );
       }
     }
-    if (composed.bootstraps > 1) {
+    if (composed.bootstraps === 1 && composed.bootstrapImports) {
+      const resolved = new Map<string, Set<string | undefined>>();
+      for (const { request, resource } of composed.bootstrapImports) {
+        const key = withForwardSlashes(request);
+        const targets = resolved.get(key) ?? new Set();
+        targets.add(
+          resource === undefined ? undefined : withForwardSlashes(resource),
+        );
+        resolved.set(key, targets);
+      }
+      const { [RUNTIME_INTEROP_REQUEST]: _runtimeAlias, ...bootstrapImports } =
+        composed.imports ?? {};
+      for (const [request, file] of Object.entries(bootstrapImports)) {
+        const expected = withForwardSlashes(file);
+        if (externalResources.has(expected)) continue;
+        const targets = resolved.get(expected);
+        if (targets?.size === 1 && targets.has(expected)) continue;
+        errors.push(
+          `The federation bootstrap import "${request}" did not resolve to "${file}". Remove any resolver override for this import.`,
+        );
+      }
+    }
+    if (composed.bootstraps !== 1) {
       errors.push(
         `The compilation has ${composed.bootstraps} federation bootstraps. Use one ModuleFederationPlugin per compilation.`,
       );

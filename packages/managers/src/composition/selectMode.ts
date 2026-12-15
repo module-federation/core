@@ -15,7 +15,11 @@ type AliasValue = string | false | readonly string[];
 export interface ModeInputs {
   /** Probe the actual composition requests, including their resolved paths. */
   plan?: CompositionPlan;
-  experiments?: { externalRuntime?: unknown; provideExternalRuntime?: unknown };
+  experiments?: {
+    composedRuntime?: boolean;
+    externalRuntime?: unknown;
+    provideExternalRuntime?: unknown;
+  };
   externals?: ExternalItem | readonly ExternalItem[];
   /** Passed to function externals as `context`. */
   context?: string;
@@ -33,7 +37,7 @@ export type RuntimeMode =
   | {
       mode: 'legacy';
       reason: string;
-      /** Set when experiments.externalRuntime or provideExternalRuntime asks for the full runtime. */
+      /** The user explicitly requested the full runtime. */
       requested?: true;
     }
   | { mode: 'unsupported'; reason: string };
@@ -45,6 +49,13 @@ export async function selectMode(
   family: RuntimeFamily,
   inputs: ModeInputs,
 ): Promise<RuntimeMode> {
+  if (inputs.experiments?.composedRuntime === false) {
+    return {
+      mode: 'legacy',
+      reason: 'experiments.composedRuntime is false',
+      requested: true,
+    };
+  }
   const problem = familyProblem(family);
   if (problem !== undefined) return { mode: 'unsupported', reason: problem };
   const requested = experimentProblem(inputs);

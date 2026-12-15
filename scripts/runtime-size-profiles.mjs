@@ -74,6 +74,18 @@ export function assertCompositionGraph(modules, profile, target) {
     target !== 'web' && (profile.remote || profile.shared),
     'Node evaluator graph mismatch',
   );
+  for (const [adapter, expected] of Object.entries({
+    remotes: profile.remote,
+    consumes: profile.shared,
+    container: profile.exposes,
+    'share-scope': profile.remote || profile.shared || profile.exposes,
+  })) {
+    const suffix = `/webpack-bundler-runtime/dist/adapters/${adapter}.js`;
+    const present = modules.some((name) =>
+      name.replaceAll('\\', '/').endsWith(suffix),
+    );
+    assert.equal(present, expected, `${adapter} adapter graph mismatch`);
+  }
   return found;
 }
 
@@ -344,6 +356,15 @@ export async function measureRuntimeProfiles(
     'runtime',
     runtime.module || runtime.main,
   );
+  const esmAliases = Object.fromEntries(
+    ['webpack-bundler-runtime', 'runtime', 'runtime-core'].map((name) => {
+      const { main, module } = manifest(packagesDir, name);
+      return [
+        path.resolve(packagesDir, name, main) + '$',
+        path.resolve(packagesDir, name, module || main),
+      ];
+    }),
+  );
   const toolsRequire = createRequire(
     path.join(packagesDir, 'runtime-tools/package.json'),
   );
@@ -375,11 +396,18 @@ export async function measureRuntimeProfiles(
       const cases = [
         { mode: 'full', preset: 'default', profile: PROFILES.default },
         ...(support.available && !fullOnly
-          ? Object.entries(PROFILES).map(([preset, profile]) => ({
-              mode: 'composed',
-              preset,
-              profile,
-            }))
+          ? [
+              {
+                mode: 'full-esm',
+                preset: 'default',
+                profile: PROFILES.default,
+              },
+              ...Object.entries(PROFILES).map(([preset, profile]) => ({
+                mode: 'composed',
+                preset,
+                profile,
+              })),
+            ]
           : []),
       ];
       for (const { mode, preset, profile } of cases) {
@@ -396,8 +424,8 @@ export async function measureRuntimeProfiles(
                 disableShared: !profile.shared,
                 disableSnapshot: !profile.snapshot,
               },
-              ...(mode === 'composed' && support.optIn
-                ? { composedRuntime: true }
+              ...(mode !== 'full' && support.optIn
+                ? { composedRuntime: mode === 'composed' }
                 : {}),
             };
             const result = await buildProfile({
@@ -419,8 +447,13 @@ export async function measureRuntimeProfiles(
                 clean: true,
               },
               resolve: {
-                ...(mode === 'full'
-                  ? { alias: { '@module-federation/runtime$': runtimeRoot } }
+                ...(mode !== 'composed'
+                  ? {
+                      alias: {
+                        '@module-federation/runtime$': runtimeRoot,
+                        ...(mode === 'full-esm' ? esmAliases : {}),
+                      },
+                    }
                   : {}),
               },
               optimization: {
@@ -504,6 +537,17 @@ export async function measureRuntimeProfiles(
                   target,
                 );
             } else {
+              if (mode === 'full-esm') {
+                assert.deepEqual(
+                  result.modules.filter((name) =>
+                    /\/(?:runtime|runtime-core|webpack-bundler-runtime)\/dist\/.*\.cjs$/.test(
+                      name,
+                    ),
+                  ),
+                  [],
+                  `${key}: expected ESM throughout the runtime family`,
+                );
+              }
               assert.equal(
                 composedEntries.length,
                 0,
@@ -569,7 +613,7 @@ export function formatRuntimeProfiles(base, current) {
     '',
     `Current: \`${current.revision}\`; base: \`${base?.revision ?? 'unavailable'}\`. Compiler versions are held constant across the comparison.`,
     '',
-    'These builds bundle runtime dependencies and sum every emitted JavaScript asset. Gzip is measured per asset, then summed. The full control uses the public runtime alias to select the supported full-runtime path; composed rows use the compiler-generated bootstrap. Universal rows omit optimization.target and use a web compiler target. Node rows use async-node and also execute the shared-value fixture. Production IDs and the build version are fixed; content hashes can still introduce small gzip differences.',
+    'These builds bundle runtime dependencies and sum every emitted JavaScript asset. Gzip is measured per asset, then summed. The full control uses the public runtime alias. The full-esm control resolves the same runtime roots to ESM and rejects CommonJS runtime modules. Composed rows use the compiler-generated bootstrap. Universal rows omit optimization.target and use a web compiler target. Node rows use async-node and also execute the shared-value fixture. Production IDs and the build version are fixed; content hashes can still introduce small gzip differences.',
     '',
     '| Bundler | Target | Mode / preset | Production JS | Gzip | Base delta | Versus full default |',
     '| --- | --- | --- | ---: | ---: | ---: | ---: |',
@@ -698,6 +742,7 @@ export function compareRuntimeBudget(base, current) {
     'runtime budget comparisons require the same compiler versions',
   );
   const rows = [];
+  const composed = [];
   for (const [bundler, percent] of [
     ['webpack', 1],
     ['rspack', 3],
@@ -715,6 +760,19 @@ export function compareRuntimeBudget(base, current) {
             after[metric] > 0,
           `${key}: invalid ${metric} measurement`,
         );
+      }
+      const candidate = current.rows.find(
+        (row) => row.key === `${bundler}/${target}/composed/default/production`,
+      );
+      if (candidate) {
+        composed.push({
+          bundler,
+          target,
+          baseBytes: before.bytes,
+          bytes: candidate.bytes,
+          baseGzip: before.gzip,
+          gzip: candidate.gzip,
+        });
       }
       const limit = Math.floor(before.bytes * (1 + percent / 100));
       rows.push({
@@ -736,6 +794,7 @@ export function compareRuntimeBudget(base, current) {
     revision: current.revision,
     compilerVersions: current.compilerVersions,
     metric: 'sum of emitted production JavaScript bytes',
+    composed,
     passed: rows.every((row) => row.passed),
     rows,
   };
@@ -757,6 +816,21 @@ export function formatRuntimeBudget(budget) {
       (row) =>
         `| ${row.bundler} | ${row.target} | ${row.baseBytes} B | ${row.bytes} B | ${change(row.bytes, row.baseBytes)} | ${row.baseGzip} B | ${row.gzip} B | ${change(row.gzip, row.baseGzip)} | ${row.passed ? 'passed' : 'exceeded'} (${row.percent}%) |`,
     ),
+    '',
+    ...(budget.composed?.length
+      ? [
+          '### Composed default compared with the full runtime on main',
+          '',
+          'These measurements show the effect of changing the default. The RFC limits above apply to the full runtime.',
+          '',
+          '| Bundler | Target | Main JS | Composed JS | JS change | Main gzip | Composed gzip | Gzip change |',
+          '| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |',
+          ...budget.composed.map(
+            (row) =>
+              `| ${row.bundler} | ${row.target} | ${row.baseBytes} B | ${row.bytes} B | ${change(row.bytes, row.baseBytes)} | ${row.baseGzip} B | ${row.gzip} B | ${change(row.gzip, row.baseGzip)} |`,
+          ),
+        ]
+      : []),
     '',
   ];
 }

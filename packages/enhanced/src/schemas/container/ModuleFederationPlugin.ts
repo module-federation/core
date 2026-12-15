@@ -976,6 +976,11 @@ export default {
           description: 'Enable async startup for the container',
           type: 'boolean',
         },
+        composedRuntime: {
+          description:
+            'Set to false to use the full runtime. Composition is enabled by default.',
+          type: 'boolean',
+        },
         externalRuntime: {
           description:
             "Externalize '@module-federation/runtime-core' and expect global '_FEDERATION_RUNTIME_CORE' at runtime.",

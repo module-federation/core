@@ -15,6 +15,8 @@ import {
 
 const bootstrap = '/fixture/node_modules/.federation/entry.0123456789ab.js';
 const composition = '/packages/webpack-bundler-runtime/dist/compose.js';
+const adapter = (name) =>
+  `/packages/webpack-bundler-runtime/dist/adapters/${name}.js`;
 const remote = '/packages/runtime-core/dist/remote/index.js';
 const shared = '/packages/runtime-core/dist/shared/index.js';
 const snapshot = '/packages/runtime-core/dist/plugins/snapshot/capability.js';
@@ -209,10 +211,35 @@ test('graph checks fail if an excluded capability or full root leaks into all-of
 });
 
 test('requires selected implementations and permits the remote-owned snapshot service', () => {
+  assert.throws(
+    () =>
+      assertCompositionGraph(
+        [bootstrap, composition, remote],
+        PROFILES['remotes-only'],
+        'web',
+      ),
+    /remotes adapter/,
+  );
+  assert.throws(
+    () =>
+      assertCompositionGraph(
+        [bootstrap, composition, remote, adapter('remotes')],
+        PROFILES['remotes-only'],
+        'web',
+      ),
+    /share-scope adapter/,
+  );
   const service =
     '/packages/runtime-core/dist/plugins/snapshot/SnapshotHandler.js';
   assertCompositionGraph(
-    [bootstrap, composition, remote, service],
+    [
+      bootstrap,
+      composition,
+      remote,
+      service,
+      adapter('remotes'),
+      adapter('share-scope'),
+    ],
     PROFILES['remotes-only'],
     'web',
   );
@@ -238,7 +265,14 @@ test('requires selected implementations and permits the remote-owned snapshot se
 
 test('shared-only Node loading needs its evaluator without enabling remote handling', () => {
   assertCompositionGraph(
-    [bootstrap, composition, shared, nodePlatform],
+    [
+      bootstrap,
+      composition,
+      shared,
+      nodePlatform,
+      adapter('consumes'),
+      adapter('share-scope'),
+    ],
     PROFILES['shared-only'],
     'node',
   );
@@ -329,6 +363,17 @@ test('smaller compositions cannot conceal a full-runtime budget regression', () 
   assert.equal(budget.passed, false);
   assert.equal(budget.rows[0].gzip, 2000);
   assert.equal(budget.rows.length, 6);
+  assert.deepEqual(budget.composed, [
+    {
+      bundler: 'webpack',
+      target: 'web',
+      baseBytes: 10000,
+      bytes: 100,
+      baseGzip: 3000,
+      gzip: 50,
+    },
+  ]);
+  assert.match(formatRuntimeBudget(budget).join('\n'), /-99.00%/);
 });
 
 test('missing baselines and changed compiler versions cannot pass a budget', () => {

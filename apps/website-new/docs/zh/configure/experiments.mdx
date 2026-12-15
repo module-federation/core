@@ -2,6 +2,10 @@
 
 `experiments` 配置用于启用插件中的实验功能。
 
+## composedRuntime
+
+默认启用运行时组合。设置 `experiments.composedRuntime: false` 可使用完整运行时并跳过组合导出检查。此时 `disable*` 选项无法裁剪运行时。更改运行时别名或动态 external 的返回值后，请重新创建编译器。
+
 ## asyncStartup
 
 - 类型：`boolean`

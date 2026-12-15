@@ -87,7 +87,10 @@ if (!globalThis.__EXPERIMENTS_OPTIMIZATION_CASE__) {
   });
 
   it('should eliminate the shared handler but keep the share scope its container and remotes initialize', () => {
-    const sharedHandlerMarkers = ['afterRegisterShare', 'errorLoadShare'];
+    const sharedHandlerMarkers = [
+      'emitAfterRegisterShare',
+      'emitErrorLoadShare',
+    ];
     const shareScopeMarkers = [
       'Initialization of sharing external failed',
       'Shared module is not available for eager consumption',
