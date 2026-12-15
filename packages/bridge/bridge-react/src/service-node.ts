@@ -4,6 +4,8 @@ import { nodePlatform } from './ssr-stream/platform.node';
 export const createBridgeServiceHandler =
   createBridgeServiceHandlerForPlatform(nodePlatform);
 export type {
+  BridgeServiceAuthorizeOutcome,
+  BridgeServiceAuthorizeResult,
   BridgeServiceHandlerOptions,
   BridgeServiceCorsOptions,
   BridgeServiceCacheOptions,

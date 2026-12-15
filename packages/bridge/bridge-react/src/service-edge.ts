@@ -1,5 +1,7 @@
 export { createBridgeServiceHandler } from './service/http.server';
 export type {
+  BridgeServiceAuthorizeOutcome,
+  BridgeServiceAuthorizeResult,
   BridgeServiceHandlerOptions,
   BridgeServiceCorsOptions,
   BridgeServiceCacheOptions,
