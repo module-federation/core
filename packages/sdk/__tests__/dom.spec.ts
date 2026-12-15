@@ -37,6 +37,23 @@ describe('createScript', () => {
     script.onload?.(new Event('load'));
   });
 
+  it('waits for an existing script handler before notifying the caller', async () => {
+    const events: string[] = [];
+    const script = document.createElement('script');
+    script.onload = async () => {
+      await Promise.resolve();
+      events.push('previous');
+    };
+    createScript({
+      url: 'https://example.com/script.js',
+      createScriptHook: () => script,
+      cb: () => events.push('current'),
+    });
+    await script.onload?.(new Event('load'));
+    expect(events).toEqual(['previous', 'current']);
+    expect(script.onload).toBeNull();
+  });
+
   it('should set attributes on the script element', () => {
     const url = 'https://example.com/script.js';
     const cb = jest.fn();
@@ -450,6 +467,26 @@ describe('createLink', () => {
     link?.onload?.(new Event('load'));
 
     expect(cb).toHaveBeenCalled();
+  });
+
+  it('notifies link listeners synchronously and preserves a retained link', () => {
+    const link = document.createElement('link');
+    const events: string[] = [];
+    link.onload = async () => {
+      events.push('previous');
+    };
+    createLink({
+      url: 'https://example.com/style.css',
+      attrs: { rel: 'stylesheet' },
+      createLinkHook: () => link,
+      needDeleteLink: false,
+      cb: () => events.push('current'),
+    });
+    document.head.appendChild(link);
+    link.onload?.(new Event('load'));
+    expect(events).toEqual(['previous', 'current']);
+    expect(link.parentNode).toBe(document.head);
+    expect(link.onload).toBeNull();
   });
 
   it('should call the callback when the link fails to load', () => {

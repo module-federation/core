@@ -13,3 +13,5 @@ A forced remote replacement can load while an earlier request is pending. Each c
 Public `init` preserves the bundle default when reusing a different instance. Explicit `compose.init` selects the last successfully initialized instance. Legacy builds with sharing disabled still ignore `registerShared`. Explicit compositions without sharing report an error for nonempty registrations.
 
 Public `init()` rejects new remotes or shared dependencies that a reused composition cannot handle. A name-only lookup still reuses the instance. With custom evaluation hooks, concurrent hosts can fetch and evaluate the same entry separately.
+
+The SDK shares script and link timeout and cleanup handling. Concurrent evaluations can request a separate script element with `createScript({ url, reuse: false })`. Existing callers continue to reuse matching scripts.
