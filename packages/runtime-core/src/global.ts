@@ -76,7 +76,7 @@ if (!includeOwnProperty(CurrentGlobal, '__GLOBAL_LOADING_REMOTE_ENTRY__')) {
   definePropertyGlobalVal(CurrentGlobal, '__GLOBAL_LOADING_REMOTE_ENTRY__', {});
 }
 
-export const ENTRY_CACHE_STATE = Symbol.for('module-federation.entry-cache/2');
+export const ENTRY_CACHE_STATE = Symbol.for('module-federation.entry-cache/3');
 export const globalLoading: typeof CurrentGlobal.__GLOBAL_LOADING_REMOTE_ENTRY__ & {
   [ENTRY_CACHE_STATE]?: EntryCacheState;
 } = CurrentGlobal.__GLOBAL_LOADING_REMOTE_ENTRY__;
