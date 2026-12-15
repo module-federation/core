@@ -285,4 +285,48 @@ describe('Bridge service transcript cache', () => {
       expect(cache.key(sample)).toBe(expected);
     }
   });
+
+  it('validates and normalizes varyHeaders at configuration time', () => {
+    const defaultCache = createBridgeServiceCache({ maxAgeMs: 1000 });
+    expect(defaultCache.varyHeaders).toBeUndefined();
+    expect(defaultCache.matchesVaryHeader).toBeUndefined();
+
+    const emptyVary = createBridgeServiceCache({
+      maxAgeMs: 1000,
+      varyHeaders: [],
+    });
+    expect(emptyVary.varyHeaders).toEqual([]);
+    expect(emptyVary.matchesVaryHeader?.('accept-language')).toBe(false);
+    expect(emptyVary.matchesVaryHeader?.('cookie')).toBe(false);
+
+    const configured = createBridgeServiceCache({
+      maxAgeMs: 1000,
+      varyHeaders: [' Accept-Language ', 'X-Region-*', 'accept-language'],
+    });
+    expect(configured.varyHeaders).toEqual(['accept-language', 'x-region-*']);
+    expect(configured.matchesVaryHeader?.('Accept-Language')).toBe(true);
+    expect(configured.matchesVaryHeader?.('x-region-sg')).toBe(true);
+    expect(configured.matchesVaryHeader?.('X-Region-')).toBe(true);
+    expect(configured.matchesVaryHeader?.('cookie')).toBe(false);
+    expect(configured.matchesVaryHeader?.('x-regio')).toBe(false);
+
+    for (const invalid of [
+      ['*'],
+      [''],
+      ['   '],
+      ['bad header'],
+      ['x-*-y'],
+      ['x-a**'],
+      ['*x-a'],
+      [123 as unknown as string],
+      'accept-language' as unknown as string[],
+    ]) {
+      expect(() =>
+        createBridgeServiceCache({
+          maxAgeMs: 1000,
+          varyHeaders: invalid,
+        }),
+      ).toThrow(/varyHeaders/);
+    }
+  });
 });

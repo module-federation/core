@@ -12,6 +12,90 @@ export interface BridgeServiceCacheOptions {
   maxEntryBytes?: number;
   /** Explicit runtime budget preset; defaults to the active platform ('node' or 'edge'). */
   runtime?: 'node' | 'edge';
+  /**
+   * Optional case-insensitive allowlist of `request.headers` names (or prefix
+   * wildcards ending with `'*'`, e.g. `'x-region-*'`) included in the render cache key.
+   *
+   * - `undefined` (default): ALL effective `request.headers` are included in the cache key.
+   * - `string[]` (e.g. `['accept-language', 'x-region']` or `[]`): only matching headers
+   *   vary the cache key, while non-matching headers (e.g. `'cookie'`, `'authorization'`)
+   *   are still passed intact to `validate()` and `render()` on a cache miss.
+   */
+  varyHeaders?: readonly string[];
+}
+
+const VALID_HEADER_TOKEN_RE = /^[!#$%&'*+\-.^_`|~0-9a-z]+$/;
+
+function normalizeHeaderPattern(raw: unknown, label: string): string {
+  if (typeof raw !== 'string') {
+    throw new Error(
+      `Bridge service ${label} entries must be non-empty strings (header names or prefix wildcards such as "x-gw-*").`,
+    );
+  }
+  const normalized = raw.trim().toLowerCase();
+  if (!normalized) {
+    throw new Error(
+      `Bridge service ${label} entries must be non-empty strings.`,
+    );
+  }
+  if (normalized.includes('*')) {
+    if (
+      normalized === '*' ||
+      !normalized.endsWith('*') ||
+      normalized.indexOf('*') !== normalized.length - 1
+    ) {
+      throw new Error(
+        `Invalid Bridge service ${label} pattern '${raw}'. Only prefix wildcards ending with '*' (such as 'x-gw-*') are supported.`,
+      );
+    }
+    const prefix = normalized.slice(0, -1);
+    if (!VALID_HEADER_TOKEN_RE.test(prefix)) {
+      throw new Error(`Invalid Bridge service ${label} pattern '${raw}'.`);
+    }
+    return normalized;
+  }
+  if (!VALID_HEADER_TOKEN_RE.test(normalized)) {
+    throw new Error(`Invalid Bridge service ${label} header name '${raw}'.`);
+  }
+  return normalized;
+}
+
+/** Validate and normalize case-insensitive header names / trailing-prefix wildcard patterns. */
+export function normalizeBridgeServiceHeaderPatterns(
+  patterns: unknown,
+  label: string,
+): string[] | undefined {
+  if (patterns === undefined) return undefined;
+  if (!Array.isArray(patterns)) {
+    throw new Error(
+      `Bridge service ${label} must be a string[] of header names or prefix wildcards (such as "x-gw-*").`,
+    );
+  }
+  return [
+    ...new Set(patterns.map((entry) => normalizeHeaderPattern(entry, label))),
+  ];
+}
+
+/** Compile normalized header patterns into a case-insensitive predicate. */
+export function compileBridgeServiceHeaderMatcher(
+  patterns: readonly string[],
+): (name: string) => boolean {
+  if (!patterns.length) return () => false;
+  const exact = new Set<string>();
+  const prefixes: string[] = [];
+  for (const pattern of patterns) {
+    if (pattern.endsWith('*')) {
+      prefixes.push(pattern.slice(0, -1));
+    } else {
+      exact.add(pattern);
+    }
+  }
+  return (name: string) => {
+    const lower = name.toLowerCase();
+    return (
+      exact.has(lower) || prefixes.some((prefix) => lower.startsWith(prefix))
+    );
+  };
 }
 
 type Entry = {
@@ -71,6 +155,14 @@ export function createBridgeServiceCacheForPlatform(
       throw new Error(
         'Bridge service cache maxEntryBytes must not exceed maxBytes.',
       );
+    const varyHeaders = normalizeBridgeServiceHeaderPatterns(
+      options.varyHeaders,
+      'cache varyHeaders',
+    );
+    const matchesVaryHeader =
+      varyHeaders !== undefined
+        ? compileBridgeServiceHeaderMatcher(varyHeaders)
+        : undefined;
 
     const entries = new Map<string, Entry>();
     let bytes = 0;
@@ -84,6 +176,8 @@ export function createBridgeServiceCacheForPlatform(
       maxEntries,
       maxBytes,
       maxEntryBytes,
+      varyHeaders,
+      matchesVaryHeader,
       /** Hash the complete serialized request; no field is selected or rewritten. */
       key(input: string): string {
         return platform.sha256Hex(input);

@@ -12,7 +12,9 @@ import type {
   BridgeSSRMessageResult,
 } from '../types';
 import {
+  compileBridgeServiceHeaderMatcher,
   createBridgeServiceCacheForPlatform,
+  normalizeBridgeServiceHeaderPatterns,
   type BridgeServiceCacheOptions,
 } from './cache.server';
 import {
@@ -35,10 +37,22 @@ export type { BridgeServiceCacheOptions } from './cache.server';
 
 export type BridgeServiceCorsOptions = boolean | string | string[];
 
+export interface BridgeServiceAuthorizeResult {
+  /** Optional tenant / role / permission partition key mixed into the render cache key. */
+  cacheScope?: string;
+}
+
+export type BridgeServiceAuthorizeOutcome =
+  | void
+  | Response
+  | BridgeServiceAuthorizeResult;
+
 export interface BridgeServiceHandlerOptions {
   buildVersion: string | ((requested: string) => string | Promise<string>);
   onError?: (error: Error) => void;
-  authorize?: (request: Request) => void | Response | Promise<void | Response>;
+  authorize?: (
+    request: Request,
+  ) => BridgeServiceAuthorizeOutcome | Promise<BridgeServiceAuthorizeOutcome>;
   /**
    * Optional CORS policy for pure static CSR hosts using `direct: true`:
    * - `true`: allow any origin (`Access-Control-Allow-Origin: *`)
@@ -46,6 +60,12 @@ export interface BridgeServiceHandlerOptions {
    * Disabled (`false` / `undefined`) by default; same-origin server ingress is recommended when a Host server exists.
    */
   cors?: BridgeServiceCorsOptions;
+  /**
+   * Optional case-insensitive allowlist of outer HTTP request headers (exact names,
+   * prefix wildcards ending with `'*'`, or a predicate function) merged into
+   * `BridgeSSRRequest.headers` when missing from the POST JSON body.
+   */
+  forwardHeaders?: readonly string[] | ((name: string) => boolean);
   /** Validate deployment-specific module and page constraints before cache lookup. */
   validate?: (
     info: BridgeSSRRequest,
@@ -192,9 +212,162 @@ function withCorsHeaders(
   });
 }
 
+function resolveForwardHeaderMatcher(
+  forwardHeaders: BridgeServiceHandlerOptions['forwardHeaders'],
+): ((name: string) => boolean) | undefined {
+  if (forwardHeaders === undefined) return undefined;
+  if (typeof forwardHeaders === 'function') {
+    return (name: string) => Boolean(forwardHeaders(name.toLowerCase()));
+  }
+  const patterns = normalizeBridgeServiceHeaderPatterns(
+    forwardHeaders,
+    'forwardHeaders',
+  );
+  if (!patterns || !patterns.length) return undefined;
+  return compileBridgeServiceHeaderMatcher(patterns);
+}
+
+function skipJsonWhitespace(raw: string, index: number): number {
+  let i = index;
+  while (i < raw.length) {
+    const code = raw.charCodeAt(i);
+    if (code === 0x20 || code === 0x09 || code === 0x0a || code === 0x0d) {
+      i++;
+    } else {
+      break;
+    }
+  }
+  return i;
+}
+
+function skipJsonString(raw: string, start: number): number {
+  let i = start + 1;
+  while (i < raw.length) {
+    const ch = raw[i];
+    if (ch === '\\') {
+      i += 2;
+    } else if (ch === '"') {
+      return i + 1;
+    } else {
+      i++;
+    }
+  }
+  return i;
+}
+
+function skipJsonValue(raw: string, start: number): number {
+  let i = skipJsonWhitespace(raw, start);
+  if (i >= raw.length) return i;
+  const ch = raw[i];
+  if (ch === '"') return skipJsonString(raw, i);
+  if (ch === '{' || ch === '[') {
+    let depth = 1;
+    i++;
+    while (i < raw.length && depth > 0) {
+      const curr = raw[i];
+      if (curr === '"') {
+        i = skipJsonString(raw, i);
+      } else if (curr === '{' || curr === '[') {
+        depth++;
+        i++;
+      } else if (curr === '}' || curr === ']') {
+        depth--;
+        i++;
+      } else {
+        i++;
+      }
+    }
+    return i;
+  }
+  while (i < raw.length) {
+    const code = raw.charCodeAt(i);
+    if (
+      code === 0x2c ||
+      code === 0x7d ||
+      code === 0x5d ||
+      code === 0x20 ||
+      code === 0x09 ||
+      code === 0x0a ||
+      code === 0x0d
+    ) {
+      break;
+    }
+    i++;
+  }
+  return i;
+}
+
+function scanJsonObjectMembers(
+  raw: string,
+  objectStart: number,
+): {
+  end: number;
+  members: Array<{
+    key: string;
+    keyStart: number;
+    valStart: number;
+    valEnd: number;
+  }>;
+} | null {
+  let i = skipJsonWhitespace(raw, objectStart);
+  if (raw[i] !== '{') return null;
+  i = skipJsonWhitespace(raw, i + 1);
+  const members: Array<{
+    key: string;
+    keyStart: number;
+    valStart: number;
+    valEnd: number;
+  }> = [];
+  if (raw[i] === '}') return { end: i, members };
+  while (i < raw.length) {
+    i = skipJsonWhitespace(raw, i);
+    if (raw[i] !== '"') return null;
+    const keyStart = i;
+    const keyEnd = skipJsonString(raw, i);
+    const key = JSON.parse(raw.slice(keyStart, keyEnd)) as string;
+    i = skipJsonWhitespace(raw, keyEnd);
+    if (raw[i] !== ':') return null;
+    const valStart = skipJsonWhitespace(raw, i + 1);
+    const valEnd = skipJsonValue(raw, valStart);
+    members.push({ key, keyStart, valStart, valEnd });
+    i = skipJsonWhitespace(raw, valEnd);
+    if (raw[i] === ',') {
+      i++;
+      continue;
+    }
+    if (raw[i] === '}') {
+      return { end: i, members };
+    }
+    return null;
+  }
+  return null;
+}
+
+/**
+ * Strip only `request.headers` from a validated serialized JSON envelope while
+ * keeping all other raw JSON tokens (such as `-0` or overflowing numeric
+ * literals in `request.props`) byte-for-byte intact.
+ */
+function stripRequestHeadersFromSerializedInput(raw: string): string {
+  const top = scanJsonObjectMembers(raw, 0);
+  if (!top) return raw;
+  const requestMembers = top.members.filter((m) => m.key === 'request');
+  if (!requestMembers.length) return raw;
+  const target = requestMembers[requestMembers.length - 1];
+  const reqObj = scanJsonObjectMembers(raw, target.valStart);
+  if (!reqObj) return raw;
+  if (!reqObj.members.some((m) => m.key === 'headers')) return raw;
+  const kept = reqObj.members
+    .filter((m) => m.key !== 'headers')
+    .map((m) => raw.slice(m.keyStart, m.valEnd));
+  return `${raw.slice(0, target.valStart)}{${kept.join(',')}}${raw.slice(reqObj.end + 1)}`;
+}
+
 /** Server-local ownership supplied by the HTTP application, never by the body. */
 export interface BridgeServiceRequestContext {
   work?: BridgeSSRRequest['work'];
+  /** Optional cache partition scope injected by an outer authenticating middleware. */
+  cacheScope?: string;
 }
 
 /** Build a platform-specialized Service HTTP handler (native Buffer/OpenSSL on Node, Web APIs on Edge). */
@@ -211,11 +384,20 @@ export function createBridgeServiceHandlerForPlatform(
     if (!options.buildVersion)
       throw new Error('Bridge service buildVersion is required.');
     const corsPolicy = normalizeCorsAllowlist(options.cors);
+    const forwardHeaderMatcher = resolveForwardHeaderMatcher(
+      options.forwardHeaders,
+    );
     const cache = options.cache && createCache(options.cache);
     return async (
       request: Request,
       context: BridgeServiceRequestContext = {},
     ): Promise<Response> => {
+      if (
+        context.cacheScope !== undefined &&
+        typeof context.cacheScope !== 'string'
+      ) {
+        throw new Error('Bridge service context.cacheScope must be a string.');
+      }
       const cors = evaluateCorsRequest(request, corsPolicy);
       if (corsPolicy && request.method === 'OPTIONS') {
         request.signal.throwIfAborted();
@@ -237,8 +419,24 @@ export function createBridgeServiceHandlerForPlatform(
         });
       }
       const corsHeaders = cors.headers;
-      const denied = await options.authorize?.(request);
-      if (denied) return withCorsHeaders(denied, corsHeaders);
+      const authOutcome = await options.authorize?.(request);
+      if (authOutcome instanceof Response) {
+        return withCorsHeaders(authOutcome, corsHeaders);
+      }
+      let authorizeCacheScope: string | undefined;
+      if (authOutcome !== undefined) {
+        if (
+          !authOutcome ||
+          typeof authOutcome !== 'object' ||
+          (authOutcome.cacheScope !== undefined &&
+            typeof authOutcome.cacheScope !== 'string')
+        ) {
+          throw new Error(
+            'Bridge service authorize() must return void, a Response, or { cacheScope?: string }.',
+          );
+        }
+        authorizeCacheScope = authOutcome.cacheScope;
+      }
       request.signal.throwIfAborted();
       if (request.method !== 'POST')
         return new Response('Method not allowed', {
@@ -300,8 +498,38 @@ export function createBridgeServiceHandlerForPlatform(
           headers: corsHeaders,
         });
       }
+      const bodyHeaders = input.request.headers as
+        | Record<string, string>
+        | undefined;
+      const addedOuterHeaders: Array<[string, string]> = [];
+      if (forwardHeaderMatcher) {
+        const bodyLowerKeys = new Set(
+          bodyHeaders
+            ? Object.keys(bodyHeaders).map((key) => key.toLowerCase())
+            : [],
+        );
+        request.headers.forEach((value, rawName) => {
+          const lower = rawName.toLowerCase();
+          if (forwardHeaderMatcher(lower) && !bodyLowerKeys.has(lower)) {
+            addedOuterHeaders.push([lower, value]);
+          }
+        });
+        addedOuterHeaders.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+      }
+      let effectiveHeaders = bodyHeaders;
+      if (addedOuterHeaders.length) {
+        const merged: Record<string, string> = { ...(bodyHeaders || {}) };
+        for (const [name, value] of addedOuterHeaders) {
+          merged[name] = value;
+        }
+        effectiveHeaders = merged;
+      }
+      const effectiveRequest: BridgeSSRRequest =
+        effectiveHeaders !== undefined
+          ? { ...input.request, headers: effectiveHeaders }
+          : input.request;
       const invalid = await options.validate?.(
-        { ...input.request, signal: request.signal, work: context.work },
+        { ...effectiveRequest, signal: request.signal, work: context.work },
         request,
       );
       if (invalid) return withCorsHeaders(invalid, corsHeaders);
@@ -318,7 +546,53 @@ export function createBridgeServiceHandlerForPlatform(
       // rewritten in its opaque HTML or hydration data.
       // Re-serializing parsed JSON would collapse observable values such as -0
       // and overflowing numeric literals into 0/null for arbitrary producers.
-      const cacheKey = cache?.key(`${buildVersion}\0${serializedInput}`);
+      const hasCacheScope =
+        context.cacheScope !== undefined || authorizeCacheScope !== undefined;
+      const effectiveCacheScope = hasCacheScope
+        ? JSON.stringify([
+            context.cacheScope ?? null,
+            authorizeCacheScope ?? null,
+          ])
+        : undefined;
+      let cacheKey: string | undefined;
+      if (cache) {
+        if (
+          cache.varyHeaders === undefined &&
+          !addedOuterHeaders.length &&
+          effectiveCacheScope === undefined
+        ) {
+          cacheKey = cache.key(`${buildVersion}\0${serializedInput}`);
+        } else {
+          const varyMatcher = cache.matchesVaryHeader;
+          const variedHeaderPairs: Array<[string, string]> = [];
+          if (effectiveHeaders) {
+            for (const [rawName, value] of Object.entries(effectiveHeaders)) {
+              const lower = rawName.toLowerCase();
+              if (!varyMatcher || varyMatcher(lower)) {
+                variedHeaderPairs.push([lower, value]);
+              }
+            }
+            variedHeaderPairs.sort(([aKey, aVal], [bKey, bVal]) =>
+              aKey < bKey
+                ? -1
+                : aKey > bKey
+                  ? 1
+                  : aVal < bVal
+                    ? -1
+                    : aVal > bVal
+                      ? 1
+                      : 0,
+            );
+          }
+          const normalizedInput =
+            bodyHeaders !== undefined
+              ? stripRequestHeadersFromSerializedInput(serializedInput)
+              : serializedInput;
+          cacheKey = cache.key(
+            `${buildVersion}\0scope:${effectiveCacheScope ?? 'none'}\0headers:${JSON.stringify(variedHeaderPairs)}\0${normalizedInput}`,
+          );
+        }
+      }
       // Wire bytes conservatively bound all decoded HTML and update bytes. Only
       // replay a transcript that fits even before the consumer starts reading.
       // Larger renders retain the live transport's existing buffering behavior.
@@ -427,7 +701,7 @@ export function createBridgeServiceHandlerForPlatform(
       try {
         if (ended) throw error(request.signal.reason);
         const info: BridgeSSRRequest = {
-          ...input.request,
+          ...effectiveRequest,
           signal: aborter.signal,
           work: context.work,
         };

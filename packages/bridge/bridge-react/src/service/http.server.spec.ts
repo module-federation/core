@@ -977,3 +977,392 @@ describe('Pure static CSR direct mode & Producer CORS', () => {
     expect(binding.forwardHeaders).toEqual([]);
   });
 });
+
+describe('Service cross-user cache (varyHeaders, forwardHeaders & cacheScope)', () => {
+  const makePostRequest = (
+    reqOverrides: Partial<BridgeSSRRequest> = {},
+    outerHeaders: Record<string, string> = {},
+    rawBody?: string,
+  ) => {
+    const { signal: _signal, ...base } = input();
+    const requestPayload = { ...base, ...reqOverrides };
+    return new Request('https://service.test/render', {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        ...outerHeaders,
+      },
+      body:
+        rawBody ??
+        JSON.stringify({
+          protocol: BRIDGE_PRODUCER_PROTOCOL,
+          request: requestPayload,
+        }),
+    });
+  };
+
+  const makeSimpleRender = () =>
+    rstest.fn(async (info: BridgeSSRRequest) => ({
+      protocol: BRIDGE_PRODUCER_PROTOCOL as typeof BRIDGE_PRODUCER_PROTOCOL,
+      hydration: 'complete' as const,
+      messages: new ReadableStream<BridgeSSRMessage>({
+        start(controller) {
+          controller.enqueue({
+            type: 'html',
+            html: `<p>${info.headers?.['accept-language'] ?? 'default'}|${info.headers?.cookie ?? 'anon'}</p>`,
+          });
+          controller.enqueue({
+            type: 'data',
+            snapshot: { headers: info.headers ?? null },
+          });
+          controller.enqueue({ type: 'done' });
+          controller.close();
+        },
+      }),
+      abort() {},
+    }));
+
+  it('isolates cache entries by default (secure-by-default) when varyHeaders is omitted', async () => {
+    const render = makeSimpleRender();
+    const handler = createBridgeServiceHandler({
+      buildVersion: 'build-1',
+      forwardHeaders: ['cookie', 'accept-language'],
+      cache: { maxAgeMs: 60_000 },
+      render,
+    });
+
+    const resA = await handler(
+      makePostRequest({}, { cookie: 'u=1', 'accept-language': 'en-US' }),
+    );
+    expect(resA.headers.get('x-mf-bridge-cache')).toBe('miss');
+    expect(await resA.text()).toContain('en-US|u=1');
+
+    const resB = await handler(
+      makePostRequest({}, { cookie: 'u=2', 'accept-language': 'en-US' }),
+    );
+    expect(resB.headers.get('x-mf-bridge-cache')).toBe('miss');
+    expect(await resB.text()).toContain('en-US|u=2');
+
+    // Same user hits cache
+    const resA2 = await handler(
+      makePostRequest({}, { cookie: 'u=1', 'accept-language': 'en-US' }),
+    );
+    expect(resA2.headers.get('x-mf-bridge-cache')).toBe('hit');
+    expect(await resA2.text()).toContain('en-US|u=1');
+
+    // Body request.headers also stays strictly isolated by default
+    const resBodyA = await handler(
+      makePostRequest({ headers: { cookie: 'body=1' } }),
+    );
+    const resBodyB = await handler(
+      makePostRequest({ headers: { cookie: 'body=2' } }),
+    );
+    expect(resBodyA.headers.get('x-mf-bridge-cache')).toBe('miss');
+    expect(resBodyB.headers.get('x-mf-bridge-cache')).toBe('miss');
+    expect(await resBodyA.text()).toContain('body=1');
+    expect(await resBodyB.text()).toContain('body=2');
+    expect(render).toHaveBeenCalledTimes(4);
+  });
+
+  it('shares cached renders across users via varyHeaders while passing full effectiveHeaders to validate and render on miss', async () => {
+    const render = makeSimpleRender();
+    const validate = rstest.fn();
+    const handler = createBridgeServiceHandler({
+      buildVersion: 'build-1',
+      forwardHeaders: ['cookie', 'accept-language', 'x-gw-*'],
+      cache: {
+        maxAgeMs: 60_000,
+        varyHeaders: ['Accept-Language', 'x-gw-*'],
+      },
+      validate,
+      render,
+    });
+
+    // User A: miss, receives full headers including cookie in both validate and render
+    const resA = await handler(
+      makePostRequest(
+        {},
+        {
+          cookie: 'session=user-a',
+          'accept-language': 'en-US',
+          'x-gw-region': 'sg',
+          'x-unforwarded': 'ignored',
+        },
+      ),
+    );
+    expect(resA.headers.get('x-mf-bridge-cache')).toBe('miss');
+    const bodyA = await resA.text();
+    expect(bodyA).toContain('en-US|session=user-a');
+    expect(validate).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        headers: {
+          'accept-language': 'en-US',
+          cookie: 'session=user-a',
+          'x-gw-region': 'sg',
+        },
+      }),
+      expect.any(Request),
+    );
+    expect(render).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        headers: {
+          'accept-language': 'en-US',
+          cookie: 'session=user-a',
+          'x-gw-region': 'sg',
+        },
+      }),
+    );
+
+    // User B: different cookie, same varied headers -> cache hit!
+    const resB = await handler(
+      makePostRequest(
+        {},
+        {
+          cookie: 'session=user-b',
+          'accept-language': 'en-US',
+          'x-gw-region': 'sg',
+        },
+      ),
+    );
+    expect(resB.headers.get('x-mf-bridge-cache')).toBe('hit');
+    expect(await resB.text()).toBe(bodyA);
+    expect(render).toHaveBeenCalledTimes(1);
+
+    // User C: language changed -> cache miss
+    const resC = await handler(
+      makePostRequest(
+        {},
+        {
+          cookie: 'session=user-c',
+          'accept-language': 'zh-CN',
+          'x-gw-region': 'sg',
+        },
+      ),
+    );
+    expect(resC.headers.get('x-mf-bridge-cache')).toBe('miss');
+    expect(await resC.text()).toContain('zh-CN|session=user-c');
+    expect(render).toHaveBeenCalledTimes(2);
+
+    // User D: wildcard matched header changed -> cache miss
+    const resD = await handler(
+      makePostRequest(
+        {},
+        {
+          cookie: 'session=user-d',
+          'accept-language': 'en-US',
+          'x-gw-region': 'us',
+        },
+      ),
+    );
+    expect(resD.headers.get('x-mf-bridge-cache')).toBe('miss');
+    expect(await resD.text()).toContain('en-US|session=user-d');
+    expect(render).toHaveBeenCalledTimes(3);
+  });
+
+  it('applies varyHeaders consistently across SSR Host body request.headers and outer HTTP forwardHeaders while preserving raw JSON precision', async () => {
+    const render = makeSimpleRender();
+    const handler = createBridgeServiceHandler({
+      buildVersion: 'build-1',
+      forwardHeaders: ['cookie', 'accept-language'],
+      cache: {
+        maxAgeMs: 60_000,
+        varyHeaders: ['accept-language'],
+      },
+      render,
+    });
+
+    // SSR Host sends cookie & Accept-Language in JSON body request.headers
+    const ssrA = await handler(
+      makePostRequest({
+        headers: { cookie: 'ssr-u=1', 'Accept-Language': 'en-US' },
+      }),
+    );
+    expect(ssrA.headers.get('x-mf-bridge-cache')).toBe('miss');
+    const textA = await ssrA.text();
+    expect(textA).toContain('ssr-u=1');
+
+    // SSR Host second user with different body cookie -> hit!
+    const ssrB = await handler(
+      makePostRequest({
+        headers: { cookie: 'ssr-u=2', 'accept-language': 'en-US' },
+      }),
+    );
+    expect(ssrB.headers.get('x-mf-bridge-cache')).toBe('hit');
+    expect(await ssrB.text()).toBe(textA);
+
+    // Direct browser request using outer HTTP headers (no body request.headers) hits the exact same entry!
+    const directC = await handler(
+      makePostRequest(
+        {},
+        { cookie: 'browser-u=3', 'accept-language': 'en-US' },
+      ),
+    );
+    expect(directC.headers.get('x-mf-bridge-cache')).toBe('hit');
+    expect(await directC.text()).toBe(textA);
+    expect(render).toHaveBeenCalledTimes(1);
+
+    // Body request.headers takes precedence over outer HTTP forwardHeaders case-insensitively
+    const precedence = await handler(
+      makePostRequest(
+        { headers: { Cookie: 'body-cookie', 'Accept-Language': 'fr-FR' } },
+        { cookie: 'outer-cookie', 'accept-language': 'de-DE' },
+      ),
+    );
+    expect(precedence.headers.get('x-mf-bridge-cache')).toBe('miss');
+    await precedence.text();
+    expect(render).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        headers: { Cookie: 'body-cookie', 'Accept-Language': 'fr-FR' },
+      }),
+    );
+
+    // Preserves raw JSON tokens like -0 vs 0 in props and never strips nested props.headers
+    const { signal: _signal, ...base } = input();
+    const rawNegZero = `{"protocol":${JSON.stringify(BRIDGE_PRODUCER_PROTOCOL)},"request":{"instanceId":${JSON.stringify(base.instanceId)},"identifierPrefix":${JSON.stringify(base.identifierPrefix)},"url":${JSON.stringify(base.url)},"headers":{"cookie":"u=1","accept-language":"ja-JP"},"props":{"zero":-0,"headers":{"nested":"a"}}}}`;
+    const rawPosZero = `{"protocol":${JSON.stringify(BRIDGE_PRODUCER_PROTOCOL)},"request":{"instanceId":${JSON.stringify(base.instanceId)},"identifierPrefix":${JSON.stringify(base.identifierPrefix)},"url":${JSON.stringify(base.url)},"headers":{"cookie":"u=2","accept-language":"ja-JP"},"props":{"zero":0,"headers":{"nested":"a"}}}}`;
+    const rawNestedDiff = `{"protocol":${JSON.stringify(BRIDGE_PRODUCER_PROTOCOL)},"request":{"instanceId":${JSON.stringify(base.instanceId)},"identifierPrefix":${JSON.stringify(base.identifierPrefix)},"url":${JSON.stringify(base.url)},"headers":{"cookie":"u=3","accept-language":"ja-JP"},"props":{"zero":-0,"headers":{"nested":"b"}}}}`;
+    const rawNegZeroHit = `{"protocol":${JSON.stringify(BRIDGE_PRODUCER_PROTOCOL)},"request":{"instanceId":${JSON.stringify(base.instanceId)},"identifierPrefix":${JSON.stringify(base.identifierPrefix)},"url":${JSON.stringify(base.url)},"headers":{"cookie":"u=4","accept-language":"ja-JP"},"props":{"zero":-0,"headers":{"nested":"a"}}}}`;
+
+    const r1 = await handler(makePostRequest({}, {}, rawNegZero));
+    await r1.text();
+    const r2 = await handler(makePostRequest({}, {}, rawPosZero));
+    await r2.text();
+    const r3 = await handler(makePostRequest({}, {}, rawNestedDiff));
+    await r3.text();
+    const r4 = await handler(makePostRequest({}, {}, rawNegZeroHit));
+    await r4.text();
+
+    expect(r1.headers.get('x-mf-bridge-cache')).toBe('miss');
+    expect(r2.headers.get('x-mf-bridge-cache')).toBe('miss');
+    expect(r3.headers.get('x-mf-bridge-cache')).toBe('miss');
+    expect(r4.headers.get('x-mf-bridge-cache')).toBe('hit');
+  });
+
+  it('enforces auth-before-cache and partitions cache via authorize() cacheScope and context.cacheScope', async () => {
+    const render = makeSimpleRender();
+    const handler = createBridgeServiceHandler({
+      buildVersion: 'build-1',
+      cors: ['https://portal.test'],
+      forwardHeaders: ['cookie'],
+      cache: {
+        maxAgeMs: 60_000,
+        varyHeaders: [],
+      },
+      authorize(req) {
+        const cookie = req.headers.get('cookie') || '';
+        if (!cookie.includes('token=')) {
+          return new Response('Unauthorized', { status: 401 });
+        }
+        const role = cookie.includes('admin') ? 'role:admin' : 'role:guest';
+        return { cacheScope: role };
+      },
+      render,
+    });
+
+    // Admin A warms the admin bucket
+    const adminA = await handler(
+      makePostRequest(
+        {},
+        { origin: 'https://portal.test', cookie: 'token=a; admin' },
+      ),
+    );
+    expect(adminA.status).toBe(200);
+    expect(adminA.headers.get('x-mf-bridge-cache')).toBe('miss');
+    const adminBody = await adminA.text();
+    expect(adminBody).toContain('token=a; admin');
+
+    // Unauthenticated request is rejected BEFORE cache lookup (with CORS headers)
+    const unauth = await handler(
+      makePostRequest({}, { origin: 'https://portal.test' }),
+    );
+    expect(unauth.status).toBe(401);
+    expect(unauth.headers.get('access-control-allow-origin')).toBe(
+      'https://portal.test',
+    );
+    expect(unauth.headers.get('x-mf-bridge-cache')).toBeNull();
+
+    // Admin B hits admin bucket
+    const adminB = await handler(
+      makePostRequest(
+        {},
+        { origin: 'https://portal.test', cookie: 'token=b; admin' },
+      ),
+    );
+    expect(adminB.headers.get('x-mf-bridge-cache')).toBe('hit');
+    expect(await adminB.text()).toBe(adminBody);
+
+    // Guest A does NOT hit admin bucket
+    const guestA = await handler(
+      makePostRequest(
+        {},
+        { origin: 'https://portal.test', cookie: 'token=c; guest' },
+      ),
+    );
+    expect(guestA.headers.get('x-mf-bridge-cache')).toBe('miss');
+    const guestBody = await guestA.text();
+    expect(guestBody).toContain('token=c; guest');
+
+    // Context cacheScope further partitions the same authorize role bucket
+    const tenant1 = await handler(
+      makePostRequest(
+        {},
+        { origin: 'https://portal.test', cookie: 'token=d; admin' },
+      ),
+      { cacheScope: 'tenant:1' },
+    );
+    expect(tenant1.headers.get('x-mf-bridge-cache')).toBe('miss');
+    const tenant1Body = await tenant1.text();
+
+    const tenant1Hit = await handler(
+      makePostRequest(
+        {},
+        { origin: 'https://portal.test', cookie: 'token=e; admin' },
+      ),
+      { cacheScope: 'tenant:1' },
+    );
+    expect(tenant1Hit.headers.get('x-mf-bridge-cache')).toBe('hit');
+    expect(await tenant1Hit.text()).toBe(tenant1Body);
+
+    const tenant2 = await handler(
+      makePostRequest(
+        {},
+        { origin: 'https://portal.test', cookie: 'token=f; admin' },
+      ),
+      { cacheScope: 'tenant:2' },
+    );
+    expect(tenant2.headers.get('x-mf-bridge-cache')).toBe('miss');
+    await tenant2.text();
+
+    expect(render).toHaveBeenCalledTimes(4);
+  });
+
+  it('rejects invalid forwardHeaders configuration and invalid cacheScope values', async () => {
+    const render = makeSimpleRender();
+    expect(() =>
+      createBridgeServiceHandler({
+        buildVersion: 'build-1',
+        forwardHeaders: ['*'],
+        render,
+      }),
+    ).toThrow(/forwardHeaders/);
+
+    const badAuthHandler = createBridgeServiceHandler({
+      buildVersion: 'build-1',
+      authorize: () => ({ cacheScope: 123 as unknown as string }),
+      render,
+    });
+    await expect(badAuthHandler(makePostRequest())).rejects.toThrow(
+      /authorize\(\)/,
+    );
+
+    const normalHandler = createBridgeServiceHandler({
+      buildVersion: 'build-1',
+      render,
+    });
+    await expect(
+      normalHandler(makePostRequest(), {
+        cacheScope: 42 as unknown as string,
+      }),
+    ).rejects.toThrow(/cacheScope/);
+  });
+});
