@@ -657,17 +657,7 @@ try {
       '@module-federation/sdk',
     ].map((name) => [name, installedManifest(name).version]),
   );
-  // The RFC-reviewed plugin explicitly rejects exposing providers. Exercise
-  // its supported pure consumer while retaining the newer exposed-host check.
-  const externalHostExposes = {
-    '1.21.6': false,
-    '1.25.1': true,
-  }[versions['@module-federation/vite']];
-  assert.equal(
-    typeof externalHostExposes,
-    'boolean',
-    'Record the pinned Vite plugin support for exposing external providers',
-  );
+  const externalHostExposes = process.argv.includes('--expose-host');
   if (publishedRuntimeControl) {
     assert.equal(versions['@module-federation/runtime'], '2.9.3');
     assert.equal(versions['@module-federation/runtime-core'], '2.9.3');

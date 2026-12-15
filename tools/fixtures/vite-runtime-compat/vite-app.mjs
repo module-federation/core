@@ -4,7 +4,6 @@ import { dirname, join, resolve } from 'node:path';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { build, createServer } from 'vite';
-import { federation } from '@module-federation/vite';
 
 const require = createRequire(import.meta.url);
 const home = dirname(fileURLToPath(import.meta.url));
@@ -19,6 +18,11 @@ const {
   hostExposes = true,
   profile = 'default',
 } = settings;
+const { federation } = await import(
+  role === 'host' && external
+    ? '@module-federation/vite-provider'
+    : '@module-federation/vite'
+);
 const flags =
   profile === 'all-off'
     ? { disableRemote: true, disableShared: true, disableSnapshot: true }
