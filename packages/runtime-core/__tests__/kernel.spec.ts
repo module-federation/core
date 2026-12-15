@@ -61,6 +61,10 @@ describe('FederationKernel', () => {
     expect(() => kernel.loadShareSync('react')).toThrow(
       'Shared dependency loading is disabled',
     );
+    expect(() =>
+      kernel.registerShared({ answer: { version: '1.0.0', lib: () => 42 } }),
+    ).toThrow('Shared dependency loading is disabled');
+    expect(() => kernel.registerShared({})).not.toThrow();
     await expect(
       kernel.platform.loadEntry({
         remoteInfo,
@@ -94,6 +98,162 @@ describe('FederationKernel', () => {
     expect(platform.loadEntry).toHaveBeenCalledTimes(1);
     expect(entry.get).toHaveBeenCalledWith('./Button');
     expect(pluginNames(kernel)).toEqual([]);
+  });
+
+  it('rejects manifest registration before replacing a working remote or adding another', async () => {
+    const script = { name: 'app', entry: remoteInfo.entry };
+    const manifest = {
+      name: 'app',
+      entry: 'https://example.test/mf-manifest.json?build=2',
+    };
+    const loadEntry = rs.fn(async () => ({
+      init: rs.fn(),
+      get: async () => () => 'script',
+    }));
+    const platform: Platform = {
+      isBrowser: () => false,
+      loadScript: async () => undefined,
+      loadEntry,
+    };
+    const capabilities = { remote, platform };
+    const apply = rs.fn();
+    expect(
+      () =>
+        new FederationKernel(
+          {
+            name: 'invalid-initial-manifest',
+            remotes: [manifest],
+            plugins: [{ name: 'spy', apply }],
+          },
+          capabilities,
+        ),
+    ).toThrow('requires the snapshot capability');
+    expect(apply).not.toHaveBeenCalled();
+
+    const kernel = new FederationKernel(
+      { name: 'manifest-replacement', remotes: [script] },
+      capabilities,
+    );
+    expect(await kernel.loadRemote('app/Button')).toBe('script');
+    expect(() =>
+      kernel.registerRemotes(
+        [
+          { name: 'new-script', entry: 'https://example.test/new.js' },
+          manifest,
+        ],
+        { force: true },
+      ),
+    ).toThrow('requires the snapshot capability');
+    expect(
+      kernel.options.remotes.map(({ name, entry }) => ({ name, entry })),
+    ).toEqual([{ name: 'app', entry: remoteInfo.entry }]);
+    expect(await kernel.loadRemote('app/Button')).toBe('script');
+    expect(loadEntry).toHaveBeenCalledTimes(1);
+    expect(loadEntry).toHaveBeenCalledWith(
+      expect.objectContaining({
+        remoteInfo: expect.objectContaining({ entry: script.entry }),
+      }),
+    );
+  });
+
+  it('lets an explicit resolver turn a manifest into a script without snapshot plugins', async () => {
+    const loadEntry = rs.fn(async () => ({
+      init: rs.fn(),
+      get: async () => () => 'resolved',
+    }));
+    const platform: Platform = {
+      isBrowser: () => false,
+      loadScript: async () => undefined,
+      loadEntry,
+    };
+    const kernel = new FederationKernel(
+      {
+        name: 'custom-manifest-resolver',
+        plugins: [
+          {
+            name: 'custom-resolver',
+            afterResolve(args) {
+              args.remoteInfo.entry = remoteInfo.entry;
+              return args;
+            },
+          },
+        ],
+      },
+      { remote, platform },
+    );
+    kernel.registerRemotes([
+      { name: 'app', entry: 'https://example.test/mf-manifest.json' },
+    ]);
+    expect(await kernel.loadRemote('app/Button')).toBe('resolved');
+    expect(loadEntry).toHaveBeenCalledWith(
+      expect.objectContaining({
+        remoteInfo: expect.objectContaining({ entry: remoteInfo.entry }),
+      }),
+    );
+  });
+
+  it('never passes a manifest to the platform if a custom loader declines it', async () => {
+    const loadEntry = rs.fn(async () => undefined);
+    const kernel = new FederationKernel(
+      {
+        name: 'declined',
+        remotes: [{ name: 'app', entry: 'https://example.test/manifest.json' }],
+        plugins: [{ name: 'custom', loadEntry: () => undefined }],
+      },
+      {
+        remote,
+        platform: {
+          isBrowser: () => true,
+          loadScript: async () => undefined,
+          loadEntry,
+        },
+      },
+    );
+    await expect(kernel.loadRemote('app/Button')).rejects.toThrow(
+      'requires the snapshot capability',
+    );
+    expect(loadEntry).not.toHaveBeenCalled();
+  });
+
+  it('keeps the selected platform through attempts to replace it', () => {
+    const platform: Platform = {
+      isBrowser: () => false,
+      loadScript: async () => undefined,
+      loadEntry: async () => undefined,
+    };
+    const kernel = new FederationKernel(
+      { name: 'platform-binding' },
+      { remote, platform },
+    );
+    expect(
+      Reflect.set(kernel, 'platform', { ...platform, isBrowser: () => true }),
+    ).toBe(false);
+    expect(kernel.platform).toBe(platform);
+    expect(kernel.platform).toBe(kernel.capabilities.platform);
+    expect(kernel.platform.isBrowser()).toBe(false);
+  });
+
+  it('lets plugins attach listeners directly to disabled handlers', () => {
+    const listener = rs.fn();
+    const kernel = new FederationKernel({
+      name: 'disabled-hook-registration',
+      plugins: [
+        {
+          name: 'direct-listeners',
+          apply(host) {
+            host.remoteHandler.hooks.lifecycle.beforeRegisterRemote.on(
+              listener,
+            );
+            host.sharedHandler.hooks.lifecycle.beforeRegisterShare.on(listener);
+            host.snapshotHandler.hooks.lifecycle.beforeLoadRemoteSnapshot.on(
+              listener,
+            );
+          },
+        },
+      ],
+    });
+    expect(pluginNames(kernel)).toContain('direct-listeners');
+    expect(listener).not.toHaveBeenCalled();
   });
 
   it('loads a shared fallback entry through the platform without remote', async () => {

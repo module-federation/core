@@ -4,9 +4,10 @@ import {
   type FederationKernel,
 } from '@module-federation/runtime-core/kernel';
 import { runtimeDescMap, RUNTIME_009 } from '@module-federation/error-codes';
-import { bundleInstance } from './instance';
+import { getBundleInstance } from './instance';
 
 function requireInstance(): FederationKernel {
+  const bundleInstance = getBundleInstance();
   assert(bundleInstance, RUNTIME_009, runtimeDescMap);
   return bundleInstance;
 }
@@ -19,7 +20,7 @@ export function getInstance(
 export function getInstance(finder?: (instance: FederationKernel) => boolean) {
   return finder
     ? CurrentGlobal.__FEDERATION__.__INSTANCES__.find(finder) || null
-    : bundleInstance;
+    : getBundleInstance();
 }
 
 export function loadRemote<T>(

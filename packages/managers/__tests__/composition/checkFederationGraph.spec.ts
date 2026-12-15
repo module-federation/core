@@ -2,6 +2,14 @@ import { checkFederationGraph } from '../../src/composition/checkFederationGraph
 import type { RuntimeFamily } from '../../src/composition/family';
 
 const CORE = '@module-federation/runtime-core';
+const REMOTE = '/nm/core/dist/remote/capability.js';
+const REMOTES_ADAPTER = '/nm/bundler/dist/adapters/remotes.js';
+const BOOTSTRAP_IMPORTS = {
+  [`${CORE}/remote`]: REMOTE,
+  '@module-federation/webpack-bundler-runtime/adapters/remotes':
+    REMOTES_ADAPTER,
+  '@module-federation/runtime/bundler-interop': '/nm/runtime/dist/interop.js',
+};
 const family: RuntimeFamily = {
   anchor: '/app',
   members: {
@@ -58,6 +66,53 @@ describe('checkFederationGraph', () => {
     ).toEqual({ errors: [], warnings: [] });
   });
 
+  it('accepts the selected bootstrap targets with repeated import edges', () => {
+    expect(
+      checkFederationGraph({
+        modules: [{ type: 'remote-module' }],
+        externalUserRequests: [],
+        composed: {
+          adapters: ['remotes'],
+          bootstraps: 1,
+          imports: BOOTSTRAP_IMPORTS,
+          bootstrapImports: [
+            { request: REMOTE, resource: REMOTE },
+            { request: REMOTES_ADAPTER, resource: REMOTES_ADAPTER },
+            { request: REMOTES_ADAPTER, resource: REMOTES_ADAPTER },
+          ],
+        },
+      }),
+    ).toEqual({ errors: [], warnings: [] });
+  });
+
+  it.each([
+    ['ignored', [{ request: REMOTES_ADAPTER }]],
+    ['missing', []],
+    [
+      'redirected',
+      [{ request: REMOTES_ADAPTER, resource: '/nm/bundler/dist/compose.js' }],
+    ],
+  ] as const)('rejects an %s bootstrap import', (_name, edges) => {
+    const { errors } = checkFederationGraph({
+      modules: [
+        { type: 'remote-module' },
+        { type: 'javascript/esm', resource: REMOTES_ADAPTER },
+      ],
+      externalUserRequests: [],
+      composed: {
+        adapters: ['remotes'],
+        bootstraps: 1,
+        imports: BOOTSTRAP_IMPORTS,
+        bootstrapImports: [{ request: REMOTE, resource: REMOTE }, ...edges],
+      },
+    });
+    expect(errors).toEqual([
+      expect.stringContaining(
+        'bootstrap import "@module-federation/webpack-bundler-runtime/adapters/remotes" did not resolve',
+      ),
+    ]);
+  });
+
   it('errors on an external runtime package in composed mode', () => {
     const { errors } = checkFederationGraph({
       modules: [],
@@ -68,6 +123,22 @@ describe('checkFederationGraph', () => {
       expect.stringContaining(
         '"@module-federation/runtime/compose" is external',
       ),
+    ]);
+  });
+
+  it('keeps the externalization diagnostic for an external bootstrap import', () => {
+    const { errors } = checkFederationGraph({
+      modules: [],
+      externalUserRequests: [REMOTE],
+      composed: {
+        adapters: [],
+        bootstraps: 1,
+        imports: { [`${CORE}/remote`]: REMOTE },
+        bootstrapImports: [{ request: REMOTE }],
+      },
+    });
+    expect(errors).toEqual([
+      expect.stringContaining(`"${REMOTE}" is external`),
     ]);
   });
 
@@ -154,6 +225,16 @@ describe('checkFederationGraph', () => {
         },
       }),
     ).toEqual({ errors: [], warnings: [] });
+  });
+
+  it('rejects a missing bootstrap even when no adapter is needed', () => {
+    expect(
+      checkFederationGraph({
+        modules: [],
+        externalUserRequests: [],
+        composed: { adapters: [], bootstraps: 0 },
+      }).errors,
+    ).toEqual([expect.stringContaining('0 federation bootstraps')]);
   });
 
   it('rejects two bootstraps even when no adapter is missing', () => {

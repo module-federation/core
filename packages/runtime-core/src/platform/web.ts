@@ -1,15 +1,8 @@
 import { loadScript } from '@module-federation/sdk/core';
 import { RUNTIME_008, runtimeDescMap } from '@module-federation/error-codes';
-import type { ModuleFederation } from '../index';
-import { getRemoteEntryExports } from '../global';
-import type {
-  Platform,
-  RemoteEntryExports,
-  RemoteInfo,
-  ResourceLoadContext,
-} from '../type';
+import type { Platform, RemoteEntryExports, LoadEntryOptions } from '../type';
 import { error } from '../utils/logger';
-import { handleRemoteEntryLoaded, isEsmRemoteType } from '../utils/load';
+import { loadGlobalEntry, isEsmRemoteType } from '../utils/load';
 
 const importCallback = '.then(callbacks[0]).catch(callbacks[1])';
 
@@ -96,72 +89,42 @@ async function loadModuleEntry({
 }
 
 async function loadEntryScript({
-  name,
-  globalName,
-  entry,
   remoteInfo,
   loaderHook,
   getEntryUrl,
   resourceContext,
-}: {
-  name: string;
-  globalName: string;
-  entry: string;
-  remoteInfo: RemoteInfo;
-  loaderHook: ModuleFederation['loaderHook'];
-  getEntryUrl?: (url: string) => string;
-  resourceContext?: ResourceLoadContext;
-}): Promise<RemoteEntryExports> {
-  const { entryExports: remoteEntryExports } = getRemoteEntryExports(
-    name,
-    globalName,
-  );
-
-  if (remoteEntryExports) {
-    return remoteEntryExports;
-  }
-
-  // if getEntryUrl is passed, use the getEntryUrl to get the entry url
+}: LoadEntryOptions): Promise<RemoteEntryExports> {
+  const { name, entry } = remoteInfo;
   const url = getEntryUrl ? getEntryUrl(entry) : entry;
-  return loadScript(url, {
-    attrs: {},
-    createScriptHook: (url, attrs) => {
-      const res = loaderHook.lifecycle.createScript.emit({
-        url,
-        attrs,
-        remoteInfo,
-        resourceContext: resourceContext
-          ? {
-              ...resourceContext,
-              url,
-            }
-          : undefined,
-      });
+  return loadGlobalEntry(remoteInfo, () =>
+    loadScript(url, {
+      attrs: {},
+      createScriptHook: (url, attrs) => {
+        const res = loaderHook.lifecycle.createScript.emit({
+          url,
+          attrs,
+          remoteInfo,
+          resourceContext: resourceContext
+            ? {
+                ...resourceContext,
+                url,
+              }
+            : undefined,
+        });
 
-      if (!res) return;
+        if (!res) return;
 
-      if (res instanceof HTMLScriptElement) {
-        return res;
-      }
+        if (res instanceof HTMLScriptElement) {
+          return res;
+        }
 
-      if ('script' in res || 'timeout' in res) {
-        return res;
-      }
+        if ('script' in res || 'timeout' in res) {
+          return res;
+        }
 
-      return;
-    },
-  }).then(
-    () => {
-      // loadScript resolved: script was fetched, executed without throwing, and
-      // did not trigger a ScriptExecutionError listener. Now verify the global was registered.
-      return handleRemoteEntryLoaded(name, globalName, entry);
-    },
-    (loadError: unknown) => {
-      // loadScript rejected — one of three causes, all with descriptive messages:
-      //   ScriptNetworkError  — URL unreachable, 404, CORS, etc.
-      //   ScriptExecutionError — script fetched OK but IIFE threw during execution
-      //   timeout             — script took too long to load
-      // Errors thrown inside handleRemoteEntryLoaded above are NOT caught here.
+        return;
+      },
+    }).catch((loadError: unknown) => {
       const originalMsg =
         loadError instanceof Error ? loadError.message : String(loadError);
       error(
@@ -173,23 +136,12 @@ async function loadEntryScript({
         },
         originalMsg,
       );
-    },
+    }),
   );
 }
-export async function loadEntryDom({
-  remoteInfo,
-  remoteEntryExports,
-  loaderHook,
-  getEntryUrl,
-  resourceContext,
-}: {
-  remoteInfo: RemoteInfo;
-  remoteEntryExports?: RemoteEntryExports;
-  loaderHook: ModuleFederation['loaderHook'];
-  getEntryUrl?: (url: string) => string;
-  resourceContext?: ResourceLoadContext;
-}) {
-  const { entry, entryGlobalName: globalName, name, type } = remoteInfo;
+export async function loadEntryDom(options: LoadEntryOptions) {
+  const { remoteInfo, remoteEntryExports, getEntryUrl } = options;
+  const { entry, name, type } = remoteInfo;
   if (isEsmRemoteType(type) || type === 'system') {
     return loadModuleEntry({
       entry,
@@ -200,15 +152,7 @@ export async function loadEntryDom({
     });
   }
 
-  return loadEntryScript({
-    entry,
-    globalName,
-    name,
-    remoteInfo,
-    loaderHook,
-    getEntryUrl,
-    resourceContext,
-  });
+  return loadEntryScript(options);
 }
 
 export const web: Platform = {

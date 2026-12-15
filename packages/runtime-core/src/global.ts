@@ -1,4 +1,5 @@
 import type { ModuleFederation } from './index';
+import type { EntryCacheState } from './utils/load';
 import {
   RemoteEntryExports,
   GlobalShareScopeMap,
@@ -75,7 +76,10 @@ if (!includeOwnProperty(CurrentGlobal, '__GLOBAL_LOADING_REMOTE_ENTRY__')) {
   definePropertyGlobalVal(CurrentGlobal, '__GLOBAL_LOADING_REMOTE_ENTRY__', {});
 }
 
-export const globalLoading = CurrentGlobal.__GLOBAL_LOADING_REMOTE_ENTRY__;
+export const ENTRY_CACHE_STATE = Symbol.for('module-federation.entry-cache/2');
+export const globalLoading: typeof CurrentGlobal.__GLOBAL_LOADING_REMOTE_ENTRY__ & {
+  [ENTRY_CACHE_STATE]?: EntryCacheState;
+} = CurrentGlobal.__GLOBAL_LOADING_REMOTE_ENTRY__;
 
 function getFederation(target: typeof CurrentGlobal): Federation {
   return target.__FEDERATION__;
@@ -123,6 +127,11 @@ export function resetFederationGlobalInfo(): void {
   getFederation(CurrentGlobal).__MANIFEST_LOADING__ = {};
   getFederation(CurrentGlobal).__PRELOADED_ASSETS__.clear();
 
+  const entryCache = globalLoading[ENTRY_CACHE_STATE];
+  if (entryCache) {
+    entryCache.privateCaches = new WeakMap();
+    entryCache.evaluators = new WeakMap();
+  }
   Object.keys(globalLoading).forEach((key) => {
     delete globalLoading[key];
   });

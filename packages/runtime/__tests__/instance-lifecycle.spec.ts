@@ -7,6 +7,7 @@ import {
 import { remote } from '@module-federation/runtime-core/remote';
 import { shared } from '@module-federation/runtime-core/shared';
 import { web } from '@module-federation/runtime-core/platform/web';
+import { registerRemotes } from '../src/api';
 import { init as composeInit } from '../src/compose';
 import { createInstance, getInstance, init } from '../src';
 
@@ -20,6 +21,24 @@ const initializers = [
 ] as const;
 
 describe('instance lifecycle after a global reset', () => {
+  it.each(initializers)(
+    'uses the last successful %s init for instance helpers',
+    (kind, initialize) => {
+      const name = 'versioned-' + kind;
+      const a = initialize({ name, version: '1', remotes: [] });
+      const b = initialize({ name, version: '2', remotes: [] });
+      expect(initialize({ name, version: '1', remotes: [] })).toBe(a);
+      registerRemotes([
+        { name: 'catalog', entry: 'https://example.test/entry.js' },
+      ]);
+      expect(a.options.remotes[0].name).toBe('catalog');
+      expect(b.options.remotes).toEqual([]);
+      resetFederationGlobalInfo();
+      expect(getInstance()).toBeNull();
+      expect(() => registerRemotes([])).toThrow('RUNTIME-009');
+    },
+  );
+
   it.each(initializers)(
     'creates a clean %s instance and registers it again',
     (kind, initialize) => {

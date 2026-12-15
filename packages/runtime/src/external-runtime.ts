@@ -83,14 +83,10 @@ export function assertRuntimeCapabilities(
       FEDERATION_OPTIMIZE_NO_SNAPSHOT_PLUGIN
     );
   const fail = (reason: string): never => {
-    if (!external) {
-      throw new Error(
-        `Cannot reuse federation instance "${instance.name}": it ${reason}. Use a compatible composition or createInstance for an independent instance.`,
-      );
-    }
     throw new Error(
-      `Cannot initialize federation instance "${instance.name}": external runtime provider ${reason}. ` +
-        'Provide a full runtime or rebuild the provider with the consumer capabilities and target; consumer defines cannot restore code removed from an external bundle.',
+      external
+        ? `Cannot initialize "${instance.name}". The external runtime provider ${reason}. Rebuild the provider or use the full runtime.`
+        : `Cannot reuse "${instance.name}". It ${reason}. Use createInstance for a separate host.`,
     );
   };
   for (const [name, required] of [

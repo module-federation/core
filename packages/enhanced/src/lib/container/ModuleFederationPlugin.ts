@@ -210,6 +210,7 @@ class ModuleFederationPlugin implements WebpackPluginInstance {
       const Externals = compiler.webpack.ExternalsPlugin || ExternalsPlugin;
       new Externals(compiler.options.externalsType || 'global', {
         '@module-federation/runtime-core': '_FEDERATION_RUNTIME_CORE',
+        '@module-federation/runtime-core/kernel': '_FEDERATION_RUNTIME_CORE',
       }).apply(compiler);
     }
 

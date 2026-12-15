@@ -1,4 +1,5 @@
 import type { moduleFederationPlugin } from '@module-federation/sdk';
+import type { Compiler } from 'webpack';
 import BaseWrapperPlugin from './BaseWrapperPlugin';
 
 const PLUGIN_NAME = 'FederationRuntimePlugin';
@@ -17,10 +18,15 @@ export default class FederationRuntimePlugin extends BaseWrapperPlugin {
 
   protected override createCorePluginInstance(
     CorePlugin: any,
-    compiler: any,
+    compiler: Compiler,
   ): void {
     const pluginInstance = new CorePlugin(this._options);
     pluginInstance.apply(compiler);
     this.entryFilePath = pluginInstance.entryFilePath;
+    if (!this.entryFilePath) {
+      compiler.hooks.afterResolvers.tap(PLUGIN_NAME, () => {
+        this.entryFilePath = pluginInstance.entryFilePath;
+      });
+    }
   }
 }

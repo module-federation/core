@@ -4,6 +4,8 @@ import { resolveRuntimeImport } from './resolveRuntimeImport';
 
 /** Bootstrap imports and the public runtime ESM entry, selected from one family. */
 export type CompositionImports = Record<string, string>;
+export const RUNTIME_INTEROP_REQUEST =
+  '@module-federation/runtime/bundler-interop';
 
 export function resolveImports(
   plan: CompositionPlan,
@@ -24,6 +26,6 @@ export function resolveImports(
     './bundler-interop',
   );
   if (runtime.type === 'unavailable') throw new Error(runtime.reason);
-  imports['@module-federation/runtime/bundler-interop'] = runtime.path;
+  imports[RUNTIME_INTEROP_REQUEST] = runtime.path;
   return imports;
 }
