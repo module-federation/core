@@ -51,6 +51,7 @@ export function initInstance<T extends ModuleFederation>(
   options: UserOptions,
   construct: (options: UserOptions) => T,
   validate?: (instance: ModuleFederation) => void,
+  selectOnReuse = false,
 ): T {
   const instance = getGlobalFederationInstance(
     options.name,
@@ -63,6 +64,7 @@ export function initInstance<T extends ModuleFederation>(
   }
   validate?.(instance);
   instance.initOptions(normalizedOptions);
-  bundleInstance = instance;
+  // A public lookup must not redirect an already initialized bundle.
+  if (selectOnReuse || !bundleInstance) bundleInstance = instance;
   return instance as T;
 }
