@@ -9,6 +9,18 @@ const { ModuleFederationPlugin } = createRequire(import.meta.url)(
   '../../dist/index.js',
 );
 
+const separateModuleClasses = {
+  apply(compiler) {
+    Object.defineProperty(compiler, 'webpack', {
+      value: {
+        ...compiler.webpack,
+        NormalModule: class NormalModule {},
+        ExternalModule: class ExternalModule {},
+      },
+    });
+  },
+};
+
 const withoutVirtualModules = {
   apply(compiler) {
     const core = compiler.webpack;
@@ -30,6 +42,7 @@ function config(
     cacheDir,
     singleChunk,
     noVirtualModules,
+    separateBinding,
     alias,
     ruleAlias,
     externalsPattern,
@@ -82,6 +95,7 @@ function config(
         }
       : false,
     plugins: [
+      ...(separateBinding ? [separateModuleClasses] : []),
       ...(noVirtualModules ? [withoutVirtualModules] : []),
       ...(singleChunk
         ? [new rspack.optimize.LimitChunkCountPlugin({ maxChunks: 1 })]
