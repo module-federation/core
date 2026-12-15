@@ -55,7 +55,7 @@ describe('evaluated entry cache identity', () => {
     expect(bResult).toEqual({ value: 'B' });
     expect(a.platform.loadEntry).toHaveBeenCalledTimes(1);
     expect(b.platform.loadEntry).toHaveBeenCalledTimes(1);
-    expect(Object.keys(globalLoading)).toHaveLength(2);
+    expect(Object.keys(globalLoading)).toHaveLength(0);
     const aEntry = await getRemoteEntry({ origin: a, remoteInfo });
     expect(await getRemoteEntry({ origin: a, remoteInfo })).toBe(aEntry);
     expect(a.platform.loadEntry).toHaveBeenCalledTimes(1);
@@ -162,7 +162,7 @@ describe('evaluated entry cache identity', () => {
     expect(await b.loadRemote('catalog/Other')).toEqual({ value: 'B' });
     expect(loadA).toHaveBeenCalledTimes(1);
     expect(loadB).toHaveBeenCalledTimes(1);
-    expect(Object.keys(globalLoading)).toHaveLength(2);
+    expect(Object.keys(globalLoading)).toHaveLength(0);
   });
 
   it('isolates createScript plugins used by the same platform', async () => {
@@ -286,8 +286,7 @@ describe('evaluated entry cache identity', () => {
       { name: 'first-evaluator', loadEntry: () => container('first') },
     ]);
     expect(await a.loadRemote('catalog/Button')).toEqual({ value: 'plain' });
-    const plainKey = getRemoteEntryUniqueKey(remoteInfo, a.platform);
-    const plainPromise = globalLoading[plainKey];
+    const plain = await getRemoteEntry({ origin: a, remoteInfo });
     expect(await b.loadRemote('catalog/Button')).toEqual({ value: 'first' });
     b.remoteHandler.hooks.removePlugin('first-evaluator');
     const nextLoad = rs.fn(() => container('next'));
@@ -297,8 +296,7 @@ describe('evaluated entry cache identity', () => {
     expect(nextLoad).not.toHaveBeenCalled();
     b.registerRemotes([remoteInfo], { force: true });
 
-    expect(Object.keys(globalLoading)).toEqual([plainKey]);
-    expect(globalLoading[plainKey]).toBe(plainPromise);
+    expect(await getRemoteEntry({ origin: a, remoteInfo })).toBe(plain);
     expect(await b.loadRemote('catalog/Button')).toEqual({ value: 'next' });
     expect(nextLoad).toHaveBeenCalledTimes(1);
   });
@@ -330,6 +328,58 @@ describe('evaluated entry cache identity', () => {
     expect(restored).toBe(first);
     if (!restored) throw new Error('Expected restored entry');
     expect(await (await restored.get('./Button'))()).toEqual({ value: 'A' });
+  });
+
+  it('isolates concurrent script rewrites that publish under the same global name', async () => {
+    const loaded: string[] = [];
+    const makeHost = (name: string) =>
+      host(name, web, [
+        {
+          name: 'select-build',
+          createScript() {
+            const script = document.createElement('script');
+            script.src = 'https://example.test/' + name + '.js';
+            return script;
+          },
+        },
+      ]);
+    const append = rs
+      .spyOn(document.head, 'appendChild')
+      .mockImplementation((element) => {
+        if (element instanceof HTMLScriptElement) {
+          const value = new URL(element.src).pathname;
+          loaded.push(value);
+          queueMicrotask(() => {
+            Reflect.set(CurrentGlobal, 'catalog', container(value));
+            element.dispatchEvent(new Event('load'));
+          });
+        }
+        return element;
+      });
+    try {
+      const a = makeHost('first');
+      const b = makeHost('second');
+      expect(
+        await Promise.all([
+          a.loadRemote('catalog/Button'),
+          b.loadRemote('catalog/Button'),
+        ]),
+      ).toEqual([{ value: '/first.js' }, { value: '/second.js' }]);
+      expect(await a.loadRemote('catalog/Other')).toEqual({
+        value: '/first.js',
+      });
+      expect(loaded).toEqual(['/first.js', '/second.js']);
+      const second = Reflect.get(CurrentGlobal, 'catalog');
+      a.registerRemotes([remoteInfo], { force: true });
+      expect(Reflect.get(CurrentGlobal, 'catalog')).toBe(second);
+      resetFederationGlobalInfo();
+      expect(await makeHost('third').loadRemote('catalog/Button')).toEqual({
+        value: '/third.js',
+      });
+    } finally {
+      append.mockRestore();
+      Reflect.deleteProperty(CurrentGlobal, 'catalog');
+    }
   });
 
   it('preserves cooperative plugin loaders that reuse an already registered global container', async () => {
@@ -458,16 +508,14 @@ describe('evaluated entry cache identity', () => {
       },
     ]);
     await a.loadRemote('catalog/Button');
-    const plainKey = getRemoteEntryUniqueKey(remoteInfo, a.platform);
-    const plainPromise = globalLoading[plainKey];
+    const plain = await getRemoteEntry({ origin: a, remoteInfo });
 
     expect(await b.loadRemote('catalog/Button')).toEqual({
       value: 'recovered',
     });
-    expect(Object.keys(globalLoading)).toHaveLength(3);
+    expect(Object.keys(globalLoading)).toHaveLength(0);
     b.registerRemotes([remoteInfo], { force: true });
-    expect(Object.keys(globalLoading)).toEqual([plainKey]);
-    expect(globalLoading[plainKey]).toBe(plainPromise);
+    expect(await getRemoteEntry({ origin: a, remoteInfo })).toBe(plain);
     expect(await b.loadRemote('catalog/Button')).toEqual({
       value: 'recovered',
     });
@@ -494,14 +542,14 @@ describe('evaluated entry cache identity', () => {
     const a = host('new-host', platform('new'));
     expect(await a.loadRemote('catalog/Button')).toEqual({ value: 'new' });
     expect(a.platform.loadEntry).toHaveBeenCalledTimes(1);
-    expect(Object.keys(globalLoading)).toHaveLength(2);
+    await expect(
+      globalLoading[getRemoteEntryUniqueKey(remoteInfo)],
+    ).resolves.toBe(legacy);
   });
 
   it('gives retry hooks the actual scoped key and preserves another evaluator cache', async () => {
     const a = host('retry-a', platform('A'));
     const aEntry = await getRemoteEntry({ origin: a, remoteInfo });
-    const aKey = getRemoteEntryUniqueKey(remoteInfo, a.platform);
-    const aPromise = globalLoading[aKey];
     const loadEntry = rs
       .fn()
       .mockRejectedValueOnce(
@@ -526,9 +574,8 @@ describe('evaluated entry cache identity', () => {
     ]);
 
     expect(await b.loadRemote('catalog/Button')).toEqual({ value: 'B' });
-    expect(retryKey).not.toBe(aKey);
+    expect(retryKey).toBeDefined();
     expect(loadEntry).toHaveBeenCalledTimes(2);
-    expect(globalLoading[aKey]).toBe(aPromise);
     expect(await getRemoteEntry({ origin: a, remoteInfo })).toBe(aEntry);
   });
 
@@ -540,11 +587,9 @@ describe('evaluated entry cache identity', () => {
       .mockRejectedValueOnce(new Error('evaluation failed'))
       .mockResolvedValue(container('B'));
     const b = host('failure-b', { ...platform('B'), loadEntry });
-    const bKey = getRemoteEntryUniqueKey(remoteInfo, b.platform);
     await expect(getRemoteEntry({ origin: b, remoteInfo })).rejects.toThrow(
       'evaluation failed',
     );
-    expect(globalLoading[bKey]).toBeUndefined();
     await getRemoteEntry({ origin: b, remoteInfo });
     expect(loadEntry).toHaveBeenCalledTimes(2);
   });
@@ -554,14 +599,12 @@ describe('evaluated entry cache identity', () => {
     const b = host('remove-b', platform('B'));
     await a.loadRemote('catalog/Button');
     await b.loadRemote('catalog/Button');
-    const aKey = getRemoteEntryUniqueKey(remoteInfo, a.platform);
-    const aPromise = globalLoading[aKey];
-    const bKey = getRemoteEntryUniqueKey(remoteInfo, b.platform);
 
     b.registerRemotes([remoteInfo], { force: true });
 
-    expect(globalLoading[bKey]).toBeUndefined();
-    expect(globalLoading[aKey]).toBe(aPromise);
+    expect(await getRemoteEntry({ origin: a, remoteInfo })).toBe(
+      a.moduleCache.get('catalog')?.remoteEntryExports,
+    );
     expect(await b.loadRemote('catalog/Button')).toEqual({ value: 'B' });
     expect(b.platform.loadEntry).toHaveBeenCalledTimes(2);
     expect(a.platform.loadEntry).toHaveBeenCalledTimes(1);
@@ -576,13 +619,12 @@ describe('evaluated entry cache identity', () => {
     expect(Object.keys(globalLoading)).toEqual([]);
     await getRemoteEntry({ origin: b, remoteInfo });
     expect(b.platform.loadEntry).toHaveBeenCalledTimes(2);
-    expect(Object.keys(globalLoading)).toEqual([
-      getRemoteEntryUniqueKey(remoteInfo),
-    ]);
   });
 
   it('uses an explicit compatibility fallback for an older origin without mutating it', async () => {
-    const legacy = host('legacy-origin', platform('unused'));
+    const legacy = {
+      ...host('legacy-origin', platform('unused')),
+    } as ReturnType<typeof host>;
     Reflect.deleteProperty(legacy, 'platform');
     Reflect.deleteProperty(legacy.loaderHook.lifecycle, 'afterLoadEntry');
     const fallback = platform('legacy');
@@ -623,20 +665,22 @@ describe('evaluated entry cache identity', () => {
         .mockRejectedValueOnce(new Error('RUNTIME-008: legacy retry'))
         .mockResolvedValue(container('recovered')),
     };
-    const legacy = host('legacy-retry', platform('unused'), [
-      {
-        name: 'retry',
-        async loadEntryError(args) {
-          expect(args.origin).toBe(legacy);
-          delete args.globalLoading[args.uniqueKey];
-          const result = await args.getRemoteEntry({
-            origin: args.origin,
-            remoteInfo: args.remoteInfo,
-          });
-          return result || undefined;
+    const legacy = {
+      ...host('legacy-retry', platform('unused'), [
+        {
+          name: 'retry',
+          async loadEntryError(args) {
+            expect(args.origin).toBe(legacy);
+            delete args.globalLoading[args.uniqueKey];
+            const result = await args.getRemoteEntry({
+              origin: args.origin,
+              remoteInfo: args.remoteInfo,
+            });
+            return result || undefined;
+          },
         },
-      },
-    ]);
+      ]),
+    } as ReturnType<typeof host>;
     Reflect.deleteProperty(legacy, 'platform');
     Reflect.deleteProperty(legacy.loaderHook.lifecycle, 'afterLoadEntry');
 

@@ -1,9 +1,5 @@
 import { describe, it, expect, rs, beforeEach, afterEach } from '@rstest/core';
-import {
-  getRemoteEntry,
-  getRemoteEntryUniqueKey,
-  getRemoteInfo,
-} from '../src/utils/load';
+import { getRemoteEntry, getRemoteInfo } from '../src/utils/load';
 import { ModuleFederation } from '../src';
 import { globalLoading, resetFederationGlobalInfo } from '../src/global';
 import {
@@ -497,17 +493,13 @@ describe('getRemoteEntry - globalLoading rejection cache', () => {
       name: 'cached-success-remote',
       entry: 'https://remote.test/cached-success.js',
     });
-    const uniqueKey = getRemoteEntryUniqueKey(remoteInfo);
 
     const first = await getRemoteEntry({ origin, remoteInfo });
-    const cached = globalLoading[uniqueKey];
     const second = await getRemoteEntry({ origin, remoteInfo });
 
     expect(first).toBe(container);
     expect(second).toBe(container);
     expect(attempts).toBe(1);
-    expect(globalLoading[uniqueKey]).toBe(cached);
-    await expect(cached).resolves.toBe(container);
   });
 
   it('shares one in-flight promise across concurrent callers', async () => {
@@ -533,14 +525,9 @@ describe('getRemoteEntry - globalLoading rejection cache', () => {
       name: 'concurrent-cache-remote',
       entry: 'https://remote.test/concurrent-cache.js',
     });
-    const uniqueKey = getRemoteEntryUniqueKey(remoteInfo);
 
     const firstPromise = getRemoteEntry({ origin, remoteInfo });
     const secondPromise = getRemoteEntry({ origin, remoteInfo });
-    const inFlight = globalLoading[uniqueKey];
-
-    // getRemoteEntry is async, so callers get distinct wrappers around the same cache entry.
-    expect(inFlight).toBeInstanceOf(Promise);
     expect(attempts).toBe(1);
 
     resolveLoad(container);
@@ -548,7 +535,6 @@ describe('getRemoteEntry - globalLoading rejection cache', () => {
 
     expect(first).toBe(container);
     expect(second).toBe(container);
-    expect(globalLoading[uniqueKey]).toBe(inFlight);
     expect(attempts).toBe(1);
   });
 
@@ -577,19 +563,18 @@ describe('getRemoteEntry - globalLoading rejection cache', () => {
       name: 'retry-after-reject-remote',
       entry: 'https://remote.test/retry-after-reject.js',
     });
-    const uniqueKey = getRemoteEntryUniqueKey(remoteInfo);
 
     const firstError = await getRemoteEntry({ origin, remoteInfo }).catch(
       (error) => error,
     );
     expect(firstError).toBeInstanceOf(Error);
     expect(firstError.message).toContain('transient remote-entry failure');
-    expect(globalLoading[uniqueKey]).toBeUndefined();
 
     const second = await getRemoteEntry({ origin, remoteInfo });
     expect(second).toBe(container);
     expect(attempts).toBe(2);
-    await expect(globalLoading[uniqueKey]).resolves.toBe(container);
+    expect(await getRemoteEntry({ origin, remoteInfo })).toBe(container);
+    expect(attempts).toBe(2);
   });
 
   it('does not poison the cache after a permanent failure', async () => {
@@ -611,7 +596,6 @@ describe('getRemoteEntry - globalLoading rejection cache', () => {
       name: 'permanent-failure-remote',
       entry: 'https://remote.test/permanent-failure.js',
     });
-    const uniqueKey = getRemoteEntryUniqueKey(remoteInfo);
 
     const firstError = await getRemoteEntry({ origin, remoteInfo }).catch(
       (error) => error,
@@ -623,7 +607,6 @@ describe('getRemoteEntry - globalLoading rejection cache', () => {
     expect(firstError.message).toContain('permanent failure #1');
     expect(secondError.message).toContain('permanent failure #2');
     expect(attempts).toBe(2);
-    expect(globalLoading[uniqueKey]).toBeUndefined();
   });
 
   it('does not let an older rejection delete a newer deferred request', async () => {
@@ -669,7 +652,6 @@ describe('getRemoteEntry - globalLoading rejection cache', () => {
       name: 'identity-check-remote',
       entry: 'https://remote.test/identity-check.js',
     });
-    const uniqueKey = getRemoteEntryUniqueKey(remoteInfo);
 
     const firstError = await getRemoteEntry({ origin, remoteInfo }).catch(
       (error) => error,
@@ -677,12 +659,11 @@ describe('getRemoteEntry - globalLoading rejection cache', () => {
 
     expect(firstError.message).toContain('first request failed');
     expect(attempts).toBe(2);
-    const newerInFlight = globalLoading[uniqueKey];
-    expect(newerInFlight).toBeInstanceOf(Promise);
+    const newerInFlight = getRemoteEntry({ origin, remoteInfo });
+    expect(attempts).toBe(2);
 
     resolveSecond(container);
     await expect(newerInFlight).resolves.toBe(container);
-    expect(globalLoading[uniqueKey]).toBe(newerInFlight);
     expect(attempts).toBe(2);
   });
 });
