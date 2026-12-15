@@ -34,6 +34,8 @@ export function createScript(info: {
   onErrorCallback?: (error: Error) => void;
   attrs?: Record<string, any>;
   needDeleteScript?: boolean;
+  /** Set to false when a separate evaluator must run its own script hook. */
+  reuse?: boolean;
   createScriptHook?: CreateScriptHookDom;
 }): { script: HTMLScriptElement; needAttach: boolean } {
   // Retrieve the existing script element by its src attribute
@@ -41,7 +43,8 @@ export function createScript(info: {
   let needAttach = true;
   let timeout = 20000;
   let timeoutId: NodeJS.Timeout;
-  const scripts = document.getElementsByTagName('script');
+  const scripts =
+    info.reuse === false ? [] : document.getElementsByTagName('script');
 
   for (let i = 0; i < scripts.length; i++) {
     const s = scripts[i];

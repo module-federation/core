@@ -26,6 +26,17 @@ describe('createScript', () => {
     expect(needAttach).toBe(false);
   });
 
+  it('can evaluate a second script independently at the same URL', () => {
+    const url = 'https://example.com/script.js';
+    const pending = document.createElement('script');
+    pending.src = url;
+    document.head.appendChild(pending);
+    const { script, needAttach } = createScript({ url, reuse: false });
+    expect(needAttach).toBe(true);
+    expect(script).not.toBe(pending);
+    script.onload?.(new Event('load'));
+  });
+
   it('should set attributes on the script element', () => {
     const url = 'https://example.com/script.js';
     const cb = jest.fn();
