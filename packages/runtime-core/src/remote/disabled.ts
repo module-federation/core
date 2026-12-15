@@ -1,6 +1,5 @@
-import { createHooks } from '../utils/hooks/createHooks';
+import { createRemoteHooks } from '../utils/hooks/handlerHooks';
 import type { RemoteCapability, RemoteHandlerContract } from '../type';
-import { AsyncHook, PluginSystem } from '../utils/hooks';
 import { DisabledSnapshotHandler } from '../plugins/snapshot/disabled';
 
 const REMOTE_DISABLED_MESSAGE =
@@ -13,12 +12,7 @@ export class UnavailableRemoteModule {
 }
 
 export class DisabledRemoteHandler implements RemoteHandlerContract {
-  // getRemoteEntry emits loadEntry for shared fallback entries, which load without remotes.
-  hooks: RemoteHandlerContract['hooks'] = new PluginSystem(
-    createHooks({
-      loadEntry: [AsyncHook],
-    }) as RemoteHandlerContract['hooks']['lifecycle'],
-  );
+  hooks = createRemoteHooks();
 
   formatAndRegisterRemote() {
     return [];

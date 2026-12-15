@@ -57,60 +57,33 @@ const fullSnapshot =
       }
     : snapshot;
 
-// Each check stays inline so the bundler folds it at parse time and drops the
-// unused capability import.
-const legacyCapabilities = (): ResolvedCapabilities => ({
-  shared:
-    typeof FEDERATION_OPTIMIZE_NO_SHARED === 'boolean' &&
-    FEDERATION_OPTIMIZE_NO_SHARED
-      ? disabledShared
-      : shared,
-  remote:
-    typeof FEDERATION_OPTIMIZE_NO_REMOTE === 'boolean' &&
-    FEDERATION_OPTIMIZE_NO_REMOTE
-      ? disabledRemote
-      : remote,
-  snapshot:
-    (typeof FEDERATION_OPTIMIZE_NO_REMOTE === 'boolean' &&
-      FEDERATION_OPTIMIZE_NO_REMOTE) ||
-    (typeof FEDERATION_OPTIMIZE_NO_SNAPSHOT_PLUGIN === 'boolean' &&
-      FEDERATION_OPTIMIZE_NO_SNAPSHOT_PLUGIN)
-      ? undefined
-      : fullSnapshot,
-  platform:
-    typeof FEDERATION_OPTIMIZE_NO_REMOTE === 'boolean' &&
-    FEDERATION_OPTIMIZE_NO_REMOTE &&
-    typeof FEDERATION_OPTIMIZE_NO_SHARED === 'boolean' &&
-    FEDERATION_OPTIMIZE_NO_SHARED
-      ? unavailablePlatform
-      : universal,
-});
-
 export class ModuleFederation extends FederationCore {
   constructor(userOptions: UserOptions) {
-    const capabilities = legacyCapabilities();
-    const available: Partial<ResolvedCapabilities> = { ...capabilities };
-    // Keep disabled-handler identity out of the shared base. These inline
-    // legacy checks can disappear from full-runtime consumer builds.
-    if (
-      typeof FEDERATION_OPTIMIZE_NO_SHARED === 'boolean' &&
-      FEDERATION_OPTIMIZE_NO_SHARED
-    ) {
-      available.shared = undefined;
-    }
-    if (
+    const noRemote =
       typeof FEDERATION_OPTIMIZE_NO_REMOTE === 'boolean' &&
-      FEDERATION_OPTIMIZE_NO_REMOTE
-    ) {
-      available.remote = undefined;
-      if (
-        typeof FEDERATION_OPTIMIZE_NO_SHARED === 'boolean' &&
-        FEDERATION_OPTIMIZE_NO_SHARED
-      ) {
-        available.platform = undefined;
-      }
-    }
-    super(userOptions, capabilities, available);
+      FEDERATION_OPTIMIZE_NO_REMOTE;
+    const noShared =
+      typeof FEDERATION_OPTIMIZE_NO_SHARED === 'boolean' &&
+      FEDERATION_OPTIMIZE_NO_SHARED;
+    const noSnapshot =
+      typeof FEDERATION_OPTIMIZE_NO_SNAPSHOT_PLUGIN === 'boolean' &&
+      FEDERATION_OPTIMIZE_NO_SNAPSHOT_PLUGIN;
+    const available: Partial<ResolvedCapabilities> = {
+      remote: noRemote ? undefined : remote,
+      shared: noShared ? undefined : shared,
+      snapshot: noRemote || noSnapshot ? undefined : fullSnapshot,
+      platform: noRemote && noShared ? undefined : universal,
+    };
+    super(
+      userOptions,
+      {
+        remote: available.remote || disabledRemote,
+        shared: available.shared || disabledShared,
+        snapshot: available.snapshot,
+        platform: available.platform || unavailablePlatform,
+      },
+      available,
+    );
   }
 }
 
