@@ -53,3 +53,49 @@ const b = consumer(
 assert.equal(await a.loadRemote('catalog/first'), 'A');
 assert.equal(await b.loadRemote('catalog/second'), 'B');
 assert.equal(await a.loadRemote('catalog/third'), 'A');
+
+// Hold the original response until the public runtime has loaded its
+// replacement. A lock on the global name would deadlock this sequence.
+const originalFetch = globalThis.fetch;
+const oldUrl = 'https://example.test/old.js';
+const newUrl = 'https://example.test/new.js';
+let release;
+let started;
+const pending = new Promise((resolve) => {
+  release = resolve;
+});
+const requested = new Promise((resolve) => {
+  started = resolve;
+});
+try {
+  globalThis.fetch = async (url) => {
+    if (url === oldUrl) {
+      started();
+      await pending;
+      return new Response(
+        "module.exports = { init() {}, get: async () => () => 'old' }",
+      );
+    }
+    assert.equal(url, newUrl);
+    return new Response(
+      "module.exports = { init() {}, get: async () => () => 'new' }",
+    );
+  };
+  const host = new ModuleFederation({
+    name: 'failover',
+    remotes: [{ name: 'store', entry: oldUrl }],
+  });
+  const old = host.loadRemote('store/value');
+  await requested;
+  host.registerRemotes([{ name: 'store', entry: newUrl }], { force: true });
+  assert.equal(await host.loadRemote('store/value'), 'new');
+  const replacement = globalThis.store;
+  release();
+  assert.equal(await old, 'old');
+  assert.equal(globalThis.store, replacement);
+  assert.equal(await host.loadRemote('store/next'), 'new');
+} finally {
+  release();
+  globalThis.fetch = originalFetch;
+  delete globalThis.store;
+}

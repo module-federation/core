@@ -164,6 +164,121 @@ describe('FederationKernel', () => {
     );
   });
 
+  it('lets registration hooks resolve manifests before validating the batch', async () => {
+    const manifest = { name: 'app', entry: 'https://example.test/app.json' };
+    const seen: string[] = [];
+    const loadEntry = rs.fn(async () => ({
+      init: rs.fn(),
+      get: async () => () => 'resolved',
+    }));
+    const kernel = new FederationKernel(
+      {
+        name: 'registration-resolver',
+        remotes: [manifest],
+        plugins: [
+          {
+            name: 'rewrite',
+            beforeRegisterRemote({ remote }) {
+              seen.push(remote.name);
+              if ('entry' in remote) remote.entry = remoteInfo.entry;
+            },
+          },
+        ],
+      },
+      {
+        remote,
+        platform: {
+          isBrowser: () => false,
+          loadScript: async () => undefined,
+          loadEntry,
+        },
+      },
+    );
+    kernel.initOptions({
+      name: kernel.name,
+      remotes: [{ ...manifest, name: 'second' }],
+    });
+    kernel.registerRemotes([{ ...manifest, name: 'third' }]);
+    expect(seen).toEqual(['app', 'second', 'third']);
+    expect(await kernel.loadRemote('app/Button')).toBe('resolved');
+    expect(loadEntry).toHaveBeenCalledWith(
+      expect.objectContaining({
+        remoteInfo: expect.objectContaining({ entry: remoteInfo.entry }),
+      }),
+    );
+  });
+
+  it('keeps a working container when a later registration hook produces a manifest', async () => {
+    const registered = rs.fn();
+    const kernel = new FederationKernel(
+      {
+        name: 'batch',
+        remotes: [remoteInfo],
+        plugins: [
+          {
+            name: 'rewrite',
+            beforeRegisterRemote({ remote }) {
+              if (remote.name === 'second' && 'entry' in remote)
+                remote.entry = 'https://example.test/app.json';
+            },
+            registerRemote: registered,
+          },
+        ],
+      },
+      { remote },
+    );
+    kernel.initRawContainer('app', remoteInfo.entry, {
+      init: rs.fn(),
+      get: () => async () => 'original',
+    });
+    expect(() =>
+      kernel.registerRemotes(
+        [
+          { name: 'app', entry: 'https://example.test/new.js' },
+          { name: 'second', entry: 'https://example.test/second.js' },
+        ],
+        { force: true },
+      ),
+    ).toThrow('requires the snapshot capability');
+    expect(registered).toHaveBeenCalledTimes(1);
+    expect(kernel.options.remotes).toEqual([remoteInfo]);
+    expect(await kernel.loadRemote('app/Button')).toBe('original');
+  });
+
+  it('checks aliases before evicting earlier replacements', () => {
+    const kernel = new FederationKernel(
+      { name: 'alias', remotes: [remoteInfo] },
+      { remote },
+    );
+    expect(() =>
+      kernel.registerRemotes(
+        [
+          { ...remoteInfo, entry: 'https://example.test/new.js' },
+          { ...remoteInfo, name: 'second', alias: 'ap' },
+        ],
+        { force: true },
+      ),
+    ).toThrow('not allowed to be the prefix');
+    expect(kernel.options.remotes).toEqual([remoteInfo]);
+  });
+
+  it('keeps legacy disabled sharing registration a no-op', () => {
+    globalThis.FEDERATION_OPTIMIZE_NO_SHARED = true;
+    try {
+      const host = new ModuleFederation({
+        name: 'legacy-disabled',
+        remotes: [],
+      });
+      host.registerShared({ answer: { version: '1.0.0', lib: () => 42 } });
+      expect(host.options.shared).toEqual({});
+      expect(() => host.loadShareSync('answer')).toThrow(
+        'Shared dependency loading is disabled',
+      );
+    } finally {
+      delete globalThis.FEDERATION_OPTIMIZE_NO_SHARED;
+    }
+  });
+
   it('lets an explicit resolver turn a manifest into a script without snapshot plugins', async () => {
     const loadEntry = rs.fn(async () => ({
       init: rs.fn(),

@@ -22,7 +22,7 @@ const initializers = [
 
 describe('instance lifecycle after a global reset', () => {
   it.each(initializers)(
-    'uses the last successful %s init for instance helpers',
+    'preserves the %s default selection policy when reusing an instance',
     (kind, initialize) => {
       const name = 'versioned-' + kind;
       const a = initialize({ name, version: '1', remotes: [] });
@@ -31,8 +31,10 @@ describe('instance lifecycle after a global reset', () => {
       registerRemotes([
         { name: 'catalog', entry: 'https://example.test/entry.js' },
       ]);
-      expect(a.options.remotes[0].name).toBe('catalog');
-      expect(b.options.remotes).toEqual([]);
+      const [active, other] = kind === 'public' ? [b, a] : [a, b];
+      expect(getInstance()).toBe(active);
+      expect(active.options.remotes[0].name).toBe('catalog');
+      expect(other.options.remotes).toEqual([]);
       resetFederationGlobalInfo();
       expect(getInstance()).toBeNull();
       expect(() => registerRemotes([])).toThrow('RUNTIME-009');
