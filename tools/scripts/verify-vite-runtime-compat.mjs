@@ -50,9 +50,10 @@ assert(
   'Expected --plugin=current or --plugin=rfc',
 );
 
-// Verified against the published manifests on 2026-12-01. Both plugin versions
-// declare Vite 7 and 8 peers. The RFC author reviewed the 1.21.6 integration.
-const plugins = { current: '1.25.1', rfc: '1.21.6' };
+const plugins = {
+  current: { version: '1.26.0', externalHostExposes: true },
+  rfc: { version: '1.21.6', externalHostExposes: false },
+};
 const bundlers = {
   7: { vite: '7.3.8', rollup: '4.69.2' },
   8: { vite: '8.4.0', rolldown: '1.3.4' },
@@ -101,8 +102,9 @@ try {
   );
   for (const [major, versions] of Object.entries(bundlers)) {
     if (viteFilter && viteFilter !== major) continue;
-    for (const [plugin, version] of Object.entries(plugins)) {
+    for (const [plugin, profile] of Object.entries(plugins)) {
       if (pluginFilter && pluginFilter !== plugin) continue;
+      const { version, externalHostExposes } = profile;
       const id = `vite${major}-${plugin}${publishedRuntimeControl ? '-published-runtime-control' : ''}`;
       const consumer = join(scratch, id);
       const report = join(reports, id);
@@ -116,6 +118,7 @@ try {
         storeDir: join(scratch, 'store'),
         dependencies: {
           '@module-federation/vite': version,
+          '@module-federation/vite-provider': `npm:@module-federation/vite@${plugins.current.version}`,
           ...versions,
           playwright: '1.65.1',
           'mf-compat-shared': 'file:./shared',
@@ -140,6 +143,7 @@ try {
         id,
         publishedRuntimeControl,
         plugin: version,
+        providerPlugin: plugins.current.version,
         ...versions,
         node: process.versions.node,
         packages: Object.fromEntries(
@@ -159,6 +163,7 @@ try {
         [
           'run.mjs',
           report,
+          ...(externalHostExposes ? ['--expose-host'] : []),
           ...(publishedRuntimeControl ? ['--published-runtime-control'] : []),
         ],
         {

@@ -7,20 +7,18 @@ node tools/scripts/verify-vite-runtime-compat.mjs artifacts/node20-compat artifa
 node tools/scripts/verify-vite-runtime-compat.mjs artifacts/node20-compat artifacts/vite-runtime-compat --vite=8 --with-browser-deps
 ```
 
-The harness installs each consumer outside the workspace with pnpm, forces the packed runtime, runtime-core, SDK, and error-code packages throughout the dependency graph, and executes Chromium. It never substitutes repository source aliases for published package exports. `--plugin=current` and `--plugin=rfc` select one integrator version; both run by default. Browser operating-system dependency installation is opt-in through `--with-browser-deps`.
+The harness installs each consumer outside the workspace with pnpm, forces the packed runtime, runtime-core, SDK, and error-code packages throughout the dependency graph, and executes Chromium. It never substitutes repository source aliases for published package exports. `--plugin=current` and `--plugin=rfc` select one plugin profile. Both profiles run by default. Browser operating-system dependency installation is opt-in through `--with-browser-deps`.
 
 ## Version scope
 
-Versions were verified from their npm registry manifests on December 1, 2026:
+Both profiles run on Vite 7.3.8 with esbuild and Rollup 4.69.2, and on Vite 8.4.0 with Rolldown 1.3.4.
 
-| Integrator                       | Vite  | Optimizer / production bundler |
-| -------------------------------- | ----- | ------------------------------ |
-| `@module-federation/vite` 1.25.1 | 7.3.8 | esbuild / Rollup 4.69.2        |
-| `@module-federation/vite` 1.25.1 | 8.4.0 | Rolldown 1.3.4                 |
-| `@module-federation/vite` 1.21.6 | 7.3.8 | esbuild / Rollup 4.69.2        |
-| `@module-federation/vite` 1.21.6 | 8.4.0 | Rolldown 1.3.4                 |
+| Profile   | External host plugin | Remote and other apps | Host exposes a module |
+| --------- | -------------------- | --------------------- | --------------------- |
+| `current` | 1.26.0               | 1.26.0                | Yes                   |
+| `rfc`     | 1.26.0               | 1.21.6                | No                    |
 
-Both published plugin manifests accept Vite 7 and 8. Version 1.21.6 corresponds to the [integrator source reviewed in RFC #5036](https://github.com/module-federation/vite/blob/ae75516387f4f5771bae2cdd584299c64cfee477/package.json); [1.25.1](https://github.com/module-federation/vite/releases/tag/1.25.1) was current when this fixture was added. This is coverage of those supported versions, not a claim to exercise every version in the plugin's peer range. Vite 8's optimizer and build use Rolldown; Vite 7 provides the existing esbuild/Rollup path.
+The `rfc` profile keeps the [plugin reviewed in RFC #5036](https://github.com/module-federation/vite/blob/ae75516387f4f5771bae2cdd584299c64cfee477/package.json) for the remote, ordinary apps, and library probe. Both profiles use `@module-federation/vite` 1.26.0 for the external host. This version [waits for the host to publish the runtime](https://github.com/module-federation/vite/pull/1604) before importing the remote entry.
 
 ## Complete integration checks
 
@@ -28,7 +26,7 @@ Each cell starts independent host and remote development servers, loads their re
 
 Assertions require remote value `42`, local shared value `40`, shared object identity across host and remote, a preserved application alias, valid root/helpers/core exports, and the public runtime's initialized instance. Separate public API applications exercise the old Vite all-off and no-snapshot defines in development and production, including literal enabled-operation results and disabled-operation errors.
 
-The external-runtime host uses the published `provideExternalRuntime` implementation; the remote uses the published `externalRuntime` shim. Version 1.21.6 explicitly restricts providers to pure consumers, so its host exposes no modules. Version 1.25.1 permits exposing providers, and that host exposes its own module. Every version requires one providing constructor, early publication before `beforeInit`, and successful consumption of the external remote. Version 1.25.1 additionally consumes the exposing host. The report records `externalHostExposes` alongside the exact plugin version; both configurations retain all 20 browser results per cell.
+The host enables `provideExternalRuntime` and the remote enables `externalRuntime`. Both profiles check that the host publishes the runtime before `beforeInit`, that only one constructor is used, and that the host can load the remote. The `current` profile also loads the host's exposed module. The report records `providerPlugin`, `externalHostExposes`, and all 20 browser results for each combination.
 
 ## External provider boundary
 
@@ -57,7 +55,7 @@ node tools/scripts/verify-vite-runtime-compat.mjs artifacts/node20-compat artifa
 
 This control does not consume the checkout's archives or certify its runtime. Its separate report directories and provenance mark `publishedRuntimeControl: true`. A control failure remains a failure and retains the same emitted assets and browser diagnostics. The ordinary compatibility matrix continues to require all 20 results per cell from the checkout's packed packages.
 
-CI runs the historical-plugin control after a failed Vite 8 matrix and uploads both sets of evidence. The primary matrix remains required; a control result cannot turn that failure into a passing gate. Version 2.9.3 is the recorded older-family baseline, not the exact dependency pinned by every tested Vite plugin.
+CI runs the control with the `rfc` profile after a failed Vite 8 matrix and uploads both sets of evidence. A passing control cannot override a failed compatibility check.
 
 ## Evidence
 
