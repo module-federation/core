@@ -8,6 +8,7 @@ if (!globalThis.__EXPERIMENTS_OPTIMIZATION_CASE__) {
   const readOutput = (filename) =>
     fs.readFileSync(path.join(__dirname, filename), 'utf-8');
   const countOccurrences = (source, marker) => source.split(marker).length - 1;
+  const nodeLoaderMarker = 'Failed to load Node.js entry for remote';
 
   const webRemoteEntry = readOutput('remoteEntry-web.js');
   const nodeRemoteEntry = readOutput('remoteEntry-node.js');
@@ -56,25 +57,25 @@ if (!globalThis.__EXPERIMENTS_OPTIMIZATION_CASE__) {
   it('should eliminate snapshot plugins from the web optimized CJS bundle', () => {
     expect(webRemoteEntry).not.toContain('snapshot-plugin');
     expect(webRemoteEntry).not.toContain('generate-preload-assets-plugin');
-    expect(webRemoteEntry).not.toContain('attrs:{name');
+    expect(webRemoteEntry).not.toContain(nodeLoaderMarker);
   });
 
   it('should preserve node loading and snapshot plugins in the node CJS bundle', () => {
     expect(nodeRemoteEntry).toContain('snapshot-plugin');
     expect(nodeRemoteEntry).toContain('generate-preload-assets-plugin');
-    expect(nodeRemoteEntry).toContain('attrs:{name');
+    expect(nodeRemoteEntry).toContain(nodeLoaderMarker);
   });
 
   it('should eliminate snapshot plugins from the web optimized ESM bundle', () => {
     expect(webRemoteEntryEsm).not.toContain('snapshot-plugin');
     expect(webRemoteEntryEsm).not.toContain('generate-preload-assets-plugin');
-    expect(webRemoteEntryEsm).not.toContain('attrs:{name');
+    expect(webRemoteEntryEsm).not.toContain(nodeLoaderMarker);
   });
 
   it('should preserve node loading and snapshot plugins in the node ESM bundle', () => {
     expect(nodeRemoteEntryEsm).toContain('snapshot-plugin');
     expect(nodeRemoteEntryEsm).toContain('generate-preload-assets-plugin');
-    expect(nodeRemoteEntryEsm).toContain('attrs:{name');
+    expect(nodeRemoteEntryEsm).toContain(nodeLoaderMarker);
   });
 
   it('should eliminate the remote handler but keep the remotes adapter its remote modules call', () => {
