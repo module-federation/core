@@ -44,7 +44,6 @@ import type { RemoteHandler } from './remote';
 import type { SharedHandler } from './shared';
 import type { SnapshotHandler } from './plugins/snapshot/SnapshotHandler';
 import { DEFAULT_SCOPE } from './constant';
-import { SHARED_DISABLED_MESSAGE } from './shared/disabled';
 
 type BridgeHookContext = object;
 type BridgeHookResult = {
@@ -500,14 +499,6 @@ export class FederationCore {
   }
 
   registerShared(shared: UserOptions['shared']) {
-    if (
-      this.capabilities &&
-      !this.capabilities.shared &&
-      shared &&
-      Object.keys(shared).length
-    ) {
-      throw new Error(SHARED_DISABLED_MESSAGE);
-    }
     this.sharedHandler.registerShared(this.options, {
       ...this.options,
       shared,
