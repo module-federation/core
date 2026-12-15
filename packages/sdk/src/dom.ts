@@ -1,9 +1,4 @@
-import type {
-  CreateLinkHookDom,
-  CreateLinkHookReturnDom,
-  CreateScriptHookDom,
-  CreateScriptHookReturnDom,
-} from './types';
+import type { CreateLinkHookDom, CreateScriptHookDom } from './types';
 import { warn } from './utils';
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export async function safeWrapper<T extends (...args: Array<any>) => any>(
@@ -28,6 +23,65 @@ export function isStaticResourcesEqual(url1: string, url2: string): boolean {
   return relativeUrl1 === relativeUrl2;
 }
 
+function observeAsset(
+  element: HTMLScriptElement | HTMLLinkElement,
+  info: {
+    url: string;
+    cb?: (value: void | PromiseLike<void>) => void;
+    onErrorCallback?: (error: Error) => void;
+  },
+  timeout: number,
+  remove = true,
+  finishScript?: () => Error | null,
+) {
+  type Completion = (event: Event | string) => unknown;
+  const complete = (
+    previous: Completion | null,
+    event: Event | string,
+    timedOut = false,
+  ) => {
+    clearTimeout(timer);
+    const executionError = finishScript?.();
+    element.onload = element.onerror = null;
+    if (remove) safeWrapper(() => element.parentNode?.removeChild(element));
+    const notify = () => {
+      if (timedOut || (typeof event !== 'string' && event?.type === 'error')) {
+        const kind = finishScript ? 'Script' : 'Link';
+        const name = kind + 'NetworkError';
+        const reason = finishScript
+          ? 'the script URL is unreachable or the server returned an error (network failure, 404, CORS, etc.)'
+          : 'the URL is unreachable or the server returned an error.';
+        const failure = new Error(
+          !timedOut
+            ? `${name}: Failed to load ${kind.toLowerCase()} "${info.url}" - ${reason}`
+            : `${name}: ${kind} "${info.url}" timed out.`,
+        );
+        failure.name = name;
+        info.onErrorCallback?.(failure);
+      } else if (executionError) info.onErrorCallback?.(executionError);
+      else info.cb?.();
+    };
+    const result = previous?.(event);
+    // Existing script handlers may finish asynchronously. Links have
+    // always notified synchronously, even when their handler returns a promise.
+    if (finishScript && result instanceof Promise) {
+      return result.then((value) => {
+        notify();
+        return value;
+      });
+    }
+    notify();
+    return result;
+  };
+  const handler = (previous: Completion | null) => {
+    const run = (event: Event | string) => complete(previous, event);
+    return finishScript ? async (event: Event | string) => run(event) : run;
+  };
+  element.onerror = handler(element.onerror as Completion | null);
+  element.onload = handler(element.onload as Completion | null);
+  const timer = setTimeout(() => complete(null, 'timeout', true), timeout);
+}
+
 export function createScript(info: {
   url: string;
   cb?: (value: void | PromiseLike<void>) => void;
@@ -42,7 +96,6 @@ export function createScript(info: {
   let script: HTMLScriptElement | null = null;
   let needAttach = true;
   let timeout = 20000;
-  let timeoutId: NodeJS.Timeout;
   const scripts =
     info.reuse === false ? [] : document.getElementsByTagName('script');
 
@@ -60,20 +113,12 @@ export function createScript(info: {
     const attrs = info.attrs;
     script = document.createElement('script');
     script.type = attrs?.['type'] === 'module' ? 'module' : 'text/javascript';
-    let createScriptRes: CreateScriptHookReturnDom = undefined;
-    if (info.createScriptHook) {
-      createScriptRes = info.createScriptHook(info.url, info.attrs);
-
-      if (createScriptRes instanceof HTMLScriptElement) {
-        script = createScriptRes;
-      } else if (typeof createScriptRes === 'object') {
-        if ('script' in createScriptRes && createScriptRes.script) {
-          script = createScriptRes.script;
-        }
-        if ('timeout' in createScriptRes && createScriptRes.timeout) {
-          timeout = createScriptRes.timeout;
-        }
-      }
+    const createScriptRes = info.createScriptHook?.(info.url, attrs);
+    if (createScriptRes && createScriptRes instanceof HTMLScriptElement) {
+      script = createScriptRes;
+    } else if (createScriptRes) {
+      script = createScriptRes.script || script;
+      timeout = createScriptRes.timeout || timeout;
     }
     if (!script.src) {
       script.src = info.url;
@@ -112,62 +157,11 @@ export function createScript(info: {
     window.addEventListener('error', executionErrorHandler);
   }
 
-  const onScriptComplete = async (
-    prev: OnErrorEventHandler | GlobalEventHandlers['onload'] | null,
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    event: any,
-  ): Promise<void> => {
-    clearTimeout(timeoutId);
-    if (executionErrorHandler) {
+  observeAsset(script, info, timeout, info.needDeleteScript, () => {
+    if (executionErrorHandler)
       window.removeEventListener('error', executionErrorHandler);
-    }
-    const onScriptCompleteCallback = () => {
-      if (event?.type === 'error') {
-        const networkError = new Error(
-          event?.isTimeout
-            ? `ScriptNetworkError: Script "${info.url}" timed out.`
-            : `ScriptNetworkError: Failed to load script "${info.url}" - the script URL is unreachable or the server returned an error (network failure, 404, CORS, etc.)`,
-        );
-        networkError.name = 'ScriptNetworkError';
-        info?.onErrorCallback && info?.onErrorCallback(networkError);
-      } else if (executionError) {
-        // Script fetched OK (onload fired) but IIFE threw during execution.
-        info?.onErrorCallback && info?.onErrorCallback(executionError);
-      } else {
-        info?.cb && info?.cb();
-      }
-    };
-
-    // Prevent memory leaks in IE.
-    if (script) {
-      script.onerror = null;
-      script.onload = null;
-      safeWrapper(() => {
-        const { needDeleteScript = true } = info;
-        if (needDeleteScript) {
-          script?.parentNode && script.parentNode.removeChild(script);
-        }
-      });
-      if (prev && typeof prev === 'function') {
-        const result = (prev as any)(event);
-        if (result instanceof Promise) {
-          const res = await result;
-          onScriptCompleteCallback();
-          return res;
-        }
-        onScriptCompleteCallback();
-        return result;
-      }
-    }
-    onScriptCompleteCallback();
-  };
-
-  script.onerror = onScriptComplete.bind(null, script.onerror);
-  script.onload = onScriptComplete.bind(null, script.onload);
-
-  timeoutId = setTimeout(() => {
-    onScriptComplete(null, { type: 'error', isTimeout: true });
-  }, timeout);
+    return executionError;
+  });
 
   return { script, needAttach };
 }
@@ -186,7 +180,6 @@ export function createLink(info: {
   let link: HTMLLinkElement | null = null;
   let needAttach = true;
   let timeout = 20000;
-  let timeoutId: NodeJS.Timeout | undefined;
   const links = document.getElementsByTagName('link');
   for (let i = 0; i < links.length; i++) {
     const l = links[i];
@@ -207,27 +200,13 @@ export function createLink(info: {
     link = document.createElement('link');
     link.setAttribute('href', info.url);
 
-    let createLinkRes: CreateLinkHookReturnDom = undefined;
-    let shouldApplyAttrs = true;
     const attrs = info.attrs;
-
-    if (info.createLinkHook) {
-      createLinkRes = info.createLinkHook(info.url, attrs);
-      if (createLinkRes instanceof HTMLLinkElement) {
-        link = createLinkRes;
-        shouldApplyAttrs = false;
-      } else if (typeof createLinkRes === 'object') {
-        if ('link' in createLinkRes && createLinkRes.link) {
-          link = createLinkRes.link;
-          shouldApplyAttrs = false;
-        }
-        if ('timeout' in createLinkRes && createLinkRes.timeout) {
-          timeout = createLinkRes.timeout;
-        }
-      }
-    }
-
-    if (attrs && shouldApplyAttrs) {
+    const result = info.createLinkHook?.(info.url, attrs);
+    const options =
+      result && result instanceof HTMLLinkElement ? { link: result } : result;
+    timeout = options?.timeout || timeout;
+    if (options?.link) link = options.link;
+    else if (attrs) {
       Object.keys(attrs).forEach((name) => {
         if (link && !link.getAttribute(name)) {
           link.setAttribute(name, attrs[name]);
@@ -243,53 +222,7 @@ export function createLink(info: {
     return { link, needAttach };
   }
 
-  const onLinkComplete = (
-    prev: OnErrorEventHandler | GlobalEventHandlers['onload'] | null,
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    event: any,
-  ): void => {
-    if (timeoutId) {
-      clearTimeout(timeoutId);
-    }
-    const onLinkCompleteCallback = () => {
-      if (event?.type === 'error') {
-        const linkError = new Error(
-          event?.isTimeout
-            ? `LinkNetworkError: Link "${info.url}" timed out.`
-            : `LinkNetworkError: Failed to load link "${info.url}" - the URL is unreachable or the server returned an error.`,
-        );
-        linkError.name = 'LinkNetworkError';
-        info?.onErrorCallback && info?.onErrorCallback(linkError);
-      } else {
-        info?.cb && info?.cb();
-      }
-    };
-    // Prevent memory leaks in IE.
-    if (link) {
-      link.onerror = null;
-      link.onload = null;
-      safeWrapper(() => {
-        const { needDeleteLink = true } = info;
-        if (needDeleteLink) {
-          link?.parentNode && link.parentNode.removeChild(link);
-        }
-      });
-      if (prev) {
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        const res = (prev as any)(event);
-        onLinkCompleteCallback();
-        return res;
-      }
-    }
-    onLinkCompleteCallback();
-  };
-
-  link.onerror = onLinkComplete.bind(null, link.onerror);
-  link.onload = onLinkComplete.bind(null, link.onload);
-  timeoutId = setTimeout(() => {
-    onLinkComplete(null, { type: 'error', isTimeout: true });
-  }, timeout);
-
+  observeAsset(link, info, timeout, info.needDeleteLink);
   return { link, needAttach };
 }
 
