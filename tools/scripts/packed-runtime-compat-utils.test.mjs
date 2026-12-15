@@ -17,6 +17,12 @@ function fixture(t) {
 
 test('detects opt-in and major policies from actual option declarations', (t) => {
   const file = join(fixture(t), 'schema.json');
+  for (const enabled of [true, false]) {
+    const composedRuntime = { type: 'boolean', default: enabled };
+    const experiments = { properties: { composedRuntime } };
+    writeFileSync(file, JSON.stringify({ properties: { experiments } }));
+    assert.equal(detectReleasePolicy(file), enabled ? 'major' : 'minor');
+  }
   for (const [schema, expected] of [
     [
       {

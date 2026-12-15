@@ -26,10 +26,10 @@ export function detectReleasePolicy(schemaFile) {
     properties && typeof properties === 'object',
     `Missing experiments properties: ${schemaFile}`,
   );
-  return Object.hasOwn(properties, 'composedRuntime') ||
-    Object.hasOwn(schema.definitions || {}, 'composedRuntime')
-    ? 'minor'
-    : 'major';
+  const option =
+    properties.composedRuntime ?? schema.definitions?.composedRuntime;
+  // Both releases expose the flag. The major keeps it as an opt-out.
+  return option === undefined || option.default === true ? 'major' : 'minor';
 }
 
 /** Read actual packed manifests, rather than assuming archive filenames. */

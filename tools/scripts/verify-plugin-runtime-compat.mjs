@@ -136,13 +136,13 @@ try {
       expectedSnapshot: false,
       experiments: { optimization: { disableSnapshot: true } },
     });
+    row('current-plugin-older-runtime-experiment-off', {
+      pluginDirectory: current,
+      runtimeDirectory: legacy,
+      expectedMode: 'legacy',
+      experiments: { composedRuntime: false },
+    });
     if (releasePolicy === 'minor') {
-      row('current-plugin-older-runtime-experiment-off', {
-        pluginDirectory: current,
-        runtimeDirectory: legacy,
-        expectedMode: 'legacy',
-        experiments: { composedRuntime: false },
-      });
       row('current-plugin-older-runtime-fallback', {
         pluginDirectory: current,
         runtimeDirectory: legacy,
@@ -151,16 +151,17 @@ try {
         experiments: { composedRuntime: true },
       });
     } else {
-      for (const externalRuntime of [false, true]) {
-        row(
-          `current-plugin-older-runtime-${externalRuntime ? 'external' : 'default'}-rejected`,
-          {
-            pluginDirectory: current,
-            runtimeDirectory: legacy,
-            expectedMode: 'rejected',
-            experiments: externalRuntime ? { externalRuntime: true } : {},
-          },
-        );
+      for (const [mode, experiments] of Object.entries({
+        default: {},
+        enabled: { composedRuntime: true },
+        external: { externalRuntime: true },
+      })) {
+        row(`current-plugin-older-runtime-${mode}-rejected`, {
+          pluginDirectory: current,
+          runtimeDirectory: legacy,
+          expectedMode: 'rejected',
+          experiments,
+        });
       }
     }
   }
@@ -193,7 +194,7 @@ try {
   }
   assert.equal(
     report.rows.length,
-    10,
+    releasePolicy === 'minor' ? 10 : 14,
     'Every compiler and version direction must execute',
   );
   const failures = report.rows.filter((row) => !row.passed);

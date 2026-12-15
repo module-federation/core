@@ -15,9 +15,10 @@ node tools/scripts/verify-plugin-runtime-compat.mjs \
   --output artifacts/plugin-runtime-compat.json
 ```
 
-By default, the harness reads the checkout's Enhanced plugin schema: the
-`composedRuntime` option selects the minor opt-in policy, and its removal selects
-the major policy. A missing or malformed schema fails instead of guessing.
+The harness reads the checkout's Enhanced plugin schema. The minor release
+requires an explicit opt-in. The major release declares `composedRuntime` with
+`default: true` and keeps `false` as an opt-out. A missing or malformed
+experiments schema fails the check.
 `--release-policy minor|major` can override that choice when consuming artifacts
 from another checkout. The flag states the acceptance policy; it does not patch
 or simulate a different plugin implementation. CI runs each policy on its
@@ -33,14 +34,14 @@ versions, package roots, compiled module graph, diagnostics, and runtime results
 
 For both Webpack and Rspack, the matrix covers:
 
-| Row                                                               | Required behavior                                                            |
-| ----------------------------------------------------------------- | ---------------------------------------------------------------------------- |
-| Current plugin and current runtime                                | Composed control executes.                                                   |
-| Published older plugin and current runtime                        | Existing full bootstrap executes and retains the complete runtime namespace. |
-| Published older plugin, current runtime, legacy `disableSnapshot` | The old define still disables the snapshot capability.                       |
-| Opt-in plugin and older runtime, experiment off                   | Existing full bootstrap executes.                                            |
-| Opt-in plugin and older runtime, experiment on                    | Missing composition exports select a diagnosed full-runtime fallback.        |
-| Major plugin and older runtime, default or `externalRuntime`      | Missing composition exports fail with the named export-contract diagnostic.  |
+| Row                                                                   | Required behavior                                                            |
+| --------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
+| Current plugin and current runtime                                    | Composed control executes.                                                   |
+| Published older plugin and current runtime                            | Existing full bootstrap executes and retains the complete runtime namespace. |
+| Published older plugin, current runtime, legacy `disableSnapshot`     | The old define still disables the snapshot capability.                       |
+| Current plugin and older runtime, experiment off                      | Existing full bootstrap executes on both release lines.                      |
+| Opt-in plugin and older runtime, experiment on                        | Missing composition exports select a diagnosed full-runtime fallback.        |
+| Major plugin and older runtime, default, enabled or `externalRuntime` | Missing composition exports fail with the named export-contract diagnostic.  |
 
 Successful rows compile a real host and remote, fetch the remote entry over local
 HTTP, and execute literal remote/shared values. They assert one shared-module

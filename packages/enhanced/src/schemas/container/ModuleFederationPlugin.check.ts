@@ -464,7 +464,7 @@ const t = {
         type: 'object',
         properties: {
           asyncStartup: { type: 'boolean' },
-          composedRuntime: { type: 'boolean' },
+          composedRuntime: { type: 'boolean', default: !0 },
           externalRuntime: { type: 'boolean' },
           provideExternalRuntime: { type: 'boolean' },
           optimization: {

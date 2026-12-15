@@ -980,6 +980,7 @@ export default {
           description:
             'Set to false to use the full runtime. Composition is enabled by default.',
           type: 'boolean',
+          default: true,
         },
         externalRuntime: {
           description:
