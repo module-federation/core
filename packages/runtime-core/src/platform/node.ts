@@ -1,64 +1,47 @@
 import { loadScriptNode } from '@module-federation/sdk/node';
-import type { ModuleFederation } from '../index';
-import { getRemoteEntryExports } from '../global';
-import type { NodePlatform, RemoteInfo, ResourceLoadContext } from '../type';
+import type { NodePlatform, LoadEntryOptions } from '../type';
 import { error } from '../utils/logger';
-import { handleRemoteEntryLoaded } from '../utils/load';
+import { loadGlobalEntry } from '../utils/load';
 
 export async function loadEntryNode({
   remoteInfo,
   loaderHook,
   resourceContext,
-}: {
-  remoteInfo: RemoteInfo;
-  loaderHook: ModuleFederation['loaderHook'];
-  resourceContext?: ResourceLoadContext;
-}) {
+}: LoadEntryOptions) {
   const { entry, entryGlobalName: globalName, name, type } = remoteInfo;
-  const { entryExports: remoteEntryExports } = getRemoteEntryExports(
-    name,
-    globalName,
-  );
+  return loadGlobalEntry(remoteInfo, () =>
+    loadScriptNode(entry, {
+      attrs: { name, globalName, type },
+      loaderHook: {
+        createScriptHook: (url: string, attrs: Record<string, any> = {}) => {
+          const res = loaderHook.lifecycle.createScript.emit({
+            url,
+            attrs,
+            remoteInfo,
+            resourceContext: resourceContext
+              ? {
+                  ...resourceContext,
+                  url,
+                }
+              : undefined,
+          });
 
-  if (remoteEntryExports) {
-    return remoteEntryExports;
-  }
+          if (!res) return;
 
-  return loadScriptNode(entry, {
-    attrs: { name, globalName, type },
-    loaderHook: {
-      createScriptHook: (url: string, attrs: Record<string, any> = {}) => {
-        const res = loaderHook.lifecycle.createScript.emit({
-          url,
-          attrs,
-          remoteInfo,
-          resourceContext: resourceContext
-            ? {
-                ...resourceContext,
-                url,
-              }
-            : undefined,
-        });
+          if ('url' in res) {
+            return res;
+          }
 
-        if (!res) return;
-
-        if ('url' in res) {
-          return res;
-        }
-
-        return;
+          return;
+        },
       },
-    },
-  })
-    .then(() => {
-      return handleRemoteEntryLoaded(name, globalName, entry);
-    })
-    .catch((e) => {
-      const msg = e instanceof Error ? e.message : String(e);
-      error(
-        `Failed to load Node.js entry for remote "${name}" from "${entry}". ${msg}`,
-      );
-    });
+    }),
+  ).catch((e) => {
+    const msg = e instanceof Error ? e.message : String(e);
+    error(
+      `Failed to load Node.js entry for remote "${name}" from "${entry}". ${msg}`,
+    );
+  });
 }
 
 export const node: NodePlatform = {

@@ -44,6 +44,7 @@ import type { RemoteHandler } from './remote';
 import type { SharedHandler } from './shared';
 import type { SnapshotHandler } from './plugins/snapshot/SnapshotHandler';
 import { DEFAULT_SCOPE } from './constant';
+import { SHARED_DISABLED_MESSAGE } from './shared/disabled';
 
 type BridgeHookContext = object;
 type BridgeHookResult = {
@@ -101,7 +102,7 @@ export class FederationCore {
   snapshotHandler: SnapshotHandler;
   sharedHandler: SharedHandler;
   remoteHandler: RemoteHandler;
-  platform: Platform;
+  declare readonly platform: Platform;
   readonly capabilities: Readonly<Partial<ResolvedCapabilities>>;
   shareScopeMap: ShareScopeMap;
   loaderHook = new PluginSystem(
@@ -344,10 +345,14 @@ export class FederationCore {
 
     this.name = userOptions.name;
     this.options = defaultOptions;
-    this.platform = platform;
+    Object.defineProperty(this, 'platform', {
+      value: platform,
+      enumerable: true,
+    });
     const handlers = remote.create(this);
     validate?.remote(handlers);
     this.snapshotHandler = handlers.snapshot as SnapshotHandler;
+    handlers.remote.validateRemotes?.(userOptions.remotes, userOptions.plugins);
     const sharedHandler = shared.create(this);
     validate?.shared(sharedHandler);
     // A disabled capability hands back its contract-only stand-in; the
@@ -366,6 +371,10 @@ export class FederationCore {
     if (userOptions.name && userOptions.name !== this.options.name) {
       error(getShortErrorMsg(RUNTIME_010, runtimeDescMap));
     }
+    this.remoteHandler.validateRemotes?.(
+      userOptions.remotes,
+      userOptions.plugins,
+    );
     this.registerPlugins(userOptions.plugins);
     const options = this.formatOptions(this.options, userOptions);
 
@@ -491,6 +500,14 @@ export class FederationCore {
   }
 
   registerShared(shared: UserOptions['shared']) {
+    if (
+      this.capabilities &&
+      !this.capabilities.shared &&
+      shared &&
+      Object.keys(shared).length
+    ) {
+      throw new Error(SHARED_DISABLED_MESSAGE);
+    }
     this.sharedHandler.registerShared(this.options, {
       ...this.options,
       shared,
