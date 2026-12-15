@@ -1,6 +1,6 @@
 import { FederationCore, unavailablePlatform } from './core';
 import { disabledRemote } from './remote/disabled';
-import { disabledShared } from './shared/disabled';
+import { disabledShared, SHARED_DISABLED_MESSAGE } from './shared/disabled';
 import { assertCapabilityMethods } from './utils/composition';
 import type {
   Capabilities,
@@ -45,6 +45,13 @@ const validateHandlers = {
 };
 
 class Kernel extends FederationCore {
+  override registerShared(shared: UserOptions['shared']) {
+    if (!this.capabilities.shared && shared && Object.keys(shared).length) {
+      throw new Error(SHARED_DISABLED_MESSAGE);
+    }
+    super.registerShared(shared);
+  }
+
   constructor(userOptions: UserOptions, capabilities: Capabilities = {}) {
     const resolved = {
       shared: capabilities.shared || disabledShared,

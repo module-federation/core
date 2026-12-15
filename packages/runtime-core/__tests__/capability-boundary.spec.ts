@@ -4,7 +4,7 @@ import { promisify } from 'node:util';
 import { describe, expect, it } from '@rstest/core';
 
 describe('runtime capability boundaries', () => {
-  it('releases short-lived hosts and isolates Node script rewrites', async () => {
+  it('releases short-lived hosts and isolates Node rewrites and replacements', async () => {
     await promisify(execFile)(process.execPath, [
       '--expose-gc',
       path.join(__dirname, 'fixtures/entry-lifetime.mjs'),
