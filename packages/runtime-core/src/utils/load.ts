@@ -2,6 +2,7 @@ import { composeKeyWithSeparator } from '@module-federation/sdk/core';
 import { DEFAULT_REMOTE_TYPE, DEFAULT_SCOPE } from '../constant';
 import type { ModuleFederation } from '../index';
 import {
+  CurrentGlobal,
   ENTRY_CACHE_STATE,
   globalLoading,
   getRemoteEntryExports,
@@ -48,7 +49,14 @@ type HookEvaluator = {
 export type EntryCacheState = {
   privateCaches: WeakMap<object, typeof globalLoading>;
   claimedEntries: WeakSet<RemoteEntryExports>;
-  publishing: Map<string, EntryPromise>;
+  publishing: Map<
+    string,
+    {
+      pending: number;
+      owner?: WeakSet<RemoteInfo>;
+      published?: RemoteEntryExports;
+    }
+  >;
   evaluators: WeakMap<ModuleFederation, HookEvaluator>;
   loads: WeakMap<
     EntryPromise,
@@ -121,37 +129,61 @@ export function isEsmRemoteType(type: RemoteInfo['type']): boolean {
 }
 
 export async function loadGlobalEntry(
-  { name, entryGlobalName, entry }: RemoteInfo,
-  load: () => Promise<void>,
+  remoteInfo: RemoteInfo,
+  load: (
+    capture: (exports?: RemoteEntryExports) => void,
+    concurrent: boolean,
+  ) => Promise<void>,
 ): Promise<RemoteEntryExports> {
+  const { name, entryGlobalName, entry } = remoteInfo;
   const { claimedEntries, publishing } = entryCacheState();
   const read = () => getRemoteEntryExports(name, entryGlobalName);
-  const { remoteEntryKey } = read();
-  for (;;) {
-    const pending = publishing.get(remoteEntryKey);
-    if (!pending) break;
-    await pending.catch(() => undefined);
+  const { remoteEntryKey, entryExports: previous } = read();
+  let slot = publishing.get(remoteEntryKey);
+  if (!slot) {
+    if (previous && !claimedEntries.has(previous)) return previous;
+    slot = { pending: 0, published: previous };
+    publishing.set(remoteEntryKey, slot);
   }
-  const previous = read().entryExports;
-  if (previous && !claimedEntries.has(previous)) return previous;
-
-  const loading = load().then(() => {
-    const result = read().entryExports;
-    if (!result || result === previous) {
+  const publication = slot;
+  // A distinct token for each evaluation, even when callers reuse remoteInfo.
+  // An older pending load must not keep a completed owner's metadata alive.
+  const owner = new WeakSet([remoteInfo]);
+  publication.owner = owner;
+  publication.pending++;
+  let result: RemoteEntryExports | undefined;
+  try {
+    // Capture synchronously in the transport callback. Another script can
+    // overwrite the global before the next promise continuation runs.
+    await load((exports) => {
+      const value = exports ?? read().entryExports;
+      if (
+        !value ||
+        (typeof value !== 'object' && typeof value !== 'function') ||
+        (!exports && value === publication.published)
+      )
+        return;
+      result = value;
+      claimedEntries.add(value);
+      if (owner === publication.owner) {
+        publication.published = value;
+        if (exports) Reflect.set(CurrentGlobal, remoteEntryKey, value);
+      } else if (!exports) {
+        // A retired DOM script already wrote the global. Only its caller
+        // should see that result, even if the replacement finished first.
+        Reflect.set(CurrentGlobal, remoteEntryKey, publication.published);
+      }
+    }, publication.pending > 1);
+    if (!result) {
       error(RUNTIME_001, runtimeDescMap, {
         remoteName: name,
         remoteEntryUrl: entry,
         remoteEntryKey,
       });
     }
-    claimedEntries.add(result);
     return result;
-  });
-  publishing.set(remoteEntryKey, loading);
-  try {
-    return await loading;
   } finally {
-    publishing.delete(remoteEntryKey);
+    if (--publication.pending === 0) publishing.delete(remoteEntryKey);
   }
 }
 
@@ -184,6 +216,15 @@ export function removeRemoteEntry(
   remoteInfo: RemoteInfo,
 ): void {
   const state = entryCacheState();
+  const { remoteEntryKey, entryExports } = getRemoteEntryExports(
+    remoteInfo.name,
+    remoteInfo.entryGlobalName,
+  );
+  const publication = state.publishing.get(remoteEntryKey);
+  if (publication?.owner?.has(remoteInfo)) {
+    publication.owner = undefined;
+    publication.published = entryExports;
+  }
   const hooks = state.evaluators.get(origin);
   if (hooks) {
     const entries = state.privateCaches.get(hooks);

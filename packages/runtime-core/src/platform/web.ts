@@ -1,4 +1,4 @@
-import { loadScript } from '@module-federation/sdk/core';
+import { createScript, loadScript } from '@module-federation/sdk/core';
 import { RUNTIME_008, runtimeDescMap } from '@module-federation/error-codes';
 import type { Platform, RemoteEntryExports, LoadEntryOptions } from '../type';
 import { error } from '../utils/logger';
@@ -96,34 +96,44 @@ async function loadEntryScript({
 }: LoadEntryOptions): Promise<RemoteEntryExports> {
   const { name, entry } = remoteInfo;
   const url = getEntryUrl ? getEntryUrl(entry) : entry;
-  return loadGlobalEntry(remoteInfo, () =>
-    loadScript(url, {
-      attrs: {},
-      createScriptHook: (url, attrs) => {
-        const res = loaderHook.lifecycle.createScript.emit({
-          url,
-          attrs,
-          remoteInfo,
-          resourceContext: resourceContext
-            ? {
-                ...resourceContext,
-                url,
-              }
-            : undefined,
-        });
+  return loadGlobalEntry(remoteInfo, (capture, concurrent) =>
+    new Promise<void>((resolve, reject) => {
+      const { script, needAttach } = createScript({
+        url,
+        attrs: { fetchpriority: 'high' },
+        reuse: !concurrent,
+        cb: () => {
+          capture();
+          resolve();
+        },
+        onErrorCallback: reject,
+        createScriptHook: (url, attrs) => {
+          const res = loaderHook.lifecycle.createScript.emit({
+            url,
+            attrs,
+            remoteInfo,
+            resourceContext: resourceContext
+              ? {
+                  ...resourceContext,
+                  url,
+                }
+              : undefined,
+          });
 
-        if (!res) return;
+          if (!res) return;
 
-        if (res instanceof HTMLScriptElement) {
-          return res;
-        }
+          if (res instanceof HTMLScriptElement) {
+            return res;
+          }
 
-        if ('script' in res || 'timeout' in res) {
-          return res;
-        }
+          if ('script' in res || 'timeout' in res) {
+            return res;
+          }
 
-        return;
-      },
+          return;
+        },
+      });
+      if (needAttach) document.head.appendChild(script);
     }).catch((loadError: unknown) => {
       const originalMsg =
         loadError instanceof Error ? loadError.message : String(loadError);
