@@ -13,11 +13,7 @@ import runtimePlugin, {
   setupWebpackRequirePatching,
   nodeRuntimeImportCache,
 } from '../runtimePlugin';
-import type {
-  ModuleFederationRuntimePlugin,
-  ModuleFederation,
-  Federation,
-} from '@module-federation/runtime';
+import type { ModuleFederation, Federation } from '@module-federation/runtime';
 
 declare global {
   interface Global {
@@ -125,11 +121,8 @@ const mockModule = {
 } as any;
 
 describe('runtimePlugin', () => {
-  let plugin: ModuleFederationRuntimePlugin;
-
   beforeEach(() => {
     jest.clearAllMocks();
-    plugin = runtimePlugin();
   });
 
   // Tests for individual utility functions
@@ -1144,12 +1137,54 @@ describe('runtimePlugin', () => {
   // Original tests
   describe('Plugin structure', () => {
     it('should return a plugin with the correct name', () => {
-      expect(plugin.name).toBe('node-federation-plugin');
+      expect(runtimePlugin().name).toBe('node-federation-plugin');
     });
 
     it('should have a beforeInit hook', () => {
-      expect(typeof plugin.beforeInit).toBe('function');
+      expect(typeof runtimePlugin().beforeInit).toBe('function');
     });
+  });
+
+  it('loads SSR chunks when another bundle already registered the Node plugin', async () => {
+    const previous = (global as any).__webpack_require__;
+    const fetchChunk = jest
+      .fn()
+      .mockResolvedValue(
+        new Response(
+          'exports.ids = ["checkout"]; exports.modules = { page: () => 42 };',
+        ),
+      );
+    const instance = {
+      loaderHook: { lifecycle: { fetch: { emit: fetchChunk } } },
+    };
+    const bundle = {
+      ...mockWebpackRequire,
+      p: 'http://localhost:3002/_next/static/ssr/',
+      u: () => 'checkout.js',
+      f: { readFileVm: jest.fn() },
+      m: {} as Record<string, () => number>,
+      federation: {
+        ...mockWebpackRequire.federation,
+        instance: undefined as typeof instance | undefined,
+      },
+    };
+    try {
+      (global as any).__webpack_require__ = bundle;
+      require('fs').existsSync.mockReturnValue(false);
+      runtimePlugin();
+      bundle.federation.instance = instance;
+      const promises: Promise<unknown>[] = [];
+      bundle.f.readFileVm('checkout', promises);
+      await Promise.all(promises);
+
+      expect(fetchChunk).toHaveBeenCalledWith(
+        'http://localhost:3002/_next/static/ssr/checkout.js',
+        {},
+      );
+      expect(bundle.m.page()).toBe(42);
+    } finally {
+      (global as any).__webpack_require__ = previous;
+    }
   });
 
   describe('beforeInit hook', () => {
@@ -1187,45 +1222,22 @@ describe('runtimePlugin', () => {
         } as unknown as ModuleFederation,
       } as any;
 
-      if (plugin.beforeInit) {
-        const result = plugin.beforeInit(mockArgs);
-        expect(result).toBe(mockArgs);
-      }
+      expect(runtimePlugin().beforeInit?.(mockArgs)).toBe(mockArgs);
     });
 
-    it('should patch webpack chunk loading handlers', () => {
-      // Make sure __webpack_require__.f is initialized with require and readFileVm
-      (global as any).__webpack_require__.f = {
-        require: jest.fn(),
-        readFileVm: jest.fn(),
-      };
+    it('patches both webpack chunk loading handlers at bundle startup', () => {
+      const webpackRequire = (global as any).__webpack_require__;
+      const readFileVm = jest.fn();
+      const requireChunk = jest.fn();
+      webpackRequire.f = { require: requireChunk, readFileVm };
+      const loadScript = webpackRequire.l;
 
-      const mockArgs = {
-        origin: {
-          loaderHook: {
-            lifecycle: {
-              fetch: {
-                emit: jest.fn().mockResolvedValue(null),
-              },
-            },
-          },
-        } as unknown as ModuleFederation,
-      } as any;
+      runtimePlugin();
 
-      if (plugin.beforeInit) {
-        plugin.beforeInit(mockArgs);
-
-        expect(typeof (global as any).__webpack_require__.l).toBe('function');
-        // The beforeInit function should have patched these handlers
-        expect((global as any).__webpack_require__.f.require).toBeDefined();
-        expect(typeof (global as any).__webpack_require__.f.require).toBe(
-          'function',
-        );
-        expect((global as any).__webpack_require__.f.readFileVm).toBeDefined();
-        expect(typeof (global as any).__webpack_require__.f.readFileVm).toBe(
-          'function',
-        );
-      }
+      expect(webpackRequire.l).not.toBe(loadScript);
+      expect(webpackRequire.f.require).not.toBe(requireChunk);
+      expect(webpackRequire.f.readFileVm).not.toBe(readFileVm);
+      expect(webpackRequire.f.require).toBe(webpackRequire.f.readFileVm);
     });
   });
 
@@ -1261,9 +1273,7 @@ describe('runtimePlugin', () => {
         } as unknown as ModuleFederation,
       } as any;
 
-      if (plugin.beforeInit) {
-        plugin.beforeInit(mockArgs);
-      }
+      runtimePlugin().beforeInit?.(mockArgs);
     });
 
     it('should handle loading remote script via webpack_require.l', async () => {
@@ -1348,9 +1358,7 @@ describe('runtimePlugin', () => {
         } as unknown as ModuleFederation,
       } as any;
 
-      if (plugin.beforeInit) {
-        plugin.beforeInit(mockArgs);
-      }
+      runtimePlugin().beforeInit?.(mockArgs);
     });
 
     it('should resolve file paths correctly', () => {
@@ -1403,9 +1411,7 @@ describe('runtimePlugin', () => {
         } as unknown as ModuleFederation,
       } as any;
 
-      if (plugin.beforeInit) {
-        plugin.beforeInit(mockArgs);
-      }
+      runtimePlugin().beforeInit?.(mockArgs);
     });
 
     it('should set up webpack require correctly', () => {
@@ -1450,9 +1456,7 @@ describe('runtimePlugin', () => {
         } as unknown as ModuleFederation,
       } as any;
 
-      if (plugin.beforeInit) {
-        plugin.beforeInit(mockArgs);
-      }
+      runtimePlugin().beforeInit?.(mockArgs);
     });
 
     afterEach(() => {
@@ -1508,9 +1512,7 @@ describe('runtimePlugin', () => {
         } as unknown as ModuleFederation,
       } as any;
 
-      if (plugin.beforeInit) {
-        plugin.beforeInit(mockArgs);
-      }
+      runtimePlugin().beforeInit?.(mockArgs);
     });
 
     it('should load remote entries correctly', () => {

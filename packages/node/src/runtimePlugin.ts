@@ -515,24 +515,23 @@ export const setupWebpackRequirePatching = (
 };
 
 export default function (): ModuleFederationRuntimePlugin {
+  // Each evaluated webpack bundle owns its loaders. A shared federation
+  // instance runs only the first plugin's beforeInit hook.
+  let origin: ModuleFederation | undefined;
+  if (typeof __webpack_require__ !== 'undefined') {
+    setupScriptLoader();
+    const context = {
+      get origin() {
+        return origin ?? __webpack_require__.federation.instance;
+      },
+    };
+    setupWebpackRequirePatching(setupChunkHandler({}, context));
+  }
+
   return {
     name: 'node-federation-plugin',
     beforeInit(args) {
-      // Patch webpack chunk loading handlers
-      (() => {
-        // Create the chunk tracking object
-        const installedChunks: { [key: string]: any } = {};
-
-        // Set up webpack script loader
-        setupScriptLoader();
-
-        // Create and set up the chunk handler
-        const handle = setupChunkHandler(installedChunks, args);
-
-        // Patch webpack require
-        setupWebpackRequirePatching(handle);
-      })();
-
+      origin = args.origin;
       return args;
     },
   };
