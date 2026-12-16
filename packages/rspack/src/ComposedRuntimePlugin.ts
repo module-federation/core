@@ -173,7 +173,6 @@ export class ComposedRuntimePlugin {
       this._native.bundlerRuntime,
       this._native.runtimeTools,
     );
-    // Any competing user root alias keeps authority over the native alias.
     for (const entry of [
       ...bundlerEntries,
       ...[RUNTIME, exactRoot].filter(
@@ -201,8 +200,7 @@ export class ComposedRuntimePlugin {
       ),
     };
     if (nativeOwnsRuntimeAlias && runtimeAliasKey) {
-      // Native's package prefix alias points at one file. Restrict the redirect
-      // to the root so public subpaths keep their package export resolution.
+      // Redirect only the package root so subpaths still resolve through exports.
       delete composedAliases[runtimeAliasKey];
       composedAliases[exactRoot] = runtimeEntry;
     }

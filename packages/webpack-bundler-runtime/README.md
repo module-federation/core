@@ -1,7 +1,21 @@
 # `@module-federation/webpack-bundler-runtime`
 
-- Extract the build runtime and combine it with the internal runtime
-- Used with webpack/rspack
+Webpack and Rspack use this package to initialize federation, load remotes and share dependencies.
+
+## Choosing an entry
+
+Webpack and Rspack use `@module-federation/webpack-bundler-runtime/compose` by default. Its `createFederation` function installs the adapters and capabilities selected for the build. The generated `federation.runtime` provides `init`, `createInstance` and the methods from `@module-federation/runtime/instance`, including `getInstance`, `loadRemote` and `loadShare`.
+
+Set `experiments.composedRuntime: false` if a plugin reads constructors or `loadScriptNode` from the generated object. Use the same setting to reuse an older instance with the same name and version when it lacks capability metadata. If the installed runtime packages predate composition, the plugins warn and select the full bootstrap.
+
+Direct package imports keep the full runtime namespace. The package root honors legacy adapter flags. Bundler integrations can import either the federation object or its runtime namespace.
+
+```ts
+import federation, { runtime } from '@module-federation/webpack-bundler-runtime';
+
+const instance = runtime.getInstance();
+const adapters = federation.bundlerRuntime;
+```
 
 ## Shared tree-shaking snapshots
 
@@ -24,23 +38,4 @@ If no snapshot matches, `treeShaking.get` keeps the configured local getter and
 the existing tree-shaking status stays unchanged. The wrapped `get` still loads
 the full fallback entry.
 
-## Usage
-
-The package needs to be used with webpack/rspack bundler. It exports a federation object with runtime, instance, bundlerRuntime, initOptions, attachShareScopeMap, and bundlerRuntimeOptions. The root honors legacy adapter flags and preserves the full runtime namespace as both the named `runtime` export and the default object's `runtime` property. `@module-federation/webpack-bundler-runtime/compose` exports `createFederation`, which the plugins use to build a federation object from only the adapters and capabilities a build needs.
-
-Webpack and Rspack use the composed entry by default. Its `runtime` exposes `init`, `createInstance`, and the methods from `@module-federation/runtime/instance`, including `getInstance`, `loadRemote`, and `loadShare`. These calls use the selected capabilities. Set `experiments.composedRuntime: false` if an integration needs the entire namespace on the generated object. Plugins warn and use the full bootstrap when the installed runtime packages predate composition. If the page already has an older instance with the same name and version, use the full bootstrap to reuse it when its capabilities cannot be verified.
-
-Direct package imports need no configuration. Use `import * as runtime from '@module-federation/runtime'` for the full API or `import federation from '@module-federation/webpack-bundler-runtime'` for the full federation object and its `federation.runtime` namespace.
-
-After referencing, mount it to the corresponding bundler runtime, and then use the corresponding api/instance.
-
-- example
-
-```ts
-import federation from '@module-federation/webpack-bundler-runtime';
-
-__webpack_require__.federation = federation;
-
-__webpack_require__.f.remotes = __webpack_require__.federation.remotes(options);
-__webpack_require__.f.consumes = __webpack_require__.federation.remotes(options);
-```
+The full bootstrap can read snapshots through `helpers.global` on an older external runtime provider. The composed bootstrap imports the lookup directly from the kernel.

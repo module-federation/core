@@ -276,7 +276,6 @@ export async function getRemoteEntry(params: {
   }
   const identity = evaluatorIdentity(platform, origin);
   const { cache, key: uniqueKey } = entrySlot(remoteInfo, identity);
-  // Completion observers remain live even when the evaluation hooks are frozen.
   const notify = (
     details: Omit<EntryLoadResult, 'origin' | 'remoteInfo' | 'resourceContext'>,
   ) =>
@@ -297,8 +296,8 @@ export async function getRemoteEntry(params: {
 
   if (!cache[uniqueKey]) {
     const loadEntryHook = origin.remoteHandler?.hooks.lifecycle.loadEntry;
-    // Keep the selected evaluation pipeline stable while the entry is in
-    // flight. Later registrations affect future loads; observers remain live.
+    // Snapshot evaluation hooks for this load. Completion observers can
+    // still register while the entry is loading.
     const loaderHook = snapshotLoaderHook(origin.loaderHook);
     const loading = (
       loadEntryHook?.emit({

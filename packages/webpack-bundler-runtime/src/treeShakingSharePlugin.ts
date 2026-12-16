@@ -47,7 +47,6 @@ export function createTreeShakingSharePlugin(
         });
       });
 
-      // read snapshot to override re-shake getter
       const hostGlobalSnapshot = getHostSnapshot({
         name: origin.name,
         version: version,
@@ -112,11 +111,9 @@ export function createTreeShakingSharePlugin(
                 entry: secondarySharedTreeShakingEntry,
                 type: libraryType,
                 entryGlobalName: secondarySharedTreeShakingName,
-                // current not used
                 shareScope: 'default',
               },
             });
-            // TODO: add errorLoad hook ?
             // @ts-ignore
             await shareEntry.init(
               origin,

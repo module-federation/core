@@ -108,7 +108,7 @@ The workflow also measures the full default consumer against `origin/main`, inde
 
 ### Legacy bundler compatibility
 
-`pnpm run ci:local --only=runtime-compat` builds and packs the actual packages, then installs isolated consumers. The plugin matrix pairs pinned published older Enhanced/Rspack plugins with the new runtime family, and new plugins with the older family. It also tests each host against a remote built by the other version and checks that both use the same shared singleton. The family is checked by its actual export contract, without a speculative minimum release number.
+`pnpm run ci:local --only=runtime-compat` builds and packs the actual packages, then installs isolated consumers. The plugin matrix pairs pinned published older Enhanced/Rspack plugins with the new runtime family, and new plugins with the older family. It also tests each host against a remote built by the other version and checks that both use the same shared singleton. The plugins check the installed exports to decide whether the packages support composition.
 
 The Vite matrix uses the published integration with Vite 7/Rollup and Vite 8/Rolldown. It exercises cold and warm dependency prebundling, production browser execution, public runtime helpers, legacy defines, and external-provider lifecycles. These checks cover compatibility with the existing Vite integration; they do not introduce a Vite composition generator.
 
@@ -120,6 +120,12 @@ Node loaders use `instance.platform.loadScriptNode` when the instance has a plat
 
 Shared fallback and secondary re-shake entry loading also preserve the owning `federation.runtime.getRemoteEntry` provider for older instances without a platform. The public runtime-core root supplies its universal evaluator when loading through an older globally registered instance. Explicit instance platforms remain authoritative, and the ESM kernel still requires a platform.
 
+### Forced remote replacement
+
+When `registerRemotes` replaces a remote with `force: true`, cleanup removes the retiring remote from each of its loaded or loading shares' `useIn` lists. A share survives if another consumer remains on the list. Holding an exposed module does not register its caller as a consumer of that module's dependencies.
+
+If the host needs to preserve a remote-provided singleton, let the host finish importing it in the same share scope before replacement. A host waiting on a load started by the remote joins `useIn` only after the factory resolves. Replacing the remote sooner can leave the old screen and its replacement using different objects.
+
 ### Instance and evaluator contracts
 
 Capabilities are fixed at construction. Composed `init` validates the requested capabilities and platform before applying new options to an existing name/version instance. A compatible superset can satisfy a narrower request. If a page already registered an older instance under the same name and version, it may lack capability metadata. Use the full bootstrap during the rollout when that instance must be reused. Independently named hosts and remotes can upgrade separately. An incompatible request reports the conflicting capability or evaluator; use a distinct name or `createInstance` for an independent composition.
@@ -130,7 +136,7 @@ The entry cache shares promises across hosts with the same stable platform key. 
 
 The built-in Node and web loaders serialize scripts that publish to the same global name. A cached promise returns the exports its evaluator loaded. A different evaluator runs its own script even when another evaluator left exports in the global slot. Legacy preloads and globals supplied by plugins remain available to all hosts. Use different global names when those providers need isolation.
 
-A host without the snapshot capability can load direct script entries. A manifest or version-only remote requires a snapshot implementation or an explicit resolver. Validate new remotes before installing plugins or replacing an existing registration. If a resolver declines the entry, the loader rejects it before fetching a script.
+A host without the snapshot capability can load direct script entries. A manifest or version-only remote requires a snapshot implementation or an explicit resolver. A plugin can supply a resolver directly or return one from `apply()`. The runtime validates the resolved entries before replacing a registration. If initialization fails, it removes newly installed listeners. It cannot undo external side effects of `apply()`.
 
 ### Compiler composition contract
 
@@ -139,6 +145,8 @@ Enhanced and Rspack use the same planner and resolve the ESM exports of the sele
 Webpack and Rspack compose the runtime by default. Set `experiments.composedRuntime: false` to use the full runtime and skip composition export checks. A pre-composition runtime family triggers a warning and uses the full runtime. An incomplete composition contract still fails the build.
 
 An explicit federation plugin supplies the compiler target, runtime plugins, build ID, and external-runtime policy. Standalone plugins contribute adapter requirements in any registration order. They supply a fallback owner only if no explicit owner registers. Explicit owners must agree on the runtime family, platform, and policy.
+
+Rspack forwards `__webpack_init_sharing__` to `federation.bundlerRuntime.I`. Its bootstrap includes the share-scope adapter even when no static imports require it. Leave sharing enabled if a dynamic container needs the default share scope.
 
 Each composed build must have one bootstrap. Its outgoing dependencies must resolve to the selected implementation files. Ignored imports, replacement files, missing adapters, and foreign runtime packages fail the build. A separate import of an adapter elsewhere in the application cannot satisfy the bootstrap check.
 

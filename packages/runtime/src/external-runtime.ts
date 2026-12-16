@@ -61,8 +61,8 @@ export function assertRuntimeCapabilities(
   const capabilities = instance.capabilities;
   if (!capabilities || (!external && !options)) return;
 
-  // These readers must be compiled with the CONSUMER, not the external core:
-  // the provider's defines describe the code already present in its bundle.
+  // Compile these checks with the consumer. The provider's build flags
+  // describe its own bundle and may differ from the consumer's requirements.
   const remote =
     (external || options?.remotes?.length) &&
     !(

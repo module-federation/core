@@ -79,7 +79,6 @@ export class FederationCore {
           void
         >,
       ],
-      // maybe will change, temporarily for internal use only
       beforeInitContainer: AsyncWaterfallHook<{
         shareScope: ShareScopeMap[string];
         initScope: InitScope;
@@ -87,7 +86,6 @@ export class FederationCore {
         remoteInfo: RemoteInfo;
         origin: ModuleFederation;
       }>,
-      // maybe will change, temporarily for internal use only
       initContainer: AsyncWaterfallHook<{
         shareScope: ShareScopeMap[string];
         initScope: InitScope;
@@ -111,7 +109,6 @@ export class FederationCore {
   shareScopeMap: ShareScopeMap;
   loaderHook = new PluginSystem(
     createHooks({
-      // FIXME: may not be suitable , not open to the public yet
       getModuleInfo: [
         SyncHook<
           [
@@ -359,8 +356,8 @@ export class FederationCore {
     handlers.remote.validateRemotes?.(userOptions.remotes, userOptions.plugins);
     const sharedHandler = shared.create(this);
     validate?.shared(sharedHandler);
-    // A disabled capability hands back its contract-only stand-in; the
-    // public type keeps the full handler, as it did before capabilities.
+    // Disabled capabilities implement only the handler contract.
+    // The public API still exposes the full handler types.
     this.sharedHandler = sharedHandler as SharedHandler;
     this.remoteHandler = handlers.remote as RemoteHandler;
     this.shareScopeMap = this.sharedHandler.shareScopeMap;

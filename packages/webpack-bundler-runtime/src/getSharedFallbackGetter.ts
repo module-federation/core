@@ -59,7 +59,6 @@ export const getSharedFallbackGetter = ({
         entry: `${webpackRequire.p}${fallbackItem[0]}`,
         type: libraryType,
         entryGlobalName: fallbackItem[2],
-        // current not used
         shareScope: 'default',
       },
     })

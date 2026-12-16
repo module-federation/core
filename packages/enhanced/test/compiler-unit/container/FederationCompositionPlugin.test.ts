@@ -779,7 +779,8 @@ describe('FederationCompositionPlugin', () => {
           dts: false,
           manifest: false,
         }),
-        // Claims ModuleFederationPlugin covers it, so nothing registers the remotes need.
+        // COVERED_BY_OPTIONS skips the remotes request even though
+        // ModuleFederationPlugin has no remotes configured.
         new ContainerReferencePlugin(
           {
             remoteType: 'script',
