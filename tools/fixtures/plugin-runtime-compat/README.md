@@ -41,8 +41,9 @@ For both Webpack and Rspack, the matrix covers:
 
 Successful rows assert literal remote and shared values, one shared-module
 evaluation, and public and generated instance identity. Each host changes the
-singleton state, replaces the remote over HTTP, and checks the new remote
-sees the same object and state. Strict TypeScript consumers compile and run
+singleton state and replaces the remote over HTTP. The original deployment
+exports 42; the replacement must export 43 and see the same singleton object
+and state. Strict TypeScript consumers compile and run
 the composed bootstrap in ESM and CommonJS. Both bootstraps exercise
 `federation.runtime.getInstance`, `loadRemote`, and `loadShare`. The public
 bundler-runtime and runtime-tools roots always expose the full namespace.

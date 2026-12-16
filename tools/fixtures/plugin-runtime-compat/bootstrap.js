@@ -85,16 +85,17 @@ export async function run() {
     );
   }
 
-  const previous = instance.options.remotes.find(
-    ({ name }) => name === 'packed_remote',
-  );
   token.state = 'consumed';
   runtime.registerRemotes(
-    [{ ...previous, entry: previous.entry + '?replacement' }],
+    [{ name: 'packed_remote', entry: expectations.replacementEntry }],
     { force: true },
   );
   const replacement = await runtime.loadRemote('packed_remote/value');
-  assert.equal(replacement.value, 42);
+  assert.equal(
+    replacement.value,
+    43,
+    'Host must execute the replacement deployment',
+  );
   assert.equal(
     replacement.readShared(),
     token,
@@ -108,6 +109,7 @@ export async function run() {
   assert.equal(globalThis.__PACKED_COMPAT_SHARED_EVALUATIONS__, 1);
   return {
     remote: value,
+    replacement: replacement.value,
     shared: token.value,
     evaluations: globalThis.__PACKED_COMPAT_SHARED_EVALUATIONS__,
     instanceIdentity: true,

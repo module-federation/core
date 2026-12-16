@@ -31,13 +31,6 @@ mkdirSync(app, { recursive: true });
 for (const file of ['entry.js', 'bootstrap.js', 'remote.js', 'shared.js']) {
   cpSync(join(fixture, file), join(app, file));
 }
-writeFileSync(
-  join(app, 'expectations.json'),
-  JSON.stringify({
-    mode: spec.expectedMode,
-    snapshot: spec.expectedSnapshot,
-  }),
-);
 
 const familyNames = [
   '@module-federation/runtime-tools',
@@ -75,25 +68,32 @@ const server = createServer((req, res) => {
 await new Promise((resolveListen) =>
   server.listen(0, '127.0.0.1', resolveListen),
 );
-const remoteUrl = `http://127.0.0.1:${server.address().port}/remote/remoteEntry.cjs`;
+const origin = `http://127.0.0.1:${server.address().port}`;
 
 try {
+  writeFileSync(
+    join(app, 'expectations.json'),
+    JSON.stringify({
+      mode: spec.expectedMode,
+      snapshot: spec.expectedSnapshot,
+      replacementEntry: `${origin}/replacement/remoteEntry.cjs`,
+    }),
+  );
   const remote = await build('remote');
+  const replacement = await build('replacement');
   const host = await build('host');
-  for (const result of [remote, host]) {
+  const builds = [remote, replacement, host];
+  for (const result of builds) {
     assert.deepEqual(result.errors, [], `${result.kind}: compilation errors`);
-    assertRuntimeOwners(
-      result,
-      result.kind === 'remote' ? remoteFamily : family,
-    );
+    assertRuntimeOwners(result, result.kind === 'host' ? family : remoteFamily);
     const composed = result.modules.some((file) =>
       /webpack-bundler-runtime\/dist\/compose\.js$/.test(file),
     );
     assert.equal(
       composed,
-      (result.kind === 'remote'
-        ? (spec.expectedRemoteMode ?? spec.expectedMode)
-        : spec.expectedMode) === 'composed',
+      (result.kind === 'host'
+        ? spec.expectedMode
+        : (spec.expectedRemoteMode ?? spec.expectedMode)) === 'composed',
       `${result.kind}: selected bootstrap`,
     );
     if (spec.expectFallbackWarning) {
@@ -114,10 +114,10 @@ try {
     'Real remote entry HTTP load',
   );
   assert(
-    requests.includes('/remote/remoteEntry.cjs?replacement'),
+    requests.includes('/replacement/remoteEntry.cjs'),
     'Replacement entry was fetched',
   );
-  finish({ builds: [remote, host], result, requests, family });
+  finish({ builds, result, requests, family });
 } finally {
   await new Promise((resolveClose, reject) =>
     server.close((error) => (error ? reject(error) : resolveClose())),
@@ -134,7 +134,7 @@ function finish(result) {
   console.log(`[plugin-runtime-compat] ${spec.id}: passed`);
 }
 
-function config(kind, { ModuleFederationPlugin, implementation, optimize }) {
+function config(kind, { ModuleFederationPlugin, implementation, compiler }) {
   const host = kind === 'host';
   return {
     mode: 'production',
@@ -155,14 +155,25 @@ function config(kind, { ModuleFederationPlugin, implementation, optimize }) {
     performance: false,
     infrastructureLogging: { level: 'error' },
     plugins: [
-      ...(!host ? [new optimize.LimitChunkCountPlugin({ maxChunks: 1 })] : []),
+      ...(!host
+        ? [
+            new compiler.optimize.LimitChunkCountPlugin({ maxChunks: 1 }),
+            new compiler.DefinePlugin({
+              DEPLOYMENT_VALUE: kind === 'remote' ? 42 : 43,
+            }),
+          ]
+        : []),
       new ModuleFederationPlugin({
         name: host ? 'packed_host' : 'packed_remote',
         implementation,
         dts: false,
         manifest: false,
         ...(host
-          ? { remotes: { packed_remote: `packed_remote@${remoteUrl}` } }
+          ? {
+              remotes: {
+                packed_remote: `packed_remote@${origin}/remote/remoteEntry.cjs`,
+              },
+            }
           : {
               filename: 'remoteEntry.cjs',
               exposes: { './value': './remote.js' },
@@ -185,7 +196,7 @@ function config(kind, { ModuleFederationPlugin, implementation, optimize }) {
 }
 
 async function build(kind) {
-  const remote = kind === 'remote' && remoteRequire;
+  const remote = kind !== 'host' && remoteRequire;
   const fromPlugin = remote || pluginRequire;
   const fromRuntime = remote || runtimeRequire;
   const compilerModule = await import(
@@ -196,7 +207,7 @@ async function build(kind) {
     config(kind, {
       ModuleFederationPlugin: fromPlugin(pluginName).ModuleFederationPlugin,
       implementation: fromRuntime.resolve('@module-federation/runtime-tools'),
-      optimize: compilerModule.optimize || compileWith.optimize,
+      compiler: compileWith,
     }),
   );
   try {
