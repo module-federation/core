@@ -1,3 +1,4 @@
+import { WEB_ENTRY_CACHE_KEY } from '../constant';
 import { createScript, loadScript } from '@module-federation/sdk/core';
 import { RUNTIME_008, runtimeDescMap } from '@module-federation/error-codes';
 import type { Platform, RemoteEntryExports, LoadEntryOptions } from '../type';
@@ -166,7 +167,7 @@ export async function loadEntryDom(options: LoadEntryOptions) {
 }
 
 export const web: Platform = {
-  entryCacheKey: '@module-federation/platform/web/1',
+  entryCacheKey: WEB_ENTRY_CACHE_KEY,
   isBrowser: () => true,
   loadScript,
   loadEntry: loadEntryDom,

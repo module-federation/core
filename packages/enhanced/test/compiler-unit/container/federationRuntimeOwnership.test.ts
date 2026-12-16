@@ -82,11 +82,7 @@ function ownerOutsidePluginList(externalRuntime: boolean) {
         name: 'node_owner',
         dts: false,
         manifest: false,
-        experiments: {
-          composedRuntime: true,
-          externalRuntime,
-          optimization: { target: 'node' },
-        },
+        experiments: { externalRuntime, optimization: { target: 'node' } },
         runtimePlugins: ['./runtime-plugin.js'],
       }).apply(compiler);
     },
@@ -168,7 +164,7 @@ describe('federation runtime ownership', () => {
         },
       },
     ]);
-    expect(modules.some((module) => compose.test(module))).toBe(false);
+    expect(modules.some((module) => compose.test(module))).toBe(true);
     expect(runBundle('globalThis.sharedValue')).toBe(42);
   });
 

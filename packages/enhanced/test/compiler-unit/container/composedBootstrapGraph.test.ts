@@ -33,7 +33,6 @@ async function compile(alias: Record<string, string | false> = {}) {
           plugins: [
             new ModuleFederationPlugin({
               name: 'bootstrap_graph',
-              experiments: { composedRuntime: true },
               remotes: { remote: 'remote@http://localhost/remoteEntry.js' },
               dts: false,
               manifest: false,

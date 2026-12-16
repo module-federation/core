@@ -31,7 +31,6 @@ async function compile(
             ...options,
             mf: {
               name: 'bootstrap_graph',
-              experiments: { composedRuntime: true },
               remotes: {
                 remoteApp: 'remoteApp@http://localhost/remoteEntry.js',
               },

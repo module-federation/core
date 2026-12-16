@@ -1,3 +1,4 @@
+import { NODE_ENTRY_CACHE_KEY } from '../constant';
 import { createScriptNode, loadScriptNode } from '@module-federation/sdk/node';
 import type { NodePlatform, LoadEntryOptions } from '../type';
 import { error } from '../utils/logger';
@@ -51,7 +52,7 @@ export async function loadEntryNode({
 }
 
 export const node: NodePlatform = {
-  entryCacheKey: '@module-federation/platform/node/1',
+  entryCacheKey: NODE_ENTRY_CACHE_KEY,
   isBrowser: () => false,
   loadScript: loadScriptNode,
   loadScriptNode,

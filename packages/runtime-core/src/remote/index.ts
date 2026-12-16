@@ -76,14 +76,13 @@ export class RemoteHandler {
     remotes: UserOptions['remotes'],
     plugins?: UserOptions['plugins'],
   ): void {
-    // Before plugin installation we can only reject inputs that no hook
-    // could rewrite. The final check runs on the transformed batch.
     if (!remotes?.length || this.host.capabilities?.snapshot) return;
     if (
       this.host.hooks.lifecycle.beforeInit.listeners.size ||
       this.hooks.lifecycle.beforeRegisterRemote.listeners.size ||
       [...(plugins || []), ...getGlobalHostPlugins()].some(
         (plugin) =>
+          plugin?.apply ||
           plugin?.beforeInit ||
           plugin?.beforeRegisterRemote ||
           plugin?.afterResolve ||

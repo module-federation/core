@@ -8,7 +8,7 @@ import { promisify } from 'node:util';
 const execute = promisify(execFile);
 
 /** Read the checkout's option contract; package versions do not identify a stack layer. */
-export function detectReleasePolicy(schemaFile) {
+export function detectDefaultMode(schemaFile) {
   const schema = JSON.parse(readFileSync(schemaFile, 'utf8'));
   const experiments = schema.properties?.experiments;
   assert(
@@ -26,10 +26,10 @@ export function detectReleasePolicy(schemaFile) {
     properties && typeof properties === 'object',
     `Missing experiments properties: ${schemaFile}`,
   );
-  return Object.hasOwn(properties, 'composedRuntime') ||
-    Object.hasOwn(schema.definitions || {}, 'composedRuntime')
-    ? 'minor'
-    : 'major';
+  const option =
+    properties.composedRuntime ?? schema.definitions?.composedRuntime;
+  assert(option, `Missing experiments.composedRuntime: ${schemaFile}`);
+  return option.default === true ? 'composed' : 'legacy';
 }
 
 /** Read actual packed manifests, rather than assuming archive filenames. */

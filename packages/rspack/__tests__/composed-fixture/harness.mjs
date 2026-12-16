@@ -50,9 +50,10 @@ function config(
     provides,
     publicInstance,
     publicRoot,
+    hostEntry,
   },
 ) {
-  const isHost = Boolean(mf.remotes || referenceRemotes);
+  const isHost = Boolean(mf.remotes || referenceRemotes || hostEntry);
   return {
     mode: 'production',
     target: target === 'node' ? 'async-node' : 'web',
@@ -61,11 +62,13 @@ function config(
     ...(provides && { experiments: { layers: true } }),
     entry: isHost
       ? {
-          main: publicRoot
-            ? './host/interop.js'
-            : publicInstance
-              ? './host/identity.js'
-              : './host/index.js',
+          main:
+            hostEntry ??
+            (publicRoot
+              ? './host/interop.js'
+              : publicInstance
+                ? './host/identity.js'
+                : './host/index.js'),
         }
       : {},
     output: {

@@ -21,6 +21,8 @@ export function run() {
       runtimeDefault.getInstance() ===
         __webpack_require__.federation.instance &&
       runtime.getInstance() === getInstance() &&
-      getInstance() === __webpack_require__.federation.instance,
+      getInstance() === __webpack_require__.federation.instance &&
+      require('@module-federation/runtime/instance').getInstance() ===
+        getInstance(),
   };
 }

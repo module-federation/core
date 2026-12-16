@@ -18,6 +18,11 @@ export async function run() {
     'Public/generated host identity',
   );
   assert.equal(instance.name, 'packed_host');
+  assert.equal(
+    globalThis.__FEDERATION__.__SHARE__[instance.options.id],
+    instance.shareScopeMap,
+    'The host owns the share map registered under its build ID',
+  );
   assert.equal(value, 42, 'Literal compiled remote export');
   assert.equal(token.value, 23, 'Literal shared export');
   assert.equal(readShared(), token, 'Host/remote singleton identity');
@@ -40,7 +45,20 @@ export async function run() {
     .sort();
   const namespaces = [bundlerRuntime.runtime, bundlerRuntime.default.runtime];
   namespaces.push(runtimeTools.runtime);
-  if (expectations.mode === 'legacy') namespaces.push(federation.runtime);
+  const generated = federation.runtime;
+  assert.equal(generated.getInstance(), instance, 'Generated host identity');
+  const remote = await generated.loadRemote('packed_remote/value');
+  assert.equal(remote.value, 42);
+  assert.equal(
+    remote.readShared(),
+    token,
+    'Generated remote singleton identity',
+  );
+  assert.equal(
+    (await generated.loadShare('packed-compat-shared'))().token,
+    token,
+  );
+  if (expectations.mode === 'legacy') namespaces.push(generated);
   for (const namespace of namespaces) {
     assert(namespace, 'Legacy roots must retain their runtime namespace');
     assert.deepEqual(
@@ -67,6 +85,27 @@ export async function run() {
     );
   }
 
+  const previous = instance.options.remotes.find(
+    ({ name }) => name === 'packed_remote',
+  );
+  token.state = 'consumed';
+  runtime.registerRemotes(
+    [{ ...previous, entry: previous.entry + '?replacement' }],
+    { force: true },
+  );
+  const replacement = await runtime.loadRemote('packed_remote/value');
+  assert.equal(replacement.value, 42);
+  assert.equal(
+    replacement.readShared(),
+    token,
+    'Replacement reuses the consumed singleton',
+  );
+  assert.equal(replacement.readShared().state, 'consumed');
+  assert.equal(
+    (await runtime.loadShare('packed-compat-shared'))().token,
+    token,
+  );
+  assert.equal(globalThis.__PACKED_COMPAT_SHARED_EVALUATIONS__, 1);
   return {
     remote: value,
     shared: token.value,

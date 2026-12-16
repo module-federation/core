@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import {
-  detectReleasePolicy,
+  detectDefaultMode,
   readPackedPackages,
 } from './packed-runtime-compat-utils.mjs';
 
@@ -15,8 +15,14 @@ function fixture(t) {
   return directory;
 }
 
-test('detects opt-in and major policies from actual option declarations', (t) => {
+test('detects the bootstrap mode from actual option declarations', (t) => {
   const file = join(fixture(t), 'schema.json');
+  for (const enabled of [true, false]) {
+    const composedRuntime = { type: 'boolean', default: enabled };
+    const experiments = { properties: { composedRuntime } };
+    writeFileSync(file, JSON.stringify({ properties: { experiments } }));
+    assert.equal(detectDefaultMode(file), enabled ? 'composed' : 'legacy');
+  }
   for (const [schema, expected] of [
     [
       {
@@ -24,42 +30,39 @@ test('detects opt-in and major policies from actual option declarations', (t) =>
           experiments: { properties: { composedRuntime: { type: 'boolean' } } },
         },
       },
-      'minor',
-    ],
-    [
-      { properties: { experiments: { properties: { optimization: {} } } } },
-      'major',
+      'legacy',
     ],
     [
       {
         properties: { experiments: { $ref: '#/definitions/Experiments' } },
         definitions: { Experiments: { properties: { composedRuntime: {} } } },
       },
-      'minor',
+      'legacy',
     ],
     [
       {
         properties: { experiments: { properties: {} } },
         definitions: { composedRuntime: { type: 'boolean' } },
       },
-      'minor',
+      'legacy',
     ],
   ]) {
     writeFileSync(file, JSON.stringify(schema));
-    assert.equal(detectReleasePolicy(file), expected);
+    assert.equal(detectDefaultMode(file), expected);
   }
 });
 
-test('does not silently classify missing or invalid schemas as the major policy', (t) => {
+test('does not silently classify missing or invalid schemas as composed', (t) => {
   const file = join(fixture(t), 'schema.json');
-  assert.throws(() => detectReleasePolicy(file), /ENOENT/);
+  assert.throws(() => detectDefaultMode(file), /ENOENT/);
   for (const schema of [
     {},
     { properties: { experiments: { $ref: '#/definitions/Missing' } } },
     { properties: { experiments: {} } },
+    { properties: { experiments: { properties: { optimization: {} } } } },
   ]) {
     writeFileSync(file, JSON.stringify(schema));
-    assert.throws(() => detectReleasePolicy(file), /Missing experiments/);
+    assert.throws(() => detectDefaultMode(file), /Missing experiments/);
   }
 });
 

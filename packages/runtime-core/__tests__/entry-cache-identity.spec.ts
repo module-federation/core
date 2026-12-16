@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, rs } from '@rstest/core';
 import { FederationKernel } from '../src/kernel';
 import { remote } from '../src/remote/capability';
 import { web } from '../src/platform/web';
+import { node } from '../src/platform/node';
 import {
   CurrentGlobal,
   globalLoading,
@@ -64,11 +65,7 @@ describe('evaluated entry cache identity', () => {
   it('shares equivalent built-in copies and still emits both hosts completion hooks', async () => {
     const entry = container('shared');
     const loadEntry = rs.fn(async () => entry);
-    const evaluator = {
-      ...web,
-      entryCacheKey: 'test/equivalent-evaluator/1',
-      loadEntry,
-    };
+    const evaluator = { ...web, loadEntry };
     const completedA = rs.fn();
     const completedB = rs.fn();
     const a = host('builtin-a', { ...evaluator }, [
@@ -588,6 +585,42 @@ describe('evaluated entry cache identity', () => {
     const first = await getRemoteEntry({ origin: a, remoteInfo });
     expect(await getRemoteEntry({ origin: b, remoteInfo })).toBe(first);
     expect(b.platform.loadEntry).not.toHaveBeenCalled();
+  });
+
+  it('keeps keyed custom evaluators out of the slot older runtimes read', async () => {
+    const legacyLoad = (value: string) =>
+      (globalLoading[getRemoteEntryUniqueKey(remoteInfo)] ||= Promise.resolve(
+        container(value),
+      ));
+    const keyed = () => ({
+      ...platform('custom'),
+      entryCacheKey: 'custom/isolated/1',
+    });
+    const a = host('keyed-a', keyed());
+    const b = host('keyed-b', keyed());
+
+    expect(await a.loadRemote('catalog/Button')).toEqual({ value: 'custom' });
+    const legacy = await legacyLoad('legacy');
+    expect(await (await legacy.get('./Button'))()).toEqual({ value: 'legacy' });
+    expect(await b.loadRemote('catalog/Button')).toEqual({ value: 'custom' });
+    expect(b.platform.loadEntry).not.toHaveBeenCalled();
+
+    b.registerRemotes([remoteInfo], { force: true });
+    expect(await b.loadRemote('catalog/Button')).toEqual({ value: 'custom' });
+    expect(b.platform.loadEntry).toHaveBeenCalledTimes(1);
+    expect(await legacyLoad('unused')).toBe(legacy);
+  });
+
+  it('publishes built-in evaluations where older runtimes can reuse them', async () => {
+    const entry = container('builtin');
+    const a = host('builtin-node', {
+      ...node,
+      loadEntry: rs.fn(async () => entry),
+    });
+    expect(await getRemoteEntry({ origin: a, remoteInfo })).toBe(entry);
+    await expect(
+      globalLoading[getRemoteEntryUniqueKey(remoteInfo)],
+    ).resolves.toBe(entry);
   });
 
   it('does not adopt a legacy cache entry with an unknown evaluator', async () => {

@@ -17,7 +17,7 @@ const nativeEsmCompiler = process.env.MF_RSPACK_ESM_CORE;
 const shared = {
   'shared-lib': { singleton: true, requiredVersion: '^1.0.0' },
 };
-const experiments = { composedRuntime: true };
+const experiments = {};
 const fullRoot =
   /\/(?:runtime|runtime-core|webpack-bundler-runtime)\/dist\/index\.(?:js|cjs)$/;
 
@@ -25,9 +25,11 @@ async function compileAndRun(
   expectedNativeEntry: string,
   rspackCore?: string,
   publicRoot = false,
-  full = false,
+  fullMode?: 'explicit' | 'fallback',
 ) {
-  const selectedExperiments = full ? { composedRuntime: false } : experiments;
+  const full = Boolean(fullMode);
+  const selectedExperiments =
+    fullMode === 'explicit' ? { composedRuntime: false } : experiments;
   const outRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'mf-native-bridge-'));
   const server = http.createServer((request, response) => {
     const filename = path.join(
@@ -55,6 +57,7 @@ async function compileAndRun(
             {
               out: 'remote',
               target: 'node',
+              noVirtualModules: fullMode === 'fallback',
               singleChunk: true,
               mf: {
                 name: 'remoteApp',
@@ -68,6 +71,7 @@ async function compileAndRun(
             {
               out: 'host',
               target: 'node',
+              noVirtualModules: fullMode === 'fallback',
               publicInstance: !publicRoot,
               publicRoot,
               mf: {
@@ -92,7 +96,11 @@ async function compileAndRun(
     const builds = JSON.parse(line!.slice('RESULT '.length));
     for (const [index, build] of builds.entries()) {
       expect(build.errors).toEqual([]);
-      expect(build.warnings).toEqual([]);
+      expect(build.warnings).toEqual(
+        fullMode === 'fallback'
+          ? [expect.stringContaining('uses the full federation runtime')]
+          : [],
+      );
       if (full) {
         expect(build.bootstrapRequests).toEqual([]);
         expect(build.modules).toContain(
@@ -208,6 +216,17 @@ it('preserves legacy default and named full-runtime imports with the installed n
       ),
       nativeEsmCompiler,
       true,
+      'explicit',
+    ),
+);
+
+it.each(['explicit', 'fallback'] as const)(
+  'shares the full runtime instance with public APIs in %s mode',
+  (mode) =>
+    compileAndRun(
+      localRequire.resolve('@module-federation/webpack-bundler-runtime', paths),
+      undefined,
       true,
+      mode,
     ),
 );

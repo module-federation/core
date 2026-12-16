@@ -44,6 +44,8 @@
       }
     },
     "./instance": {
+      "webpack": "./dist/api.js",
+      "rspack": "./dist/api.js",
       "import": {
         "types": "./dist/api.d.ts",
         "default": "./dist/api.js"

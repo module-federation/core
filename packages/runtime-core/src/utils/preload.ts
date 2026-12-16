@@ -9,6 +9,7 @@ import {
   PreloadConfig,
   PreloadOptions,
   PreloadRemoteArgs,
+  Platform,
   Remote,
   RemoteInfo,
   ResourceLoadContext,
@@ -118,6 +119,7 @@ async function waitForRemoteEntryPreload(
   remoteInfo: RemoteInfo,
   entryRemoteInfo: RemoteInfo,
   context: ResourceLoadContext,
+  fallbackPlatform?: Platform,
 ): Promise<PreloadAssetResult> {
   const cachedRemote = host.moduleCache.get(entryRemoteInfo.name);
   const url = entryRemoteInfo.entry;
@@ -128,6 +130,7 @@ async function waitForRemoteEntryPreload(
   try {
     const remoteEntryExports = await getRemoteEntry({
       origin: host,
+      fallbackPlatform,
       remoteInfo: entryRemoteInfo,
       remoteEntryExports: cachedRemote?.remoteEntryExports,
       resourceContext: {
@@ -244,7 +247,8 @@ function createResourceContext(
   };
 }
 
-export function preloadAssets(
+export function preloadAssetsWithPlatform(
+  fallbackPlatform: Platform | undefined,
   remoteInfo: RemoteInfo,
   host: ModuleFederation,
   assets: PreloadAssets,
@@ -268,6 +272,7 @@ export function preloadAssets(
           remoteInfo,
           entryRemoteInfo,
           createResourceContext(baseContext, 'remoteEntry'),
+          fallbackPlatform,
         ),
       );
     });
@@ -335,3 +340,5 @@ export function preloadAssets(
 
   return Promise.all(results);
 }
+
+export const preloadAssets = preloadAssetsWithPlatform.bind(null, undefined);

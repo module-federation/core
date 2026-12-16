@@ -3,14 +3,15 @@ import { bundlerRuntime } from '../src';
 
 import type { WebpackRequire } from '../src/types';
 import type { ShareArgs } from '@module-federation/runtime/types';
-import { getGlobalSnapshotInfoByModuleInfo } from '@module-federation/runtime-core/kernel';
+import helpers from '@module-federation/runtime/helpers';
 import { createInstance } from '@module-federation/runtime';
 
 const { init } = bundlerRuntime;
+const { getGlobalSnapshotInfoByModuleInfo } = helpers.global;
 
-jest.mock('@module-federation/runtime-core/kernel', () => ({
-  ...jest.requireActual('@module-federation/runtime-core/kernel'),
-  getGlobalSnapshotInfoByModuleInfo: jest.fn(),
+jest.mock('@module-federation/runtime/helpers', () => ({
+  __esModule: true,
+  default: { global: { getGlobalSnapshotInfoByModuleInfo: jest.fn() } },
 }));
 
 describe('layered tree-shaking snapshot matching', () => {

@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import assert from 'node:assert/strict';
 import {
+  copyFileSync,
   mkdtempSync,
   mkdirSync,
   readFileSync,
@@ -12,7 +13,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import {
-  detectReleasePolicy,
+  detectDefaultMode,
   downloadPublishedBaseline,
   installPackedConsumer,
   readPackedPackages,
@@ -24,7 +25,7 @@ const FIXTURE = join(ROOT, 'tools/fixtures/plugin-runtime-compat');
 const { values } = parseArgs({
   options: {
     artifacts: { type: 'string' },
-    'release-policy': { type: 'string' },
+    'default-mode': { type: 'string' },
     output: { type: 'string', default: 'artifacts/plugin-runtime-compat.json' },
   },
 });
@@ -32,17 +33,17 @@ assert(
   values.artifacts,
   '--artifacts must name a directory of built package tarballs',
 );
-const releasePolicy =
-  values['release-policy'] ??
-  detectReleasePolicy(
+const defaultMode =
+  values['default-mode'] ??
+  detectDefaultMode(
     join(
       ROOT,
       'packages/enhanced/src/schemas/container/ModuleFederationPlugin.json',
     ),
   );
 assert(
-  ['minor', 'major'].includes(releasePolicy),
-  '--release-policy must be minor or major',
+  ['legacy', 'composed'].includes(defaultMode),
+  '--default-mode must be legacy or composed',
 );
 const output = resolve(values.output);
 const currentPackages = readPackedPackages(resolve(values.artifacts));
@@ -71,7 +72,7 @@ const current = join(temporary, 'current');
 const legacy = join(temporary, 'legacy');
 const storeDir = join(temporary, 'store');
 const report = {
-  releasePolicy,
+  defaultMode,
   node: process.versions.node,
   compilers,
   baseline,
@@ -99,6 +100,31 @@ try {
     dependencies: compilers,
     storeDir,
   });
+  const sources = ['composed-owner.mts', 'composed-owner.cts'];
+  for (const name of sources) {
+    copyFileSync(join(FIXTURE, 'composed-owner.ts'), join(current, name));
+  }
+  await runChecked(
+    process.execPath,
+    [
+      join(current, 'node_modules/typescript/bin/tsc'),
+      '--strict',
+      '--module',
+      'NodeNext',
+      '--target',
+      'esnext',
+      '--typeRoots',
+      'node_modules/.pnpm/node_modules/@types',
+      '--types',
+      'node',
+      ...sources,
+    ],
+    { cwd: current },
+  );
+  for (const name of ['composed-owner.mjs', 'composed-owner.cjs']) {
+    await runChecked(process.execPath, [name], { cwd: current });
+  }
+  report.composedOwner = { esm: true, commonjs: true };
   const provider = await runChecked(
     process.execPath,
     [
@@ -114,15 +140,13 @@ try {
   assert.equal(report.legacyExternalProvider.passed, true);
   const rows = [];
   for (const compiler of ['webpack', 'rspack']) {
-    const currentExperiments =
-      releasePolicy === 'minor' ? { composedRuntime: true } : {};
     const row = (id, options) =>
       rows.push({ compiler, id: `${compiler}-${id}`, ...options });
     row('current-control', {
       pluginDirectory: current,
       runtimeDirectory: current,
       expectedMode: 'composed',
-      experiments: currentExperiments,
+      experiments: { composedRuntime: true },
     });
     row('older-plugin-current-runtime', {
       pluginDirectory: legacy,
@@ -136,32 +160,48 @@ try {
       expectedSnapshot: false,
       experiments: { optimization: { disableSnapshot: true } },
     });
-    if (releasePolicy === 'minor') {
-      row('current-plugin-older-runtime-experiment-off', {
+    row('current-plugin-current-runtime-experiment-off', {
+      pluginDirectory: current,
+      runtimeDirectory: current,
+      expectedMode: 'legacy',
+      experiments: { composedRuntime: false },
+    });
+    row('current-plugin-older-runtime-experiment-off', {
+      pluginDirectory: current,
+      runtimeDirectory: legacy,
+      expectedMode: 'legacy',
+      experiments: { composedRuntime: false },
+    });
+    row('current-plugin-current-runtime-default', {
+      pluginDirectory: current,
+      runtimeDirectory: current,
+      expectedMode: defaultMode,
+    });
+    row('current-host-older-remote', {
+      pluginDirectory: current,
+      runtimeDirectory: current,
+      remoteDirectory: legacy,
+      expectedMode: defaultMode,
+      expectedRemoteMode: 'legacy',
+    });
+    row('older-host-current-remote', {
+      pluginDirectory: legacy,
+      runtimeDirectory: legacy,
+      remoteDirectory: current,
+      expectedMode: 'legacy',
+      expectedRemoteMode: defaultMode,
+    });
+    for (const [mode, experiments] of Object.entries({
+      default: {},
+      enabled: { composedRuntime: true },
+    })) {
+      row(`current-plugin-older-runtime-${mode}`, {
         pluginDirectory: current,
         runtimeDirectory: legacy,
         expectedMode: 'legacy',
-        experiments: { composedRuntime: false },
+        expectFallbackWarning: defaultMode === 'composed' || mode === 'enabled',
+        experiments,
       });
-      row('current-plugin-older-runtime-fallback', {
-        pluginDirectory: current,
-        runtimeDirectory: legacy,
-        expectedMode: 'legacy',
-        expectFallbackWarning: true,
-        experiments: { composedRuntime: true },
-      });
-    } else {
-      for (const externalRuntime of [false, true]) {
-        row(
-          `current-plugin-older-runtime-${externalRuntime ? 'external' : 'default'}-rejected`,
-          {
-            pluginDirectory: current,
-            runtimeDirectory: legacy,
-            expectedMode: 'rejected',
-            experiments: externalRuntime ? { externalRuntime: true } : {},
-          },
-        );
-      }
     }
   }
   for (const row of rows) {
@@ -193,7 +233,7 @@ try {
   }
   assert.equal(
     report.rows.length,
-    10,
+    20,
     'Every compiler and version direction must execute',
   );
   const failures = report.rows.filter((row) => !row.passed);
@@ -204,7 +244,7 @@ try {
   );
   report.passed = true;
   console.log(
-    `[plugin-runtime-compat] ${report.rows.length} rows passed (${releasePolicy} release policy)`,
+    `[plugin-runtime-compat] ${report.rows.length} rows passed (default mode ${defaultMode})`,
   );
 } catch (error) {
   report.error = error.stack;

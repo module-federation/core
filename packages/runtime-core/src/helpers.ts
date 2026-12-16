@@ -19,7 +19,8 @@ import {
 } from './global';
 import { getRegisteredShare, getGlobalShareScope } from './utils/share';
 import { getRemoteInfo, matchRemoteWithNameAndExpose } from './utils';
-import { preloadAssets } from './utils/preload';
+import { preloadAssetsWithPlatform } from './utils/preload';
+import { universal } from './platform/universal';
 interface IShareUtils {
   getRegisteredShare: typeof getRegisteredShare;
   getGlobalShareScope: typeof getGlobalShareScope;
@@ -74,7 +75,7 @@ export default {
   share: ShareUtils,
   utils: {
     matchRemoteWithNameAndExpose,
-    preloadAssets,
+    preloadAssets: preloadAssetsWithPlatform.bind(null, universal),
     getRemoteInfo,
   },
 };

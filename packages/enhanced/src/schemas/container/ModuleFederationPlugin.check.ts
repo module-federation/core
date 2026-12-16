@@ -464,7 +464,7 @@ const t = {
         type: 'object',
         properties: {
           asyncStartup: { type: 'boolean' },
-          composedRuntime: { type: 'boolean' },
+          composedRuntime: { type: 'boolean', default: !0 },
           externalRuntime: { type: 'boolean' },
           provideExternalRuntime: { type: 'boolean' },
           optimization: {
@@ -3764,8 +3764,8 @@ function D(
                                                       : u.push(e),
                                                       c++);
                                                   }
-                                                  var R = i === c;
-                                                  if (((o = o || R), !o)) {
+                                                  var L = i === c;
+                                                  if (((o = o || L), !o)) {
                                                     const e = c;
                                                     if (c === e)
                                                       if (
@@ -3792,9 +3792,9 @@ function D(
                                                               : u.push(e),
                                                               c++);
                                                           }
-                                                          var L = e === c;
-                                                        } else L = !0;
-                                                        if (L) {
+                                                          var R = e === c;
+                                                        } else R = !0;
+                                                        if (R) {
                                                           if (
                                                             void 0 !==
                                                             r.abortOnError
@@ -3814,9 +3814,9 @@ function D(
                                                                 : u.push(e),
                                                                 c++);
                                                             }
-                                                            L = e === c;
-                                                          } else L = !0;
-                                                          if (L) {
+                                                            R = e === c;
+                                                          } else R = !0;
+                                                          if (R) {
                                                             if (
                                                               void 0 !==
                                                               r.remoteTypesFolder
@@ -3836,9 +3836,9 @@ function D(
                                                                   : u.push(e),
                                                                   c++);
                                                               }
-                                                              L = e === c;
-                                                            } else L = !0;
-                                                            if (L) {
+                                                              R = e === c;
+                                                            } else R = !0;
+                                                            if (R) {
                                                               if (
                                                                 void 0 !==
                                                                 r.deleteTypesFolder
@@ -3858,9 +3858,9 @@ function D(
                                                                     : u.push(e),
                                                                     c++);
                                                                 }
-                                                                L = e === c;
-                                                              } else L = !0;
-                                                              if (L) {
+                                                                R = e === c;
+                                                              } else R = !0;
+                                                              if (R) {
                                                                 if (
                                                                   void 0 !==
                                                                   r.maxRetries
@@ -3884,9 +3884,9 @@ function D(
                                                                         ),
                                                                       c++);
                                                                   }
-                                                                  L = e === c;
-                                                                } else L = !0;
-                                                                if (L) {
+                                                                  R = e === c;
+                                                                } else R = !0;
+                                                                if (R) {
                                                                   if (
                                                                     void 0 !==
                                                                     r.consumeAPITypes
@@ -3913,9 +3913,9 @@ function D(
                                                                           ),
                                                                         c++);
                                                                     }
-                                                                    L = e === c;
-                                                                  } else L = !0;
-                                                                  if (L) {
+                                                                    R = e === c;
+                                                                  } else R = !0;
+                                                                  if (R) {
                                                                     if (
                                                                       void 0 !==
                                                                       r.runtimePkgs
@@ -3991,11 +3991,11 @@ function D(
                                                                               ),
                                                                             c++);
                                                                         }
-                                                                      L =
+                                                                      R =
                                                                         t === c;
                                                                     } else
-                                                                      L = !0;
-                                                                    if (L) {
+                                                                      R = !0;
+                                                                    if (R) {
                                                                       if (
                                                                         void 0 !==
                                                                         r.remoteTypeUrls
@@ -4327,12 +4327,12 @@ function D(
                                                                               ),
                                                                             c++);
                                                                         }
-                                                                        L =
+                                                                        R =
                                                                           t ===
                                                                           c;
                                                                       } else
-                                                                        L = !0;
-                                                                      if (L) {
+                                                                        R = !0;
+                                                                      if (R) {
                                                                         if (
                                                                           void 0 !==
                                                                           r.timeout
@@ -4361,13 +4361,13 @@ function D(
                                                                                 ),
                                                                               c++);
                                                                           }
-                                                                          L =
+                                                                          R =
                                                                             e ===
                                                                             c;
                                                                         } else
-                                                                          L =
+                                                                          R =
                                                                             !0;
-                                                                        if (L) {
+                                                                        if (R) {
                                                                           if (
                                                                             void 0 !==
                                                                             r.family
@@ -4410,13 +4410,13 @@ function D(
                                                                                   ),
                                                                                 c++);
                                                                             }
-                                                                            L =
+                                                                            R =
                                                                               n ===
                                                                               c;
                                                                           } else
-                                                                            L =
+                                                                            R =
                                                                               !0;
-                                                                          if (L)
+                                                                          if (R)
                                                                             if (
                                                                               void 0 !==
                                                                               r.typesOnBuild
@@ -4445,11 +4445,11 @@ function D(
                                                                                     ),
                                                                                   c++);
                                                                               }
-                                                                              L =
+                                                                              R =
                                                                                 e ===
                                                                                 c;
                                                                             } else
-                                                                              L =
+                                                                              R =
                                                                                 !0;
                                                                         }
                                                                       }
@@ -4471,8 +4471,8 @@ function D(
                                                           : u.push(e),
                                                           c++);
                                                       }
-                                                    ((R = e === c),
-                                                      (o = o || R));
+                                                    ((L = e === c),
+                                                      (o = o || L));
                                                   }
                                                   if (o)
                                                     ((c = s),

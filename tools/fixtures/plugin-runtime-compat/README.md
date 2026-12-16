@@ -15,14 +15,12 @@ node tools/scripts/verify-plugin-runtime-compat.mjs \
   --output artifacts/plugin-runtime-compat.json
 ```
 
-By default, the harness reads the checkout's Enhanced plugin schema: the
-`composedRuntime` option selects the minor opt-in policy, and its removal selects
-the major policy. A missing or malformed schema fails instead of guessing.
-`--release-policy minor|major` can override that choice when consuming artifacts
-from another checkout. The flag states the acceptance policy; it does not patch
-or simulate a different plugin implementation. CI runs each policy on its
-corresponding stack layer. The same exact Webpack and Rspack compiler versions
-from the checkout's root manifest are used in both directions.
+The check reads the default for `experiments.composedRuntime` from the Enhanced
+plugin schema. Both compilers default to composition. Set the option to `false`
+to use the full bootstrap. A missing or malformed experiments schema fails the check.
+When testing artifacts from another checkout, use `--default-mode legacy` or
+`--default-mode composed` to specify the expected behavior. The check uses the
+compiler versions pinned in the root manifest.
 
 The harness installs two isolated consumers outside the workspace, using pnpm
 and a temporary store. Packed dependencies override nested package copies.
@@ -33,25 +31,23 @@ versions, package roots, compiled module graph, diagnostics, and runtime results
 
 For both Webpack and Rspack, the matrix covers:
 
-| Row                                                               | Required behavior                                                            |
-| ----------------------------------------------------------------- | ---------------------------------------------------------------------------- |
-| Current plugin and current runtime                                | Composed control executes.                                                   |
-| Published older plugin and current runtime                        | Existing full bootstrap executes and retains the complete runtime namespace. |
-| Published older plugin, current runtime, legacy `disableSnapshot` | The old define still disables the snapshot capability.                       |
-| Opt-in plugin and older runtime, experiment off                   | Existing full bootstrap executes.                                            |
-| Opt-in plugin and older runtime, experiment on                    | Missing composition exports select a diagnosed full-runtime fallback.        |
-| Major plugin and older runtime, default or `externalRuntime`      | Missing composition exports fail with the named export-contract diagnostic.  |
+| Row                                                                       | Required behavior                                                                              |
+| ------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| Current plugin and runtime, flag omitted or enabled                       | Both compilers compose the runtime.                                                            |
+| Current plugin and current or older runtime, flag disabled                | The generated runtime exposes the complete namespace.                                          |
+| Published plugin and current runtime                                      | The full bootstrap executes and respects legacy snapshot flags.                                |
+| Current plugin and older runtime, flag omitted or enabled                 | The full runtime executes with a warning when composition was requested or enabled by default. |
+| Current host and published remote, then published host and current remote | Independent deployments load a remote over HTTP and share one singleton.                       |
 
-Successful rows compile a real host and remote, fetch the remote entry over local
-HTTP, and execute literal remote/shared values. They assert one shared-module
-evaluation, host/remote singleton identity, public/generated instance identity,
-and the complete namespace through the bundler-runtime and runtime-tools roots.
-The host also imports the public `runtime/helpers` and `runtime/core` entries.
+Successful rows assert literal remote and shared values, one shared-module
+evaluation, and public and generated instance identity. Each host changes the
+singleton state, replaces the remote over HTTP, and checks the new remote
+sees the same object and state. Strict TypeScript consumers compile and run
+the composed bootstrap in ESM and CommonJS. Both bootstraps exercise
+`federation.runtime.getInstance`, `loadRemote`, and `loadShare`. The public
+bundler-runtime and runtime-tools roots always expose the full namespace.
 The resolved state-owning runtime packages must belong to the selected family.
 Older build plugins may retain their own stateless SDK helper copy.
 
-Major rejection of an older **bundled family** is distinct from using an older
-external runtime **provider** with a compatible current family. This fixture does
-not claim to cover provider negotiation or Vite's external-core shim; those have
-their own integration gate. Native packed ESM/CommonJS exports and declaration
-checks also remain covered by the Node 20 packed-consumer gate.
+The fixture also checks an older external runtime provider. Vite and native
+packed ESM, CommonJS and declaration checks have separate integration tests.

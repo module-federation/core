@@ -1,3 +1,4 @@
+import type { ComposedFederation } from './compose';
 import type * as runtime from '@module-federation/runtime';
 import type {
   Remote,
@@ -113,7 +114,9 @@ export type InitializeSharingData = WithStatus<{
   uniqueName: string;
 }>;
 
-export interface WebpackRequire {
+export interface WebpackRequire<
+  Owner extends Federation | ComposedFederation = Federation,
+> {
   (moduleId: string | number): any;
   p: string;
   o: (obj: Record<string, any>, key: string | number) => boolean;
@@ -127,7 +130,7 @@ export interface WebpackRequire {
     initScope?: InitializeSharingOptions['initScope'],
   ) => ReturnType<typeof initializeSharing>;
   S?: InferredGlobalShareScope;
-  federation: Federation;
+  federation: Owner;
   consumesLoadingData?: ConsumesLoadingData;
   remotesLoadingData?: RemotesLoadingData;
   initializeSharingData?: InitializeSharingData;
@@ -208,13 +211,13 @@ export interface InitContainerEntryOptions {
   initScope?: InitializeSharingOptions['initScope'];
 }
 
-export interface GetSharedFallbackGetterOptions {
+export interface GetSharedFallbackGetterOptions<Require = WebpackRequire> {
   shareKey: string;
   factory: SharedGetter;
   version?: string;
   scope?: string | string[];
   layer?: string;
-  webpackRequire: WebpackRequire;
+  webpackRequire: Require;
   libraryType?: string;
 }
 
@@ -243,7 +246,7 @@ export interface Federation {
       libraryType: string;
     }) => void;
     getSharedFallbackGetter: (
-      options: GetSharedFallbackGetterOptions,
+      options: GetSharedFallbackGetterOptions<RuntimeRequire>,
     ) => SharedGetter;
   };
   bundlerRuntimeOptions: {
@@ -275,10 +278,12 @@ export interface Federation {
 
 export type BundlerRuntime = NonNullable<Federation['bundlerRuntime']>;
 
+export type RuntimeRequire = WebpackRequire<Federation | ComposedFederation>;
+
 export interface Adapter {
   bundlerRuntime: Partial<BundlerRuntime>;
   beforeInit?: (
-    webpackRequire: WebpackRequire,
+    webpackRequire: RuntimeRequire,
     initOptions: InitOptions,
   ) => void;
 }

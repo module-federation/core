@@ -44,6 +44,17 @@ function getInstancePlugin(
   };
 }
 
+function getHookInstances(instance: ModuleFederation) {
+  return [
+    instance.hooks,
+    instance.remoteHandler.hooks,
+    instance.sharedHandler.hooks,
+    instance.snapshotHandler.hooks,
+    instance.loaderHook,
+    instance.bridgeHook,
+  ];
+}
+
 export function registerPlugins(
   plugins: UserOptions['plugins'],
   instance: ModuleFederation,
@@ -54,14 +65,7 @@ export function registerPlugins(
       registeredPlugins.set(plugin.name, plugin);
     }
   });
-  const hookInstances = [
-    instance.hooks,
-    instance.remoteHandler.hooks,
-    instance.sharedHandler.hooks,
-    instance.snapshotHandler.hooks,
-    instance.loaderHook,
-    instance.bridgeHook,
-  ];
+  const hookInstances = getHookInstances(instance);
 
   getPluginsToRegister(plugins).forEach((plugin) => {
     registeredPlugins.set(plugin.name, plugin);
@@ -77,4 +81,17 @@ export function registerPlugins(
   });
 
   return Array.from(registeredPlugins.values());
+}
+
+export function unregisterPlugins(
+  names: string[],
+  instance: ModuleFederation,
+): void {
+  getHookInstances(instance).forEach((hookInstance) => {
+    names.forEach((name) => {
+      if (hookInstance.registerPlugins[name]) {
+        hookInstance.removePlugin(name);
+      }
+    });
+  });
 }

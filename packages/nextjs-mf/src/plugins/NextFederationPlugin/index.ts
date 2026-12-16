@@ -34,9 +34,7 @@ import logger from '../../logger';
 import { normalizeManifestOptions } from './manifest-options';
 
 const resolveRuntimePluginPath = (): string =>
-  process.env.IS_ESM_BUILD === 'true'
-    ? require.resolve('@module-federation/nextjs-mf/dist/src/plugins/container/runtimePlugin.mjs')
-    : require.resolve('@module-federation/nextjs-mf/dist/src/plugins/container/runtimePlugin.js');
+  require.resolve('@module-federation/nextjs-mf/dist/src/plugins/container/runtimePlugin.mjs');
 
 const resolveNoopPath = (): string =>
   process.env.IS_ESM_BUILD === 'true'
@@ -49,12 +47,7 @@ const resolveNodeRuntimePluginPath = (): string => {
   );
 
   return require.resolve(
-    path.join(
-      nodePackageRoot,
-      process.env.IS_ESM_BUILD === 'true'
-        ? 'dist/src/runtimePlugin.mjs'
-        : 'dist/src/runtimePlugin.js',
-    ),
+    path.join(nodePackageRoot, 'dist/src/runtimePlugin.mjs'),
   );
 };
 /**

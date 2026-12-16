@@ -5,28 +5,15 @@ import {
   type UserOptions,
 } from '@module-federation/runtime-core/kernel';
 
-// injected by bundler, so it can not use runtime-core stuff
-export function getBuilderId(): string {
-  //@ts-ignore
-  return typeof FEDERATION_BUILD_IDENTIFIER !== 'undefined'
-    ? //@ts-ignore
-      FEDERATION_BUILD_IDENTIFIER
-    : '';
-}
-
 export function getGlobalFederationInstance(
   name: string,
   version: string | undefined,
   preferred?: ModuleFederation | null,
 ): ModuleFederation | undefined {
-  const buildId = getBuilderId();
   return [preferred, ...CurrentGlobal.__FEDERATION__.__INSTANCES__].find(
     (GMInstance): GMInstance is ModuleFederation => {
       if (!GMInstance) {
         return false;
-      }
-      if (buildId && GMInstance.options.id === buildId) {
-        return true;
       }
       return (
         GMInstance.options.name === name &&
@@ -36,16 +23,11 @@ export function getGlobalFederationInstance(
   );
 }
 
-let bundleInstance: ModuleFederation | null = null;
+// A reset replaces the registry. Retiring one remote only mutates it.
+const selections = new WeakMap<ModuleFederation[], ModuleFederation>();
 
 export function getBundleInstance() {
-  if (
-    bundleInstance &&
-    !CurrentGlobal.__FEDERATION__.__INSTANCES__.includes(bundleInstance)
-  ) {
-    bundleInstance = null;
-  }
-  return bundleInstance;
+  return selections.get(CurrentGlobal.__FEDERATION__.__INSTANCES__) ?? null;
 }
 
 export function createInstance<T extends ModuleFederation>(
@@ -73,11 +55,15 @@ export function initInstance<T extends ModuleFederation>(
   );
   const normalizedOptions = { ...options, id: options.id || '' };
   if (!instance) {
-    return (bundleInstance = createInstance(normalizedOptions, construct));
+    const created = createInstance(normalizedOptions, construct);
+    selections.set(CurrentGlobal.__FEDERATION__.__INSTANCES__, created);
+    return created;
   }
   validate?.(instance);
   instance.initOptions(normalizedOptions);
   // A public lookup must not redirect an already initialized bundle.
-  if (selectOnReuse || !bundleInstance) bundleInstance = instance;
+  if (selectOnReuse || !getBundleInstance()) {
+    selections.set(CurrentGlobal.__FEDERATION__.__INSTANCES__, instance);
+  }
   return instance as T;
 }

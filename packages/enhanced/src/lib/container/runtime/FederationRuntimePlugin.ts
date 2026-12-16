@@ -21,6 +21,7 @@ import FederationModulesPlugin from './FederationModulesPlugin';
 import HoistContainerReferences from '../HoistContainerReferencesPlugin';
 import FederationRuntimeDependency from './FederationRuntimeDependency';
 import FederationCompositionPlugin, {
+  buildIdOf,
   composedEntryOf,
 } from './FederationCompositionPlugin';
 
@@ -212,9 +213,7 @@ class FederationRuntimePlugin {
       });
     }
     const embedRuntimeLines = Template.asString([
-      composition === undefined
-        ? `if(!${federationGlobal}.runtime || !${federationGlobal}.bundlerRuntime){`
-        : `if(!${federationGlobal}.bundlerRuntime){`,
+      `if(!${federationGlobal}.bundlerRuntime){`,
       Template.indent([
         `var prevFederation = ${federationGlobal};`,
         `${federationGlobal} = {}`,
@@ -228,6 +227,9 @@ class FederationRuntimePlugin {
       '}',
     ]);
 
+    const buildId =
+      composition === undefined ? buildIdOf(compiler, options) : undefined;
+
     return Template.asString([
       composition ??
         `import federation from ${JSON.stringify(normalizedBundlerRuntimePath)};`,
@@ -240,6 +242,9 @@ class FederationRuntimePlugin {
       '}',
       `if(!${federationGlobal}.instance){`,
       Template.indent([
+        buildId
+          ? `${federationGlobal}.initOptions.id = ${federationGlobal}.initOptions.id || ${JSON.stringify(buildId)};`
+          : '',
         runtimePluginCalls.length
           ? Template.asString([
               `var pluginsToAdd = [`,
@@ -251,7 +256,6 @@ class FederationRuntimePlugin {
               `${federationGlobal}.initOptions.plugins.concat(pluginsToAdd) : pluginsToAdd;`,
             ])
           : '',
-        // `${federationGlobal}.instance = ${federationGlobal}.runtime.init(${federationGlobal}.initOptions);`,
         `${federationGlobal}.instance = ${federationGlobal}.bundlerRuntime.init({webpackRequire:${RuntimeGlobals.require}});`,
         `if(${federationGlobal}.attachShareScopeMap){`,
         Template.indent([
@@ -552,41 +556,6 @@ class FederationRuntimePlugin {
     options: moduleFederationPlugin.ModuleFederationPluginOptions,
     phase: 'apply' | 'afterResolvers' = 'apply',
   ) {
-    const resolvedPaths = resolveRuntimePaths(options.implementation);
-    if (options.experiments?.composedRuntime) {
-      new FederationCompositionPlugin(
-        options,
-        (composition) => {
-          const source = FederationRuntimePlugin.getTemplate(
-            compiler,
-            options,
-            undefined,
-            composition,
-          );
-          const entryPath = FederationRuntimePlugin.entryFilePathFor(
-            options,
-            source,
-          );
-          if (!options.virtualRuntimeEntry) {
-            // Mark the generated file immutable before webpack snapshots it in make.
-            compiler.immutablePaths.add(
-              new RegExp(
-                `^${entryPath.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`,
-              ),
-            );
-          }
-          return {
-            path: entryPath,
-            source,
-          };
-        },
-        [
-          resolvedPaths.runtimePath,
-          options.implementation || resolvedPaths.runtimeToolsPath,
-        ],
-      ).apply(compiler, phase);
-    }
-
     const runtime = FederationCompositionPlugin.runtimeOf(compiler);
     if (runtime) {
       this.entryFilePath = runtime.entryFilePath;
@@ -594,6 +563,7 @@ class FederationRuntimePlugin {
     }
     FederationCompositionPlugin.setRuntime(compiler, this);
 
+    const resolvedPaths = resolveRuntimePaths(options.implementation);
     this.bundlerRuntimePath = resolvedPaths.bundlerRuntimePath;
     this.runtimePath = resolvedPaths.runtimePath;
     this.runtimeToolsPath = resolvedPaths.runtimeToolsPath;
@@ -601,6 +571,36 @@ class FederationRuntimePlugin {
     this.entryFilePath = this.getFilePath(compiler);
 
     new EmbedFederationRuntimePlugin().apply(compiler);
+
+    new FederationCompositionPlugin(
+      options,
+      (composition) => {
+        const source = FederationRuntimePlugin.getTemplate(
+          compiler,
+          options,
+          undefined,
+          composition,
+        );
+        const entryPath = FederationRuntimePlugin.entryFilePathFor(
+          options,
+          source,
+        );
+        if (!options.virtualRuntimeEntry) {
+          // Mark the generated file immutable before webpack snapshots it in make.
+          compiler.immutablePaths.add(
+            new RegExp(`^${entryPath.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`),
+          );
+        }
+        return {
+          path: entryPath,
+          source,
+        };
+      },
+      [
+        resolvedPaths.runtimePath,
+        options.implementation || resolvedPaths.runtimeToolsPath,
+      ],
+    ).apply(compiler, phase);
 
     // Both bootstrap templates contain ESM imports. Their generated .js file
     // must not inherit `type: commonjs` from the working directory's package.

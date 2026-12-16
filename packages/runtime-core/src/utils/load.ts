@@ -1,5 +1,11 @@
 import { composeKeyWithSeparator } from '@module-federation/sdk/core';
-import { DEFAULT_REMOTE_TYPE, DEFAULT_SCOPE } from '../constant';
+import type { FederationKernel } from '../kernel';
+import {
+  DEFAULT_REMOTE_TYPE,
+  DEFAULT_SCOPE,
+  NODE_ENTRY_CACHE_KEY,
+  WEB_ENTRY_CACHE_KEY,
+} from '../constant';
 import type { ModuleFederation } from '../index';
 import {
   CurrentGlobal,
@@ -205,7 +211,10 @@ function entrySlot(remoteInfo: RemoteInfo, identity: EvaluatorIdentity) {
 
   const scopedKey = `__FEDERATION_EVALUATOR__${JSON.stringify([identity, key])}`;
   const loading = globalLoading[key];
+  const legacyCompatible =
+    identity === WEB_ENTRY_CACHE_KEY || identity === NODE_ENTRY_CACHE_KEY;
   const scoped =
+    !legacyCompatible ||
     globalLoading[scopedKey] ||
     (loading && state.loads.get(loading)?.identity !== identity);
   return { cache: globalLoading, key: scoped ? scopedKey : key };
@@ -243,7 +252,7 @@ export function removeRemoteEntry(
 }
 
 export async function getRemoteEntry(params: {
-  origin: ModuleFederation;
+  origin: FederationKernel;
   remoteInfo: RemoteInfo;
   remoteEntryExports?: RemoteEntryExports | undefined;
   fallbackPlatform?: Platform;
@@ -251,8 +260,9 @@ export async function getRemoteEntry(params: {
   _inErrorHandling?: boolean; // Add flag to prevent recursion
   resourceContext?: ResourceLoadContext;
 }): Promise<RemoteEntryExports | false | void> {
+  // Existing plugin hooks expose the full host type even on composed instances.
+  const origin = params.origin as ModuleFederation;
   const {
-    origin,
     remoteEntryExports,
     remoteInfo,
     fallbackPlatform,

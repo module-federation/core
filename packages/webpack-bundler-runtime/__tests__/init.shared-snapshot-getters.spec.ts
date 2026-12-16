@@ -1,7 +1,5 @@
-import {
-  getRemoteEntry,
-  getGlobalSnapshotInfoByModuleInfo,
-} from '@module-federation/runtime-core/kernel';
+import { getRemoteEntry } from '@module-federation/runtime-core/kernel';
+import helpers from '@module-federation/runtime/helpers';
 import type { ShareArgs } from '@module-federation/runtime/types';
 import { TreeShakingStatus } from '@module-federation/sdk';
 import { getSharedFallbackGetter } from '../src/getSharedFallbackGetter';
@@ -10,11 +8,16 @@ import { bundlerRuntime } from '../src';
 import type { WebpackRequire } from '../src/types';
 
 const { init } = bundlerRuntime;
+const { getGlobalSnapshotInfoByModuleInfo } = helpers.global;
+
+jest.mock('@module-federation/runtime/helpers', () => ({
+  __esModule: true,
+  default: { global: { getGlobalSnapshotInfoByModuleInfo: jest.fn() } },
+}));
 
 jest.mock('@module-federation/runtime-core/kernel', () => ({
   ...jest.requireActual('@module-federation/runtime-core/kernel'),
   getRemoteEntry: jest.fn(),
-  getGlobalSnapshotInfoByModuleInfo: jest.fn(),
 }));
 
 const runtimeGlobal = globalThis as typeof globalThis & {

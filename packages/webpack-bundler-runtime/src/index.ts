@@ -1,10 +1,14 @@
 import * as runtime from '@module-federation/runtime';
-import type { Adapter, Federation, WebpackRequire } from './types';
+import helpers from '@module-federation/runtime/helpers';
+import type { Federation, WebpackRequire } from './types';
 import { attachShareScopeMap } from './attachShareScopeMap';
-import { remotes } from './adapters/remotes';
-import { consumes } from './adapters/consumes';
-import { shareScope } from './adapters/share-scope';
-import { container } from './adapters/container';
+import { remotes } from './remotes';
+import { consumes } from './consumes';
+import { initializeSharing } from './initializeSharing';
+import { installInitialConsumes } from './installInitialConsumes';
+import { initContainerEntry } from './initContainerEntry';
+import { getSharedFallbackGetter } from './getSharedFallbackGetter';
+import { createTreeShakingSharePlugin } from './treeShakingSharePlugin';
 
 declare const FEDERATION_OPTIMIZE_NO_REMOTE: boolean;
 declare const FEDERATION_OPTIMIZE_NO_SHARED: boolean;
@@ -23,37 +27,40 @@ const USE_SHARED =
 const USE_EXPOSES =
   typeof FEDERATION_HAS_EXPOSES === 'boolean' ? FEDERATION_HAS_EXPOSES : true;
 
-const adapters: Adapter[] = [];
-if (USE_REMOTE) adapters.push(remotes);
-if (USE_SHARED) adapters.push(consumes, shareScope);
-if (USE_EXPOSES) adapters.push(container);
-
-const bundlerRuntime = Object.assign(
-  {
-    supportsSharedIdentity: USE_SHARED,
-    supportsDeclaredShareScopes: USE_SHARED,
-    S: {},
-    init({ webpackRequire }: { webpackRequire: WebpackRequire }) {
-      const { initOptions } = webpackRequire.federation;
-      if (!initOptions) {
-        throw new Error('initOptions is required!');
-      }
-      for (const adapter of adapters) {
-        adapter.beforeInit?.(webpackRequire, initOptions);
-      }
-      return webpackRequire.federation.runtime!.init(initOptions);
-    },
+const bundlerRuntime = {
+  supportsSharedIdentity: USE_SHARED,
+  supportsDeclaredShareScopes: USE_SHARED,
+  remotes: USE_REMOTE ? remotes : undefined,
+  consumes: USE_SHARED ? consumes : undefined,
+  I: USE_SHARED ? initializeSharing : undefined,
+  S: {},
+  installInitialConsumes: USE_SHARED ? installInitialConsumes : undefined,
+  initContainerEntry: USE_EXPOSES ? initContainerEntry : undefined,
+  init({ webpackRequire }: { webpackRequire: WebpackRequire }) {
+    const { initOptions, runtime: ownerRuntime } = webpackRequire.federation;
+    if (!initOptions) {
+      throw new Error('initOptions is required!');
+    }
+    if (USE_SHARED) {
+      initOptions.plugins ||= [];
+      initOptions.plugins.push(
+        createTreeShakingSharePlugin(webpackRequire, (info) =>
+          helpers.global.getGlobalSnapshotInfoByModuleInfo(info),
+        ),
+      );
+    }
+    return ownerRuntime!.init(initOptions);
   },
-  ...adapters.map((adapter) => adapter.bundlerRuntime),
-) as NonNullable<Federation['bundlerRuntime']>;
+  getSharedFallbackGetter: USE_SHARED ? getSharedFallbackGetter : undefined,
+} as NonNullable<Federation['bundlerRuntime']>;
 
 const federation: Federation = {
-  runtime,
   instance: undefined,
   initOptions: undefined,
   bundlerRuntime,
   attachShareScopeMap,
   bundlerRuntimeOptions: {},
+  runtime,
 };
 
 // Keep CJS interop stable for consumers that iterate required keys directly.

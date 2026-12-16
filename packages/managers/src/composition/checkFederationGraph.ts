@@ -117,7 +117,7 @@ export function checkFederationGraph(
       ) {
         externalResources.add(resource);
         errors.push(
-          `"${request}" is external, but the composed federation bootstrap imports the runtime. Remove it from externals or disable experiments.composedRuntime.`,
+          `"${request}" is external, but the composed federation bootstrap imports the runtime. Remove it from externals, or set experiments.externalRuntime to externalize the whole runtime.`,
         );
       }
     }

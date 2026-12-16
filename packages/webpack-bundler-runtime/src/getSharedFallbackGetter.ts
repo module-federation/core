@@ -1,5 +1,5 @@
 import { loadSharedEntry } from './loadSharedEntry';
-import type { GetSharedFallbackGetterOptions } from './types';
+import type { GetSharedFallbackGetterOptions, RuntimeRequire } from './types';
 
 export const getSharedFallbackGetter = ({
   shareKey,
@@ -9,7 +9,7 @@ export const getSharedFallbackGetter = ({
   layer,
   webpackRequire,
   libraryType = 'global',
-}: GetSharedFallbackGetterOptions) => {
+}: GetSharedFallbackGetterOptions<RuntimeRequire>) => {
   const { bundlerRuntime, sharedFallback } = webpackRequire.federation!;
   if (!sharedFallback) {
     return factory;
