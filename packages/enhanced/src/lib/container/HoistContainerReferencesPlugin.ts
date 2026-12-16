@@ -12,10 +12,24 @@ import ContainerEntryDependency from './ContainerEntryDependency';
 import FederationRuntimeDependency from './runtime/FederationRuntimeDependency';
 import RemoteToExternalDependency from './RemoteToExternalDependency';
 import FallbackDependency from './FallbackDependency';
+import { WEBPACK_MODULE_TYPE_REMOTE } from '../Constants';
 
 const { AsyncDependenciesBlock, ExternalModule } = require(
   normalizeWebpackPath('webpack'),
 ) as typeof import('webpack');
+
+// ContainerReferencePlugin registers RemoteModule instances through the same
+// hook that carries dependencies. Check the module type instead of
+// `instanceof Module`, which fails when another copy of webpack or enhanced is
+// involved.
+function isRemoteModule(value: unknown): value is Module {
+  return (
+    !!value &&
+    typeof value === 'object' &&
+    (value as Module).type === WEBPACK_MODULE_TYPE_REMOTE &&
+    typeof (value as Module).identifier === 'function'
+  );
+}
 
 const PLUGIN_NAME = 'HoistContainerReferences';
 
@@ -153,9 +167,22 @@ class HoistContainerReferences implements WebpackPluginInstance {
       }
     }
 
-    // Process remote dependencies
+    // Process remote dependencies. RemoteModule.build() registers the
+    // RemoteToExternalDependency/FallbackDependency it creates, which resolves
+    // to the external (or fallback) module. ContainerReferencePlugin's
+    // factorize hook registers the RemoteModule itself, which is not a
+    // dependency, so getModule() returns nothing for it. When a RemoteModule is
+    // restored from the persistent cache, needBuild() is false and build() does
+    // not run, so only the RemoteModule from factorize is registered. That
+    // instance is a fresh one that webpack replaced with the cached module, so
+    // look the cached module up by its identifier and hoist what it references.
     for (const remoteDep of remoteDependencies) {
-      const remoteModule = moduleGraph.getModule(remoteDep);
+      let remoteModule = moduleGraph.getModule(remoteDep);
+      if (!remoteModule && isRemoteModule(remoteDep)) {
+        remoteModule = compilation.modules.has(remoteDep)
+          ? remoteDep
+          : compilation.findModule(remoteDep.identifier());
+      }
       if (!remoteModule) continue;
       const referencedRemoteModules = getAllReferencedModules(
         compilation,
