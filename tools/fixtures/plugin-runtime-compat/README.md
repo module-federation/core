@@ -49,5 +49,7 @@ bundler-runtime and runtime-tools roots always expose the full namespace.
 The resolved state-owning runtime packages must belong to the selected family.
 Older build plugins may retain their own stateless SDK helper copy.
 
-The fixture also checks an older external runtime provider. Vite and native
+A production Webpack consumer also loads a tree-shaken share through the
+published 2.9.3 external runtime provider. It must return 721 even though the
+provider exposes the snapshot lookup only through its helpers. Vite and native
 packed ESM, CommonJS and declaration checks have separate integration tests.

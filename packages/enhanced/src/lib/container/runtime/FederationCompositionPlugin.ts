@@ -222,19 +222,23 @@ class FederationCompositionPlugin {
       alias: compiler.options.resolve.alias as never,
       aliasExemptions: this._aliasTargets,
     });
-    if (mode.mode !== 'composed') {
+    if (mode.mode === 'unsupported') return { family, mode };
+    if (mode.mode === 'legacy') {
       const id = buildIdOf(compiler, this._options);
       const exports = family.members['@module-federation/runtime']?.exports;
-      // Older runtimes register their share map before reading initOptions.id.
-      if (
-        mode.mode === 'legacy' &&
+      const needsLegacyBuildId =
         id &&
-        !(exports && typeof exports === 'object' && './compose' in exports)
-      ) {
-        new compiler.webpack.DefinePlugin({
-          FEDERATION_BUILD_IDENTIFIER: JSON.stringify(id),
-        }).apply(compiler);
-      }
+        !(exports && typeof exports === 'object' && './compose' in exports);
+      // Fold the full runtime's compatibility branches without pruning any handlers.
+      new compiler.webpack.DefinePlugin({
+        FEDERATION_OPTIMIZE_NO_REMOTE: false,
+        FEDERATION_OPTIMIZE_NO_SHARED: false,
+        FEDERATION_OPTIMIZE_NO_SNAPSHOT_PLUGIN: false,
+        FEDERATION_HAS_EXPOSES: true,
+        ...(needsLegacyBuildId
+          ? { FEDERATION_BUILD_IDENTIFIER: JSON.stringify(id) }
+          : {}),
+      }).apply(compiler);
       return { family, mode };
     }
     const imports = resolveImports(plan, family);

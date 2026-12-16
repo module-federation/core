@@ -1,6 +1,6 @@
 const assert = require('node:assert/strict');
 const { createRequire } = require('node:module');
-const { readFileSync } = require('node:fs');
+const { mkdirSync, readFileSync, writeFileSync } = require('node:fs');
 const { dirname, resolve } = require('node:path');
 
 // Run separately after both families are installed. This uses the published
@@ -28,7 +28,64 @@ const oldManifest = JSON.parse(
 assert.equal(oldManifest.name, '@module-federation/runtime-core');
 const oldVersion = oldManifest.version;
 
+async function checkCompiledSharing() {
+  const webpack = current('webpack');
+  const { ModuleFederationPlugin } = current(
+    '@module-federation/enhanced/webpack',
+  );
+  const context = resolve(currentDirectory, 'fixtures/legacy-provider');
+  mkdirSync(context, { recursive: true });
+  writeFileSync(resolve(context, 'answer.mjs'), 'export const value = 721;');
+  writeFileSync(
+    resolve(context, 'entry.cjs'),
+    "module.exports = import('answer').then(m => m.value);",
+  );
+  const compiler = webpack({
+    context,
+    mode: 'production',
+    target: 'async-node',
+    entry: './entry.cjs',
+    output: {
+      path: resolve(context, 'dist'),
+      filename: 'main.cjs',
+      library: { type: 'commonjs-module' },
+      publicPath: '/',
+    },
+    externalsType: 'var',
+    resolve: { alias: { answer: resolve(context, 'answer.mjs') } },
+    plugins: [
+      new ModuleFederationPlugin({
+        name: 'compiled_provider_consumer',
+        dts: false,
+        manifest: false,
+        experiments: { externalRuntime: true },
+        shared: {
+          answer: {
+            version: '1.0.0',
+            requiredVersion: '*',
+            treeShaking: { mode: 'runtime-infer' },
+          },
+        },
+      }),
+    ],
+  });
+  const { promisify } = require('node:util');
+  try {
+    const stats = await promisify(compiler.run).call(compiler);
+    assert(!stats.hasErrors(), stats.toString({ all: false, errors: true }));
+  } finally {
+    await promisify(compiler.close).call(compiler);
+  }
+  currentCore.resetFederationGlobalInfo();
+  globalThis._FEDERATION_RUNTIME_CORE = oldCore;
+  assert.equal(oldCore.getGlobalSnapshotInfoByModuleInfo, undefined);
+  const value = await current(resolve(context, 'dist/main.cjs'));
+  assert.equal(value, 721);
+  return value;
+}
+
 (async () => {
+  const compiledSharedValue = await checkCompiledSharing();
   for (const labeled of [false, true]) {
     currentCore.resetFederationGlobalInfo();
     globalThis._FEDERATION_RUNTIME_CORE = oldCore;
@@ -63,6 +120,7 @@ const oldVersion = oldManifest.version;
       providerVersion: oldVersion,
       metadataModes: 2,
       sharedValue: 42,
+      compiledSharedValue,
       passed: true,
     }),
   );

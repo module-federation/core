@@ -1,5 +1,5 @@
 import * as runtime from '@module-federation/runtime';
-import helpers from '@module-federation/runtime/helpers';
+import { getGlobalSnapshotInfoByModuleInfo } from '@module-federation/runtime-core/kernel';
 import type { Federation, WebpackRequire } from './types';
 import { attachShareScopeMap } from './attachShareScopeMap';
 import { remotes } from './remotes';
@@ -13,6 +13,7 @@ import { createTreeShakingSharePlugin } from './treeShakingSharePlugin';
 declare const FEDERATION_OPTIMIZE_NO_REMOTE: boolean;
 declare const FEDERATION_OPTIMIZE_NO_SHARED: boolean;
 declare const FEDERATION_HAS_EXPOSES: boolean;
+declare const _FEDERATION_RUNTIME_CORE: typeof import('@module-federation/runtime-core');
 
 export * from './types';
 
@@ -44,8 +45,14 @@ const bundlerRuntime = {
     if (USE_SHARED) {
       initOptions.plugins ||= [];
       initOptions.plugins.push(
-        createTreeShakingSharePlugin(webpackRequire, (info) =>
-          helpers.global.getGlobalSnapshotInfoByModuleInfo(info),
+        createTreeShakingSharePlugin(
+          webpackRequire,
+          // External providers predating the kernel expose this only on helpers.global.
+          getGlobalSnapshotInfoByModuleInfo ??
+            ((info) =>
+              _FEDERATION_RUNTIME_CORE.helpers.global.getGlobalSnapshotInfoByModuleInfo(
+                info,
+              )),
         ),
       );
     }
