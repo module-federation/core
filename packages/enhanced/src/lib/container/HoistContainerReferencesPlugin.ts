@@ -175,7 +175,8 @@ class HoistContainerReferences implements WebpackPluginInstance {
     // restored from the persistent cache, needBuild() is false and build() does
     // not run, so only the RemoteModule from factorize is registered. That
     // instance is a fresh one that webpack replaced with the cached module, so
-    // look the cached module up by its identifier and hoist what it references.
+    // look the cached module up by its identifier and hoist the modules it
+    // references directly.
     const remoteModulesToHoistFrom: Module[] = [];
     for (const remoteDep of remoteDependencies) {
       const remoteModule = moduleGraph.getModule(remoteDep);
@@ -190,14 +191,22 @@ class HoistContainerReferences implements WebpackPluginInstance {
           ? remoteDep
           : compilation.findModule(remoteDep.identifier());
         if (!cachedRemoteModule) continue;
-        for (const referenced of getAllReferencedModules(
-          compilation,
-          cachedRemoteModule,
-          'initial',
-        )) {
-          if (referenced !== cachedRemoteModule) {
-            remoteModulesToHoistFrom.push(referenced);
+        // Only the direct targets (the external or fallback module). Their own
+        // closures are traversed once by the loop below.
+        const moduleGraphModule =
+          moduleGraph._getModuleGraphModule(cachedRemoteModule);
+        for (const connection of moduleGraphModule?.outgoingConnections ?? []) {
+          const referenced = connection.module;
+          if (!referenced) continue;
+          if (connection.getActiveState(undefined) === false) continue;
+          if (
+            connection.dependency &&
+            moduleGraph.getParentBlock(connection.dependency) instanceof
+              AsyncDependenciesBlock
+          ) {
+            continue;
           }
+          remoteModulesToHoistFrom.push(referenced);
         }
       }
     }
