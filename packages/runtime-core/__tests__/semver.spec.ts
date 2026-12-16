@@ -225,6 +225,42 @@ describe('pre-release', () => {
     expect(satisfy('4.0.0-beta.56', '^4.0.0-alpha.57')).toBe(true);
     expect(satisfy('4.0.0-alpha.58', '^4.0.0-beta.57')).toBe(false);
   });
+  test('SemVer 2.0.0 pre-release precedence ordering', () => {
+    // SemVer 2.0.0 §11.4.4: longer pre-release has higher precedence
+    expect(satisfy('1.0.0-alpha.1', '>1.0.0-alpha')).toBe(true);
+    expect(satisfy('1.0.0-alpha.1', '<1.0.0-alpha')).toBe(false);
+    expect(satisfy('1.0.0-alpha', '<1.0.0-alpha.1')).toBe(true);
+    expect(satisfy('1.0.0-alpha.1', '^1.0.0-alpha')).toBe(true);
+
+    // SemVer 2.0.0 §11.4.3: numeric identifiers have lower precedence than non-numeric
+    expect(satisfy('1.0.0-alpha', '>1.0.0-1')).toBe(true);
+    expect(satisfy('1.0.0-1', '>1.0.0-alpha')).toBe(false);
+    expect(satisfy('1.0.0-1', '<1.0.0-alpha')).toBe(true);
+    expect(satisfy('1.0.0-alpha.beta', '>1.0.0-alpha.1')).toBe(true);
+    expect(satisfy('1.0.0-alpha.1', '>1.0.0-alpha.beta')).toBe(false);
+
+    // Full SemVer 2.0.0 §11 canonical ordering chain
+    const ordered = [
+      '1.0.0-0',
+      '1.0.0-1',
+      '1.0.0-alpha',
+      '1.0.0-alpha.1',
+      '1.0.0-alpha.beta',
+      '1.0.0-beta',
+      '1.0.0-beta.2',
+      '1.0.0-beta.11',
+      '1.0.0-rc.1',
+      '1.0.0',
+    ];
+    for (let i = 0; i < ordered.length; i++) {
+      for (let j = i + 1; j < ordered.length; j++) {
+        expect(satisfy(ordered[i], `<${ordered[j]}`)).toBe(true);
+        expect(satisfy(ordered[j], `>${ordered[i]}`)).toBe(true);
+        expect(satisfy(ordered[i], `>${ordered[j]}`)).toBe(false);
+        expect(satisfy(ordered[j], `<${ordered[i]}`)).toBe(false);
+      }
+    }
+  });
 });
 
 describe('>=0.0.0 ranges', () => {
