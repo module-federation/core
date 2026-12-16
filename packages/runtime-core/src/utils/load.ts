@@ -48,6 +48,21 @@ export function isEsmRemoteType(type: RemoteInfo['type']): boolean {
   return type === 'esm' || type === 'module';
 }
 
+function resolveEsmEntryUrl(url: string): string {
+  // A dynamic import() resolves a relative specifier against the URL of the
+  // module that calls import(), not against the document. When the host bundle
+  // is served from another origin, a root-relative publicPath such as
+  // "/remote/" is requested from that other origin (#5402).
+  if (typeof document === 'undefined' || !document.baseURI) {
+    return url;
+  }
+  try {
+    return new URL(url, document.baseURI).href;
+  } catch {
+    return url;
+  }
+}
+
 async function loadEsmEntry({
   entry,
   remoteEntryExports,
@@ -83,7 +98,7 @@ async function loadEsmEntry({
       reject(loadError);
     };
 
-    const url = getEntryUrl ? getEntryUrl(entry) : entry;
+    const url = resolveEsmEntryUrl(getEntryUrl ? getEntryUrl(entry) : entry);
     try {
       if (!remoteEntryExports) {
         if (typeof FEDERATION_ALLOW_NEW_FUNCTION !== 'undefined') {
