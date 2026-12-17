@@ -158,6 +158,106 @@ describe('Bridge RSC Server + Client hydration & Flight-only refresh', () => {
       .__MF_BRIDGE_SSR__;
   });
 
+  it.each(['throw', 'reject'])(
+    'releases a failed Flight request on decoder %s and lets the next render mount',
+    async (failure) => {
+      const dom = document.createElement('div');
+      const info = { dom, moduleName: 'catalog/List' };
+      const error = new Error('Invalid Flight payload');
+      const abort = jest.fn();
+      const cancel = jest.fn();
+      const failed = new ReadableStream<Uint8Array>({ cancel });
+      const provider = createBridgeRscClientComponent({
+        createRoot,
+        hydrateRoot,
+        fetchFlight: jest
+          .fn()
+          .mockResolvedValueOnce({ flight: failed, abort })
+          .mockResolvedValueOnce({ flight: encodeMockRscFlight('retry') }),
+        decodeRscStream(stream) {
+          if (stream !== failed) return <span>Recovered</span>;
+          if (failure === 'throw') throw error;
+          stream.getReader();
+          return Promise.reject(error);
+        },
+      })();
+
+      try {
+        await expect(provider.render(info)).rejects.toBe(error);
+        expect(abort).toHaveBeenCalledTimes(1);
+        if (failure === 'throw') expect(cancel).toHaveBeenCalledTimes(1);
+        await act(async () => {
+          await provider.render(info);
+        });
+        expect(dom.textContent).toBe('Recovered');
+      } finally {
+        act(() => provider.destroy(info));
+      }
+      expect(abort).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it('aborts a pending decode only once when the root is destroyed', async () => {
+    const info = {
+      dom: document.createElement('div'),
+      moduleName: 'catalog/List',
+    };
+    const abort = jest.fn();
+    let started!: () => void;
+    const decoding = new Promise<void>((resolve) => {
+      started = resolve;
+    });
+    const provider = createBridgeRscClientComponent({
+      createRoot,
+      hydrateRoot,
+      async fetchFlight() {
+        return { flight: new ReadableStream<Uint8Array>(), abort };
+      },
+      decodeRscStream() {
+        started();
+        return new Promise<never>(() => {});
+      },
+    })();
+
+    const rendering = provider.render(info);
+    await decoding;
+    provider.destroy(info);
+    await rendering;
+    expect(abort).toHaveBeenCalledTimes(1);
+  });
+
+  it('allows a fresh mount on the same node after a synchronous hydration decode error', async () => {
+    const info = {
+      dom: document.createElement('div'),
+      moduleName: 'catalog/List',
+    };
+    const flight = new ReadableStream<Uint8Array>();
+    const error = new Error('Invalid initial Flight payload');
+    const provider = createBridgeRscClientComponent({
+      createRoot,
+      hydrateRoot,
+      async fetchFlight() {
+        return { flight: encodeMockRscFlight('retry') };
+      },
+      decodeRscStream(stream) {
+        if (stream === flight) throw error;
+        return <span>Recovered</span>;
+      },
+    })();
+
+    try {
+      await expect(
+        provider.hydrate!({ ...info, flight, snapshot: {} }),
+      ).rejects.toBe(error);
+      await act(async () => {
+        await provider.render(info);
+      });
+      expect(info.dom.textContent).toBe('Recovered');
+    } finally {
+      act(() => provider.destroy(info));
+    }
+  });
+
   it('hydrates SSR html+flight with zero mismatch, keeps client state across acceptMode=flight refresh, and cleans up on destroy', async () => {
     const { htmlRenderCalls, clientProvider, restoreFetch } =
       createMockRscService(() => 15);
