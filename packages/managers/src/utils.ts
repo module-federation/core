@@ -8,6 +8,13 @@ import {
   ParsedContainerOptions,
 } from './types';
 
+export function enableFederationEsm(resolve: { conditionNames?: string[] }) {
+  const conditions = resolve.conditionNames ?? ['...'];
+  if (!conditions.includes('module-federation')) {
+    resolve.conditionNames = [...conditions, 'module-federation'];
+  }
+}
+
 function processFn<T, R>(
   options: ContainerOptionsFormat<T>,
   normalizeSimple: NormalizeSimple<R>,

@@ -7,6 +7,7 @@ import type {
   Chunk,
 } from 'webpack';
 import { normalizeWebpackPath } from '@module-federation/sdk/normalize-webpack-path';
+import { utils } from '@module-federation/managers';
 import { moduleFederationPlugin } from '@module-federation/sdk';
 import FederationRuntimeModule from './FederationRuntimeModule';
 import {
@@ -483,18 +484,30 @@ class FederationRuntimePlugin {
 
   setRuntimeAlias(compiler: Compiler) {
     const { implementation } = this.options || {};
-    const alias: any = compiler.options.resolve.alias || {};
+    const { resolve } = compiler.options;
+    const alias = (resolve.alias ??= {});
     const runtimePath = this.getRuntimeAlias(compiler);
-    alias['@module-federation/runtime$'] =
-      alias['@module-federation/runtime$'] || runtimePath;
-    alias['@module-federation/runtime-tools$'] =
-      alias['@module-federation/runtime-tools$'] ||
-      implementation ||
-      this.runtimeToolsPath;
-
-    // Set up aliases for the federation runtime and tools
-    // This ensures that the correct versions are used throughout the project
-    compiler.options.resolve.alias = alias;
+    const addDefaultAlias = (name: string, target: string) => {
+      if (Array.isArray(alias)) {
+        if (alias.some((entry) => entry.name === name)) return false;
+        alias.push({ name, alias: target, onlyModule: true });
+      } else {
+        if (alias[name] !== undefined || alias[name + '$'] !== undefined)
+          return false;
+        alias[name + '$'] = target;
+      }
+      return true;
+    };
+    if (
+      addDefaultAlias('@module-federation/runtime', runtimePath) &&
+      !runtimePath.endsWith('.cjs')
+    ) {
+      utils.enableFederationEsm(resolve);
+    }
+    addDefaultAlias(
+      '@module-federation/runtime-tools',
+      implementation || this.runtimeToolsPath,
+    );
   }
 
   apply(compiler: Compiler) {

@@ -11,6 +11,7 @@ import {
   resolveRuntimeFamily,
   optionsParticipant,
   selectMode,
+  utils,
   type CompositionImports,
   type CompositionPlan,
   type GraphModule,
@@ -203,6 +204,7 @@ export class ComposedRuntimePlugin {
       // Redirect only the package root so subpaths still resolve through exports.
       delete composedAliases[runtimeAliasKey];
       composedAliases[exactRoot] = runtimeEntry;
+      utils.enableFederationEsm(resolve);
     }
     resolve.alias = composedAliases as typeof resolve.alias;
     return mode;
@@ -234,6 +236,7 @@ export class ComposedRuntimePlugin {
     delete aliases[key];
     // The native runtime and public ESM /instance API must share their instance slot.
     aliases[exactRoot] = path.resolve(member.root, entry);
+    utils.enableFederationEsm(resolve);
     resolve.alias = aliases as typeof resolve.alias;
   }
 }

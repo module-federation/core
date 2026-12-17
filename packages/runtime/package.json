@@ -44,12 +44,11 @@
       }
     },
     "./instance": {
-      "webpack": "./dist/api.js",
-      "rspack": "./dist/api.js",
       "import": {
         "types": "./dist/api.d.ts",
         "default": "./dist/api.js"
       },
+      "module-federation": "./dist/api.js",
       "require": {
         "types": "./dist/api.d.cts",
         "default": "./dist/api.cjs"

@@ -875,20 +875,54 @@ describe('FederationCompositionPlugin', () => {
     expect(moduleNames(stats).some((name) => COMPOSE.test(name))).toBe(true);
   });
 
+  function runtimeFixture(entry: string) {
+    const context = fixture({ 'index.js': entry });
+    const runtime =
+      resolveRuntimeFamily(__dirname).members['@module-federation/runtime']!;
+    const directory = path.join(context, 'node_modules/@module-federation');
+    fs.mkdirSync(directory, { recursive: true });
+    fs.symlinkSync(runtime.root, path.join(directory, 'runtime'), 'junction');
+    return context;
+  }
+
+  it.each(['standalone', 'object alias', 'array alias'])(
+    'shares the CommonJS instance with the runtime root (%s)',
+    async (mode) => {
+      const context = runtimeFixture(`
+        const runtime = require('@module-federation/runtime');
+        const api = require('@module-federation/runtime/instance');
+        const instance = runtime.init({ name: 'app', remotes: [] });
+        console.log(api.getInstance() === instance);
+      `);
+      const name = '@module-federation/runtime';
+      const entry = createRequire(path.join(context, 'index.js')).resolve(name);
+      const alias =
+        mode === 'object alias'
+          ? { [name + '$']: entry }
+          : [{ name, alias: entry, onlyModule: true }];
+      const { stats, outputPath } = await compile(
+        context,
+        mode === 'standalone'
+          ? {}
+          : { plugins: [host({})], resolve: { alias } },
+      );
+      expect(messages(stats.errors)).toEqual([]);
+      const { stdout } = await promisify(execFile)(process.execPath, [
+        path.join(outputPath, 'main.js'),
+      ]);
+      expect(stdout.trim()).toBe('true');
+    },
+  );
+
   it.each([true, false])(
     'shares the public instance across import and require with composedRuntime=%s',
     async (composedRuntime) => {
-      const context = fixture({
-        'index.js': `import { getInstance } from '@module-federation/runtime/instance';
+      const context = runtimeFixture(
+        `import { getInstance } from '@module-federation/runtime/instance';
         const api = require('@module-federation/runtime/instance');
         if (!getInstance() || getInstance() !== __webpack_require__.federation.instance || api.getInstance() !== getInstance()) throw Error('Split instance');
         console.log(getInstance().name);`,
-      });
-      const runtime =
-        resolveRuntimeFamily(__dirname).members['@module-federation/runtime']!;
-      const directory = path.join(context, 'node_modules/@module-federation');
-      fs.mkdirSync(directory, { recursive: true });
-      fs.symlinkSync(runtime.root, path.join(directory, 'runtime'), 'junction');
+      );
       const { stats, outputPath } = await compile(context, {
         plugins: [host({ composedRuntime })],
       });
