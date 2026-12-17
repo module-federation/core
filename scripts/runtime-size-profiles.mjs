@@ -44,7 +44,7 @@ const PARTS = {
   composition: /webpack-bundler-runtime\/dist\/compose\.[cm]?js$/,
 };
 
-export function assertCompositionGraph(modules, profile, target) {
+export function assertCompositionGraph(modules, profile, target, bundler) {
   const found = Object.fromEntries(
     Object.entries(PARTS).map(([part, pattern]) => [
       part,
@@ -78,7 +78,11 @@ export function assertCompositionGraph(modules, profile, target) {
     remotes: profile.remote,
     consumes: profile.shared,
     container: profile.exposes,
-    'share-scope': profile.remote || profile.shared || profile.exposes,
+    'share-scope':
+      bundler === 'rspack' ||
+      profile.remote ||
+      profile.shared ||
+      profile.exposes,
   })) {
     const suffix = `/webpack-bundler-runtime/dist/adapters/${adapter}.js`;
     const present = modules.some((name) =>
@@ -535,6 +539,7 @@ export async function measureRuntimeProfiles(
                   result.modules,
                   profile,
                   target,
+                  bundler,
                 );
             } else {
               if (mode === 'full-esm') {

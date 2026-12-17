@@ -33,7 +33,7 @@ export function updateConsumeOptions(
               ? bundlerRuntime?.getSharedFallbackGetter({
                   shareKey: data.shareKey,
                   scope: data.shareScope,
-                  layer: data.layer,
+                  layer: data.layer ?? undefined,
                   factory: data.fallback,
                   webpackRequire,
                   libraryType,

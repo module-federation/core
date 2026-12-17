@@ -25,11 +25,7 @@ interface Context {
 }
 
 function getRuntimePluginPath(): string {
-  return require.resolve(
-    process.env.IS_ESM_BUILD === 'true'
-      ? '../runtimePlugin.mjs'
-      : '../runtimePlugin.js',
-  );
+  return require.resolve('../runtimePlugin.mjs');
 }
 
 /**

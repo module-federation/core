@@ -15,7 +15,11 @@ type AliasValue = string | false | readonly string[];
 export interface ModeInputs {
   /** Probe the actual composition requests, including their resolved paths. */
   plan?: CompositionPlan;
-  experiments?: { externalRuntime?: unknown; provideExternalRuntime?: unknown };
+  experiments?: {
+    composedRuntime?: boolean;
+    externalRuntime?: unknown;
+    provideExternalRuntime?: unknown;
+  };
   externals?: ExternalItem | readonly ExternalItem[];
   /** Passed to function externals as `context`. */
   context?: string;
@@ -30,7 +34,13 @@ export interface ModeInputs {
 
 export type RuntimeMode =
   | { mode: 'composed' }
-  | { mode: 'legacy'; reason: string };
+  | {
+      mode: 'legacy';
+      reason: string;
+      /** The user explicitly requested the full runtime. */
+      requested?: true;
+    }
+  | { mode: 'unsupported'; reason: string };
 
 const hasOwn = (object: object, key: string) =>
   Object.prototype.hasOwnProperty.call(object, key);
@@ -39,9 +49,33 @@ export async function selectMode(
   family: RuntimeFamily,
   inputs: ModeInputs,
 ): Promise<RuntimeMode> {
+  if (inputs.experiments?.composedRuntime === false) {
+    return {
+      mode: 'legacy',
+      reason: 'experiments.composedRuntime is false',
+      requested: true,
+    };
+  }
+  const problem = familyProblem(family);
+  if (problem !== undefined) {
+    const predatesComposition = FAMILY_PACKAGES.every((pkg) => {
+      const member = family.members[pkg];
+      return (
+        member?.name === pkg &&
+        !RUNTIME_FAMILY[pkg].some((key) =>
+          declaresExportKey(member.exports, key),
+        )
+      );
+    });
+    return predatesComposition
+      ? { mode: 'legacy', reason: problem }
+      : { mode: 'unsupported', reason: problem };
+  }
+  const requested = experimentProblem(inputs);
+  if (requested !== undefined) {
+    return { mode: 'legacy', reason: requested, requested: true };
+  }
   const reason =
-    familyProblem(family) ??
-    experimentProblem(inputs) ??
     (await externalsProblem(inputs, family)) ??
     aliasProblem(inputs) ??
     (inputs.virtualModulesPlugin === false
@@ -97,6 +131,17 @@ async function externalsProblem(
   const items = Array.isArray(externals) ? externals : [externals];
   const requests = new Set<string>(FAMILY_PACKAGES);
   if (plan) {
+    // These imports come from the composed bootstrap's dependencies.
+    for (const [pkg, subpath] of [
+      ['@module-federation/runtime', './compose'],
+      ['@module-federation/runtime', './instance'],
+      ['@module-federation/runtime-core', './kernel'],
+      ['@module-federation/sdk', './core'],
+    ] as const) {
+      requests.add(`${pkg}/${subpath.slice(2)}`);
+      const resolved = resolveRuntimeImport(family, pkg, subpath);
+      if (resolved.type === 'resolved') requests.add(resolved.path);
+    }
     for (const [request, resolved] of Object.entries(
       resolveImports(plan, family),
     )) {

@@ -278,6 +278,14 @@ describe('shouldKeepBundledForFederation', () => {
     ).toBe(true);
   });
 
+  it('keeps plain data: javascript requests bundled', () => {
+    expect(
+      shouldKeepBundledForFederation(
+        'data:text/javascript,export default function(){}',
+      ),
+    ).toBe(true);
+  });
+
   it('keeps @module-federation/* requests bundled', () => {
     expect(shouldKeepBundledForFederation('@module-federation/node')).toBe(
       true,
@@ -288,6 +296,19 @@ describe('shouldKeepBundledForFederation', () => {
     expect(
       shouldKeepBundledForFederation(
         require.resolve('@module-federation/node/runtimePlugin'),
+      ),
+    ).toBe(true);
+  });
+
+  it('keeps the absolute bundler runtime path that rspack aliases to the composed bootstrap bundled', () => {
+    expect(
+      shouldKeepBundledForFederation(
+        '/app/node_modules/@module-federation/webpack-bundler-runtime/dist/index.cjs',
+      ),
+    ).toBe(true);
+    expect(
+      shouldKeepBundledForFederation(
+        'C:\\app\\node_modules\\@module-federation\\webpack-bundler-runtime\\dist\\index.cjs',
       ),
     ).toBe(true);
   });

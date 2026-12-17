@@ -20,6 +20,11 @@ if (!process.argv[2]) {
     path.join(packageRoot, 'package.json'),
     path.join(secondCopy, 'package.json'),
   );
+  fs.symlinkSync(
+    path.join(packageRoot, 'node_modules'),
+    path.join(secondCopy, 'node_modules'),
+    'junction',
+  );
 
   fs.mkdirSync(src);
   fs.writeFileSync(

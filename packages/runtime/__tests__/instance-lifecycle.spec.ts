@@ -20,7 +20,32 @@ const initializers = [
   ],
 ] as const;
 
-describe('instance lifecycle after a global reset', () => {
+describe('instance lifecycle', () => {
+  it.each(initializers)(
+    'keeps the %s bundle usable when a shell replaces a same-name remote',
+    async (kind, initialize) => {
+      const name = 'catalog-' + kind;
+      const app = initialize({ name, version: '2.0.0' });
+      const shell = createInstance({
+        name: 'shell',
+        remotes: [{ name, entry: 'https://example.test/v1.js' }],
+      });
+      shell.initRawContainer(name, 'https://example.test/v1.js', {
+        init: () => undefined,
+        get: async () => () => 42,
+      });
+      expect(await shell.loadRemote(name + '/value')).toBe(42);
+      shell.registerRemotes([{ name, entry: 'https://example.test/v2.js' }], {
+        force: true,
+      });
+      registerRemotes([
+        { name: 'other', entry: 'https://example.test/other.js' },
+      ]);
+      expect(getInstance()).toBe(app);
+      expect(app.options.remotes[0].name).toBe('other');
+    },
+  );
+
   it.each(initializers)(
     'preserves the %s default selection policy when reusing an instance',
     (kind, initialize) => {

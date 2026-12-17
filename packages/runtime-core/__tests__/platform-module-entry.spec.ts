@@ -3,6 +3,7 @@ import path from 'node:path';
 import ts from 'typescript';
 import { describe, expect, it, rs } from '@rstest/core';
 import { RUNTIME_008, runtimeDescMap } from '@module-federation/error-codes';
+import * as constants from '../src/constant';
 import { isEsmRemoteType } from '../src/utils/load';
 import { error } from '../src/utils/logger';
 import type { loadEntryDom } from '../src/platform/web';
@@ -67,6 +68,7 @@ function createLoader(defines: Defines = {}) {
   const dependencies: Record<string, unknown> = {
     '@module-federation/sdk/core': { loadScript: unexpectedScript },
     '@module-federation/error-codes': { RUNTIME_008, runtimeDescMap },
+    '../constant': constants,
     '../global': { getRemoteEntryExports: unexpectedScript },
     '../utils/logger': { error },
     '../utils/load': {

@@ -43,6 +43,7 @@
         "types": "./dist/src/utils/index.d.mts",
         "default": "./dist/src/utils/index.mjs"
       },
+      "module-federation": "./dist/src/utils/index.mjs",
       "require": {
         "types": "./dist/src/utils/index.d.ts",
         "default": "./dist/src/utils/index.js"

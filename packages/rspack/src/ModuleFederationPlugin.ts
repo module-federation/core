@@ -18,6 +18,7 @@ import ReactBridgePlugin from '@module-federation/bridge-react-webpack-plugin';
 import path from 'node:path';
 import fs from 'node:fs';
 import { RemoteEntryPlugin } from './RemoteEntryPlugin';
+import { ComposedRuntimePlugin } from './ComposedRuntimePlugin';
 import logger from './logger';
 
 type ExcludeFalse<T> = T extends undefined | false ? never : T;
@@ -36,17 +37,6 @@ type RuntimeEntrySpec = {
   esm: string;
   cjs: string;
 };
-
-function hasExposes(
-  exposes: moduleFederationPlugin.ModuleFederationPluginOptions['exposes'],
-): boolean {
-  return Boolean(
-    exposes &&
-    (Array.isArray(exposes)
-      ? exposes.length > 0
-      : Object.keys(exposes).length > 0),
-  );
-}
 
 function resolveRuntimeEntry(
   spec: RuntimeEntrySpec,
@@ -85,6 +75,7 @@ export function resolveRspackRuntimeImplementation(
   );
 }
 
+/** @deprecated The wrapper no longer aliases `@module-federation/runtime$`. */
 export function resolveRspackRuntimeAlias(
   implementation: string,
   resolve: ResolveFn = require.resolve,
@@ -106,26 +97,16 @@ export class ModuleFederationPlugin implements RspackPluginInstance {
   private _statsPlugin?: StatsPlugin;
 
   constructor(options: moduleFederationPlugin.ModuleFederationPluginOptions) {
+    const composed = options.experiments?.composedRuntime;
+    if (composed !== undefined && typeof composed !== 'boolean') {
+      throw new TypeError('experiments.composedRuntime must be a boolean.');
+    }
     this._options = options;
   }
 
   private _patchBundlerConfig(compiler: Compiler): void {
-    const { name, experiments, exposes } = this._options;
+    const { experiments } = this._options;
     const definePluginOptions: Record<string, string | boolean> = {};
-    if (name) {
-      definePluginOptions['FEDERATION_BUILD_IDENTIFIER'] = JSON.stringify(
-        composeKeyWithSeparator(name, utils.getBuildVersion()),
-      );
-    }
-    // Add FEDERATION_OPTIMIZE_NO_SNAPSHOT_PLUGIN
-    const disableSnapshot = experiments?.optimization?.disableSnapshot ?? false;
-    definePluginOptions['FEDERATION_OPTIMIZE_NO_SNAPSHOT_PLUGIN'] =
-      disableSnapshot;
-    definePluginOptions['FEDERATION_OPTIMIZE_NO_REMOTE'] =
-      experiments?.optimization?.disableRemote ?? false;
-    definePluginOptions['FEDERATION_OPTIMIZE_NO_SHARED'] =
-      experiments?.optimization?.disableShared ?? false;
-    definePluginOptions['FEDERATION_HAS_EXPOSES'] = hasExposes(exposes);
 
     // Determine ENV_TARGET: only if manually specified in experiments.optimization.target
     if (
@@ -204,6 +185,7 @@ export class ModuleFederationPlugin implements RspackPluginInstance {
       const Externals = compiler.webpack.ExternalsPlugin;
       new Externals(compiler.options.externalsType || 'global', {
         '@module-federation/runtime-core': '_FEDERATION_RUNTIME_CORE',
+        '@module-federation/runtime-core/kernel': '_FEDERATION_RUNTIME_CORE',
       }).apply(compiler);
     }
 
@@ -232,26 +214,51 @@ export class ModuleFederationPlugin implements RspackPluginInstance {
       }
     }
 
+    const buildId = composeKeyWithSeparator(
+      options.name,
+      utils.getBuildVersion(),
+    );
+    const aliasesBeforeNative = compiler.options.resolve.alias as
+      | Record<string, unknown>
+      | undefined;
+    const runtimeAliasBeforeNative =
+      aliasesBeforeNative?.['@module-federation/runtime'];
+    const exactRuntimeAliasBeforeNative =
+      aliasesBeforeNative?.['@module-federation/runtime$'];
     new compiler.webpack.container.ModuleFederationPlugin(
       options as unknown as ModuleFederationPluginOptions,
     ).apply(compiler);
 
-    let runtimePath: string;
-    try {
-      runtimePath = resolveRspackRuntimeAlias(implementationPath);
-    } catch (err) {
-      const detail = err instanceof Error ? err.message : String(err);
-      throw new Error(
-        `[ ModuleFederationPlugin ]: Unable to resolve runtime entry (paths: [${implementationPath}]): ${detail}`,
-      );
-    }
+    const aliasesAfterNative = compiler.options.resolve.alias as
+      | Record<string, unknown>
+      | undefined;
+    const runtimeAliasKey =
+      exactRuntimeAliasBeforeNative === undefined &&
+      aliasesAfterNative?.['@module-federation/runtime$'] !== undefined
+        ? '@module-federation/runtime$'
+        : runtimeAliasBeforeNative === undefined &&
+            aliasesAfterNative?.['@module-federation/runtime'] !== undefined
+          ? '@module-federation/runtime'
+          : undefined;
 
-    compiler.hooks.afterPlugins.tap('PatchAliasWebpackPlugin', () => {
-      compiler.options.resolve.alias = {
-        ...compiler.options.resolve.alias,
-        '@module-federation/runtime$': runtimePath,
-      };
-    });
+    new ComposedRuntimePlugin(
+      options,
+      {
+        runtimeTools: implementationPath,
+        bundlerRuntime: require.resolve(
+          '@module-federation/webpack-bundler-runtime',
+          { paths: [implementationPath] },
+        ),
+        runtime: require.resolve('@module-federation/runtime', {
+          paths: [implementationPath],
+        }),
+        runtimeAliasKey,
+        runtimeAlias: runtimeAliasKey
+          ? aliasesAfterNative?.[runtimeAliasKey]
+          : undefined,
+      },
+      buildId,
+    ).apply(compiler);
 
     if (!disableManifest) {
       this._statsPlugin = new StatsPlugin(options, {

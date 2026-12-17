@@ -75,7 +75,9 @@ export class ModuleFederation extends FederationCore {
       platform: noRemote && noShared ? undefined : universal,
     };
     super(
-      userOptions,
+      !userOptions.id && typeof FEDERATION_BUILD_IDENTIFIER === 'string'
+        ? { ...userOptions, id: FEDERATION_BUILD_IDENTIFIER }
+        : userOptions,
       {
         remote: available.remote || disabledRemote,
         shared: available.shared || disabledShared,

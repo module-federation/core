@@ -153,7 +153,8 @@ describe('createFederation', () => {
       'S',
       'init',
     ]);
-    expect(Object.keys(federation.runtime)).toEqual(['init']);
+    expect(federation.runtime).not.toHaveProperty('ModuleFederation');
+    expect(federation.runtime).not.toHaveProperty('loadScriptNode');
   });
 
   test('other adapters do not claim declared scope support without share-scope', () => {
@@ -164,6 +165,50 @@ describe('createFederation', () => {
     });
     expect(bundlerRuntime).not.toHaveProperty('supportsDeclaredShareScopes');
     expect(bundlerRuntime).not.toHaveProperty('supportsSharedIdentity');
+  });
+
+  test('legacy namespace calls use the initialized composition', async () => {
+    const value = { shared: true };
+    const { federation } = boot(
+      { remote, shared, platform: fakePlatform },
+      [],
+      {
+        shared: { lib: { version: '1.0.0', lib: () => value } },
+      },
+    );
+    const { runtime, instance } = federation;
+    expect(runtime.getInstance()).toBe(instance);
+    runtime.registerRemotes([
+      { name: 'legacyShop', entry: 'https://example.test/legacy.js' },
+    ]);
+    expect(await runtime.loadRemote('legacyShop/Button')).toEqual({
+      answer: 42,
+    });
+    expect(runtime.loadShareSync('lib')()).toBe(value);
+    const other = runtime.createInstance({ name: 'another-host', remotes: [] });
+    expect(other).not.toBe(instance);
+    expect(other.platform).toBe(fakePlatform);
+    expect(runtime.getInstance()).toBe(instance);
+  });
+
+  test('initializes the callable require that owns the composed federation', () => {
+    const federation = createFederation({
+      buildId: 'typed-host:1.0.0',
+      capabilities: {},
+      adapters: [],
+    });
+    const webpackRequire = Object.assign((id: string | number) => id, {
+      I: () => true,
+      p: '',
+      o: Object.hasOwn,
+      R: [],
+      m: {},
+      c: {},
+      federation,
+    });
+    federation.initOptions = { name: 'typed-host', remotes: [] };
+    federation.instance = federation.bundlerRuntime.init({ webpackRequire });
+    expect(federation.runtime.getInstance()).toBe(federation.instance);
   });
 
   test('init passes buildId as the default id', () => {
@@ -218,6 +263,7 @@ describe('createFederation', () => {
     federation.initOptions = { name, remotes: [] };
     federation.instance = federation.runtime.init(federation.initOptions);
     expect(federation.instance.options.id).toBe(`${name}:1.0.0`);
+    expect(federation.runtime).not.toHaveProperty('loadScriptNode');
   });
 });
 

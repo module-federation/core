@@ -40,12 +40,13 @@ export class PluginSystem<T extends Record<string, any>> {
     const plugin = this.registerPlugins[pluginName];
     assert(plugin, `The plugin "${pluginName}" is not registered.`);
 
+    delete this.registerPlugins[pluginName];
+    const remaining = Object.values(this.registerPlugins);
     this.lifecycleKeys.forEach((key) => {
       const pluginLife = plugin[key];
-      if (pluginLife) {
+      if (pluginLife && !remaining.some((other) => other[key] === pluginLife)) {
         this.lifecycle[key].remove(pluginLife);
       }
     });
-    delete this.registerPlugins[pluginName];
   }
 }

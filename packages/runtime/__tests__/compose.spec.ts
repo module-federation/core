@@ -35,6 +35,23 @@ describe('runtime/compose', () => {
     expect(host.options.name).toBe('compose-debug');
   });
 
+  it('does not match a page-global instance by a build-id define', () => {
+    (
+      globalThis as { FEDERATION_BUILD_IDENTIFIER?: string }
+    ).FEDERATION_BUILD_IDENTIFIER = 'foreign:1.0.0';
+    const foreign = new FederationKernel({
+      name: 'foreign-build',
+      id: 'foreign:1.0.0',
+    });
+    CurrentGlobal.__FEDERATION__.__INSTANCES__.unshift(foreign);
+    try {
+      expect(init({ name: 'own-build' })).not.toBe(foreign);
+    } finally {
+      delete (globalThis as { FEDERATION_BUILD_IDENTIFIER?: string })
+        .FEDERATION_BUILD_IDENTIFIER;
+    }
+  });
+
   it('reuses the bundle-local instance before a page-global match', () => {
     const first = composeInit({ name: 'compose-reuse' }, {});
     const foreign = registerForeignInstance('compose-reuse');
@@ -121,11 +138,12 @@ describe('runtime/compose', () => {
     expect(first.options.plugins).toEqual([]);
   });
 
-  it('rejects adding a manifest through public or composed init before applying plugins', () => {
+  it('rejects a manifest without retaining plugins or partially registering remotes', () => {
     const name = 'public-reuse-without-snapshot';
     const capabilities = { remote, platform: node };
     const first = composeInit({ name }, capabilities);
-    const apply = rs.fn();
+    const registerRemote = rs.fn();
+    const apply = rs.fn(() => ({ registerRemote }));
     const options = {
       name,
       remotes: [
@@ -135,18 +153,19 @@ describe('runtime/compose', () => {
         },
         { name: 'app', entry: 'https://example.test/mf-manifest.json?build=2' },
       ],
-      plugins: [{ name: 'must-not-apply', apply }],
+      plugins: [{ name: 'temporary-observer', apply }],
     };
 
     expect(() => init(options)).toThrow('requires the snapshot capability');
     expect(() => composeInit(options, capabilities)).toThrow(
       'requires the snapshot capability',
     );
-    expect(apply).not.toHaveBeenCalled();
+    expect(apply).toHaveBeenCalledTimes(2);
     expect(first.options.plugins).toEqual([]);
     expect(first.options.remotes).toEqual([]);
     expect(init({ name, remotes: [options.remotes[0]] })).toBe(first);
     expect(first.options.remotes.map(({ name }) => name)).toEqual(['shop']);
+    expect(registerRemote).not.toHaveBeenCalled();
   });
 
   it('accepts compatible subsets and equivalent built-in package copies', () => {

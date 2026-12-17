@@ -25,7 +25,12 @@ import {
   ResolvedCapabilities,
   Platform,
 } from './type';
-import { getBuilderId, registerPlugins, getRemoteEntry, error } from './utils';
+import {
+  registerPlugins,
+  unregisterPlugins,
+  getRemoteEntry,
+  error,
+} from './utils';
 import {
   getShortErrorMsg,
   RUNTIME_010,
@@ -74,7 +79,6 @@ export class FederationCore {
           void
         >,
       ],
-      // maybe will change, temporarily for internal use only
       beforeInitContainer: AsyncWaterfallHook<{
         shareScope: ShareScopeMap[string];
         initScope: InitScope;
@@ -82,7 +86,6 @@ export class FederationCore {
         remoteInfo: RemoteInfo;
         origin: ModuleFederation;
       }>,
-      // maybe will change, temporarily for internal use only
       initContainer: AsyncWaterfallHook<{
         shareScope: ShareScopeMap[string];
         initScope: InitScope;
@@ -106,7 +109,6 @@ export class FederationCore {
   shareScopeMap: ShareScopeMap;
   loaderHook = new PluginSystem(
     createHooks({
-      // FIXME: may not be suitable , not open to the public yet
       getModuleInfo: [
         SyncHook<
           [
@@ -334,7 +336,7 @@ export class FederationCore {
     // TODO: Validate the details of the options
     // Initialize options with default values
     const defaultOptions: Options = {
-      id: userOptions.id || getBuilderId(),
+      id: userOptions.id || '',
       name: userOptions.name,
       plugins,
       remotes: [],
@@ -354,16 +356,15 @@ export class FederationCore {
     handlers.remote.validateRemotes?.(userOptions.remotes, userOptions.plugins);
     const sharedHandler = shared.create(this);
     validate?.shared(sharedHandler);
-    // A disabled capability hands back its contract-only stand-in; the
-    // public type keeps the full handler, as it did before capabilities.
+    // Disabled capabilities implement only the handler contract.
+    // The public API still exposes the full handler types.
     this.sharedHandler = sharedHandler as SharedHandler;
     this.remoteHandler = handlers.remote as RemoteHandler;
     this.shareScopeMap = this.sharedHandler.shareScopeMap;
-    this.registerPlugins([
+    this.options = initializeOptions(this, userOptions, [
       ...defaultOptions.plugins,
       ...(userOptions.plugins || []),
     ]);
-    this.options = this.formatOptions(defaultOptions, userOptions);
   }
 
   initOptions(userOptions: UserOptions): Options {
@@ -374,12 +375,8 @@ export class FederationCore {
       userOptions.remotes,
       userOptions.plugins,
     );
-    this.registerPlugins(userOptions.plugins);
-    const options = this.formatOptions(this.options, userOptions);
-
-    this.options = options;
-
-    return options;
+    this.options = initializeOptions(this, userOptions, userOptions.plugins);
+    return this.options;
   }
 
   async loadShare<T>(
@@ -494,6 +491,7 @@ export class FederationCore {
   registerPlugins(plugins: UserOptions['plugins']) {
     this.options.plugins = registerPlugins(plugins, this);
   }
+
   registerRemotes(remotes: Remote[], options?: { force?: boolean }): void {
     return this.remoteHandler.registerRemotes(remotes, options);
   }
@@ -517,3 +515,23 @@ export const unavailablePlatform: Platform = {
   loadScript: unavailable,
   loadEntry: unavailable,
 };
+
+function initializeOptions(
+  host: ModuleFederation,
+  options: UserOptions,
+  plugins: UserOptions['plugins'],
+): Options {
+  const previous = host.options.plugins;
+  const installed = new Set(Object.keys(host.hooks.registerPlugins));
+  try {
+    host.registerPlugins(plugins);
+    return host.formatOptions(host.options, options);
+  } catch (error) {
+    const added = Object.keys(host.hooks.registerPlugins).filter(
+      (name) => !installed.has(name),
+    );
+    unregisterPlugins(added, host);
+    host.options.plugins = previous;
+    throw error;
+  }
+}

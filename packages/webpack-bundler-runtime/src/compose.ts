@@ -1,4 +1,8 @@
-import { init as composeInit } from '@module-federation/runtime/compose';
+import {
+  createInstance as composeCreateInstance,
+  init as composeInit,
+} from '@module-federation/runtime/compose';
+import * as instanceApi from '@module-federation/runtime/instance';
 import type {
   Capabilities,
   FederationKernel,
@@ -14,14 +18,17 @@ import type {
 
 export type ComposedFederation = Omit<
   Federation,
-  'runtime' | 'instance' | 'bundlerRuntime'
+  'instance' | 'bundlerRuntime' | 'runtime'
 > & {
   instance?: FederationKernel;
-  bundlerRuntime: Partial<BundlerRuntime> & {
+  bundlerRuntime: Partial<Omit<BundlerRuntime, 'init'>> & {
     S: BundlerRuntime['S'];
-    init(options: { webpackRequire: WebpackRequire }): FederationKernel;
+    init(options: {
+      webpackRequire: WebpackRequire<ComposedFederation>;
+    }): FederationKernel;
   };
-  runtime: {
+  runtime: typeof instanceApi & {
+    createInstance(options: UserOptions): FederationKernel;
     init(options: UserOptions): FederationKernel;
   };
 };
@@ -56,7 +63,11 @@ export function createFederation({
     attachShareScopeMap,
     bundlerRuntimeOptions: {},
     // rspack native runtimes before 2.0.0-beta.1 call federation.runtime.init.
-    runtime: { init },
+    runtime: {
+      ...instanceApi,
+      init,
+      createInstance: (options) => composeCreateInstance(options, capabilities),
+    },
   };
   for (const adapter of adapters) {
     Object.assign(federation.bundlerRuntime, adapter.bundlerRuntime);

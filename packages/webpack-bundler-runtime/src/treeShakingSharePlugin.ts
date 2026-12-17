@@ -5,10 +5,11 @@ import type {
 import { getGlobalSnapshotInfoByModuleInfo } from '@module-federation/runtime-core/kernel';
 import { disambiguateSharedScopes } from '@module-federation/sdk/core';
 import { loadSharedEntry } from './loadSharedEntry';
-import type { WebpackRequire } from './types';
+import type { RuntimeRequire } from './types';
 
 export function createTreeShakingSharePlugin(
-  webpackRequire: WebpackRequire,
+  webpackRequire: RuntimeRequire,
+  getHostSnapshot: typeof getGlobalSnapshotInfoByModuleInfo = getGlobalSnapshotInfoByModuleInfo,
 ): ModuleFederationRuntimePlugin {
   const { sharedFallback, bundlerRuntime, libraryType } =
     webpackRequire.federation;
@@ -30,24 +31,23 @@ export function createTreeShakingSharePlugin(
           : [currentShared[sharedName]];
         sharedArgs.forEach((sharedArg) => {
           shared.push([sharedName, sharedArg]);
-          if ('get' in sharedArg) {
+          if ('get' in sharedArg && bundlerRuntime?.getSharedFallbackGetter) {
             sharedArg.treeShaking ||= {};
             sharedArg.treeShaking.get = sharedArg.get;
-            sharedArg.get = bundlerRuntime!.getSharedFallbackGetter({
+            sharedArg.get = bundlerRuntime.getSharedFallbackGetter({
               shareKey: sharedName,
               factory: sharedArg.get,
               webpackRequire,
               libraryType,
               version: sharedArg.version,
               scope: sharedArg.scope,
-              layer: sharedArg.shareConfig?.layer,
+              layer: sharedArg.shareConfig?.layer ?? undefined,
             });
           }
         });
       });
 
-      // read snapshot to override re-shake getter
-      const hostGlobalSnapshot = getGlobalSnapshotInfoByModuleInfo({
+      const hostGlobalSnapshot = getHostSnapshot({
         name: origin.name,
         version: version,
       });
@@ -111,11 +111,9 @@ export function createTreeShakingSharePlugin(
                 entry: secondarySharedTreeShakingEntry,
                 type: libraryType,
                 entryGlobalName: secondarySharedTreeShakingName,
-                // current not used
                 shareScope: 'default',
               },
             });
-            // TODO: add errorLoad hook ?
             // @ts-ignore
             await shareEntry.init(
               origin,

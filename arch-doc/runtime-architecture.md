@@ -22,7 +22,7 @@ Use `architecture-overview.md` for the canonical repo-wide package taxonomy. Thi
 | Boundary | Primary package(s) | Owns | Does not own |
 | --- | --- | --- | --- |
 | Core loading semantics | `@module-federation/runtime-core` | `ModuleFederation`, `RemoteHandler`, `SharedHandler`, optional `SnapshotHandler`, plugin hooks, share scopes, module cache, global federation state. | Bundler module factories, framework routing, filesystem chunk loading, or build-time config parsing. |
-| Convenience API | `@module-federation/runtime` | Singleton/global APIs such as `init`, `loadRemote`, `loadShare`, `registerRemotes`, and instance discovery by build id/name/version. | Bundler-specific runtime glue. |
+| Convenience API | `@module-federation/runtime` | Singleton/global APIs such as `init`, `loadRemote`, `loadShare`, `registerRemotes`, and instance discovery by name and version. | Bundler-specific runtime glue. |
 | Webpack bridge | `@module-federation/webpack-bundler-runtime` | `__webpack_require__.federation`, remote and consume chunk handlers, share scope attachment, initial consumes, and container entry initialization. | Build-time plugin orchestration. |
 | Runtime helper layer | `@module-federation/runtime-tools` and runtime plugins | Additional runtime adapters and cross-package helpers layered over `runtime` and `webpack-bundler-runtime`. | Core policy that belongs in runtime-core. |
 | Platform runtimes | `@module-federation/node`, `nextjs-mf`, `modern-js`, `rsbuild-plugin`, `metro`, bridge packages | Environment-specific loading, SSR/server concerns, router/render bridges, filesystem or Metro request behavior. | Redefining the container contract. |
@@ -78,20 +78,77 @@ import { loadScript, loadScriptNode } from '@module-federation/sdk';
 
 The foundation of the runtime system is the `ModuleFederation` class in `@module-federation/runtime-core`:
 
-### Conditional Feature Inclusion
+### Capabilities
 
-The snapshot plugins (`snapshotPlugin()` and `generatePreloadAssetsPlugin()`) are conditionally registered based on the `FEDERATION_OPTIMIZE_NO_SNAPSHOT_PLUGIN` build-time flag (the `SnapshotHandler` instance itself is always constructed):
+`ModuleFederation` and `FederationKernel` share a `FederationCore` base. By default, the public root supplies the full capabilities and universal platform; the kernel supplies the caller's explicit `shared`, `remote`, `snapshot`, and `platform` implementations, with disabled handlers for omitted capabilities. This keeps the kernel from importing the full constructor. The shared base still references disabled handlers, so their complete absence from the full-runtime ESM graph is not guaranteed. The public root retains deprecated capability-define readers for integrations that have not migrated yet, including Vite.
+
+A generated bootstrap imports only the capabilities its build uses from the `@module-federation/runtime-core` ESM subpaths and passes them to `@module-federation/runtime/compose`:
 
 ```typescript
-// Declared in core.ts with DefinePlugin
-declare const FEDERATION_OPTIMIZE_NO_SNAPSHOT_PLUGIN: boolean;
-const USE_SNAPSHOT =
-  typeof FEDERATION_OPTIMIZE_NO_SNAPSHOT_PLUGIN === 'boolean'
-    ? !FEDERATION_OPTIMIZE_NO_SNAPSHOT_PLUGIN
-    : true; // Default to true (use snapshot) when not explicitly defined
+import { init } from '@module-federation/runtime/compose';
+import { remote } from '@module-federation/runtime-core/remote';
+import { web } from '@module-federation/runtime-core/platform/web';
+
+const host = init({ name: 'host', remotes }, { remote, platform: web });
 ```
 
-When `FEDERATION_OPTIMIZE_NO_SNAPSHOT_PLUGIN` is `true`, snapshot functionality is disabled for smaller bundle sizes.
+A capability that is not passed gets a disabled handler. The snapshot plugins (`snapshotPlugin()` and `generatePreloadAssetsPlugin()`) are registered only with the `snapshot` capability, and `snapshot` needs `remote`. The remote capability still constructs the snapshot service used by its handler. Omitting the snapshot capability excludes automatic manifest discovery and preload plugin wiring; it does not promise that every snapshot-related implementation disappears from a remote-enabled graph.
+
+Structural exclusion applies to the ESM entries. CommonJS subpaths preserve compatibility, and some intentionally resolve to the public root. Importing a full root elsewhere in a bundle also includes its dependencies. Validate the emitted graph and measure sizes with the application's actual settings.
+
+### Measuring compositions
+
+The bundle-size workflow runs for stacked PRs as well as PRs targeting main. Its runtime consumer matrix builds the full runtime with standard resolution and with ESM resolution. It compares both controls with the default, all-off, remotes-only, shared-only, and exposes-only compositions with both Webpack and Rspack. It covers explicit web and Node evaluators and the omitted-target universal evaluator. Each revision uses its own built runtime family with the same compiler versions.
+
+Production measurements include every emitted JavaScript asset, including asynchronous chunks, with raw bytes and the sum of per-asset gzip sizes. Separate structural builds disable minification, used-export analysis, side-effect pruning, and module concatenation, then assert the actual capability graph and absence of full runtime roots. Node rows execute a local/shared-value fixture; remote-network execution remains covered by the compiler integration suites.
+
+Run `node scripts/bundle-size-report.mjs --output current.json` after building packages, or use `pnpm run ci:local --only=bundle-size` for the comparison workflow. CI retains both JSON inputs and the Markdown report. The historical package metrics externalize bare imports and remain useful for package-level changes; they are not complete consumer-runtime sizes. A revision without a composition integration is reported as unavailable, rather than compared as a zero-byte baseline.
+
+The workflow also measures the full default consumer against `origin/main`, independently of a stacked PR's immediate base. The legacy-path budget is 1% growth in emitted production JavaScript for Webpack and 3% for Rspack, on web, Node and universal targets. Per-asset gzip totals are reported alongside that budget. A smaller composition cannot conceal a full-runtime regression. CI retains `main.json` and `runtime-budget.json`, including when the budget fails.
+
+### Legacy bundler compatibility
+
+`pnpm run ci:local --only=runtime-compat` builds and packs the actual packages, then installs isolated consumers. The plugin matrix pairs pinned published older Enhanced/Rspack plugins with the new runtime family, and new plugins with the older family. It also tests each host against a remote built by the other version and checks that both use the same shared singleton. The plugins check the installed exports to decide whether the packages support composition.
+
+The Vite matrix uses the published integration with Vite 7/Rollup and Vite 8/Rolldown. It exercises cold and warm dependency prebundling, production browser execution, public runtime helpers, legacy defines, and external-provider lifecycles. These checks cover compatibility with the existing Vite integration; they do not introduce a Vite composition generator.
+
+The `@module-federation/webpack-bundler-runtime` root retains the full runtime namespace in both its named `runtime` export and the default federation object's `runtime` property. The `@module-federation/runtime-tools/webpack-bundler-runtime` default export preserves that object shape. Older plugins can continue using the existing roots; generated compositions import the separate `webpack-bundler-runtime/compose` entry and selected adapters, so retaining the legacy exports does not reconnect the full root to that graph.
+
+Both the full and composed federation objects provide `runtime.init(options)` for older supported Rspack native runtimes. On a composed object, this is a narrow shim around the same composition initializer used by `bundlerRuntime.init`; it preserves the selected capabilities and build identity. The generated `runtime` also exposes `createInstance` with the selected capabilities and the methods from `@module-federation/runtime/instance`. Public imports and generated calls share the same initialized instance. Use the full bootstrap for integrations that need constructors on the generated object.
+
+Node loaders use `instance.platform.loadScriptNode` when the instance has a platform. Older initialized instances without a platform use the legacy `federation.runtime.loadScriptNode` fallback. A present platform without Node loading support remains authoritative and produces the missing-loader error instead of falling back to another evaluator.
+
+Shared fallback and secondary re-shake entry loading also preserve the owning `federation.runtime.getRemoteEntry` provider for older instances without a platform. The public runtime-core root supplies its universal evaluator when loading through an older globally registered instance. Explicit instance platforms remain authoritative, and the ESM kernel still requires a platform.
+
+### Forced remote replacement
+
+When `registerRemotes` replaces a remote with `force: true`, cleanup removes the retiring remote from each of its loaded or loading shares' `useIn` lists. A share survives if another consumer remains on the list. Holding an exposed module does not register its caller as a consumer of that module's dependencies.
+
+If the host needs to preserve a remote-provided singleton, let the host finish importing it in the same share scope before replacement. A host waiting on a load started by the remote joins `useIn` only after the factory resolves. Replacing the remote sooner can leave the old screen and its replacement using different objects.
+
+### Instance and evaluator contracts
+
+Capabilities are fixed at construction. Composed `init` validates the requested capabilities and platform before applying new options to an existing name/version instance. A compatible superset can satisfy a narrower request. If a page already registered an older instance under the same name and version, it may lack capability metadata. Use the full bootstrap during the rollout when that instance must be reused. Independently named hosts and remotes can upgrade separately. An incompatible request reports the conflicting capability or evaluator; use a distinct name or `createInstance` for an independent composition.
+
+Built-in capabilities have stable contract identifiers so equivalent installed copies can cooperate. A custom capability can provide an `id` only when it promises interchangeable behavior. Custom platforms are isolated by object identity unless they provide an `entryCacheKey`, which promises compatible evaluation and realm semantics. When overriding a built-in `loadEntry`, remove its inherited key or choose a new one. Change identities when changing these contracts.
+
+The entry cache shares promises across hosts with the same stable platform key. Each custom platform without a key and each host-specific evaluation pipeline has a weakly keyed cache. The cache records its creator weakly so a resolved promise cannot keep a discarded host alive through its metadata. Changing a `loadEntry`, `createScript`, `fetch`, or `loadEntryError` listener selects a new pipeline. A retry must delete the supplied key from the supplied cache.
+
+The built-in Node and web loaders serialize scripts that publish to the same global name. A cached promise returns the exports its evaluator loaded. A different evaluator runs its own script even when another evaluator left exports in the global slot. Legacy preloads and globals supplied by plugins remain available to all hosts. Use different global names when those providers need isolation.
+
+A host without the snapshot capability can load direct script entries. A manifest or version-only remote requires a snapshot implementation or an explicit resolver. A plugin can supply a resolver directly or return one from `apply()`. The runtime validates the resolved entries before replacing a registration. If initialization fails, it removes newly installed listeners. It cannot undo external side effects of `apply()`.
+
+### Compiler composition contract
+
+Enhanced and Rspack use the same planner and resolve the ESM exports of the selected runtime packages. The export checks establish that each required entry exists. Keep the packages aligned and verify custom providers against the runtime contracts. Recreate a watch compiler if aliases or dynamic externals change the selected runtime.
+
+Webpack and Rspack compose the runtime by default. Set `experiments.composedRuntime: false` to use the full runtime and skip composition export checks. A pre-composition runtime family triggers a warning and uses the full runtime. An incomplete composition contract still fails the build.
+
+An explicit federation plugin supplies the compiler target, runtime plugins, build ID, and external-runtime policy. Standalone plugins contribute adapter requirements in any registration order. They supply a fallback owner only if no explicit owner registers. Explicit owners must agree on the runtime family, platform, and policy.
+
+Rspack forwards `__webpack_init_sharing__` to `federation.bundlerRuntime.I`. Its bootstrap includes the share-scope adapter even when no static imports require it. Leave sharing enabled if a dynamic container needs the default share scope.
+
+Each composed build must have one bootstrap. Its outgoing dependencies must resolve to the selected implementation files. Ignored imports, replacement files, missing adapters, and foreign runtime packages fail the build. A separate import of an adapter elsewhere in the application cannot satisfy the bootstrap check.
 
 ```mermaid
 classDiagram
@@ -154,7 +211,7 @@ classDiagram
         -getManifestJson(url, moduleInfo, extraOptions): Promise~Manifest~
     }
 
-    note "Snapshot plugins are conditionally registered based on the FEDERATION_OPTIMIZE_NO_SNAPSHOT_PLUGIN flag"
+    note "Snapshot plugins are registered only with the snapshot capability"
 
     ModuleFederation --> SharedHandler
     ModuleFederation --> RemoteHandler
@@ -249,6 +306,8 @@ class RemoteHandler {
 
 The `@module-federation/runtime` package provides singleton management and simplified APIs:
 
+The last successful `init` selects the default instance for that runtime module, even when it reuses a registered host. `createInstance` registers a separate host. Resetting the registry clears access to the old default. Use the same module format for `runtime/compose` and `runtime/instance`. ESM and CommonJS have separate defaults. Across formats, pass a finder such as `getInstance(host => host.name === 'shop')` and call methods on the returned host.
+
 ### Singleton Pattern Implementation
 ```typescript
 import { ModuleFederation, getGlobalFederationConstructor, setGlobalFederationInstance } from '@module-federation/runtime-core';
@@ -293,38 +352,26 @@ export function loadShare<T>(...args: Parameters<ModuleFederation['loadShare']>)
 ```
 
 ### Build Identifier Integration
-```typescript
-// Build identifier support for instance resolution
-export function getBuilderId(): string {
-  //@ts-ignore
-  return typeof FEDERATION_BUILD_IDENTIFIER !== 'undefined'
-    ? //@ts-ignore
-      FEDERATION_BUILD_IDENTIFIER
-    : '';
-}
 
+The plugins pass `name:version` as `options.id` when a build has one `ModuleFederationPlugin`. The composed bootstrap passes it through `createFederation({ buildId })`, and the full-runtime bootstrap sets `initOptions.id`. The full runtime also accepts `FEDERATION_BUILD_IDENTIFIER` from older plugins when no id is supplied. The instance registers its share scope in `__FEDERATION__.__SHARE__` under that id.
+
+`init()` reuses the instance this bundle already created. Otherwise it looks for a page-global instance with the same name and version:
+
+```typescript
 export function getGlobalFederationInstance(
   name: string,
   version: string | undefined,
+  preferred?: ModuleFederation | null,
 ): ModuleFederation | undefined {
-  const buildId = getBuilderId();
-  return CurrentGlobal.__FEDERATION__.__INSTANCES__.find((GMInstance) => {
-    // Priority 1: Build ID match (most specific)
-    if (buildId && GMInstance.options.id === buildId) {
-      return true;
-    }
-
-    // Priority 2: Exact name match without version (both undefined)
-    if (GMInstance.options.name === name && !GMInstance.options.version && !version) {
-      return true;
-    }
-
-    // Priority 3: Name + version exact match
-    if (GMInstance.options.name === name && version && GMInstance.options.version === version) {
-      return true;
-    }
-    return false;
-  });
+  return [preferred, ...CurrentGlobal.__FEDERATION__.__INSTANCES__].find(
+    (GMInstance): GMInstance is ModuleFederation => {
+      if (!GMInstance) return false;
+      if (GMInstance.options.name === name && !GMInstance.options.version && !version) {
+        return true;
+      }
+      return Boolean(GMInstance.options.name === name && version && GMInstance.options.version === version);
+    },
+  );
 }
 ```
 
@@ -334,10 +381,7 @@ The `@module-federation/webpack-bundler-runtime` creates a bridge between webpac
 
 ### Federation Object Structure
 ```typescript
-import * as runtime from '@module-federation/runtime';
-
 const federation: Federation = {
-  runtime,                    // Reference to convenience runtime
   instance: undefined,        // Will hold the ModuleFederation instance
   initOptions: undefined,     // Initialization options
   bundlerRuntime: {          // Webpack-specific implementations
@@ -796,7 +840,9 @@ hooks = new PluginSystem({
 });
 ```
 
-#### SnapshotHandler Hooks (conditional)
+#### SnapshotHandler Hooks
+
+The remote capability owns this snapshot service even when the automatic snapshot plugins are omitted.
 ```typescript
 hooks = new PluginSystem({
   beforeLoadRemoteSnapshot: new AsyncHook<[{

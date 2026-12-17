@@ -210,6 +210,31 @@ test('graph checks fail if an excluded capability or full root leaks into all-of
   );
 });
 
+test('only Rspack needs the native share-scope adapter in all-off builds', () => {
+  const profile = PROFILES['all-off'];
+  const modules = [bootstrap, composition, adapter('share-scope')];
+  assertCompositionGraph(modules, profile, 'web', 'rspack');
+  assert.throws(
+    () =>
+      assertCompositionGraph(
+        [bootstrap, composition],
+        profile,
+        'web',
+        'rspack',
+      ),
+    /share-scope adapter/,
+  );
+  assert.throws(
+    () => assertCompositionGraph(modules, profile, 'web', 'webpack'),
+    /share-scope adapter/,
+  );
+  assert.throws(
+    () =>
+      assertCompositionGraph([...modules, shared], profile, 'web', 'rspack'),
+    /shared capability/,
+  );
+});
+
 test('requires selected implementations and permits the remote-owned snapshot service', () => {
   assert.throws(
     () =>
