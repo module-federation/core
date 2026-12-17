@@ -217,4 +217,132 @@ describe('createResolveRequest', () => {
       filePath: expect.stringContaining(path.join('modules', 'HMRClient.ts')),
     });
   });
+
+  it.each([
+    {
+      label: "React Native's getDevServer",
+      segments: ['react-native', 'Libraries', 'Core', 'Devtools'],
+      file: 'getDevServer.js',
+    },
+    {
+      label: "Expo's getDevServer source",
+      segments: ['expo', 'src', 'utils'],
+      file: 'getDevServer.native.ts',
+    },
+    {
+      label: "Expo's getDevServer build",
+      segments: ['expo', 'build', 'utils'],
+      file: 'getDevServer.native.js',
+    },
+  ])('replaces $label in a remote', ({ segments, file }) => {
+    const projectDir = '/project';
+    const tmpDir = path.join(projectDir, 'node_modules', '.mf-metro');
+    const fallbackResolver = rs.fn<CustomResolver>(() => ({
+      type: 'sourceFile',
+      filePath: path.join(projectDir, 'node_modules', ...segments, file),
+    }));
+    const context = createResolverContext(
+      path.join(projectDir, 'src', 'App.tsx'),
+      fallbackResolver,
+    );
+    const vmManager: Pick<VirtualModuleManager, 'registerVirtualModule'> = {
+      registerVirtualModule: rs.fn(),
+    };
+
+    const resolveRequest = createResolveRequest({
+      isRemote: true,
+      hacks: {
+        patchHMRClient: false,
+        patchInitializeCore: false,
+      },
+      options: createBaseConfig(),
+      paths: createPaths(projectDir, tmpDir),
+      vmManager,
+      customResolver: fallbackResolver,
+    });
+
+    const resolved = resolveRequest(context, '../utils/getDevServer', 'ios');
+
+    expect(resolved).toEqual({
+      type: 'sourceFile',
+      filePath: expect.stringContaining(
+        path.join('modules', 'getDevServer.ts'),
+      ),
+    });
+  });
+
+  it.each([
+    {
+      label: 'the host native dev server',
+      isRemote: false,
+      platform: 'ios',
+      filePath: '/project/node_modules/expo/src/utils/getDevServer.native.ts',
+      replace: false,
+    },
+    {
+      label: 'the remote web dev server',
+      isRemote: true,
+      platform: 'web',
+      filePath: '/project/node_modules/expo/src/utils/getDevServer.web.ts',
+      replace: false,
+    },
+    {
+      label: 'an unrelated package with the same module name',
+      isRemote: true,
+      platform: 'android',
+      filePath: '/project/node_modules/other/src/utils/getDevServer.native.ts',
+      replace: false,
+    },
+    {
+      label: 'an application module with the same name',
+      isRemote: true,
+      platform: 'android',
+      filePath: '/project/src/utils/getDevServer.native.ts',
+      replace: false,
+    },
+    {
+      label: 'the remote native dev server with Windows pnpm paths',
+      isRemote: true,
+      platform: 'android',
+      filePath:
+        'C:\\project\\node_modules\\.pnpm\\expo@58.1.0\\node_modules\\expo\\build\\utils\\getDevServer.native.js',
+      replace: true,
+    },
+  ])(
+    'keeps the replacement scoped for $label',
+    ({ isRemote, platform, filePath, replace }) => {
+      const projectDir = '/project';
+      const tmpDir = path.join(projectDir, 'node_modules', '.mf-metro');
+      const fallbackResolver = rs.fn<CustomResolver>(() => ({
+        type: 'sourceFile',
+        filePath,
+      }));
+      const context = createResolverContext(
+        path.join(projectDir, 'src', 'App.tsx'),
+        fallbackResolver,
+      );
+      const resolveRequest = createResolveRequest({
+        isRemote,
+        hacks: { patchHMRClient: false, patchInitializeCore: false },
+        options: createBaseConfig(),
+        paths: createPaths(projectDir, tmpDir),
+        vmManager: { registerVirtualModule: rs.fn() },
+        customResolver: fallbackResolver,
+      });
+
+      expect(
+        resolveRequest(context, '../utils/getDevServer', platform),
+      ).toEqual({
+        type: 'sourceFile',
+        filePath: replace
+          ? expect.stringContaining(path.join('modules', 'getDevServer.ts'))
+          : filePath,
+      });
+      expect(fallbackResolver).toHaveBeenCalledExactlyOnceWith(
+        context,
+        '../utils/getDevServer',
+        platform,
+      );
+    },
+  );
 });

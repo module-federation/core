@@ -1,6 +1,6 @@
 {
   "name": "@module-federation/esbuild",
-  "version": "0.0.118",
+  "version": "0.0.121",
   "author": "Zack Jackson (@ScriptedAlchemy)",
   "main": "./dist/index.js",
   "module": "./dist/index.mjs",
@@ -63,7 +63,7 @@
     "npmlog": "7.0.1"
   },
   "devDependencies": {
-    "@rslib/core": "^0.23.2",
+    "@rslib/core": "^1.0.2",
     "typescript": "7.0.2"
   },
   "scripts": {

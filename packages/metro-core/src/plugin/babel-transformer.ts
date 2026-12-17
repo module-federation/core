@@ -22,16 +22,15 @@ export function createBabelTransformer({
   const outputPath = path.join(tmpDirPath, 'babel-transformer.js');
   const templatePath = require.resolve('../babel/transformer.js');
   const transformerTemplate = fs.readFileSync(templatePath, 'utf-8');
+  const scriptRuntimePatchPath =
+    require.resolve('../../babel-plugin/patch-script-runtime.js');
 
-  const plugins = [
-    [
-      '@module-federation/metro/babel-plugin',
-      {
-        blacklistedPaths,
-        remotes: federationConfig.remotes,
-        shared: federationConfig.shared,
-      },
-    ],
+  const pluginOptions = {
+    blacklistedPaths,
+    remotes: federationConfig.remotes,
+    shared: federationConfig.shared,
+  };
+  const patches = [
     enableInitializeCorePatching
       ? '@module-federation/metro/babel-plugin/patch-initialize-core'
       : undefined,
@@ -41,11 +40,14 @@ export function createBabelTransformer({
   ].filter(Boolean);
 
   const babelTransformer = transformerTemplate
-    .replaceAll(
-      '__BABEL_TRANSFORMER_PATH__',
+    .replaceAll('__BABEL_TRANSFORMER_PATH__', () =>
       JSON.stringify(originalBabelTransformerPath),
     )
-    .replaceAll('__BABEL_PLUGINS__', JSON.stringify(plugins));
+    .replaceAll('__FEDERATION_OPTIONS__', () => JSON.stringify(pluginOptions))
+    .replaceAll('__BABEL_PATCHES__', () => JSON.stringify(patches))
+    .replaceAll('__SCRIPT_RUNTIME_PATCH_PATH__', () =>
+      JSON.stringify(scriptRuntimePatchPath),
+    );
 
   fs.writeFileSync(outputPath, babelTransformer, 'utf-8');
 
