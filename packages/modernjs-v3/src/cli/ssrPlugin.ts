@@ -19,7 +19,11 @@ import {
 import type { moduleFederationPlugin } from '@module-federation/sdk';
 import { isWebTarget, skipByTarget } from './utils';
 
-import type { RsbuildPlugin, ModifyRspackConfigFn } from '@rsbuild/core';
+import type {
+  RsbuildPlugin,
+  ModifyRspackConfigFn,
+  Rspack,
+} from '@rsbuild/core';
 import type { CliPlugin, AppTools } from '@modern-js/app-tools';
 import type { AssetFileNames, InternalModernPluginOptions } from '../types';
 
@@ -62,7 +66,6 @@ function getManifestAssetFileNames(
 }
 
 type ModifyBundlerConfiguration = Parameters<ModifyRspackConfigFn>[0];
-type ModifyBundlerUtils = Parameters<ModifyRspackConfigFn>[1];
 
 const STATIC_ASSET_MODULE_TYPES = ['asset', 'asset/resource'] as const;
 
@@ -165,11 +168,8 @@ const mfSSRRsbuildPlugin = (
         return config;
       });
 
-      const modifySSRPublicPath = (
-        config: ModifyBundlerConfiguration,
-        utils: ModifyBundlerUtils,
-      ) => {
-        if (ssrEnv !== utils.environment.name) {
+      api.modifyRspackConfig((config, { environment }) => {
+        if (ssrEnv !== environment.name) {
           return config;
         }
         const userSSRConfig = pluginOptions.userConfig.ssr
@@ -177,16 +177,53 @@ const mfSSRRsbuildPlugin = (
             ? pluginOptions.userConfig.ssr
             : {}
           : {};
-        if (!userSSRConfig.distOutputDir) {
-          return;
+        if (userSSRConfig.distOutputDir) {
+          const publicPath = config.output!.publicPath;
+          preserveStaticAssetPublicPath(config, publicPath);
+          config.output!.publicPath = `${publicPath}${path.relative(csrOutputPath, ssrOutputPath)}/`;
         }
-        const publicPath = config.output!.publicPath;
-        preserveStaticAssetPublicPath(config, publicPath);
-        config.output!.publicPath = `${publicPath}${path.relative(csrOutputPath, ssrOutputPath)}/`;
-        return config;
-      };
-      api.modifyRspackConfig((config, utils) => {
-        modifySSRPublicPath(config, utils);
+
+        const { name: containerName, exposes } = pluginOptions.ssrConfig;
+        const hasExposes = Array.isArray(exposes)
+          ? exposes.length > 0
+          : Object.keys(exposes ?? {}).length > 0;
+        if (!containerName || !hasExposes) {
+          return config;
+        }
+
+        config.plugins.push({
+          apply(compiler: Rspack.Compiler) {
+            const pluginName = 'ModuleFederationSSRPublicPath';
+            const { RuntimeGlobals } = compiler.webpack;
+            compiler.hooks.thisCompilation.tap(pluginName, (compilation) => {
+              const { publicPath } = compilation.outputOptions;
+              if (
+                typeof publicPath !== 'string' ||
+                !/^https?:\/\//i.test(publicPath)
+              ) {
+                return;
+              }
+
+              compilation.hooks.runtimeRequirementInTree
+                .for(RuntimeGlobals.ensureChunkHandlers)
+                .tap(pluginName, (chunk, requirements) => {
+                  if (chunk.getEntryOptions()?.name !== containerName) {
+                    return;
+                  }
+                  const container = compilation.entrypoints.get(containerName);
+                  if (
+                    container?.getRuntimeChunk() === chunk &&
+                    compilation.chunkGraph.getNumberOfEntryModules(
+                      container.getEntrypointChunk(),
+                    ) === 1
+                  ) {
+                    // The generated container entry inherits the output public path.
+                    requirements.add(RuntimeGlobals.publicPath);
+                  }
+                });
+            });
+          },
+        });
         return config;
       });
 
