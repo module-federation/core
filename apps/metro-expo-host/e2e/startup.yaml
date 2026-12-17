@@ -11,7 +11,17 @@ appId: ${APP_ID}
     direction: DOWN
     timeout: 60000
     centerElement: true
-- tapOn: 'Increment host'
+# iOS can drop a touch while Maestro reports a successful tap.
+# Only tap again if the original counter value is still visible.
+- retry:
+    maxRetries: 2
+    commands:
+      - runFlow:
+          when:
+            visible: 'Host count: 0'
+          commands:
+            - tapOn: 'Increment host'
+      - assertVisible: 'Host count: 1'
 - scrollUntilVisible:
     element:
       text: 'Host count: 1'
@@ -43,7 +53,15 @@ appId: ${APP_ID}
     direction: DOWN
     timeout: 60000
     centerElement: true
-- tapOn: 'Increment remote'
+- retry:
+    maxRetries: 2
+    commands:
+      - runFlow:
+          when:
+            visible: 'Remote count: 0'
+          commands:
+            - tapOn: 'Increment remote'
+      - assertVisible: 'Remote count: 1'
 - scrollUntilVisible:
     element:
       text: 'Remote count: 1'
