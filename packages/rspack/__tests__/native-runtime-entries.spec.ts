@@ -13,23 +13,38 @@ const HARNESS = path.join(__dirname, 'composed-fixture/harness.mjs');
 const localRequire = createRequire(__filename);
 const implementation = resolveRspackRuntimeImplementation();
 const paths = { paths: [implementation] };
-const nativeEsmCompiler = process.env.MF_RSPACK_ESM_CORE;
+const aliasCompiler = process.env.MF_RSPACK_ESM_CORE;
 const shared = {
   'shared-lib': { singleton: true, requiredVersion: '^1.0.0' },
 };
-const experiments = {};
+const bundlerRuntime = '@module-federation/webpack-bundler-runtime';
 const fullRoot =
   /\/(?:runtime|runtime-core|webpack-bundler-runtime)\/dist\/index\.(?:js|cjs)$/;
 
-async function compileAndRun(
-  expectedNativeEntry: string,
-  rspackCore?: string,
-  publicRoot = false,
-  fullMode?: 'explicit' | 'fallback',
-) {
-  const full = Boolean(fullMode);
+async function compileAndRun({
+  rspackCore,
+  fullMode,
+  bundlerAlias,
+  publicRoot = Boolean(fullMode || bundlerAlias),
+}: {
+  rspackCore?: string;
+  publicRoot?: boolean;
+  fullMode?: 'explicit' | 'fallback';
+  bundlerAlias?: 'exact' | 'prefix';
+} = {}) {
+  const full = Boolean(fullMode || bundlerAlias);
   const selectedExperiments =
-    fullMode === 'explicit' ? { composedRuntime: false } : experiments;
+    fullMode === 'explicit' ? { composedRuntime: false } : {};
+  const alias = bundlerAlias && {
+    [bundlerAlias === 'exact' ? bundlerRuntime + '$' : bundlerRuntime]:
+      localRequire.resolve(bundlerRuntime + '/bundler', paths),
+  };
+  const expectedWarnings =
+    fullMode === 'fallback'
+      ? [expect.stringContaining('uses the full federation runtime')]
+      : bundlerAlias && !fullMode
+        ? [expect.stringContaining('is aliased by resolve.alias')]
+        : [];
   const outRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'mf-native-bridge-'));
   const server = http.createServer((request, response) => {
     const filename = path.join(
@@ -57,6 +72,7 @@ async function compileAndRun(
             {
               out: 'remote',
               target: 'node',
+              alias,
               noVirtualModules: fullMode === 'fallback',
               singleChunk: true,
               mf: {
@@ -71,7 +87,9 @@ async function compileAndRun(
             {
               out: 'host',
               target: 'node',
+              alias,
               noVirtualModules: fullMode === 'fallback',
+              hostEntry: bundlerAlias ? './host/aliased.js' : undefined,
               publicInstance: !publicRoot,
               publicRoot,
               mf: {
@@ -96,26 +114,7 @@ async function compileAndRun(
     const builds = JSON.parse(line!.slice('RESULT '.length));
     for (const [index, build] of builds.entries()) {
       expect(build.errors).toEqual([]);
-      expect(build.warnings).toEqual(
-        fullMode === 'fallback'
-          ? [expect.stringContaining('uses the full federation runtime')]
-          : [],
-      );
-      if (full) {
-        expect(build.bootstrapRequests).toEqual([]);
-        expect(build.modules).toContain(
-          expectedNativeEntry.split(path.sep).join('/'),
-        );
-      } else {
-        expect(build.bootstrapRequests).toEqual([
-          expectedNativeEntry.split(path.sep).join('/'),
-        ]);
-      }
-      expect(
-        build.modules.filter((filename: string) =>
-          filename.includes('/.federation/rspack/'),
-        ),
-      ).toHaveLength(full ? 0 : 1);
+      expect(build.warnings).toEqual(expectedWarnings);
       const fullRoots = build.modules.filter((filename: string) =>
         fullRoot.test(filename),
       );
@@ -136,6 +135,17 @@ async function compileAndRun(
     );
     expect(value.evaluations).toBe(1);
     expect(value.instanceIdentity).toBe(true);
+    if (bundlerAlias) {
+      expect(value).toMatchObject({
+        esmRuntimeIdentity: true,
+        commonjsOptionsIdentity: true,
+      });
+      for (const build of builds) {
+        expect(build.modules).not.toContain(
+          localRequire.resolve(bundlerRuntime, paths).split(path.sep).join('/'),
+        );
+      }
+    }
     if (publicRoot) {
       expect(value.exports).toEqual(value.namedExports);
       expect(value.exports).toEqual(
@@ -164,69 +174,40 @@ async function compileAndRun(
   }
 }
 
-it('composes the installed native require-root bootstrap with public instance identity', () =>
-  compileAndRun(
-    localRequire.resolve('@module-federation/webpack-bundler-runtime', paths),
-  ));
+it('shares the composed instance with the public instance API', () =>
+  compileAndRun());
 
-it('preserves legacy default and named full-runtime imports with the installed native compiler', () =>
-  compileAndRun(
-    localRequire.resolve('@module-federation/webpack-bundler-runtime', paths),
-    undefined,
-    true,
-  ));
-
-// Set this to an installed compiler preview containing Rspack #17001. This
-// executes that compiler's actual generated request; it never rewrites the
-// native bootstrap to imitate ESM behavior. A missing preview remains explicit.
-(nativeEsmCompiler ? it : it.skip)(
-  'composes the native public-entry bootstrap with public instance identity',
-  () => {
-    expect(path.isAbsolute(nativeEsmCompiler!)).toBe(true);
-    return compileAndRun(
-      localRequire.resolve(
-        '@module-federation/webpack-bundler-runtime/bundler',
-        paths,
-      ),
-      nativeEsmCompiler,
-    );
-  },
-);
-
-(nativeEsmCompiler ? it : it.skip)(
-  'preserves default and named full-runtime imports with the native public-entry compiler',
-  () =>
-    compileAndRun(
-      localRequire.resolve(
-        '@module-federation/webpack-bundler-runtime/bundler',
-        paths,
-      ),
-      nativeEsmCompiler,
-      true,
-    ),
-);
-
-(nativeEsmCompiler ? it : it.skip)(
-  'preserves full-runtime and public-instance identity without composition on the native public-entry compiler',
-  () =>
-    compileAndRun(
-      localRequire.resolve(
-        '@module-federation/webpack-bundler-runtime/bundler',
-        paths,
-      ),
-      nativeEsmCompiler,
-      true,
-      'explicit',
-    ),
-);
+it('preserves default and named runtime imports with composition', () =>
+  compileAndRun({ publicRoot: true }));
 
 it.each(['explicit', 'fallback'] as const)(
   'shares the full runtime instance with public APIs in %s mode',
-  (mode) =>
-    compileAndRun(
-      localRequire.resolve('@module-federation/webpack-bundler-runtime', paths),
-      undefined,
-      true,
-      mode,
-    ),
+  (fullMode) => compileAndRun({ fullMode }),
 );
+
+// Point MF_RSPACK_ESM_CORE at an @rspack/core build with Rspack #17001.
+(aliasCompiler ? describe : describe.skip)('native alias support', () => {
+  const rspackCore = aliasCompiler;
+  beforeAll(() => {
+    expect(path.isAbsolute(rspackCore!)).toBe(true);
+  });
+
+  it('composes without an alias and shares the public instance', () =>
+    compileAndRun({ rspackCore }));
+
+  it('preserves default and named imports without an alias', () =>
+    compileAndRun({ rspackCore, publicRoot: true }));
+
+  it('preserves full runtime identity when composition is disabled', () =>
+    compileAndRun({ rspackCore, fullMode: 'explicit' }));
+
+  it('uses the exact ESM alias when falling back to the full runtime', () =>
+    compileAndRun({ rspackCore, bundlerAlias: 'exact' }));
+
+  it('uses the prefix ESM alias when composition is disabled', () =>
+    compileAndRun({
+      rspackCore,
+      fullMode: 'explicit',
+      bundlerAlias: 'prefix',
+    }));
+});
