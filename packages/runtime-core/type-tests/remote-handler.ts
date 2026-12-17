@@ -6,6 +6,11 @@ import type { DisabledRemoteHandler } from '../src/remote/disabled';
 declare const disabled: DisabledRemoteHandler;
 declare const handler: RemoteHandler | DisabledRemoteHandler;
 declare const origin: ModuleFederation;
+
+// Reject any extra lifecycle hook, including ones added to RemoteHandler later.
+declare const disabledHook: keyof typeof disabled.hooks.lifecycle;
+disabledHook satisfies 'loadEntry';
+
 const payload = {
   origin,
   loaderHook: origin.loaderHook,
