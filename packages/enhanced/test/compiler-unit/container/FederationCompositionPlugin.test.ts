@@ -892,7 +892,7 @@ describe('FederationCompositionPlugin', () => {
         const runtime = require('@module-federation/runtime');
         const api = require('@module-federation/runtime/instance');
         const instance = runtime.init({ name: 'app', remotes: [] });
-        console.log(api.getInstance() === instance);
+        console.log(JSON.stringify(api.getInstance() === instance));
       `);
       const name = '@module-federation/runtime';
       const entry = createRequire(path.join(context, 'index.js')).resolve(name);
@@ -910,7 +910,7 @@ describe('FederationCompositionPlugin', () => {
       const { stdout } = await promisify(execFile)(process.execPath, [
         path.join(outputPath, 'main.js'),
       ]);
-      expect(stdout.trim()).toBe('true');
+      expect(JSON.parse(stdout)).toBe(true);
     },
   );
 

@@ -16,7 +16,7 @@ it('resets the active runtime through the bundled CommonJS Node utilities', asyn
     const { stdout } = await run(process.execPath, [
       path.join(output, 'main.js'),
     ]);
-    expect(stdout.trim()).toBe('null');
+    expect(JSON.parse(stdout)).toBeNull();
   } finally {
     fs.rmSync(output, { recursive: true, force: true });
   }
