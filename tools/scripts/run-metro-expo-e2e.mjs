@@ -199,14 +199,16 @@ async function main() {
       }
     }
     if (!options.check) {
-      // Build the checkout, then let pnpm sync the injected workspace dependency.
+      // Cache dependencies, but run Metro's build script so pnpm refreshes
+      // the injected copies even when Turbo can restore every artifact.
       await pnpm([
         'exec',
         'turbo',
         'run',
         'build',
-        '--filter=@module-federation/metro...',
+        '--filter=@module-federation/metro^...',
       ]);
+      await pnpm(['--filter', '@module-federation/metro', 'run', 'build']);
     }
     const versions = await verifyFixture();
     await writeFile(

@@ -186,6 +186,9 @@ export async function runAndroidEmulator({
       if (phase) {
         lifecycle[`${phase}Started`] = Boolean(item.child.pid);
         await saveLifecycle();
+        // Cancellation during the write must stop here, before creating a
+        // guarded promise that an already-aborted wait would never observe.
+        signal?.throwIfAborted();
       }
       await within(
         emulator
