@@ -1,13 +1,21 @@
+import path from 'node:path';
 import type { Resolution } from 'metro-resolver';
 
-export function createModulePathRemapper() {
+export function createModulePathRemapper(serverRoot: string) {
   const mappings = new Map<string, string>();
   const reverseMappings = new Map<string, string>();
 
   return {
     addMapping(originalPath: string, overridePath: string) {
-      mappings.set(originalPath, overridePath);
-      reverseMappings.set(overridePath, originalPath);
+      // Metro uses the raw path for module IDs but normalizes it relative to
+      // the server root for URLs. Keep "." to distinguish a real file at that URL.
+      const absoluteOverridePath = [
+        path.resolve(serverRoot),
+        '.',
+        path.normalize(overridePath),
+      ].join(path.sep);
+      mappings.set(originalPath, absoluteOverridePath);
+      reverseMappings.set(absoluteOverridePath, originalPath);
     },
     removeMapping(originalPath: string) {
       const overridePath = mappings.get(originalPath);
