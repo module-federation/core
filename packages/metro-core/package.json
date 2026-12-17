@@ -88,7 +88,7 @@
     }
   },
   "devDependencies": {
-    "@rslib/core": "^0.23.2",
+    "@rslib/core": "^1.0.2",
     "@typescript-eslint/eslint-plugin": "8.56.1",
     "@typescript-eslint/parser": "8.56.1",
     "@types/babel__core": "7.20.5",
