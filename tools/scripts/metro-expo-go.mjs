@@ -152,10 +152,8 @@ export async function provisionExpoGo({
       return readExpoGoMetadata(container, run);
     };
     await installedMetadata();
-    // SDK 58 simulator builds default to completed onboarding without a URL.
-    // See HomeRootView.swift at expo/expo commit 7899c7de (Go 58.0.7).
-    // A visible Home scene must precede even the provisioning CLI's URL: real
-    // CI timed out in that first openurl before Go became running-active-Visible.
+    // Expo Go can have a process ID before its home screen can receive a URL.
+    // Wait for the screen before the CLI opens the project.
     opened = true;
     await launchShell();
     // Downloads and foreground readiness can take minutes. Check selection
