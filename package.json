@@ -31,8 +31,6 @@
     "e2e:manifest:dev": "pnpm exec turbo run test:e2e --filter=3008-webpack-host",
     "e2e:manifest:prod": "pnpm exec turbo run test:e2e:production --filter=3008-webpack-host",
     "e2e:node": "node tools/scripts/run-node-e2e.mjs",
-    "e2e:next:dev": "pnpm exec turbo run test:e2e --filter=@module-federation/3000-home",
-    "e2e:next:prod": "pnpm exec turbo run test:e2e:production --filter=@module-federation/3000-home",
     "e2e:treeshake:server": "pnpm exec turbo run test --filter=@module-federation/treeshake-server",
     "e2e:treeshake:frontend": "pnpm exec turbo run e2e --filter=@module-federation/treeshake-frontend",
     "e2e:modern:ssr": "node tools/scripts/run-modern-e2e.mjs --mode=manifest",
@@ -53,19 +51,13 @@
     "lint:packages": "pnpm exec turbo run lint --filter=./packages/**",
     "lint-fix": "node tools/scripts/lint-fix.mjs",
     "trigger-release": "node -e 'import(\"open\").then(open => open.default(\"https://github.com/module-federation/core/actions/workflows/trigger-release.yml\"))'",
-    "serve:next": "pnpm exec turbo run serve --filter=@module-federation/3000-home --filter=@module-federation/3001-shop --filter=@module-federation/3002-checkout --filter=app-router-4000 --filter=app-router-4001 --concurrency=20",
     "app:router:build": "pnpm exec turbo run build --filter=host --filter=host-v5 --filter=host-vue3 --filter=remote1 --filter=remote2 --filter=remote3 --filter=remote4 --filter=remote5 --filter=remote6 --concurrency=20",
     "app:router:dev": "pnpm exec turbo run serve --filter=host --filter=host-v5 --filter=host-vue3 --filter=remote1 --filter=remote2 --filter=remote3 --filter=remote4 --filter=remote5 --filter=remote6 --concurrency=20",
-    "app:next-router:build": "pnpm exec turbo run build --filter=app-router-4000 --filter=app-router-4001 --concurrency=20",
-    "app:next-router:dev": "pnpm exec turbo run serve --filter=app-router-4000 --filter=app-router-4001",
     "serve:website": "pnpm --filter website-new run serve",
     "build:website": "pnpm exec turbo run build --filter=website-new",
     "extract-i18n:website": "pnpm --filter website-new run extract-i18n",
     "sync:webpack:types": "node ./scripts/sync-webpack-unbundled-types.mjs",
     "sync:pullMFTypes": "concurrently \"node ./packages/enhanced/pullts.js\"",
-    "app:next:dev": "pnpm exec turbo run serve:development --filter=@module-federation/3000-home --filter=@module-federation/3001-shop --filter=@module-federation/3002-checkout",
-    "app:next:build": "pnpm exec turbo run build:production --filter=@module-federation/3000-home --filter=@module-federation/3001-shop --filter=@module-federation/3002-checkout --concurrency=20",
-    "app:next:prod": "pnpm run app:next:build && pnpm exec turbo run serve:production --filter=@module-federation/3000-home --filter=@module-federation/3001-shop --filter=@module-federation/3002-checkout",
     "app:node:build": "pnpm exec turbo run build --filter=node-host --filter=node-local-remote --filter=node-remote --filter=node-dynamic-remote-new-version --filter=node-dynamic-remote --concurrency=20",
     "app:node:dev": "pnpm exec turbo run serve:development --filter=node-host --filter=node-local-remote --filter=node-remote --filter=node-dynamic-remote-new-version --filter=node-dynamic-remote --concurrency=20",
     "app:runtime:build": "pnpm exec turbo run build --filter=runtime-host --filter=runtime-remote1 --filter=runtime-remote2 --concurrency=20",
@@ -81,7 +73,7 @@
     "commitlint": "commitlint --edit",
     "prepare": "husky install",
     "changeset": "changeset",
-    "changegen": "./changeset-gen.js --path ./packages/runtime && ./changeset-gen.js --path ./packages/runtime-core && ./changeset-gen.js --path ./packages/sdk &&./changeset-gen.js --path ./packages/cli --staged && ./changeset-gen.js --path ./packages/enhanced && ./changeset-gen.js --path ./packages/node && ./changeset-gen.js --path ./packages/nextjs-mf && ./changeset-gen.js --path ./packages/dts-plugin && ./changeset-gen.js --path ./packages/metro-core",
+    "changegen": "./changeset-gen.js --path ./packages/runtime && ./changeset-gen.js --path ./packages/runtime-core && ./changeset-gen.js --path ./packages/sdk &&./changeset-gen.js --path ./packages/cli --staged && ./changeset-gen.js --path ./packages/enhanced && ./changeset-gen.js --path ./packages/node && ./changeset-gen.js --path ./packages/dts-plugin && ./changeset-gen.js --path ./packages/metro-core",
     "commitgen:staged": "./commit-gen.js --path ./packages --staged",
     "commitgen:main": "./commit-gen.js --path ./packages",
     "changeset:status": "changeset status",
@@ -95,11 +87,6 @@
           "@changesets/assemble-release-plan": "workspace:*"
         }
       },
-      "next": {
-        "dependencies": {
-          "webpack": "5.104.1"
-        }
-      },
       "metro-config@0.82.5": {
         "dependencies": {
           "metro-resolver": "0.82.5"
@@ -109,19 +96,6 @@
         "peerDependencies": {
           "react": ">=18",
           "react-dom": ">=18"
-        }
-      },
-      "@storybook/nextjs": {
-        "peerDependenciesMeta": {
-          "next": {
-            "optional": true
-          },
-          "react": {
-            "optional": true
-          },
-          "react-dom": {
-            "optional": true
-          }
         }
       },
       "@chromatic-com/storybook": {
@@ -214,7 +188,6 @@
     "@rspack/dev-server": "2.2.1",
     "@rstest/core": "^0.10.6",
     "@storybook/addon-docs": "9.0.17",
-    "@storybook/nextjs": "9.0.9",
     "@svgr/webpack": "8.1.0",
     "@swc-node/register": "1.10.10",
     "@swc/cli": "0.6.0",
