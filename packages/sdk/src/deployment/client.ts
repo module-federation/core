@@ -293,13 +293,20 @@ interface SerializedClientState {
 
 /**
  * Stateful runtime client for dynamic application discovery `load(ctx)` hooks.
- * Resolves root and child deployments by source index, enforces same-source
- * `sid` consistency, and isolates staging transactions until commit/discard.
+ * Resolves root and child deployments by source index, tracks same-source `sid`
+ * values (advancing on drift by default, or throwing when `strictSid: true`),
+ * and isolates staging transactions until commit/discard.
  */
 export function createDeploymentClient(
   options: DeploymentClientOptions,
 ): DeploymentClient {
-  const { rootSource, rootDeploymentId, readDeployment, projection } = options;
+  const {
+    rootSource,
+    rootDeploymentId,
+    readDeployment,
+    projection,
+    strictSid = false,
+  } = options;
 
   const sidLedger = createSidLedger();
   const committedMounts = new Map<string, MountSourceRecord>();
@@ -356,10 +363,12 @@ export function createDeploymentClient(
         }
         throw new Error(`Unknown root deployment source "${rootSource}".`);
       }
-      sidLedger.assertMatches(rootSource, snapshot.sid, {
-        transactionId: ctx.transactionId,
-        explicitSid: ctx.sid,
-      });
+      if (strictSid) {
+        sidLedger.assertMatches(rootSource, snapshot.sid, {
+          transactionId: ctx.transactionId,
+          explicitSid: ctx.sid,
+        });
+      }
       stageMountRecord(
         ctx.mountId,
         {
@@ -400,7 +409,7 @@ export function createDeploymentClient(
     });
 
     // Only compare sid within the same independent (unpinned) source.
-    if (!pinned) {
+    if (strictSid && !pinned) {
       sidLedger.assertMatches(childSource.source, childSnapshot.sid, {
         transactionId: ctx.transactionId,
         explicitSid: ctx.sid,
@@ -534,6 +543,7 @@ export function createHttpDeploymentClient(
     headers,
     assetsMode,
     includeShared,
+    strictSid = false,
   } = options;
 
   const sidLedger = createSidLedger();
@@ -707,12 +717,14 @@ export function createHttpDeploymentClient(
     }
 
     const result = payload as unknown as DeploymentClientResult;
-    sidLedger.assertMatches(bucket, result.sid, {
-      transactionId: ctx.transactionId,
-      explicitSid: ctx.sid,
-      source,
-      label: `Deployment mount "${bucket}"`,
-    });
+    if (strictSid) {
+      sidLedger.assertMatches(bucket, result.sid, {
+        transactionId: ctx.transactionId,
+        explicitSid: ctx.sid,
+        source,
+        label: `Deployment mount "${bucket}"`,
+      });
+    }
 
     sidLedger.stage(bucket, result.sid, ctx.transactionId);
     if (ctx.consumer) {
