@@ -2,9 +2,6 @@
 '@module-federation/dts-plugin': patch
 ---
 
-Make `consumeTypesAPI` resolve after remote types have been downloaded, so callers
-can wait for those types before generating declarations.
+`consumeTypesAPI` now resolves after remote types are downloaded, so callers such as `mf dts` can generate declarations that import them. With `abortOnError: true`, a failed archive download now rejects instead of being reported as a successful extraction, so `mf dts` exits non-zero.
 
-Keep downloads in the background when `generateTypes`, `typesOnBuild`, and
-`abortOnError` are all false. Builds that generate declarations or explicitly
-require remote types still wait for the download.
+Consume-only dev builds (`generateTypes`, `typesOnBuild`, and `abortOnError` all false) keep downloading types in the background without delaying asset processing.
