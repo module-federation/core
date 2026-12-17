@@ -609,10 +609,11 @@ test('cold acceptance rejects any server warmup and requires every actual host/r
   assert.throws(() => assertExpoGoColdRequests(zero), { name: 'Error' });
 });
 
-test('real HTTP request evidence composes with the failure control and cannot be reset', async (t) => {
-  const config = withRequestCounts(withFailureControl({ server: {} }));
+async function startCountingServer(t, config = { server: {} }) {
   const server = createServer(
-    config.server.enhanceMiddleware((_req, res) => res.end('actual bundle')),
+    withRequestCounts(config).server.enhanceMiddleware((_req, res) =>
+      res.end('actual bundle'),
+    ),
   );
   t.after(
     () =>
@@ -624,6 +625,52 @@ test('real HTTP request evidence composes with the failure control and cannot be
   const origin = `http://127.0.0.1:${server.address().port}`;
   const counts = async () =>
     (await fetch(origin + '/__mf_e2e__/requests')).json();
+  return { origin, counts };
+}
+
+for (const entry of ['/index.bundle', '/.expo/.virtual-metro-entry.bundle']) {
+  test(`Expo Go requires a runnable host entry at ${entry}`, async (t) => {
+    const { origin, counts } = await startCountingServer(t);
+    const { remote } = coldRequests();
+    const split = '?platform=ios&modulesOnly=true&runModule=false';
+    await fetch(origin + entry + split);
+    const warmed = await counts();
+    assert.throws(
+      () => assertUnwarmedExpoGoServers({ host: warmed, remote: {} }),
+      /already warmed/,
+    );
+    await fetch(origin + '/src/HostChunk.bundle' + split);
+    await fetch(origin + entry, { method: 'HEAD' });
+    for (const path of [
+      '/src/App.bundle' + split,
+      '/other/index.bundle',
+      entry + '?platform=ios&modulesOnly=true',
+      entry + '?platform=ios&modulesOnly=1',
+      entry + '?platform=ios&runModule=false',
+      entry + '?platform=ios&bundleEntry=/src/App.bundle',
+    ]) {
+      await fetch(origin + path);
+      const host = await counts();
+      assert.throws(
+        () => assertExpoGoColdRequests({ host, remote }),
+        /host entry/,
+        path,
+      );
+    }
+    const query =
+      entry === '/index.bundle'
+        ? '?platform=ios'
+        : '?platform=ios&modulesOnly=false&runModule=true';
+    await fetch(origin + entry + query);
+    assertExpoGoColdRequests({ host: await counts(), remote });
+  });
+}
+
+test('real HTTP request evidence composes with the failure control and cannot be reset', async (t) => {
+  const { origin, counts } = await startCountingServer(
+    t,
+    withFailureControl({ server: {} }),
+  );
   assert.deepEqual(await counts(), {});
   await fetch(origin + '/status');
   assert.deepEqual(await counts(), {});

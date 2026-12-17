@@ -2,6 +2,7 @@ import { lstat, mkdtemp, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join } from 'node:path';
 import { stripVTControlCharacters } from 'node:util';
+import { HOST_ENTRY_PATHS } from '../../apps/metro-expo-host/test-server.js';
 
 export const EXPO_GO_APP_ID = 'host.exp.Exponent';
 export const EXPO_GO_PROVISION_PORT = 8083;
@@ -348,13 +349,7 @@ export function assertUnwarmedExpoGoServers({ host, remote }) {
 export function assertExpoGoColdRequests({ host, remote }) {
   const requested = (counts, path) =>
     Number.isInteger(counts[path]) && counts[path] > 0;
-  const hostEntry = Object.entries(host).some(
-    ([path, count]) =>
-      path.endsWith('.bundle') &&
-      !path.endsWith('/HostChunk.bundle') &&
-      Number.isInteger(count) &&
-      count > 0,
-  );
+  const hostEntry = HOST_ENTRY_PATHS.some((path) => requested(host, path));
   const required = [
     [hostEntry, 'host entry'],
     [requested(host, '/src/HostChunk.bundle'), 'host split after remote'],
