@@ -47,7 +47,7 @@ disabled.hooks.lifecycle.beforeRequest;
 disabled.hooks.lifecycle.errorLoadRemote;
 // @ts-expect-error disabled handlers cannot satisfy the full handler contract.
 const fullHandler: RemoteHandler = disabled;
-// @ts-expect-error enabled-only hooks require narrowing the honest union.
+// @ts-expect-error Check that the handler is enabled before using beforeRequest.
 handler.hooks.lifecycle.beforeRequest;
 
 if (handler instanceof RemoteHandler) {
