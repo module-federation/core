@@ -282,7 +282,7 @@ describe('@module-federation/sdk deployment helpers', () => {
     expect(shopRes.routes[0].versionOrUrl).toBe(URLS.recV1);
     client.lifecycle.onCommit('tx-1');
 
-    // Dehydrate & hydrate into a fresh browser client
+    // Dehydrate & hydrate into fresh browser clients (default non-strict vs strictSid)
     const dehydrated = client.lifecycle.dehydrate();
     const browserClient = createDeploymentClient({
       rootSource: 'portal',
@@ -290,7 +290,14 @@ describe('@module-federation/sdk deployment helpers', () => {
     });
     browserClient.lifecycle.hydrate(dehydrated);
 
-    // Publish shop v2 -> same-source sid mismatch throws DeploymentSnapshotExpiredError
+    const strictBrowserClient = createDeploymentClient({
+      rootSource: 'portal',
+      readDeployment: (input) => store.read(input),
+      strictSid: true,
+    });
+    strictBrowserClient.lifecycle.hydrate(dehydrated);
+
+    // Publish shop v2 -> default strictSid: false accepts latest snapshot and advances ledger on commit
     await publishDeployment(store, 'shop-deployment', {
       consumer: 'shop',
       consumerManifestUrl: URLS.shopV1,
@@ -305,15 +312,36 @@ describe('@module-federation/sdk deployment helpers', () => {
       ],
     });
 
+    const driftedShopRes = await browserClient.getApplications({
+      consumer: shopConsumer,
+      pathname: '/shop/recommend/new',
+      search: '',
+      basename: '/shop',
+      mountId: 'm_shop',
+      parentMountId: 'root',
+      transactionId: 'tx-2',
+    });
+    expect(driftedShopRes.sid).toBe('shop-sid-2');
+    expect(driftedShopRes.routes[0].versionOrUrl).toBe(URLS.recV2);
+    browserClient.lifecycle.onCommit('tx-2');
+    expect(
+      (
+        browserClient.lifecycle.dehydrate() as {
+          acceptedSids: Record<string, string>;
+        }
+      ).acceptedSids['shop-deployment'],
+    ).toBe('shop-sid-2');
+
+    // Explicit strictSid: true preserves DeploymentSnapshotExpiredError on drift
     await expect(
-      browserClient.getApplications(
+      strictBrowserClient.getApplications(
         makeCtx({
           consumer: shopConsumer,
           pathname: '/shop/recommend/new',
           basename: '/shop',
           mountId: 'm_shop',
           parentMountId: 'root',
-          transactionId: 'tx-2',
+          transactionId: 'tx-2-strict',
         }),
       ),
     ).rejects.toMatchObject({
@@ -1010,16 +1038,93 @@ describe('@module-federation/sdk deployment helpers', () => {
       'private, max-age=31536000, immutable',
     );
 
-    // 6. Publish v2 -> route bound to sid-v1 returns 409 & throws DeploymentSnapshotExpiredError
+    // 6. Publish v2 -> default sidDriftPolicy: 'latest' returns 200 + latest snapshot + no-store
+    //    and advances httpClient's sid ledger so subsequent requests carry sid-v2 and hit immutable cache.
     const depId2 = await store.save('portal', { ...depV1, sid: 'sid-v2' });
     await store.activate('portal', depId2);
 
+    const driftedRouteRes = await httpClient.getApplications(
+      makeCtx({
+        pathname: '/rec/top',
+        phase: 'route',
+        priority: 'high',
+        sid: 'sid-v1',
+      }),
+    );
+    expect(driftedRouteRes.sid).toBe('sid-v2');
+    expect((driftedRouteRes.routes[0] as any).moduleName).toBe(
+      'recommendation',
+    );
+    expect(recorded.calls[4]).toMatchObject({
+      method: 'GET',
+      cacheControl: 'no-store',
+    });
+
+    // Follow-up request without explicit ctx.sid automatically uses advanced sid-v2 and gets immutable cache
+    const cachedV2Res = await httpClient.getApplications(
+      makeCtx({
+        pathname: '/rec/top',
+        phase: 'route',
+        priority: 'high',
+      }),
+    );
+    expect(cachedV2Res.sid).toBe('sid-v2');
+    expect(new URL(recorded.calls[5].url).searchParams.get('sid')).toBe(
+      'sid-v2',
+    );
+    expect(recorded.calls[5]).toMatchObject({
+      method: 'GET',
+      cacheControl: 'public, max-age=31536000, immutable',
+    });
+
+    // Missing sid in GET completion returns 200 with no-store
+    const noSidRes = await handler(
+      new Request('https://portal.test/api/discovery?phase=completion'),
+    );
+    expect(noSidRes.status).toBe(200);
+    expect(noSidRes.headers.get('cache-control')).toBe('no-store');
+
+    // Nested consumer branch: default 'latest' returns 200 + no-store on child sid drift; 'reject' returns 409
+    const childSnapV1 = await store.read({ source: 'shop-children' });
+    const childDepId2 = await store.save('shop-children', {
+      ...childSnapV1!,
+      sid: 'shop-child-sid-2',
+    });
+    await store.activate('shop-children', childDepId2);
+
+    const driftedChildRes = await httpClient.getApplications(
+      makeCtx({
+        consumer: {
+          moduleName: 'shop',
+          expose: './App',
+          versionOrUrl: URLS.shopV1,
+        },
+        pathname: '/shop/recommend/1',
+        basename: '/shop',
+        mountId: 'm_shop',
+        parentMountId: 'root',
+        phase: 'route',
+        priority: 'high',
+        sid: 'shop-child-sid-1',
+      }),
+    );
+    expect(driftedChildRes.sid).toBe('shop-child-sid-2');
+    expect(recorded.calls[6]).toMatchObject({
+      method: 'POST',
+      cacheControl: 'no-store',
+    });
+
+    // Strict HTTP client against default 'latest' handler still throws on 200 sid mismatch
+    const strictHttpClient = createHttpDeploymentClient({
+      endpoint: 'https://portal.test/api/discovery',
+      fetch: recorded.fetch,
+      strictSid: true,
+    });
     await expect(
-      httpClient.getApplications(
+      strictHttpClient.getApplications(
         makeCtx({
           pathname: '/rec/top',
           phase: 'route',
-          priority: 'high',
           sid: 'sid-v1',
         }),
       ),
@@ -1027,6 +1132,52 @@ describe('@module-federation/sdk deployment helpers', () => {
       code: SNAPSHOT_EXPIRED_CODE,
       expectedSid: 'sid-v1',
       receivedSid: 'sid-v2',
+    });
+
+    // Explicit sidDriftPolicy: 'reject' preserves HTTP 409 for both root and nested consumer requests
+    const rejectHandler = createDiscoveryHandler({
+      rootSource: 'portal',
+      readDeployment: (input) => store.read(input),
+      sidDriftPolicy: 'reject',
+    });
+    const rejectRootRes = await rejectHandler(
+      new Request(
+        'https://portal.test/api/discovery?phase=route&pathname=/rec/top&sid=sid-v1',
+      ),
+    );
+    expect(rejectRootRes.status).toBe(409);
+    expect(rejectRootRes.headers.get('cache-control')).toBe('no-store');
+    expect(await rejectRootRes.json()).toMatchObject({
+      code: SNAPSHOT_EXPIRED_CODE,
+      expectedSid: 'sid-v1',
+      receivedSid: 'sid-v2',
+    });
+
+    const rejectChildRes = await rejectHandler(
+      new Request('https://portal.test/api/discovery', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          consumer: {
+            moduleName: 'shop',
+            expose: './App',
+            versionOrUrl: URLS.shopV1,
+          },
+          pathname: '/shop/recommend/1',
+          basename: '/shop',
+          mountId: 'm_shop',
+          parentMountId: 'root',
+          phase: 'route',
+          sid: 'shop-child-sid-1',
+        }),
+      }),
+    );
+    expect(rejectChildRes.status).toBe(409);
+    expect(rejectChildRes.headers.get('cache-control')).toBe('no-store');
+    expect(await rejectChildRes.json()).toMatchObject({
+      code: SNAPSHOT_EXPIRED_CODE,
+      expectedSid: 'shop-child-sid-1',
+      receivedSid: 'shop-child-sid-2',
     });
   });
 
@@ -1247,5 +1398,67 @@ describe('@module-federation/sdk deployment helpers', () => {
     await expect(
       bareRelativeClient.getApplications(makeCtx({ pathname: '/' })),
     ).rejects.toThrow(/absolute endpoint URL or a trusted "baseUrl"/);
+  });
+
+  it('prevents out-of-order concurrent HTTP responses from regressing the local sid ledger', async () => {
+    let resolveSlowA!: (value: Response) => void;
+    const slowAPromise = new Promise<Response>((resolve) => {
+      resolveSlowA = resolve;
+    });
+    const seenSids: Array<string | null> = [];
+
+    const httpClient = createHttpDeploymentClient({
+      endpoint: 'https://portal.test/api/discovery',
+      fetch: (async (input: RequestInfo | URL) => {
+        const parsed = new URL(String(input));
+        seenSids.push(parsed.searchParams.get('sid'));
+        const pathname = parsed.searchParams.get('pathname');
+        if (pathname === '/a') {
+          return slowAPromise;
+        }
+        return new Response(
+          JSON.stringify({
+            phase: 'route',
+            sid: 's2',
+            routes: [],
+            moduleInfo: {},
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        );
+      }) as typeof fetch,
+    });
+
+    httpClient.lifecycle.hydrate({
+      version: 1,
+      acceptedSids: { root: 's1' },
+    });
+
+    const reqA = httpClient.getApplications(
+      makeCtx({ pathname: '/a', phase: 'route' }),
+    );
+    const reqB = httpClient.getApplications(
+      makeCtx({ pathname: '/b', phase: 'route' }),
+    );
+
+    // /b finishes first with s2; /a finishes later with stale s1
+    await reqB;
+    resolveSlowA(
+      new Response(
+        JSON.stringify({
+          phase: 'route',
+          sid: 's1',
+          routes: [],
+          moduleInfo: {},
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      ),
+    );
+    await reqA;
+
+    // Next request must carry s2, not regressed s1
+    await httpClient.getApplications(
+      makeCtx({ pathname: '/c', phase: 'route' }),
+    );
+    expect(seenSids).toEqual(['s1', 's1', 's2']);
   });
 });

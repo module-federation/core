@@ -9,6 +9,8 @@ export type DiscoveryPhase = 'initial' | 'completion' | 'route' | 'eager';
 
 export type DiscoveryPriority = 'high' | 'low' | 'auto';
 
+export type SidDriftPolicy = 'latest' | 'reject';
+
 export type SnapshotAssetsMode = 'sync' | 'all' | 'none';
 
 export interface ProjectModuleInfoOptions {
@@ -236,6 +238,13 @@ export interface DeploymentClientOptions {
    * phases (`'initial'`, `'completion'`, `'route'`). Pass `false` to disable.
    */
   projection?: ProjectModuleInfoOptions | false;
+  /**
+   * When `true`, reject `sid` drift with `DeploymentSnapshotExpiredError`.
+   * When `false` (default), advance the local SID ledger to the latest returned
+   * `sid` instead of throwing so subsequent requests hit immutable caches.
+   * @default false
+   */
+  strictSid?: boolean;
 }
 
 export interface HttpDeploymentClientOptions {
@@ -259,6 +268,13 @@ export interface HttpDeploymentClientOptions {
   assetsMode?: SnapshotAssetsMode;
   /** Optional includeShared projection override forwarded to the endpoint. */
   includeShared?: boolean;
+  /**
+   * When `true`, reject `sid` drift with `DeploymentSnapshotExpiredError`.
+   * When `false` (default), advance the local SID ledger to the latest returned
+   * `sid` instead of throwing so subsequent requests hit immutable caches.
+   * @default false
+   */
+  strictSid?: boolean;
 }
 
 export interface DeploymentClientLifecycle {

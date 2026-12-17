@@ -30,6 +30,7 @@ export {
 export type {
   DiscoveryPhase,
   DiscoveryPriority,
+  SidDriftPolicy,
   SnapshotAssetsMode,
   ProjectModuleInfoOptions,
   ProjectGlobalModuleInfoOptions,

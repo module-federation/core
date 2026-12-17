@@ -13,6 +13,7 @@ import type {
   DeploymentStore,
   DiscoveryPhase,
   ProjectModuleInfoOptions,
+  SidDriftPolicy,
   SnapshotAssetsMode,
 } from './types';
 
@@ -87,6 +88,15 @@ export interface DiscoveryHandlerOptions {
   readDeployment: DeploymentStore['read'];
   /** Default phase when the request does not specify one. @default 'eager' */
   defaultPhase?: DiscoveryPhase;
+  /**
+   * Controls how the handler responds when the requested `sid` differs from the
+   * current active snapshot's `sid`.
+   * - `'latest'` (default): return HTTP 200 with the latest snapshot and
+   *   `Cache-Control: no-store` so stale URLs are never cached with new data.
+   * - `'reject'`: respond with HTTP 409 `MF_DEPLOYMENT_SNAPSHOT_EXPIRED`.
+   * @default 'latest'
+   */
+  sidDriftPolicy?: SidDriftPolicy;
   /** Default snapshot projection applied to returned `moduleInfo`. */
   projection?: ProjectModuleInfoOptions | false;
   /**
@@ -113,14 +123,17 @@ export interface DiscoveryHandlerOptions {
 /**
  * Standard Web Request -> Response HTTP handler wrapping deployment reads for
  * BFF / Serverless / Edge discovery endpoints. Supports progressive phases
- * (`initial`, `completion`, `route`, `eager`), `sid` validation (HTTP 409 on
- * drift), and immutable CDN edge caching on `sid`-bound completion/route hits.
+ * (`initial`, `completion`, `route`, `eager`), configurable `sid` drift handling
+ * (returning the latest snapshot with `Cache-Control: no-store` by default, or
+ * HTTP 409 when `sidDriftPolicy: 'reject'`), and immutable CDN edge caching on
+ * `sid`-matched completion/route GET hits.
  */
 export function createDiscoveryHandler(options: DiscoveryHandlerOptions) {
   const {
     rootSource,
     readDeployment,
     defaultPhase,
+    sidDriftPolicy = 'latest',
     projection,
     immutableCacheControl,
     getConsumerContext,
@@ -240,6 +253,7 @@ export function createDiscoveryHandler(options: DiscoveryHandlerOptions) {
           rootDeploymentId: deploymentId,
           readDeployment,
           projection: effectiveProjection,
+          strictSid: sidDriftPolicy === 'reject',
         });
         result = await client.getApplications(ctx);
       } else {
@@ -278,6 +292,7 @@ export function createDiscoveryHandler(options: DiscoveryHandlerOptions) {
           currentPinned = resolved.pinned;
         }
         if (
+          sidDriftPolicy === 'reject' &&
           !currentPinned &&
           requestedSid !== undefined &&
           currentSnapshot.sid !== undefined &&
