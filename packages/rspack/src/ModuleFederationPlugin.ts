@@ -12,8 +12,11 @@ import {
 } from '@module-federation/sdk';
 
 import {
+  EarlyRuntimePlugin,
+  ExposeEagerPlugin,
   StatsPlugin,
   getFederationBuildIdentifier,
+  normalizeEarlyRuntimeOption,
 } from '@module-federation/manifest';
 import { ContainerManager } from '@module-federation/managers';
 import { DtsPlugin } from '@module-federation/dts-plugin';
@@ -187,9 +190,25 @@ export class ModuleFederationPlugin implements RspackPluginInstance {
     new DevHMRSignalPlugin().apply(compiler);
     const containerManager = new ContainerManager();
     containerManager.init(options);
+    const eagerExposeEntries = containerManager.eagerExposeEntries;
 
     if (containerManager.enable) {
       this._patchChunkSplit(compiler, options.name);
+      if (eagerExposeEntries.length > 0) {
+        new ExposeEagerPlugin({
+          containerName: options.name,
+          entries: eagerExposeEntries,
+          shared: options.shared,
+        }).apply(compiler as any);
+      }
+    }
+
+    const earlyRuntimeOptions = normalizeEarlyRuntimeOption(
+      options.earlyRuntime,
+      options,
+    );
+    if (earlyRuntimeOptions) {
+      new EarlyRuntimePlugin(earlyRuntimeOptions).apply(compiler as any);
     }
 
     // must before ModuleFederationPlugin
@@ -228,7 +247,10 @@ export class ModuleFederationPlugin implements RspackPluginInstance {
       dtsPlugin.apply(compiler);
       dtsPlugin.addRuntimePlugins();
     }
-    if (!disableManifest && options.exposes) {
+    if (
+      (!disableManifest || eagerExposeEntries.length > 0) &&
+      options.exposes
+    ) {
       try {
         options.exposes = containerManager.containerPluginExposesOptions;
       } catch (err) {
@@ -240,8 +262,9 @@ export class ModuleFederationPlugin implements RspackPluginInstance {
       }
     }
 
+    const { earlyRuntime: _earlyRuntime, ...nativeRspackOptions } = options;
     new compiler.webpack.container.ModuleFederationPlugin(
-      options as unknown as ModuleFederationPluginOptions,
+      nativeRspackOptions as unknown as ModuleFederationPluginOptions,
     ).apply(compiler);
 
     let runtimePath: string;
@@ -465,3 +488,10 @@ export {
   TreeShakingSharedPlugin,
   type TreeShakingSharedPluginOptions,
 } from './TreeShakingSharedPlugin';
+export {
+  ExposeEagerPlugin,
+  EarlyRuntimePlugin,
+  type ExposeEagerEntry,
+  type ExposeEagerPluginObjectOptions,
+  type EarlyRuntimePluginOptions,
+} from '@module-federation/manifest';

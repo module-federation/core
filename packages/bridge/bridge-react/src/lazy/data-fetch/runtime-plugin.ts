@@ -42,6 +42,28 @@ export function initializeRemoteDataFetch(args: {
   }
 
   const { name, alias } = moduleInfo;
+  // Bridge application exposes (`render === 'bridge'`) do not inject top-level
+  // `props.mfData` on mount; their sibling `.data(.client)` is triggered explicitly
+  // via `prefetch()` / EarlyRuntime rather than `autoFetchDataPlugin`.
+  const normalizedTargetExpose = (() => {
+    const regex = new RegExp(`^${name}(/[^/].*|)$`);
+    const nameOrAlias = regex.test(id) ? name : alias || name;
+    const suffix = id.replace(nameOrAlias, '');
+    return suffix.startsWith('/') ? `./${suffix.slice(1)}` : '.';
+  })();
+  const targetModule = remoteSnapshot.modules.find((mod: any) => {
+    const modPath =
+      typeof mod?.modulePath === 'string'
+        ? mod.modulePath
+        : mod?.moduleName
+          ? `./${String(mod.moduleName).replace(/^\.\//, '')}`
+          : '';
+    return modPath === normalizedTargetExpose;
+  });
+  if ((targetModule as { render?: string } | undefined)?.render === 'bridge') {
+    return;
+  }
+
   const dataFetchInfo = getDataFetchInfo({
     name,
     alias,
@@ -76,6 +98,11 @@ export function initializeRemoteDataFetch(args: {
         module.moduleName === `${dataFetchName}${DATA_FETCH_CLIENT_SUFFIX}`,
     ),
   );
+  const hasDataFetchServer = Boolean(
+    remoteSnapshot.modules.find(
+      (module: any) => module.moduleName === dataFetchName,
+    ),
+  );
   const downgradeType = hasDataFetchClient
     ? MF_DATA_FETCH_TYPE.FETCH_CLIENT
     : hasSSRAsset
@@ -90,6 +117,9 @@ export function initializeRemoteDataFetch(args: {
           ? `${dataFetchId}${DATA_FETCH_CLIENT_SUFFIX}`
           : dataFetchId
         : dataFetchId;
+  } else if (hasDataFetchClient && !hasDataFetchServer) {
+    // Client-only `.data.client` must never be loaded on the SSR server.
+    return;
   }
 
   const getDataFetchGetter = () => loadDataFetchModule(host, finalDataFetchId);

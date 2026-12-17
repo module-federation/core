@@ -1,49 +1,275 @@
+import React from 'react';
+import { Tab, Tabs } from '@theme';
+import PrefetchDemo from '@docs/en/_components/data-fetch/prefetch-demo';
+import PrefetchTip from '@docs/en/_components/data-fetch/prefetch-tip';
+
 # Data Prefetch
 
-The `prefetch` function is used to pre-fetch resources and **data** for remote modules, thereby improving application performance and user experience. By pre-loading required content before a user accesses a feature, waiting times can be significantly reduced.
+> This guide explains how to preload remote resources and data before a remote module renders, covering both **initial-load prefetch** (before the host's main entry script executes) and **on-demand prefetch** (before user interactions or route transitions).
 
-import React from 'react';
-import PrefetchTip from '@docs/en/_components/data-fetch/prefetch-tip';
+`prefetch` starts loading a remote module's synchronous JS/CSS assets and data in parallel before the module mounts, eliminating network wait time during render.
 
 {props.prefetchTip || React.createElement(PrefetchTip)}
 
-## When to Use
+## Prefetch Modes
 
-`prefetch` is an ideal choice when you want to pre-load associated JavaScript, CSS, or data for a component without immediately rendering it. For example, you can trigger `prefetch` when a user hovers over a link or button, so that when the user actually clicks, the component can be rendered faster.
+| Mode | Trigger Timing | Use Case | Required Setup |
+| :--- | :--- | :--- | :--- |
+| Initial-load prefetch | During HTML parsing, before the host's main entry script (`main.js`) executes | Direct landing on a remote app or deep CSR route to eliminate the serial waterfall | Consumer `earlyRuntime` + Producer `exposes` `eager: true` |
+| On-demand prefetch | At runtime, before hover, focus, or route transition | Warming up the next remote view inside an SPA | Call `instance.prefetch` or `prefetch` |
 
-## API
+## Initial-Load Prefetch
 
-```typescript
-interface ModuleFederation {
-  prefetch(options: {
-    id: string;
-    dataFetchParams?: Record<string, any>;
-    preloadComponentResource?: boolean;
-  }): void;
+By default, client-side rendering follows a serial loading chain:
+
+```text
+HTML → host main.js → route match & mount → remoteEntry.js → async .data chunk → API request
+```
+
+To fire the remote API request before the host's main entry script executes—in parallel with downloading the main bundle—combine two capabilities:
+
+- **Consumer `earlyRuntime`**: Injects a lightweight runtime script into the HTML ahead of `main.js`, initializing the federation instance and starting prefetch before the main bundle finishes downloading.
+- **Producer `eager`**: Inlines `.data.client` / `.data` directly into `remoteEntry.js`, avoiding an extra serial round-trip for an async data chunk after `remoteEntry.js` arrives.
+
+Using **`earlyRuntime` alone** still waits for a separate async `.data` chunk after `remoteEntry.js`; using **`eager` alone** still waits until the host's `main.js` executes. Together, the browser begins fetching the early runtime and `remoteEntry.js` as soon as it parses the HTML, and triggers the remote API request alongside synchronous JS/CSS preloading while `main.js` is still downloading:
+
+```text
+HTML ─┬─► host main.js ──────────────────────────► mount component (0ms cache hit)
+      └─► mf-early-runtime.js ─► remoteEntry.js ─► API request + sync JS/CSS preload
+```
+
+### Producer: Inline the Data Loader
+
+Wrap your request function with `defineDataLoader` so components and the prefetch entry share one loader instance, then export `fetchData` in the sibling `.data.client.ts` to decide what to prefetch for the current URL.
+
+```ts title="src/loaders.ts"
+import { defineDataLoader } from '@module-federation/bridge-react/data-loader';
+
+export const PAGE_SIZE = 20;
+
+export const loadArticles = defineDataLoader(async (params: { page: number }) => {
+  const res = await fetch(`/api/articles?page=${params.page}&size=${PAGE_SIZE}`);
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return res.json();
+});
+```
+
+```ts title="src/App.data.client.ts"
+import { loadArticles } from './loaders';
+
+// Prefetch metadata arrives as the 2nd argument so the 1st argument (params)
+// is never mutated for legacy cache(fetchData) cache keys.
+export function fetchData(
+  _params: unknown,
+  ctx?: { isPrefetch?: boolean; url?: string },
+) {
+  if (!ctx?.isPrefetch) return;
+  const { pathname } = new URL(ctx.url || window.location.href);
+  if (pathname.startsWith('/articles')) {
+    return loadArticles.prefetch({ page: 1 }, { url: ctx.url });
+  }
 }
 ```
 
-### Parameters
+Next, inline `.data.client.ts` into `remoteEntry.js` (see [exposes configuration](/configure/exposes#eager-exposes)):
 
-```ts
-type PrefetchOptions = {
-  // Unique identifier for the remote module, in the format '<remoteName>/<exposedModule>', e.g. 'shop/Button'.
-  id: string;
+<Tabs>
+  <Tab label="Rsbuild">
 
-  // If the remote component has a data fetch function, this object will be passed to it.
-  dataFetchParams?: Record<string, any>;
+```ts title="module-federation.config.ts"
+import { createModuleFederationConfig } from '@module-federation/rsbuild-plugin';
 
-  // Whether to preload the component's resources, including JavaScript chunks and associated CSS files. Defaults to false.
-  preloadComponentResource?: boolean;
+export default createModuleFederationConfig({
+  name: 'remote_app',
+  filename: 'remoteEntry.js',
+  exposes: {
+    './App': './src/App.tsx',
+    './App.data.client': {
+      import: './src/App.data.client.ts',
+      eager: true,
+    },
+  },
+});
+```
+
+  </Tab>
+  <Tab label="Rspack">
+
+```ts title="rspack.config.ts"
+import { ModuleFederationPlugin } from '@module-federation/enhanced/rspack';
+
+export default {
+  plugins: [
+    new ModuleFederationPlugin({
+      name: 'remote_app',
+      filename: 'remoteEntry.js',
+      exposes: {
+        './App': './src/App.tsx',
+        './App.data.client': {
+          import: './src/App.data.client.ts',
+          eager: true,
+        },
+      },
+    }),
+  ],
 };
 ```
 
-## Usage Examples
+  </Tab>
+  <Tab label="Webpack">
 
-Suppose we have a remote application `shop` that exposes a `Button` component, and this component is associated with a data fetch function.
+```ts title="webpack.config.ts"
+import { ModuleFederationPlugin } from '@module-federation/enhanced/webpack';
 
-import PrefetchDemo from '@docs/en/_components/data-fetch/prefetch-demo';
+export default {
+  plugins: [
+    new ModuleFederationPlugin({
+      name: 'remote_app',
+      filename: 'remoteEntry.js',
+      exposes: {
+        './App': './src/App.tsx',
+        './App.data.client': {
+          import: './src/App.data.client.ts',
+          eager: true,
+        },
+      },
+    }),
+  ],
+};
+```
+
+  </Tab>
+</Tabs>
+
+Components simply call `loadArticles({ page: 1 })` like a normal async function: the first mount consumes the prefetched promise immediately, while later pagination or refreshes trigger fresh requests. Async business chunks reuse the `loaders.ts` module already inside `remoteEntry.js` with zero duplication, and regular exports like `PAGE_SIZE` remain intact.
+
+:::info Why eager data files cannot import React or CSS
+
+An eager data loader runs right after `remoteEntry.js` finishes downloading—before the host initializes its share scope or attaches stylesheets. The build-time static guard therefore rejects shared dependencies (such as `react`) and `.css` imports. Import `defineDataLoader` from the React-free `@module-federation/bridge-react/data-loader` subpath; if a file relies on shared packages or legacy `cache()`, simply omit `eager: true` to keep it lazy.
+
+:::
+
+### Consumer: Trigger Prefetch Before Main Entry
+
+Enable `earlyRuntime` in the consumer and point `afterInit` to a script that runs immediately after the federation instance is created (see [earlyRuntime configuration](/configure/earlyruntime)):
+
+<Tabs>
+  <Tab label="Rsbuild">
+
+```ts title="module-federation.config.ts"
+import { createModuleFederationConfig } from '@module-federation/rsbuild-plugin';
+
+export default createModuleFederationConfig({
+  name: 'host_app',
+  remotes: {
+    remote_app: 'remote_app@https://cdn.example.com/remote/mf-manifest.json',
+  },
+  earlyRuntime: {
+    afterInit: './src/early-init.ts',
+  },
+});
+```
+
+  </Tab>
+  <Tab label="Rspack">
+
+```ts title="rspack.config.ts"
+import { ModuleFederationPlugin } from '@module-federation/enhanced/rspack';
+
+export default {
+  plugins: [
+    new ModuleFederationPlugin({
+      name: 'host_app',
+      remotes: {
+        remote_app: 'remote_app@https://cdn.example.com/remote/mf-manifest.json',
+      },
+      earlyRuntime: {
+        afterInit: './src/early-init.ts',
+      },
+    }),
+  ],
+};
+```
+
+  </Tab>
+  <Tab label="Webpack">
+
+```ts title="webpack.config.ts"
+import { ModuleFederationPlugin } from '@module-federation/enhanced/webpack';
+
+export default {
+  plugins: [
+    new ModuleFederationPlugin({
+      name: 'host_app',
+      remotes: {
+        remote_app: 'remote_app@https://cdn.example.com/remote/mf-manifest.json',
+      },
+      earlyRuntime: {
+        afterInit: './src/early-init.ts',
+      },
+    }),
+  ],
+};
+```
+
+  </Tab>
+</Tabs>
+
+Trigger `prefetch` in `src/early-init.ts` based on the current pathname:
+
+```ts title="src/early-init.ts"
+import { prefetch } from '@module-federation/bridge-react/prefetch';
+import type { ModuleFederation } from '@module-federation/enhanced/runtime';
+
+export default function afterInit({
+  instance,
+}: {
+  name: string;
+  instance: ModuleFederation;
+}) {
+  if (window.location.pathname.startsWith('/articles')) {
+    return prefetch({
+      id: 'remote_app/App',
+      instance,
+      preloadComponentResource: true,
+    });
+  }
+}
+```
+
+`prefetch` downloads `remoteEntry.js` and invokes `fetchData` in parallel with synchronous JS/CSS preloading—without initializing the remote's shared dependencies prematurely, so a remote React fallback cannot preempt the host singleton. If you prefer calling `instance.prefetch()` (matching `lazyLoadComponentPlugin`), register the lightweight `prefetchPlugin()` exported from `@module-federation/bridge-react/prefetch` in `runtimePlugins`.
+
+:::tip Keep the early script lightweight
+
+`afterInit` is bundled into the single early script executed before `main.js`. Import `prefetch` from `@module-federation/bridge-react/prefetch` (never from the main `@module-federation/bridge-react` entry, which pulls in React), and avoid dynamic `import()` inside `afterInit`.
+
+:::
+
+### Fallback and Cache Lifetime
+
+- **Consume once**: A prefetched result stored by `defineDataLoader` is deleted immediately when consumed on first mount, preventing stale data from lingering.
+- **Timeout abort**: Unconsumed entries older than the TTL (default `15000` ms, configurable via `defineDataLoader(fn, { ttlMs })`) are aborted and removed automatically.
+- **Transparent error fallback**: If a prefetch rejects or returns a non-2xx response, the entry is evicted silently without an unhandled rejection. When the component mounts, it retries the request through its normal error-handling path.
+
+## On-Demand Prefetch
+
+Once the application is running, call `prefetch` (or `instance.prefetch`) on hover, focus, or before navigation to warm up the next remote module:
 
 {props.prefetchDemo || React.createElement(PrefetchDemo)}
 
-By using `prefetch` flexibly, you can finely control the timing of resource loading based on your application's specific scenarios and user behavior, thereby optimizing application performance.
+## Options
+
+```ts
+prefetch(options: PrefetchOptions): Promise<unknown>
+```
+
+| Option | Type | Required / Default | Description |
+| :--- | :--- | :--- | :--- |
+| `id` | `string` | Required | Target remote module identifier in the format `<remoteName>/<exposedModule>` (for example, `'shop/Button'`). |
+| `instance` | `ModuleFederation` | Required | Federation runtime instance. Supplied automatically when calling `instance.prefetch()`. |
+| `dataFetchParams` | `Record<string, unknown>` | Optional | Parameters forwarded as the 1st argument to the remote `fetchData(params, ctx)`. |
+| `preloadComponentResource` | `boolean` | Optional, default `true` | Whether to preload the target expose's synchronous JS and CSS assets in parallel. Pass `false` to fetch data only. |
+| `url` | `string` | Optional | Target navigation URL passed as `ctx.url` to `fetchData(params, ctx)`. Defaults to `window.location.href` when omitted. |
+| `basename` | `string` | Optional | Host mount basename prefix (for example, `'/shop'`) passed as `ctx.basename` so application loaders can match remote-relative routes. |
+
+Returns the `Promise` from the remote module's `fetchData` if present, or `undefined` otherwise.

@@ -193,6 +193,34 @@ const checks = [
       }
     },
   })),
+  ...['esm', 'cjs'].flatMap((format) =>
+    ['data-loader', 'prefetch'].map((entry) => ({
+      label: `${entry}/${format}: React-free boundary passed`,
+      entry,
+      format,
+      platform: 'browser',
+      verify({ imports }) {
+        assert(
+          !imports.some(
+            (id) =>
+              id === 'react' ||
+              id.startsWith('react/') ||
+              id === 'react-dom' ||
+              id.startsWith('react-dom/') ||
+              SERVER_ONLY_DEP.test(id),
+          ),
+          `${entry}/${format} imported forbidden React/Node dependency: ${imports.join(', ')}`,
+        );
+        if (entry === 'data-loader') {
+          assert.equal(
+            imports.length,
+            0,
+            `${entry}/${format} must be zero-dependency, found: ${imports.join(', ')}`,
+          );
+        }
+      },
+    })),
+  ),
 ];
 
 for (const check of checks) {
