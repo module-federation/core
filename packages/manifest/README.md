@@ -4,20 +4,19 @@
 
 This package contains the manifest plugin for webpack/rspack internal.
 
-### Provider metadata proposal
+### Shared providers
 
-[RFC #5082](https://github.com/module-federation/core/issues/5082) is closed as
-not planned. The JavaScript plugin collects provider metadata when it
-generates the stats. When Rspack supplies its own stats, the plugin preserves
-them. Rspack 2.1.10 omits provider records in that mode.
-[Rspack #15687](https://github.com/web-infra-dev/rspack/pull/15687) tracks
-native support.
+When several providers share a package name, use `shared[].providers` to find
+the version, import path and files for each provider. The JavaScript plugin
+writes this field to `mf-stats.json` and `mf-manifest.json` when asset analysis
+is enabled and it finds multiple distinct version and import pairs.
 
-With asset analysis enabled, a shared entry with multiple concrete version/import
-pairs can report each pair's files in `providers`. Both `mf-stats.json` and
-`mf-manifest.json` retain the existing summary version and assets. Readers that
-do not use `providers` can ignore it. The field is absent for single-provider
-and consumer-only entries. It does not affect runtime version selection.
+The existing summary fields and runtime version selection stay the same.
+Single providers and consumer-only entries omit `providers`.
+
+When Rspack generates the stats, the plugin preserves the fields Rspack supplies.
+Rspack 2.1.10 omits `providers`. [Rspack #15687](https://github.com/web-infra-dev/rspack/pull/15687)
+tracks native support.
 
 ## Installation
 

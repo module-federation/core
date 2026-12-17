@@ -3,4 +3,4 @@
 '@module-federation/manifest': patch
 ---
 
-When the JavaScript plugin generates stats, add optional provider metadata for multiple concrete version/import pairs and their assets while retaining existing shared fields. Single-provider and consumer-only entries omit this field.
+The JavaScript manifest plugin now lists each provider's version, import path and assets when a shared package has multiple providers. Existing summary fields stay the same.
