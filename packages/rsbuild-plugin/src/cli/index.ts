@@ -2,8 +2,13 @@ import { parseOptions } from '@module-federation/enhanced';
 import {
   ModuleFederationPlugin,
   TreeShakingSharedPlugin,
+  ExposeEagerPlugin,
+  EarlyRuntimePlugin,
   PLUGIN_NAME,
   createBuildVersionCoordinator,
+  type ExposeEagerEntry,
+  type ExposeEagerPluginObjectOptions,
+  type EarlyRuntimePluginOptions,
 } from '@module-federation/enhanced/rspack';
 import { isRequiredVersion, getManifestFileName } from '@module-federation/sdk';
 import logger from '../logger';
@@ -78,7 +83,16 @@ const RSBUILD_PLUGIN_MODULE_FEDERATION_NAME =
   'rsbuild:module-federation-enhanced';
 const RSBUILD_PLUGIN_NAME = '@module-federation/rsbuild-plugin';
 
-export { RSBUILD_PLUGIN_MODULE_FEDERATION_NAME, PLUGIN_NAME, SSR_DIR };
+export {
+  RSBUILD_PLUGIN_MODULE_FEDERATION_NAME,
+  PLUGIN_NAME,
+  SSR_DIR,
+  ExposeEagerPlugin,
+  EarlyRuntimePlugin,
+  type ExposeEagerEntry,
+  type ExposeEagerPluginObjectOptions,
+  type EarlyRuntimePluginOptions,
+};
 
 const LIB_FORMAT = ['umd', 'modern-module'];
 

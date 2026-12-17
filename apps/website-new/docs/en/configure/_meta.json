@@ -51,6 +51,11 @@
   },
   {
     "type": "file",
+    "name": "earlyruntime",
+    "label": "earlyRuntime"
+  },
+  {
+    "type": "file",
     "name": "getpublicpath",
     "label": "getPublicPath"
   },

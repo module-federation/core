@@ -20,6 +20,8 @@ type ModuleFederationOptions = {
   getPublicPath?: string;
   // Runtime plugins
   runtimePlugins?: Array<string | [string, Record<string, unknown>]>;
+  // Bundle runtime into an early HTML script injected before the main entry
+  earlyRuntime?: boolean | string | EarlyRuntimeOptions;
   // The runtime implementation to use
   implementation?: string;
   // manifest configuration

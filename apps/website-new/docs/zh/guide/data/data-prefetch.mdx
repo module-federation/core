@@ -1,49 +1,275 @@
+import React from 'react';
+import { Tab, Tabs } from '@theme';
+import PrefetchDemo from '@docs/zh/_components/data-fetch/prefetch-demo';
+import PrefetchTip from '@docs/zh/_components/data-fetch/prefetch-tip';
+
 # 数据预取
 
-`prefetch` 函数用于预取远程模块的资源和**数据**，从而提升应用的性能和用户体验。通过在用户访问某个功能之前提前加载所需内容，可以显著减少等待时间。
+> 本指南介绍如何在远程模块渲染前提前拉取其资源与数据，涵盖**首屏预取**（在宿主主入口脚本执行前发起）与**按需预取**（在用户交互或路由切换前触发）两种模式。
 
-import React from 'react';
-import PrefetchTip from '@docs/zh/_components/data-fetch/prefetch-tip';
+`prefetch` 可以在远程模块尚未挂载时，并行发起同步 JS/CSS 预加载与数据请求，消除渲染期的网络等待。
 
 {props.prefetchTip || React.createElement(PrefetchTip)}
 
-## 何时使用
+## 两种预取模式
 
-当你希望在不立即渲染组件的情况下，提前加载其关联的 JavaScript、CSS 或数据时，`prefetch` 是一个理想的选择。例如，当用户鼠标悬停在某个链接或按钮上时，可以触发 `prefetch`，以便在用户真正点击时，组件能够更快地呈现。
+| 模式 | 触发时机 | 适用场景 | 所需配置 |
+| :--- | :--- | :--- | :--- |
+| 首屏预取 | HTML 解析阶段，宿主主入口脚本（`main.js`）执行之前 | 首屏直达远程子应用或深层 CSR 路由，消除串行请求瀑布 | 消费端 `earlyRuntime` + 生产端 `exposes` `eager: true` |
+| 按需预取 | 应用运行期间，悬停、聚焦或路由切换之前 | SPA 内预热即将进入的远程模块 | 调用 `instance.prefetch` 或 `prefetch` |
 
-## API
+## 首屏预取
 
-```typescript
-interface ModuleFederation {
-  prefetch(options: {
-    id: string;
-    dataFetchParams?: Record<string, any>;
-    preloadComponentResource?: boolean;
-  }): void;
+默认情况下，客户端渲染需要串行经过完整加载链路：
+
+```text
+HTML → 宿主 main.js → 路由匹配与挂载 → remoteEntry.js → 异步 .data chunk → 业务接口
+```
+
+要在宿主主入口脚本执行之前、与主包下载并行发起远程数据请求，需要组合使用以下两项能力：
+
+- **消费端开启 `earlyRuntime`**：在 HTML 中将轻量的 Early Runtime 脚本注入到主入口脚本之前，无需等待主业务包下载解析，即可初始化联邦实例并发起预取。
+- **生产端开启 `eager`**：将 `.data.client` / `.data` 直接内联进 `remoteEntry.js`，避免加载完 `remoteEntry.js` 后再串行请求独立的异步 chunk。
+
+如果**仅配置 `earlyRuntime`**，下载完 `remoteEntry.js` 后仍需等待异步 `.data` chunk；如果**仅配置 `eager`**，依然要等宿主主入口脚本执行后才会开始请求。两者组合后，浏览器在解析 HTML 后即可并发拉取 Early Runtime 与 `remoteEntry.js`，并在宿主主包下载期间完成同步 JS/CSS 预加载与远程接口请求：
+
+```text
+HTML ─┬─► 宿主 main.js ──────────────────────────► 挂载组件（0ms 命中预取结果）
+      └─► mf-early-runtime.js ─► remoteEntry.js ─► 业务接口 + 同步 JS/CSS 预加载
+```
+
+### 生产端内联数据加载器
+
+首先用 `defineDataLoader` 封装业务请求函数，让组件和预取入口共享同一份加载器；再在同名 `.data.client.ts` 中导出 `fetchData`，根据当前 URL 决定需要预取哪些数据。
+
+```ts title="src/loaders.ts"
+import { defineDataLoader } from '@module-federation/bridge-react/data-loader';
+
+export const PAGE_SIZE = 20;
+
+export const loadArticles = defineDataLoader(async (params: { page: number }) => {
+  const res = await fetch(`/api/articles?page=${params.page}&size=${PAGE_SIZE}`);
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return res.json();
+});
+```
+
+```ts title="src/App.data.client.ts"
+import { loadArticles } from './loaders';
+
+// 预取上下文通过第 2 个参数传入，不会改动第 1 个参数（params），
+// 以保证存量 cache(fetchData) 的缓存键不受影响。
+export function fetchData(
+  _params: unknown,
+  ctx?: { isPrefetch?: boolean; url?: string },
+) {
+  if (!ctx?.isPrefetch) return;
+  const { pathname } = new URL(ctx.url || window.location.href);
+  if (pathname.startsWith('/articles')) {
+    return loadArticles.prefetch({ page: 1 }, { url: ctx.url });
+  }
 }
 ```
 
-### 参数
+接着在构建配置中将 `.data.client.ts` 随 `remoteEntry.js` 一同内联暴露（详见 [exposes 配置](/configure/exposes#随入口内联暴露)）：
 
-```ts
-type PrefetchOptions = {
-  // 远程模块的唯一标识符，格式为 '<remoteName>/<exposedModule>'，例如 'shop/Button'。
-  id: string;
+<Tabs>
+  <Tab label="Rsbuild">
 
-  // 如果远程组件存在数据获取函数，设置后会传递给数据获取函数。
-  dataFetchParams?: Record<string, any>;
+```ts title="module-federation.config.ts"
+import { createModuleFederationConfig } from '@module-federation/rsbuild-plugin';
 
-  // 是否预加载组件的资源，包括 JavaScript chunk 和关联的 CSS 文件。默认为 false。
-  preloadComponentResource?: boolean;
+export default createModuleFederationConfig({
+  name: 'remote_app',
+  filename: 'remoteEntry.js',
+  exposes: {
+    './App': './src/App.tsx',
+    './App.data.client': {
+      import: './src/App.data.client.ts',
+      eager: true,
+    },
+  },
+});
+```
+
+  </Tab>
+  <Tab label="Rspack">
+
+```ts title="rspack.config.ts"
+import { ModuleFederationPlugin } from '@module-federation/enhanced/rspack';
+
+export default {
+  plugins: [
+    new ModuleFederationPlugin({
+      name: 'remote_app',
+      filename: 'remoteEntry.js',
+      exposes: {
+        './App': './src/App.tsx',
+        './App.data.client': {
+          import: './src/App.data.client.ts',
+          eager: true,
+        },
+      },
+    }),
+  ],
 };
 ```
 
-## 使用示例
+  </Tab>
+  <Tab label="Webpack">
 
-假设我们有一个远程应用 `shop`，它暴露了一个组件 `Button`，并且该组件关联了一个数据获取函数。
+```ts title="webpack.config.ts"
+import { ModuleFederationPlugin } from '@module-federation/enhanced/webpack';
 
-import PrefetchDemo from '@docs/zh/_components/data-fetch/prefetch-demo';
+export default {
+  plugins: [
+    new ModuleFederationPlugin({
+      name: 'remote_app',
+      filename: 'remoteEntry.js',
+      exposes: {
+        './App': './src/App.tsx',
+        './App.data.client': {
+          import: './src/App.data.client.ts',
+          eager: true,
+        },
+      },
+    }),
+  ],
+};
+```
+
+  </Tab>
+</Tabs>
+
+业务组件直接像普通异步函数一样调用 `loadArticles({ page: 1 })`：首屏命中预取结果并立即消费，后续翻页或再次调用会正常发起新请求。异步业务 chunk 会直接复用 `remoteEntry.js` 中已内联的 `loaders.ts`，不会产生重复打包，`PAGE_SIZE` 等普通导出也会完整保留。
+
+:::info 为什么不能在 eager 数据文件中引入 React 或 CSS
+
+随 `remoteEntry.js` 内联的数据加载器会在宿主共享池初始化与样式挂载之前执行，因此构建期静态校验会拦截共享依赖（如 `react`）与 `.css` 文件。请从无 React 依赖的 `@module-federation/bridge-react/data-loader` 引入 `defineDataLoader`；若文件依赖了业务 shared 包或旧版 `cache()`，不配置 `eager: true` 保持默认 lazy 即可。
+
+:::
+
+### 消费端配置主入口前预取
+
+在消费者中启用 `earlyRuntime`，指定在联邦实例初始化完成后立即执行的 `afterInit` 脚本（详见 [earlyRuntime 配置](/configure/earlyruntime)）：
+
+<Tabs>
+  <Tab label="Rsbuild">
+
+```ts title="module-federation.config.ts"
+import { createModuleFederationConfig } from '@module-federation/rsbuild-plugin';
+
+export default createModuleFederationConfig({
+  name: 'host_app',
+  remotes: {
+    remote_app: 'remote_app@https://cdn.example.com/remote/mf-manifest.json',
+  },
+  earlyRuntime: {
+    afterInit: './src/early-init.ts',
+  },
+});
+```
+
+  </Tab>
+  <Tab label="Rspack">
+
+```ts title="rspack.config.ts"
+import { ModuleFederationPlugin } from '@module-federation/enhanced/rspack';
+
+export default {
+  plugins: [
+    new ModuleFederationPlugin({
+      name: 'host_app',
+      remotes: {
+        remote_app: 'remote_app@https://cdn.example.com/remote/mf-manifest.json',
+      },
+      earlyRuntime: {
+        afterInit: './src/early-init.ts',
+      },
+    }),
+  ],
+};
+```
+
+  </Tab>
+  <Tab label="Webpack">
+
+```ts title="webpack.config.ts"
+import { ModuleFederationPlugin } from '@module-federation/enhanced/webpack';
+
+export default {
+  plugins: [
+    new ModuleFederationPlugin({
+      name: 'host_app',
+      remotes: {
+        remote_app: 'remote_app@https://cdn.example.com/remote/mf-manifest.json',
+      },
+      earlyRuntime: {
+        afterInit: './src/early-init.ts',
+      },
+    }),
+  ],
+};
+```
+
+  </Tab>
+</Tabs>
+
+在 `src/early-init.ts` 中按当前路径触发预取：
+
+```ts title="src/early-init.ts"
+import { prefetch } from '@module-federation/bridge-react/prefetch';
+import type { ModuleFederation } from '@module-federation/enhanced/runtime';
+
+export default function afterInit({
+  instance,
+}: {
+  name: string;
+  instance: ModuleFederation;
+}) {
+  if (window.location.pathname.startsWith('/articles')) {
+    return prefetch({
+      id: 'remote_app/App',
+      instance,
+      preloadComponentResource: true,
+    });
+  }
+}
+```
+
+`prefetch` 会与同步 JS/CSS 预加载并行下载 `remoteEntry.js` 并执行 `fetchData`，且不会提前触发远程容器的共享依赖初始化，避免远端 React 副本抢占宿主单例。如果希望保持与 `lazyLoadComponentPlugin` 一致的 `instance.prefetch()` 调用习惯，也可以在 `runtimePlugins` 中注册轻量的 `@module-federation/bridge-react/prefetch` 默认导出 `prefetchPlugin()`。
+
+:::tip 保持 Early Runtime 轻量化
+
+`afterInit` 会与运行时一起打包进先于主入口脚本执行的单文件产物。请从 `@module-federation/bridge-react/prefetch` 引入 `prefetch`（切勿从 `@module-federation/bridge-react` 主入口引入，否则会将 React 打入 Early Runtime），并避免在其中使用动态 `import()`。
+
+:::
+
+### 缓存生命周期与失败回退
+
+- **消费即删**：`defineDataLoader` 的预取结果在组件首次调用命中后会立即清除，不会长期滞留过期数据。
+- **超时中止**：超过 TTL（默认 `15000` ms，可通过 `defineDataLoader(fn, { ttlMs })` 调整）仍未被消费时，自动调用 `abort()` 清理槽位。
+- **失败透明回退**：预取期请求 reject 或返回非 2xx 时，槽位会被自动丢弃且不抛出未捕获异常；组件挂载后重新发起真实请求，继续走原有的错误处理逻辑。
+
+## 按需预取
+
+在应用已经启动后，可以在悬停、聚焦或路由切换前主动调用 `prefetch`（或 `instance.prefetch`）预热目标模块：
 
 {props.prefetchDemo || React.createElement(PrefetchDemo)}
 
-通过灵活使用 `prefetch`，您可以根据应用的具体场景和用户行为，精细地控制资源的加载时机，从而优化应用性能。
+## 参数说明
+
+```ts
+prefetch(options: PrefetchOptions): Promise<unknown>
+```
+
+| 参数 | 类型 | 必填 / 默认值 | 说明 |
+| :--- | :--- | :--- | :--- |
+| `id` | `string` | 必填 | 目标远程模块标识，格式为 `<remoteName>/<exposedModule>`（例如 `'shop/Button'`）。 |
+| `instance` | `ModuleFederation` | 必填 | 联邦运行时实例；通过 `instance.prefetch()` 调用时由实例自动传入。 |
+| `dataFetchParams` | `Record<string, unknown>` | 可选 | 透传给远程 `fetchData(params, ctx)` 第 1 个参数的业务入参。 |
+| `preloadComponentResource` | `boolean` | 可选，默认 `true` | 是否并行预加载目标 expose 的同步 JS 与 CSS 资源；仅需预取数据时传 `false`。 |
+| `url` | `string` | 可选 | 目标导航 URL，作为 `ctx.url` 传入 `fetchData(params, ctx)`；未传时默认读取 `window.location.href`。 |
+| `basename` | `string` | 可选 | 宿主挂载前缀（例如 `'/shop'`），作为 `ctx.basename` 传入，供应用级加载器解析子应用相对路径。 |
+
+若匹配到远程模块的数据加载器，返回其 `fetchData` 的 `Promise`；否则返回 `undefined`。

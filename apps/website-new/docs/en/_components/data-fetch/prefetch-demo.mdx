@@ -11,6 +11,7 @@ const handleMouseEnter = () => {
   instance.prefetch({
     id: 'shop/Button',
     dataFetchParams: { productId: '12345' },
+    preloadComponentResource: false,
   });
 };
 ```

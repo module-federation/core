@@ -31,6 +31,13 @@ export const container = {
 };
 
 export { createModuleFederationConfig } from '@module-federation/sdk';
-export { setCompilationBuildVersion } from '@module-federation/manifest';
+export {
+  setCompilationBuildVersion,
+  ExposeEagerPlugin,
+  EarlyRuntimePlugin,
+  type ExposeEagerEntry,
+  type ExposeEagerPluginObjectOptions,
+  type EarlyRuntimePluginOptions,
+} from '@module-federation/manifest';
 
 export type { moduleFederationPlugin };

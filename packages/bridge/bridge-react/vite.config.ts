@@ -89,6 +89,8 @@ export default defineConfig({
           'src/lazy/data-fetch/index.ts',
         ),
         'data-fetch': path.resolve(__dirname, 'src/data-fetch.ts'),
+        'data-loader': path.resolve(__dirname, 'src/data-loader.ts'),
+        prefetch: path.resolve(__dirname, 'src/prefetch.ts'),
         'size-limited-cache': path.resolve(
           __dirname,
           'src/shared/size-limited-cache.ts',

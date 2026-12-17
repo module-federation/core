@@ -228,6 +228,26 @@
         "default": "./dist/size-limited-cache.cjs"
       }
     },
+    "./data-loader": {
+      "import": {
+        "types": "./dist/data-loader.d.mts",
+        "default": "./dist/data-loader.mjs"
+      },
+      "require": {
+        "types": "./dist/data-loader.d.ts",
+        "default": "./dist/data-loader.cjs"
+      }
+    },
+    "./prefetch": {
+      "import": {
+        "types": "./dist/prefetch.d.mts",
+        "default": "./dist/prefetch.mjs"
+      },
+      "require": {
+        "types": "./dist/prefetch.d.ts",
+        "default": "./dist/prefetch.cjs"
+      }
+    },
     "./dist/*.es.js": {
       "types": "./dist/*.d.mts",
       "default": "./dist/*.mjs"
@@ -422,6 +442,12 @@
       ],
       "size-limited-cache": [
         "./dist/size-limited-cache.d.ts"
+      ],
+      "data-loader": [
+        "./dist/data-loader.d.ts"
+      ],
+      "prefetch": [
+        "./dist/prefetch.d.ts"
       ],
       "ssr": [
         "./dist/ssr.d.ts"
