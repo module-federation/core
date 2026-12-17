@@ -105,7 +105,7 @@ corepack pnpm run ci:local --only=e2e-metro-expo-go
 
 The runner uses [Expo's downloader](https://docs.expo.dev/workflow/ios-simulator/)
 via `expo-go@0.2.0`. It verifies that the downloaded and installed copies of
-`host.exp.Exponent` both match the pinned Expo Go version and build, 58.0.7. If Expo publishes another
+`host.exp.Exponent` both match the pinned Expo Go version and build, 58.0.9. If Expo publishes another
 build for SDK 58, verify it before changing the pin.
 
 Maestro waits for the Expo Go home screen before the CLI opens the project

@@ -8,7 +8,7 @@ export const EXPO_GO_APP_ID = 'host.exp.Exponent';
 export const EXPO_GO_PROVISION_PORT = 8083;
 const EXPO_GO_DOWNLOADER = 'expo-go@0.2.0';
 const EXPO_GO_SDK = '58';
-const EXPO_GO_VERSION = '58.0.7';
+const EXPO_GO_VERSION = '58.0.9';
 
 export function expoGoLaunchUrl(port = 8081) {
   const url = new URL(`exp://127.0.0.1:${port}`);

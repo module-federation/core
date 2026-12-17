@@ -83,7 +83,7 @@ function provisioningFixture() {
       assert.equal(options.env.TEST_ENV, 'preserved');
       assert.equal(options.log, 'expo-go-download.log');
       state.directory = options.cwd;
-      state.app = join(options.cwd, 'Expo-Go-58.0.7.tar.app');
+      state.app = join(options.cwd, 'Expo-Go-58.0.9.tar.app');
       await mkdir(state.app);
       return JSON.stringify({ path: state.app }) + '\n';
     },
@@ -119,8 +119,8 @@ function provisioningFixture() {
           {
             CFBundleIdentifier: EXPO_GO_APP_ID,
             CFBundleExecutable: 'Expo Go',
-            CFBundleShortVersionString: '58.0.7',
-            CFBundleVersion: '58.0.7',
+            CFBundleShortVersionString: '58.0.9',
+            CFBundleVersion: '58.0.9',
           }[args[1]] + '\n'
         );
       }
@@ -243,8 +243,8 @@ test('provisioning installs pinned Go and sees Home before the CLI URL, then sto
   }
   assert.equal(info.appId, EXPO_GO_APP_ID);
   assert.equal(info.executable, 'Expo Go');
-  assert.equal(info.version, '58.0.7');
-  assert.equal(info.build, '58.0.7');
+  assert.equal(info.version, '58.0.9');
+  assert.equal(info.build, '58.0.9');
   assert.equal(info.downloader, 'expo-go@0.2.0');
   assert.equal(info.sdk, '58');
   assert.equal(info.acceptanceExecuted, false);
