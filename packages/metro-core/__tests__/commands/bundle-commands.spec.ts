@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
+import { runInNewContext } from 'node:vm';
 import { afterAll, afterEach, describe, expect, it } from '@rstest/core';
 import bundleFederatedHost from '../../src/commands/bundle-host';
 import bundleFederatedRemote from '../../src/commands/bundle-remote';
@@ -121,7 +122,16 @@ describe('bundle-mf-remote in a workspace project', () => {
     );
     try {
       write('package.json', '{"name":"remote","version":"1.0.0"}');
-      write('src/native.js', 'module.exports = "native";');
+      // A real source file can have the same server-relative path as the split bundle.
+      write(
+        'src/native.js',
+        'module.exports = require("../../../exposed/native.bundle");',
+      );
+      fs.mkdirSync(path.join(workspace, 'exposed'));
+      fs.writeFileSync(
+        path.join(workspace, 'exposed/native.bundle'),
+        'module.exports = 42;',
+      );
       write(
         'babel.config.json',
         JSON.stringify({
@@ -181,6 +191,9 @@ describe('bundle-mf-remote in a workspace project', () => {
         'metro-runtime/src/modules/asyncRequire',
       );
       config.server.unstable_serverRoot = workspace;
+      config.resolver.sourceExts = [...config.resolver.sourceExts, 'bundle'];
+      const moduleId = config.serializer.createModuleIdFactory();
+      config.serializer.createModuleIdFactory = () => moduleId;
       process.argv[2] = 'bundle-mf-remote';
       testGlobal.__MF_REMOTE_TEST_CONFIG__ = withModuleFederation(config, {
         name: 'remote',
@@ -221,6 +234,27 @@ describe('bundle-mf-remote in a workspace project', () => {
         path.join(output, 'remote.bundle'),
         'utf-8',
       );
+      const runtime = fs.readFileSync(
+        metroRequire.resolve('metro-runtime/src/polyfills/require.js'),
+        'utf8',
+      );
+      const exposed = fs.readFileSync(
+        path.join(output, 'exposed/native.bundle'),
+        'utf8',
+      );
+      const id = moduleId(path.join(project, 'src/native.js'));
+      expect(
+        runInNewContext(
+          `globalThis.global = globalThis;\n${runtime}\n${exposed}\n__r(${id})`,
+          {
+            __DEV__: false,
+            __METRO_GLOBAL_PREFIX__: 'remote',
+            __FEDERATION__: {
+              __NATIVE__: { remote: { deps: { shared: {}, remotes: {} } } },
+            },
+          },
+        ),
+      ).toBe(42);
       for (const bundle of [
         'exposed/native.bundle',
         'shared/react.bundle',

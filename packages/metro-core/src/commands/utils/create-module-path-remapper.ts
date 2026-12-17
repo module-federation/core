@@ -7,9 +7,13 @@ export function createModulePathRemapper(serverRoot: string) {
 
   return {
     addMapping(originalPath: string, overridePath: string) {
-      // Metro derives async bundle URLs relative to its server root. Resolutions
-      // must stay absolute so a different process cwd cannot change those URLs.
-      const absoluteOverridePath = path.resolve(serverRoot, overridePath);
+      // Metro uses the raw path for module IDs but normalizes it relative to
+      // the server root for URLs. Keep "." to distinguish a real file at that URL.
+      const absoluteOverridePath = [
+        path.resolve(serverRoot),
+        '.',
+        path.normalize(overridePath),
+      ].join(path.sep);
       mappings.set(originalPath, absoluteOverridePath);
       reverseMappings.set(absoluteOverridePath, originalPath);
     },
