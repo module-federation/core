@@ -8,7 +8,13 @@ import {
 } from '../utils';
 import logger from '../logger';
 import { helpers } from '@module-federation/enhanced/runtime';
+import { getServiceUrl, type ModuleInfo } from '@module-federation/sdk';
 import { MF_DATA_FETCH_STATUS, MF_DATA_FETCH_TYPE } from '../constant';
+import {
+  collectBrowserServicePreloadAssets,
+  resolveBrowserService,
+} from '../../service/config';
+import type { BridgeSSRRequest } from '../../types';
 import type { DataFetchParams } from '../types';
 
 export type PrefetchOptions = {
@@ -21,15 +27,24 @@ export type PrefetchOptions = {
    */
   preloadComponentResource?: boolean;
   /**
-   * Target navigation URL forwarded to `fetchData(params, ctx)` as `ctx.url`.
+   * Target navigation URL forwarded to `fetchData(params, ctx)` as `ctx.url`
+   * (and to Service App SSR prefetch requests as `request.url`).
    * Defaults to `window.location.href` when omitted (e.g. initial-load prefetch).
    */
   url?: string;
   /**
    * Host mount basename prefix (e.g. `'/shop'`) forwarded to `fetchData(params, ctx)`
-   * so application-level data loaders can resolve the remote-relative pathname.
+   * and to Service App SSR prefetch requests so the stream claim key matches `<ReactRemote />`.
    */
   basename?: string;
+  /** Optional business props forwarded to Service App SSR prefetch requests (must match `<ReactRemote props={...} />`). */
+  props?: Record<string, unknown>;
+  /** Optional memory route configuration forwarded to Service App SSR prefetch requests. */
+  memoryRoute?: BridgeSSRRequest['memoryRoute'];
+  /** Skip Service App streaming SSR prefetch and fall back to client asset/data prefetching. */
+  noSSR?: boolean;
+  /** Optional AbortSignal forwarded to Service App SSR prefetch requests. */
+  signal?: AbortSignal;
 };
 
 function normalizeExposeKey(expose: string): string {
@@ -48,7 +63,12 @@ function inspectSnapshotForDataExpose(
   remoteSnapshot: unknown,
   expose: string,
   isBrowser: boolean,
-): { hasModuleList: boolean; dataExpose?: string; isBridge: boolean } {
+): {
+  hasModuleList: boolean;
+  target?: Record<string, any>;
+  dataExpose?: string;
+  isBridge: boolean;
+} {
   if (
     !remoteSnapshot ||
     typeof remoteSnapshot !== 'object' ||
@@ -74,10 +94,10 @@ function inspectSnapshotForDataExpose(
         candidate,
     );
     if (matched) {
-      return { hasModuleList: true, dataExpose: candidate, isBridge };
+      return { hasModuleList: true, target, dataExpose: candidate, isBridge };
     }
   }
-  return { hasModuleList: true, isBridge };
+  return { hasModuleList: true, target, isBridge };
 }
 
 export async function prefetch(options: PrefetchOptions) {
@@ -107,6 +127,71 @@ export async function prefetch(options: PrefetchOptions) {
       id,
     });
 
+  const isBrowser = typeof window !== 'undefined';
+  const resolvedUrl =
+    options.url ||
+    (isBrowser && window.location?.href ? window.location.href : undefined);
+  const snapshotMatch = inspectSnapshotForDataExpose(
+    remoteSnapshot,
+    expose,
+    isBrowser,
+  );
+  const targetMetadata = snapshotMatch.target;
+  const hasServicePath = Boolean(
+    targetMetadata &&
+    Object.prototype.hasOwnProperty.call(targetMetadata, 'servicePath'),
+  );
+  const isCsrBypass = (() => {
+    if (!isBrowser || !resolvedUrl) return false;
+    try {
+      return Boolean(
+        new URL(resolvedUrl, window.location?.href).searchParams.get('csr'),
+      );
+    } catch {
+      return false;
+    }
+  })();
+
+  // Mirror `<ReactRemote />`: when the expose advertises `servicePath`, start the
+  // streaming Service SSR/RSC POST prefetch (with parallel client asset preload)
+  // so mounting `<ReactRemote />` automatically claims the buffered stream.
+  if (isBrowser && hasServicePath && !options.noSSR && !isCsrBypass) {
+    const snapshotObj = remoteSnapshot as
+      | (ModuleInfo & { serviceBaseUrl?: string })
+      | undefined;
+    const resolvedService = resolveBrowserService(instance, id, {
+      directUrl:
+        typeof targetMetadata?.servicePath === 'string'
+          ? getServiceUrl(
+              snapshotObj?.serviceBaseUrl,
+              targetMetadata.servicePath,
+            )
+          : undefined,
+    });
+    if (!resolvedService) {
+      return;
+    }
+    const preloadAssets = preloadComponentResource
+      ? collectBrowserServicePreloadAssets(snapshotObj, targetMetadata)
+      : undefined;
+    const { prefetchBridgeService } = await import('../../service/browser');
+    return prefetchBridgeService({
+      ...resolvedService,
+      ...(preloadAssets ? { preloadAssets } : {}),
+      ...(options.signal ? { signal: options.signal } : {}),
+      request: {
+        ...(resolvedUrl ? { url: resolvedUrl } : {}),
+        ...(options.basename !== undefined
+          ? { basename: options.basename }
+          : {}),
+        ...(options.memoryRoute !== undefined
+          ? { memoryRoute: options.memoryRoute }
+          : {}),
+        ...(options.props !== undefined ? { props: options.props } : {}),
+      },
+    });
+  }
+
   if (preloadComponentResource) {
     const remoteInfo = helpers.utils.getRemoteInfo(remote);
 
@@ -132,10 +217,6 @@ export async function prefetch(options: PrefetchOptions) {
     });
   }
 
-  const isBrowser = typeof window !== 'undefined';
-  const resolvedUrl =
-    options.url ||
-    (isBrowser && window.location?.href ? window.location.href : undefined);
   const prefetchContext = {
     isPrefetch: true as const,
     ...(resolvedUrl ? { url: resolvedUrl } : {}),
@@ -175,11 +256,6 @@ export async function prefetch(options: PrefetchOptions) {
     | undefined;
 
   if (typeof remoteHandler?.getRemoteModuleAndOptions === 'function') {
-    const snapshotMatch = inspectSnapshotForDataExpose(
-      remoteSnapshot,
-      expose,
-      isBrowser,
-    );
     if (!snapshotMatch.hasModuleList || snapshotMatch.dataExpose) {
       const candidates = snapshotMatch.dataExpose
         ? [snapshotMatch.dataExpose]

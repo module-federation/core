@@ -1,13 +1,9 @@
 import {
+  collectBrowserServicePreloadAssets,
   resolveBrowserService,
-  type BrowserServicePreloadAssets,
   type BrowserServiceRequest,
 } from './service/config';
-import {
-  getResourceUrl,
-  getServiceUrl,
-  type ModuleInfo,
-} from '@module-federation/sdk';
+import { getServiceUrl } from '@module-federation/sdk';
 import React, { Suspense, useCallback, useMemo, useRef, useState } from 'react';
 import {
   getInstance,
@@ -73,94 +69,6 @@ function namespace(
 export type RemoteMatch = Awaited<
   ReturnType<ModuleFederation['remoteHandler']['getRemoteModuleAndOptions']>
 >['remoteMatchInfo'];
-
-function canResolveSnapshotAssetUrl(
-  snapshot: ModuleInfo,
-  asset: string,
-): boolean {
-  if (/^(?:https?:)?\/\//i.test(asset)) return true;
-  if ('getPublicPath' in snapshot && Boolean(snapshot.getPublicPath))
-    return true;
-  if ('publicPath' in snapshot && typeof snapshot.publicPath === 'string') {
-    if (snapshot.publicPath !== '' && snapshot.publicPath !== 'auto')
-      return true;
-  }
-  if (
-    'version' in snapshot &&
-    typeof snapshot.version === 'string' &&
-    /^(?:https?:)?\/\//i.test(snapshot.version)
-  ) {
-    return true;
-  }
-  if (
-    'remoteEntry' in snapshot &&
-    typeof snapshot.remoteEntry === 'string' &&
-    /^(?:https?:)?\/\//i.test(snapshot.remoteEntry)
-  ) {
-    return true;
-  }
-  return false;
-}
-
-function collectBrowserServicePreloadAssets(
-  snapshot: ModuleInfo | undefined,
-  metadata:
-    | {
-        assets?: {
-          js?: { sync?: string[] };
-          css?: { sync?: string[] };
-        };
-      }
-    | undefined,
-  options: Pick<CreateReactRemoteOptions, 'injectScript' | 'injectLink'>,
-): BrowserServicePreloadAssets | undefined {
-  if (!snapshot) return undefined;
-  const browserSnapshot =
-    'ssrPublicPath' in snapshot
-      ? { ...snapshot, ssrPublicPath: undefined }
-      : snapshot;
-  const scripts: string[] = [];
-  const moduleScripts: string[] = [];
-  const styles: string[] = [];
-  if (options.injectScript !== false) {
-    if (
-      'remoteEntry' in browserSnapshot &&
-      typeof browserSnapshot.remoteEntry === 'string' &&
-      browserSnapshot.remoteEntry &&
-      canResolveSnapshotAssetUrl(browserSnapshot, browserSnapshot.remoteEntry)
-    ) {
-      const entryUrl = getResourceUrl(
-        browserSnapshot,
-        browserSnapshot.remoteEntry,
-      );
-      if (entryUrl) {
-        if (browserSnapshot.remoteEntryType === 'module')
-          moduleScripts.push(entryUrl);
-        else scripts.push(entryUrl);
-      }
-    }
-    for (const asset of metadata?.assets?.js?.sync || []) {
-      if (!canResolveSnapshotAssetUrl(browserSnapshot, asset)) continue;
-      const url = getResourceUrl(browserSnapshot, asset);
-      if (url && !scripts.includes(url)) scripts.push(url);
-    }
-  }
-  if (options.injectLink !== false) {
-    for (const asset of metadata?.assets?.css?.sync || []) {
-      if (!canResolveSnapshotAssetUrl(browserSnapshot, asset)) continue;
-      const url = getResourceUrl(browserSnapshot, asset);
-      if (url && !styles.includes(url)) styles.push(url);
-    }
-  }
-  if (!scripts.length && !moduleScripts.length && !styles.length) {
-    return undefined;
-  }
-  return {
-    ...(scripts.length ? { scripts } : {}),
-    ...(moduleScripts.length ? { moduleScripts } : {}),
-    ...(styles.length ? { styles } : {}),
-  };
-}
 
 function selectProtocol(
   match: RemoteMatch,

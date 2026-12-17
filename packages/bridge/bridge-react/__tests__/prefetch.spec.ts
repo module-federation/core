@@ -2,6 +2,15 @@ import { prefetch } from '../src/lazy/data-fetch/prefetch';
 import * as utils from '../src/lazy/utils';
 import logger from '../src/lazy/logger';
 import { helpers } from '@module-federation/enhanced/runtime';
+import {
+  registerBridgeServiceIngress,
+  registerBridgeServices,
+  resolveBrowserService,
+} from '../src/service/config';
+import {
+  clearPrefetchedBridgeServices,
+  receiveBridgeService,
+} from '../src/service/browser';
 
 // Mock dependencies
 jest.mock('../src/lazy/logger');
@@ -203,5 +212,226 @@ describe('prefetch', () => {
       expect.objectContaining({ isPrefetch: true }),
     );
     expect(res).toEqual({ ok: true });
+  });
+
+  describe('unified Service App streaming prefetch', () => {
+    const encoder = new TextEncoder();
+    const makeNdjsonResponse = (identifierPrefix: string) => {
+      const frames = [
+        {
+          type: 'meta',
+          protocol: 'module-federation/bridge-ssr/producer/v1',
+          mode: 'ssr',
+          hydration: 'progressive',
+          buildVersion: '1.0.0',
+          identifierPrefix,
+          stylesheets: [],
+        },
+        { type: 'html', seq: 1, html: '<p>streamed-service</p>' },
+        { type: 'ready', seq: 2, snapshot: {} },
+        { type: 'done', seq: 3 },
+      ];
+      const stream = new ReadableStream<Uint8Array>({
+        start(controller) {
+          for (const frame of frames) {
+            controller.enqueue(encoder.encode(`${JSON.stringify(frame)}\n`));
+          }
+          controller.close();
+        },
+      });
+      return new Response(stream, {
+        status: 200,
+        headers: { 'content-type': 'application/x-ndjson' },
+      });
+    };
+
+    const serviceSnapshot = {
+      remoteEntry: 'remoteEntry.js',
+      publicPath: 'https://cdn.example/orders/',
+      serviceBaseUrl: 'https://orders.example/_modern/mf/service/',
+      modules: [
+        {
+          moduleName: 'App',
+          modulePath: './App',
+          render: 'bridge',
+          servicePath: 'App',
+          assets: {
+            js: { sync: ['static/js/app.js'], async: [] },
+            css: { sync: ['static/css/app.css'], async: [] },
+          },
+        },
+      ],
+    };
+
+    beforeEach(() => {
+      clearPrefetchedBridgeServices();
+      mockInstance.options.remotes = [
+        {
+          name: 'orders',
+          alias: 'orders_alias',
+          entry: 'https://cdn.example/orders/mf-manifest.json',
+        },
+      ];
+      (helpers.utils.matchRemoteWithNameAndExpose as jest.Mock).mockReturnValue(
+        {
+          remote: mockInstance.options.remotes[0],
+          expose: './App',
+        },
+      );
+      (
+        mockInstance.snapshotHandler.loadRemoteSnapshotInfo as jest.Mock
+      ).mockResolvedValue({
+        remoteSnapshot: serviceSnapshot,
+        globalSnapshot: {},
+      });
+      (helpers.utils.getRemoteInfo as jest.Mock).mockReturnValue({});
+      (utils.getDataFetchMap as jest.Mock).mockReturnValue(undefined);
+      (utils.getDataFetchInfo as jest.Mock).mockReturnValue(undefined);
+      (utils.getDataFetchMapKey as jest.Mock).mockReturnValue(undefined);
+    });
+
+    afterEach(() => {
+      clearPrefetchedBridgeServices();
+    });
+
+    it('starts a Service App stream prefetch that receiveBridgeService claims with 1 fetch', async () => {
+      const fetchSpy = jest.fn(async (_url: string, init?: RequestInit) => {
+        const body = JSON.parse(String(init?.body || '{}'));
+        return makeNdjsonResponse(body.request.identifierPrefix);
+      });
+      registerBridgeServiceIngress(mockInstance, '/_modern/mf/service');
+      registerBridgeServices(mockInstance, {
+        orders: { fetch: fetchSpy as unknown as typeof fetch },
+      });
+
+      const targetUrl = `${window.location.origin}/orders/42?tab=items`;
+      const handle = await prefetch({
+        id: 'orders/App',
+        instance: mockInstance,
+        url: targetUrl,
+        basename: '/orders',
+        props: { tenant: 'acme' },
+        preloadComponentResource: true,
+      });
+
+      expect(handle).toBeDefined();
+      expect(fetchSpy).toHaveBeenCalledTimes(1);
+      expect(
+        mockInstance.remoteHandler.hooks.lifecycle.generatePreloadAssets.emit,
+      ).not.toHaveBeenCalled();
+
+      // Preload links emitted in parallel for remoteEntry + sync JS/CSS
+      const preloads = Array.from(document.querySelectorAll('link[href]')).map(
+        (el) => el.getAttribute('href'),
+      );
+      expect(preloads).toContain('https://cdn.example/orders/remoteEntry.js');
+      expect(preloads).toContain('https://cdn.example/orders/static/js/app.js');
+      expect(preloads).toContain(
+        'https://cdn.example/orders/static/css/app.css',
+      );
+
+      // Mounting `<ReactRemote />` resolves the same service request and claims the stream
+      const resolved = resolveBrowserService(mockInstance, 'orders/App')!;
+      const el = document.createElement('div');
+      document.body.appendChild(el);
+      const ac = new AbortController();
+      try {
+        const received = receiveBridgeService(
+          el,
+          'mount-1',
+          {
+            moduleName: resolved.moduleName,
+            url: targetUrl,
+            basename: '/orders',
+            props: { tenant: 'acme' },
+            signal: ac.signal,
+          },
+          resolved,
+        );
+        await received.done;
+        expect(fetchSpy).toHaveBeenCalledTimes(1);
+        expect(el.innerHTML).toContain('streamed-service');
+        received.release();
+      } finally {
+        el.remove();
+      }
+    });
+
+    it('coalesces with an existing early <head> __MF_BRIDGE_PREFETCH__ record without issuing a duplicate fetch', async () => {
+      const fetchSpy = jest.fn(async () =>
+        makeNdjsonResponse('mf-client-early-'),
+      );
+      registerBridgeServiceIngress(mockInstance, '/_modern/mf/service');
+      registerBridgeServices(mockInstance, {
+        orders: {},
+      });
+
+      const targetUrl = `${window.location.origin}/orders/42`;
+      const earlyController = new AbortController();
+      (window as unknown as Record<string, unknown>).__MF_BRIDGE_PREFETCH__ = [
+        {
+          url: `${window.location.origin}/_modern/mf/service/orders_alias%2FApp`,
+          moduleName: 'orders_alias/App',
+          direct: false,
+          renderId: 'mf-early-1',
+          identifierPrefix: 'mf-client-early-',
+          createdAt: Date.now(),
+          ttlMs: 15_000,
+          request: {
+            url: targetUrl,
+            basename: '/orders',
+            props: { tenant: 'acme' },
+          },
+          controller: earlyController,
+          response: Promise.resolve(makeNdjsonResponse('mf-client-early-')),
+        },
+      ];
+
+      const origFetch = globalThis.fetch;
+      globalThis.fetch = fetchSpy as unknown as typeof fetch;
+      try {
+        await prefetch({
+          id: 'orders/App',
+          instance: mockInstance,
+          url: targetUrl,
+          basename: '/orders',
+          props: { tenant: 'acme' },
+        });
+        expect(fetchSpy).not.toHaveBeenCalled();
+      } finally {
+        globalThis.fetch = origFetch;
+      }
+    });
+
+    it('skips Service stream prefetch when noSSR is true or url has ?csr=1, and returns cleanly when no ingress/direct is configured', async () => {
+      const fetchSpy = jest.fn();
+      registerBridgeServiceIngress(mockInstance, '/_modern/mf/service');
+      registerBridgeServices(mockInstance, {
+        orders: { fetch: fetchSpy as unknown as typeof fetch },
+      });
+
+      await prefetch({
+        id: 'orders/App',
+        instance: mockInstance,
+        noSSR: true,
+      });
+      expect(fetchSpy).not.toHaveBeenCalled();
+
+      await prefetch({
+        id: 'orders/App',
+        instance: mockInstance,
+        url: `${window.location.origin}/orders/42?csr=1`,
+      });
+      expect(fetchSpy).not.toHaveBeenCalled();
+
+      // Fresh instance with neither ingress nor direct configured
+      const plainInstance = { ...mockInstance };
+      const res = await prefetch({
+        id: 'orders/App',
+        instance: plainInstance,
+      });
+      expect(res).toBeUndefined();
+      expect(fetchSpy).not.toHaveBeenCalled();
+    });
   });
 });

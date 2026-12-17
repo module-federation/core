@@ -257,6 +257,15 @@ export default function afterInit({
 
 {props.prefetchDemo || React.createElement(PrefetchDemo)}
 
+## Service App 流式预取
+
+与 `<ReactRemote />` 一致，`prefetch` 会读取目标模块的 `moduleInfo`（Manifest 快照），自动识别 **Service App**（声明了 `servicePath` 的 expose，同时覆盖流式 Bridge HTML SSR 与 RSC Flight）：
+
+- 当目标 expose 包含 `servicePath`（且未传 `noSSR: true`、目标 URL 未携带 `?csr=`）时，`prefetch` 会读取宿主实例上由 `service-runtime-plugin` 注册的策略（`ingressPath` / `direct` / `headers` / `credentials`），并行 preload 客户端 `remoteEntry` 与同步 JS/CSS，并通过 `prefetchBridgeService` 提前发起 `POST` 缓冲 NDJSON 流。
+- 若 HTML `<head>` 内联脚本已提前发起了同一 Service 请求，`prefetch` 会自动复用该在途会话，不会重复发请求。
+- 后续 `<ReactRemote />` 以匹配的 `url`、`basename`、`memoryRoute` 与 `props` 挂载时，会自动认领并接力渲染已缓冲及后续到达的流帧。
+- 对不包含 `servicePath` 的 expose（普通远程组件、CSR Bridge 子应用或纯静态 `ssrRemoteEntry` 应用），`prefetch` 保持并行 preload 同步 JS/CSS 并执行 `<expose>.data(.client)`。
+
 ## 参数说明
 
 ```ts
@@ -269,7 +278,11 @@ prefetch(options: PrefetchOptions): Promise<unknown>
 | `instance` | `ModuleFederation` | 必填 | 联邦运行时实例；通过 `instance.prefetch()` 调用时由实例自动传入。 |
 | `dataFetchParams` | `Record<string, unknown>` | 可选 | 透传给远程 `fetchData(params, ctx)` 第 1 个参数的业务入参。 |
 | `preloadComponentResource` | `boolean` | 可选，默认 `true` | 是否并行预加载目标 expose 的同步 JS 与 CSS 资源；仅需预取数据时传 `false`。 |
-| `url` | `string` | 可选 | 目标导航 URL，作为 `ctx.url` 传入 `fetchData(params, ctx)`；未传时默认读取 `window.location.href`。 |
-| `basename` | `string` | 可选 | 宿主挂载前缀（例如 `'/shop'`），作为 `ctx.basename` 传入，供应用级加载器解析子应用相对路径。 |
+| `url` | `string` | 可选 | 目标导航 URL，作为 `ctx.url` 传入 `fetchData(params, ctx)`，并作为 Service App 流预取的 `request.url`；未传时默认读取 `window.location.href`。 |
+| `basename` | `string` | 可选 | 宿主挂载前缀（例如 `'/shop'`），传给应用级加载器与 Service App 流预取，保证与 `<ReactRemote />` 的认领键一致。 |
+| `props` | `Record<string, unknown>` | 可选 | 透传给 Service App SSR 预取请求的业务 props（需与 `<ReactRemote props={...} />` 一致）。 |
+| `memoryRoute` | `BridgeSSRRequest['memoryRoute']` | 可选 | 透传给 Service App SSR 预取请求的内存路由配置。 |
+| `noSSR` | `boolean` | 可选 | 设为 `true` 时跳过 Service App 流式 SSR 预取，退化为客户端资源/数据预取。 |
+| `signal` | `AbortSignal` | 可选 | 可选取消信号，用于中止在途的 Service App 流预取。 |
 
-若匹配到远程模块的数据加载器，返回其 `fetchData` 的 `Promise`；否则返回 `undefined`。
+若命中 Service App 返回 `BridgeServicePrefetchHandle`；若命中远程模块数据加载器返回其 `fetchData` 的 `Promise`；否则返回 `undefined`。

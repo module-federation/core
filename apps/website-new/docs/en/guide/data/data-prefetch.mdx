@@ -257,6 +257,15 @@ Once the application is running, call `prefetch` (or `instance.prefetch`) on hov
 
 {props.prefetchDemo || React.createElement(PrefetchDemo)}
 
+## Service App Streaming Prefetch
+
+Just like `<ReactRemote />`, `prefetch` inspects the resolved remote manifest (`moduleInfo`) and automatically handles **Service Apps** (exposes declaring `servicePath`, covering both streaming Bridge HTML SSR and RSC Flight):
+
+- When a target expose declares `servicePath` (and `noSSR` is not set and the target URL has no `?csr=` flag), `prefetch` resolves the browser Service endpoint via the host instance's `service-runtime-plugin` configuration (`ingressPath` / `direct` / `headers` / `credentials`), preloads the client `remoteEntry` and synchronous JS/CSS assets in parallel, and starts buffering the NDJSON stream through `prefetchBridgeService`.
+- If an earlier inline `<head>` bootstrap script already queued the same Service request, `prefetch` coalesces onto that in-flight session without issuing a duplicate `POST`.
+- When `<ReactRemote />` later mounts with matching `url`, `basename`, `memoryRoute`, and `props`, it automatically claims and streams the buffered response into the container.
+- For exposes without `servicePath` (plain components, CSR Bridge apps, or static `ssrRemoteEntry` apps), `prefetch` continues to preload synchronous JS/CSS assets and invoke `<expose>.data(.client)`.
+
 ## Options
 
 ```ts
@@ -269,7 +278,11 @@ prefetch(options: PrefetchOptions): Promise<unknown>
 | `instance` | `ModuleFederation` | Required | Federation runtime instance. Supplied automatically when calling `instance.prefetch()`. |
 | `dataFetchParams` | `Record<string, unknown>` | Optional | Parameters forwarded as the 1st argument to the remote `fetchData(params, ctx)`. |
 | `preloadComponentResource` | `boolean` | Optional, default `true` | Whether to preload the target expose's synchronous JS and CSS assets in parallel. Pass `false` to fetch data only. |
-| `url` | `string` | Optional | Target navigation URL passed as `ctx.url` to `fetchData(params, ctx)`. Defaults to `window.location.href` when omitted. |
-| `basename` | `string` | Optional | Host mount basename prefix (for example, `'/shop'`) passed as `ctx.basename` so application loaders can match remote-relative routes. |
+| `url` | `string` | Optional | Target navigation URL passed as `ctx.url` to `fetchData(params, ctx)` and as `request.url` for Service App stream prefetch. Defaults to `window.location.href` when omitted. |
+| `basename` | `string` | Optional | Host mount basename prefix (for example, `'/shop'`) passed to `fetchData(params, ctx)` and Service App stream prefetch so the stream claim key matches `<ReactRemote />`. |
+| `props` | `Record<string, unknown>` | Optional | Business props forwarded to Service App SSR prefetch requests (must match `<ReactRemote props={...} />`). |
+| `memoryRoute` | `BridgeSSRRequest['memoryRoute']` | Optional | Memory router configuration forwarded to Service App SSR prefetch requests. |
+| `noSSR` | `boolean` | Optional | Skip Service App streaming SSR prefetch and fall back to client asset/data prefetching. |
+| `signal` | `AbortSignal` | Optional | Optional abort signal forwarded to cancel an in-flight Service App stream prefetch. |
 
-Returns the `Promise` from the remote module's `fetchData` if present, or `undefined` otherwise.
+Returns the `BridgeServicePrefetchHandle` for Service App exposes, the `Promise` from `fetchData` if present, or `undefined` otherwise.
