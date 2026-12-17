@@ -192,4 +192,49 @@ describe('ContainerManager', () => {
 
     expect(containerManager.webpackEntry).toMatchSnapshot();
   });
+
+  it('collects eagerExposeEntries and strips eager from containerPluginExposesOptions', () => {
+    const containerManager = new ContainerManager();
+    containerManager.init({
+      name: '@module-federation/container-managers-test',
+      exposes: {
+        './App': './src/App.tsx',
+        './App.data.client': {
+          import: './src/App.data.client.ts',
+          eager: true,
+        },
+        './Utils': {
+          import: ['./src/utils.ts', './src/helpers.ts'],
+          eager: true,
+        },
+        './Lazy': {
+          import: './src/Lazy.tsx',
+          eager: false,
+        },
+      },
+    });
+
+    expect(containerManager.eagerExposeEntries).toEqual([
+      {
+        exposeKey: './App.data.client',
+        requests: ['./src/App.data.client.ts'],
+      },
+      {
+        exposeKey: './Utils',
+        requests: ['./src/utils.ts', './src/helpers.ts'],
+      },
+    ]);
+
+    const pluginExposes =
+      containerManager.containerPluginExposesOptions as Record<
+        string,
+        Record<string, unknown>
+      >;
+    expect('eager' in pluginExposes['./App.data.client']).toBe(false);
+    expect('eager' in pluginExposes['./Utils']).toBe(false);
+    expect('eager' in pluginExposes['./Lazy']).toBe(false);
+    expect(pluginExposes['./App.data.client'].import).toEqual([
+      './src/App.data.client.ts',
+    ]);
+  });
 });

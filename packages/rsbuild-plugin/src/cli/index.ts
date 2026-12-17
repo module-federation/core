@@ -2,7 +2,13 @@ import { parseOptions } from '@module-federation/enhanced';
 import {
   ModuleFederationPlugin,
   TreeShakingSharedPlugin,
+  ExposeEagerPlugin,
+  EarlyRuntimePlugin,
   PLUGIN_NAME,
+  createBuildVersionCoordinator,
+  type ExposeEagerEntry,
+  type ExposeEagerPluginObjectOptions,
+  type EarlyRuntimePluginOptions,
 } from '@module-federation/enhanced/rspack';
 import { isRequiredVersion, getManifestFileName } from '@module-federation/sdk';
 import logger from '../logger';
@@ -77,7 +83,16 @@ const RSBUILD_PLUGIN_MODULE_FEDERATION_NAME =
   'rsbuild:module-federation-enhanced';
 const RSBUILD_PLUGIN_NAME = '@module-federation/rsbuild-plugin';
 
-export { RSBUILD_PLUGIN_MODULE_FEDERATION_NAME, PLUGIN_NAME, SSR_DIR };
+export {
+  RSBUILD_PLUGIN_MODULE_FEDERATION_NAME,
+  PLUGIN_NAME,
+  SSR_DIR,
+  ExposeEagerPlugin,
+  EarlyRuntimePlugin,
+  type ExposeEagerEntry,
+  type ExposeEagerPluginObjectOptions,
+  type EarlyRuntimePluginOptions,
+};
 
 const LIB_FORMAT = ['umd', 'modern-module'];
 
@@ -184,6 +199,8 @@ export const pluginModuleFederation = (
     const isRstest = callerName === 'rstest';
     const isRstestCompanionActive = () => isRstest && hasNodeTargetConfigOwner;
     const isSSR = target === 'dual';
+    const buildVersions =
+      isRslib && isSSR ? createBuildVersionCoordinator() : undefined;
     const environment =
       configuredEnvironment ??
       resolveDefaultEnvironmentName({
@@ -444,6 +461,15 @@ export const pluginModuleFederation = (
           (isNodeTargetEnvironmentConfig && !isRstestCompanionActive());
 
         if (
+          buildVersions &&
+          bundlerConfig.mode === 'development' &&
+          (isConfiguredEnvironmentConfig || shouldUseSSRPluginConfig)
+        ) {
+          bundlerConfig.plugins ||= [];
+          bundlerConfig.plugins.push(buildVersions);
+        }
+
+        if (
           target === 'node' &&
           !isNodeTargetEnvironmentConfig &&
           !isActiveRspressSSGEnvironmentConfig
@@ -656,7 +682,14 @@ export const pluginModuleFederation = (
       }
     };
 
-    api.onDevCompileDone(generateMergedStatsAndManifest);
+    api.onDevCompileDone(({ stats }) => {
+      if (
+        stats.hasErrors() ||
+        (buildVersions && !buildVersions.isCurrent(stats))
+      )
+        return;
+      generateMergedStatsAndManifest();
+    });
     api.onAfterBuild(generateMergedStatsAndManifest);
   },
 });

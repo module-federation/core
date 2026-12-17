@@ -1,8 +1,72 @@
-import { describe, it, expect } from '@rstest/core';
+import { describe, it, expect, rs } from '@rstest/core';
 import { createInstance, getInstance, init } from '../src';
+import helpers from '../src/helpers';
 
 // eslint-disable-next-line max-lines-per-function
 describe('api', () => {
+  it('keeps compiled same-name builds distinct and reuses only the exact build', () => {
+    try {
+      rs.stubGlobal('FEDERATION_BUILD_IDENTIFIER', 'same-build-host:first');
+      const first = init({ name: 'same-build-host' });
+      expect(first.options.id).toBe('same-build-host:first');
+      rs.stubGlobal('FEDERATION_BUILD_IDENTIFIER', 'same-build-host:second');
+      const second = init({ name: 'same-build-host' });
+      expect(second).not.toBe(first);
+      expect(second.options.id).toBe('same-build-host:second');
+      expect(init({ name: 'same-build-host' })).toBe(second);
+      rs.stubGlobal('FEDERATION_BUILD_IDENTIFIER', 'same-build-host:first');
+      expect(init({ name: 'same-build-host' })).toBe(first);
+    } finally {
+      rs.unstubAllGlobals();
+    }
+  });
+
+  it('does not collide or assign another host compiler build id during cross-name init', () => {
+    try {
+      rs.stubGlobal('FEDERATION_BUILD_IDENTIFIER', 'appA:first');
+      const appA = init({ name: 'appA' });
+      expect(appA.options.id).toBe('appA:first');
+
+      const otherHost = init({ name: 'otherHost' });
+      expect(otherHost).not.toBe(appA);
+      expect(otherHost.options.name).toBe('otherHost');
+      expect(otherHost.options.id).toBe('');
+      expect(init({ name: 'otherHost' })).toBe(otherHost);
+      expect(init({ name: 'appA' })).toBe(appA);
+    } finally {
+      rs.unstubAllGlobals();
+    }
+  });
+
+  it('reuses a pre-created createInstance when init is called with the same name', () => {
+    try {
+      const prePlain = createInstance({ name: 'precreated-plain' });
+      expect(init({ name: 'precreated-plain' })).toBe(prePlain);
+
+      rs.stubGlobal('FEDERATION_BUILD_IDENTIFIER', 'precreated-compiled:first');
+      const preCompiled = createInstance({ name: 'precreated-compiled' });
+      const adopted = init({ name: 'precreated-compiled' });
+      expect(adopted).toBe(preCompiled);
+      expect(adopted.options.id).toBe('precreated-compiled:first');
+      expect(init({ name: 'precreated-compiled' })).toBe(preCompiled);
+    } finally {
+      rs.unstubAllGlobals();
+    }
+  });
+
+  it('exposes getAllSharedVersions on helpers.share', () => {
+    expect(typeof helpers.share.getAllSharedVersions).toBe('function');
+  });
+
+  it('honors explicit runtime IDs without changing the name/version fallback', () => {
+    const first = init({ name: 'explicit-host', id: 'first' });
+    const second = init({ name: 'explicit-host', id: 'second' });
+    expect(second).not.toBe(first);
+    expect(init({ name: 'explicit-host', id: 'first' })).toBe(first);
+    const pure = init({ name: 'pure-runtime-host', id: '' });
+    expect(pure.options.id).toBe('');
+    expect(init({ name: 'pure-runtime-host' })).toBe(pure);
+  });
   it('initializes and validates API structure', () => {
     const FM = init({
       name: '@federation/name',

@@ -24,6 +24,8 @@ interface ExposesConfig {
   import: string;
   // Layer in which to build the exposed module
   layer?: string;
+  // Inline the exposed module into `remoteEntry.js` instead of splitting it into an async chunk
+  eager?: boolean;
 }
 ```
 
@@ -54,3 +56,21 @@ exposes: {
 ```
 
 Layer names must be nonempty. With Webpack, enable `experiments.layers`. Omitting `layer` preserves the bundler's existing layer behavior; string exposes continue to work unchanged.
+
+### Eager Exposes
+
+Set `eager: true` on an expose entry (supported in both **Rspack** and **Webpack 5**) to inline the module and its synchronous dependencies directly into `remoteEntry.js` via `ExposeEagerPlugin`:
+
+```js
+exposes: {
+  './App': './src/App.tsx',
+  './App.data.client': { import: './src/App.data.client.ts', eager: true },
+  './utils': { import: './src/utils.ts', eager: true },
+}
+```
+
+- **Zero duplication**: Other async exposed chunks (such as `./App`) that import the same module reuse the instance already inlined in `remoteEntry.js` through the bundler's native module graph, without duplicating code or dropping non-loader exports.
+- **Zero extra round-trip**: Consumers can invoke `remoteEntryExports.get('./App.data.client')` as soon as `remoteEntry.js` finishes downloading—without fetching a separate async chunk or initializing `shareScope`.
+- **Static guard for `.data` / `.data.client` exposes**: Because eager data loaders may execute before `container.init(shareScope)` and before stylesheets are attached, the build fails with an import chain error if an eager `.data` / `.data.client` expose imports shared dependencies (such as `react`) or `.css` files. Use pure, React-free helpers such as `@module-federation/bridge-react/data-loader`.
+- **Keep it small**: Only mark lightweight, initial-render-critical modules (such as route data loaders or tiny shared utilities) as `eager: true` so `remoteEntry.js` stays fast to download.
+- **Opt-in by default**: Auto-discovered `.data` / `.data.client` files remain lazy unless you explicitly set `eager: true` (or a framework adapter such as Modern.js marks its generated route aggregator eager), so existing data files importing shared packages continue to build unchanged.

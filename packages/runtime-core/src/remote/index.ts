@@ -1,7 +1,6 @@
 import {
   isBrowserEnvValue,
   warn,
-  composeKeyWithSeparator,
   ModuleInfo,
   GlobalModuleInfo,
 } from '@module-federation/sdk';
@@ -11,6 +10,7 @@ import {
   getInfoWithoutType,
   globalLoading,
   CurrentGlobal,
+  getRemoteFederationInstance,
 } from '../global';
 import {
   Options,
@@ -37,9 +37,9 @@ import {
 import {
   assert,
   error,
+  getFMId,
   getRemoteInfo,
   getRemoteEntryUniqueKey,
-  getFMId,
   composeRemoteRequestId,
   matchRemoteWithNameAndExpose,
   optionsToMFContext,
@@ -79,6 +79,16 @@ export class RemoteHandler {
       remote: Remote;
       origin: ModuleFederation;
     }>('registerRemote'),
+    removeRemote: new AsyncHook<
+      [
+        {
+          remote: Remote;
+          origin: ModuleFederation;
+          remoteInfo?: RemoteInfo;
+        },
+      ],
+      void
+    >('removeRemote'),
     beforeRequest: new AsyncWaterfallHook<{
       id: string;
       options: Options;
@@ -98,6 +108,12 @@ export class RemoteHandler {
       ],
       void
     >('afterMatchRemote'),
+    /** Resolve a module without loading its container. The normal success
+     * lifecycle and provenance apply equally to plugin and container factories. */
+    beforeLoadRemote: new AsyncHook<
+      [LoadRemoteMatch],
+      { factory: () => unknown } | void
+    >('beforeLoadRemote'),
     onLoad: new AsyncHook<
       [
         {
@@ -126,10 +142,12 @@ export class RemoteHandler {
           };
           error?: unknown;
           recovered?: boolean;
+          result?: unknown;
+          remoteMatchInfo?: LoadRemoteMatch;
           origin: ModuleFederation;
         },
       ],
-      void
+      unknown | void
     >('afterLoadRemote'),
     handlePreloadModule: new SyncHook<
       [
@@ -220,7 +238,10 @@ export class RemoteHandler {
     const userRemotes = userOptions.remotes || [];
 
     return userRemotes.reduce((res, remote) => {
-      this.registerRemote(remote, res, { force: false });
+      // Rebuilt bundlers may repeat their original bootstrap configuration.
+      // The persistent runtime registration remains authoritative.
+      if (!res.some((item) => item.name === remote.name))
+        this.registerRemote(remote, res);
       return res;
     }, globalOptions.remotes);
   }
@@ -275,9 +296,7 @@ export class RemoteHandler {
       // id: alias(app1) + expose(button) = app1/button
       // id: alias(app1/utils) + expose(loadash/sort) = app1/utils/loadash/sort
       const { module, moduleOptions, remoteMatchInfo } =
-        await this.getRemoteModuleAndOptions({
-          id,
-        });
+        await this.getRemoteModuleAndOptions({ id });
       const {
         pkgNameOrAlias,
         remote,
@@ -289,12 +308,18 @@ export class RemoteHandler {
       completeExpose = expose;
       completeRemote = getRemoteInfo(remote);
 
-      const moduleOrFactory = (await module.get(
-        idRes,
-        expose,
-        options,
-        remoteSnapshot,
-      )) as T;
+      const resolved =
+        await this.hooks.lifecycle.beforeLoadRemote.emit(remoteMatchInfo);
+      const moduleOrFactory = (
+        resolved
+          ? await module.getModuleExports(
+              idRes,
+              expose,
+              resolved.factory,
+              options,
+            )
+          : await module.get(idRes, expose, options, remoteSnapshot)
+      ) as T;
 
       const moduleWrapper = await this.hooks.lifecycle.onLoad.emit({
         id: idRes,
@@ -309,19 +334,22 @@ export class RemoteHandler {
       });
 
       this.setIdToRemoteMap(id, remoteMatchInfo);
-      afterLoadRemoteArgs = {
+      if (idRes !== id) this.setIdToRemoteMap(idRes, remoteMatchInfo);
+
+      const finalResult =
+        typeof moduleWrapper === 'function'
+          ? (moduleWrapper as T)
+          : moduleOrFactory;
+      const observed = await this.hooks.lifecycle.afterLoadRemote.emit({
         id: completeRequestId,
         expose: completeExpose,
         remote: completeRemote,
         options,
         origin: host,
-      };
-
-      if (typeof moduleWrapper === 'function') {
-        return moduleWrapper as T;
-      }
-
-      return moduleOrFactory;
+        remoteMatchInfo,
+        result: finalResult,
+      });
+      return (observed !== undefined ? observed : finalResult) as T;
     } catch (error) {
       const { from = 'runtime' } = options || { from: 'runtime' };
 
@@ -360,7 +388,7 @@ export class RemoteHandler {
         throw error;
       }
 
-      afterLoadRemoteArgs = {
+      const observed = await this.hooks.lifecycle.afterLoadRemote.emit({
         id: completeRequestId,
         expose: completeExpose,
         remote: completeRemote,
@@ -368,9 +396,9 @@ export class RemoteHandler {
         error,
         origin: host,
         recovered: true,
-      };
-
-      return failOver as T;
+        result: failOver,
+      });
+      return (observed !== undefined ? observed : failOver) as T;
     } finally {
       if (afterLoadRemoteArgs) {
         await this.hooks.lifecycle.afterLoadRemote.emit(afterLoadRemoteArgs);
@@ -730,22 +758,25 @@ export class RemoteHandler {
       }
 
       const { hostGlobalSnapshot } = getGlobalRemoteInfo(remote, host);
-      if (hostGlobalSnapshot) {
-        const remoteKey =
-          hostGlobalSnapshot &&
-          'remotesInfo' in hostGlobalSnapshot &&
-          hostGlobalSnapshot.remotesInfo &&
-          getInfoWithoutType(hostGlobalSnapshot.remotesInfo, remote.name).key;
+      if (
+        hostGlobalSnapshot &&
+        'remotesInfo' in hostGlobalSnapshot &&
+        hostGlobalSnapshot.remotesInfo
+      ) {
+        const remoteKey = getInfoWithoutType(
+          hostGlobalSnapshot.remotesInfo,
+          remote.name,
+        ).key;
         if (remoteKey) {
           delete hostGlobalSnapshot.remotesInfo[remoteKey];
         }
       }
 
       const loadedModule = host.moduleCache.get(remote.name);
-      if (loadedModule) {
-        const remoteInfo = loadedModule.remoteInfo;
+      const remoteInfo = loadedModule?.remoteInfo;
+      if (loadedModule && remoteInfo) {
+        const remoteIns = getRemoteFederationInstance(remoteInfo);
         const key = remoteInfo.entryGlobalName as keyof typeof CurrentGlobal;
-
         if (CurrentGlobal[key]) {
           if (
             Object.getOwnPropertyDescriptor(CurrentGlobal, key)?.configurable
@@ -756,38 +787,18 @@ export class RemoteHandler {
             CurrentGlobal[key] = undefined;
           }
         }
-        const remoteEntryUniqueKey = getRemoteEntryUniqueKey(
-          loadedModule.remoteInfo,
-        );
-
+        const remoteEntryUniqueKey = getRemoteEntryUniqueKey(remoteInfo);
         if (globalLoading[remoteEntryUniqueKey]) {
           delete globalLoading[remoteEntryUniqueKey];
         }
-
-        // delete unloaded shared and instance
-        let remoteInsId = remoteInfo.buildVersion
-          ? composeKeyWithSeparator(remoteInfo.name, remoteInfo.buildVersion)
-          : remoteInfo.name;
-        const remoteInsIndex =
-          CurrentGlobal.__FEDERATION__.__INSTANCES__.findIndex((ins) => {
-            if (remoteInfo.buildVersion) {
-              return ins.options.id === remoteInsId;
-            } else {
-              return ins.name === remoteInsId;
-            }
-          });
-        if (remoteInsIndex !== -1) {
-          const remoteIns =
-            CurrentGlobal.__FEDERATION__.__INSTANCES__[remoteInsIndex];
-          remoteInsId = remoteIns.options.id || remoteInsId;
-          const globalShareScopeMap = getGlobalShareScope();
-
+        if (remoteIns) {
+          const scopes = getGlobalShareScope();
           let isAllSharedNotUsed = true;
           const needDeleteKeys: Array<
             [ShareScopeMap[string], string, string | undefined, string]
           > = [];
-          Object.keys(globalShareScopeMap).forEach((instId) => {
-            const shareScopeMap = globalShareScopeMap[instId];
+          Object.keys(scopes).forEach((instId) => {
+            const shareScopeMap = scopes[instId];
             shareScopeMap &&
               Object.keys(shareScopeMap).forEach((shareScope) => {
                 const shareScopeVal = shareScopeMap[shareScope];
@@ -834,16 +845,22 @@ export class RemoteHandler {
 
           if (isAllSharedNotUsed) {
             remoteIns.shareScopeMap = {};
-            delete globalShareScopeMap[remoteInsId];
+            delete scopes[remoteIns.options.id || remoteIns.name];
           }
           needDeleteKeys.forEach(([scope, pkgName, layer, shareVersion]) => {
             removeSharedVersion(scope, pkgName, layer, shareVersion);
           });
-          CurrentGlobal.__FEDERATION__.__INSTANCES__.splice(remoteInsIndex, 1);
+          const instances = CurrentGlobal.__FEDERATION__.__INSTANCES__;
+          const index = instances.indexOf(remoteIns);
+          if (index !== -1) instances.splice(index, 1);
         }
-
         host.moduleCache.delete(remote.name);
       }
+      void this.hooks.lifecycle.removeRemote.emit({
+        remote,
+        origin: host,
+        remoteInfo: remoteInfo ? { ...remoteInfo } : undefined,
+      });
     } catch (err) {
       logger.error(
         `removeRemote failed: ${err instanceof Error ? err.message : String(err)}`,

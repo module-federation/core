@@ -69,6 +69,30 @@ class ContainerManager extends BasicPluginOptionsManager<moduleFederationPlugin.
     }, {} as moduleFederationPlugin.ExposesObject);
   }
 
+  get eagerExposeEntries(): Array<{ exposeKey: string; requests: string[] }> {
+    const { exposes } = this.options;
+    if (!exposes) {
+      return [];
+    }
+    const parsedOptions = parseOptions(
+      exposes,
+      () => ({
+        import: [] as string[],
+        eager: false,
+      }),
+      (item) => ({
+        import: Array.isArray(item.import) ? item.import : [item.import],
+        eager: Boolean(item.eager),
+      }),
+    );
+    return parsedOptions
+      .filter(([, cfg]) => cfg.eager && cfg.import.length > 0)
+      .map(([exposeKey, cfg]) => ({
+        exposeKey,
+        requests: cfg.import,
+      }));
+  }
+
   // { '.' : './src/Button.jsx', './backup': './src/Button.jsx' } => { './src/Button' : ['.','./backup'] }
   get fileExposeKeyMap(): Record<string, Set<string>> {
     const parsedOptions = this._parseOptions();

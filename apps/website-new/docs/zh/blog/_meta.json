@@ -11,5 +11,15 @@
     "type": "file",
     "name": "v2-stable-version",
     "label": "Module Federation 2.0 稳定版本发布"
+  },
+  {
+    "type": "file",
+    "name": "app-level-streaming-ssr",
+    "label": "应用级流式渲染：App SSR、Service App 与 RSC"
+  },
+  {
+    "type": "file",
+    "name": "dynamic-app-discovery",
+    "label": "动态应用发现与 Agentic 客户端"
   }
 ]

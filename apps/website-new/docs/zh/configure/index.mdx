@@ -22,6 +22,8 @@ type ModuleFederationOptions {
     getPublicPath?: string;
     // 运行时插件（支持元组 [path, params]）
     runtimePlugins?: (string | [string, Record<string, unknown>])[];
+    // 将 runtime 抽离为独立提前脚本注入到主入口之前
+    earlyRuntime?: boolean | string | EarlyRuntimeOptions;
     // runtime pkg 依赖
     implementation?: string;
     // manifest 配置

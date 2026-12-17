@@ -1,0 +1,74 @@
+# earlyRuntime
+
+- 类型：`boolean | string | EarlyRuntimeOptions`
+- 是否必填：否
+- 默认值：`undefined`
+- 使用场景：将 `@module-federation/runtime` 抽离为独立的 Early Runtime 脚本，在 HTML 中注入到宿主主入口脚本之前，并在主包中将其 externalize，从而在主应用 bundle 下载执行前初始化共享的联邦实例。
+
+```ts
+type EarlyRuntimeOption = boolean | string | EarlyRuntimeOptions;
+
+interface EarlyRuntimeOptions {
+  // 提前创建联邦实例后同步执行的模块路径（使用其 default 导出）
+  afterInit?: string;
+  // Early Runtime 脚本的输出文件名（默认：'static/js/mf-early-runtime.[contenthash:8].js'）
+  filename?: string;
+  // 替换输出 HTML 中的 `<template id="..."></template>` 占位符；不填则默认插入在首个入口 script 之前
+  htmlInjectId?: string;
+  // 额外需要从主编译 externalize 到 Early Runtime 全局对象的 runtime 包名列表
+  runtimePackages?: string[];
+}
+```
+
+## 工作原理
+
+在浏览器目标构建中启用后（通过内置的 `EarlyRuntimePlugin` 同时支持 **Rspack** 与 **Webpack 5**）：
+
+1. 通过子编译产出单个自包含的 `mf-early-runtime.[contenthash:8].js`，内含 `@module-federation/runtime`、已配置的 `runtimePlugins` 以及可选的 `afterInit` 模块。
+2. 主编译会将 `@module-federation/runtime` 与 `@module-federation/runtime/bundler` externalize 到该脚本暴露的隔离全局对象上，因此主包不会重复打包 runtime，且与 Early Runtime 共享同一个联邦实例。
+3. 将 Early Runtime 的 `<script>` 标签注入到输出 HTML 的首个入口脚本之前（自动继承 `defer`、`nonce`、`crossorigin`、`referrerpolicy` 属性），或在配置 `htmlInjectId` 时替换对应的 `<template id="...">` 占位符。
+
+## 使用示例
+
+```ts title="module-federation.config.ts"
+import { createModuleFederationConfig } from '@module-federation/enhanced';
+
+export default createModuleFederationConfig({
+  name: 'host',
+  remotes: {
+    cms: 'cms@https://cdn.example.com/cms/mf-manifest.json',
+  },
+  earlyRuntime: {
+    afterInit: './src/early-init.ts',
+  },
+});
+```
+
+```ts title="src/early-init.ts"
+import { prefetch } from '@module-federation/bridge-react/prefetch';
+import type { ModuleFederation } from '@module-federation/enhanced/runtime';
+
+export default function afterInit({
+  instance,
+}: {
+  name: string;
+  instance: ModuleFederation;
+}) {
+  if (window.location.pathname.startsWith('/cms')) {
+    return prefetch({
+      id: 'cms/App',
+      instance,
+      preloadComponentResource: true,
+    });
+  }
+}
+```
+
+:::tip
+
+- 请保持 `afterInit` 轻量且无 React 依赖（例如从 `@module-federation/bridge-react/prefetch` 引入 `prefetch`，而不是从 `@module-federation/bridge-react` 主入口引入；或在 `runtimePlugins` 中注册轻量的 `prefetchPlugin()`）。
+- `afterInit` 必须能打包为单个 chunk（不要在 `afterInit` 内使用动态 `import()`）。
+- 支持简写 `earlyRuntime: './src/early-init.ts'` 直接指定 `afterInit`，或设为 `earlyRuntime: false` 显式关闭。
+- 非浏览器目标（`node`、`webworker`、`electron-main`）会自动跳过 `EarlyRuntimePlugin`。
+
+:::

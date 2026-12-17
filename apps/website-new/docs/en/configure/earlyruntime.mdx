@@ -1,0 +1,74 @@
+# earlyRuntime
+
+- Type: `boolean | string | EarlyRuntimeOptions`
+- Required: No
+- Default value: `undefined`
+- Usage: Bundles `@module-federation/runtime` into a standalone early script injected into HTML before the main application entry, externalizes it from the main bundle, and initializes the shared federation instance early.
+
+```ts
+type EarlyRuntimeOption = boolean | string | EarlyRuntimeOptions;
+
+interface EarlyRuntimeOptions {
+  // Module path whose default export runs synchronously after the early federation instance is created
+  afterInit?: string;
+  // Output filename for the early runtime asset (default: 'static/js/mf-early-runtime.[contenthash:8].js')
+  filename?: string;
+  // Replaces `<template id="..."></template>` in emitted HTML instead of inserting before the first entry script
+  htmlInjectId?: string;
+  // Additional runtime package specifiers externalized from the main compilation onto the early runtime global
+  runtimePackages?: string[];
+}
+```
+
+## How It Works
+
+When enabled on a browser build (supported in both **Rspack** and **Webpack 5** via the built-in `EarlyRuntimePlugin`):
+
+1. A child compilation emits a single self-contained `mf-early-runtime.[contenthash:8].js` bundle containing `@module-federation/runtime`, configured `runtimePlugins`, and your optional `afterInit` module.
+2. The main compilation externalizes `@module-federation/runtime` and `@module-federation/runtime/bundler` onto a scoped global published by that early script, so the main bundle does not duplicate the runtime and shares the exact same federation instance.
+3. The early script tag is injected into emitted HTML before the first entry script (preserving `defer`, `nonce`, `crossorigin`, and `referrerpolicy` attributes), or into a custom `<template id="...">` slot when `htmlInjectId` is provided.
+
+## Example
+
+```ts title="module-federation.config.ts"
+import { createModuleFederationConfig } from '@module-federation/enhanced';
+
+export default createModuleFederationConfig({
+  name: 'host',
+  remotes: {
+    cms: 'cms@https://cdn.example.com/cms/mf-manifest.json',
+  },
+  earlyRuntime: {
+    afterInit: './src/early-init.ts',
+  },
+});
+```
+
+```ts title="src/early-init.ts"
+import { prefetch } from '@module-federation/bridge-react/prefetch';
+import type { ModuleFederation } from '@module-federation/enhanced/runtime';
+
+export default function afterInit({
+  instance,
+}: {
+  name: string;
+  instance: ModuleFederation;
+}) {
+  if (window.location.pathname.startsWith('/cms')) {
+    return prefetch({
+      id: 'cms/App',
+      instance,
+      preloadComponentResource: true,
+    });
+  }
+}
+```
+
+:::tip
+
+- Keep `afterInit` lightweight and React-free (for example, import `prefetch` from `@module-federation/bridge-react/prefetch` rather than `@module-federation/bridge-react`, or register `prefetchPlugin()` in `runtimePlugins`).
+- `afterInit` must compile into a single chunk (avoid dynamic `import()` inside `afterInit`).
+- Pass a string shorthand `earlyRuntime: './src/early-init.ts'` to set `afterInit` directly, or `earlyRuntime: false` to explicitly disable it.
+- Non-browser targets (`node`, `webworker`, `electron-main`) automatically skip `EarlyRuntimePlugin`.
+
+:::

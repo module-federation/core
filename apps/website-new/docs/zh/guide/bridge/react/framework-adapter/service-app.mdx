@@ -1,0 +1,193 @@
+import ThemeDiagram from '@components/ThemeDiagram';
+
+# 接入 Service App
+
+:::tip 开箱即用参考实现
+
+Modern.js 已完整内置本章全部构建插件与服务端/运行时集成（用户仅需配置 `isService: true` 与 `moduleFederation.serviceProvider` / `services`），详见 [Modern.js Service App 指南](https://modernjs.dev/zh/guides/advanced-features/module-federation/service-app/basic.html)。
+
+:::
+
+## 什么是 Service App？
+
+在常规 [Bridge 流式 SSR](/guide/bridge/react/framework-adapter/ssr.html) 中，宿主服务端把生产者的 Node 产物加载到**宿主进程内**执行渲染。**Service App 则把远程 SSR 与首屏数据获取留在生产者自己的 HTTP 服务中运行**——同时解决三个痛点：
+
+- **环境与凭据隔离**：生产者的内网 RPC、数据库与密钥无需分发给外部宿主进程；
+- **独立扩缩容与无感发版**：稳定端点后随时切流升级，无需通知宿主重建；
+- **赋能纯 CSR 宿主**：未开页面 SSR 的纯 CSR 站点也能经由同源网关流式获取远程 HTML 与首屏数据。
+
+<ThemeDiagram
+  light="/guide/bridge/service-app-architecture-zh-light.svg"
+  dark="/guide/bridge/service-app-architecture-zh-dark.svg"
+  alt="Service App 构建期 Manifest 注入与 SSR/CSR 双端运行时架构"
+/>
+
+## 构建插件与 Manifest 注入
+
+业务代码只需在生产者导出中声明 `isService: true`：
+
+```tsx title="src/exports/WeatherApp.tsx"
+export default createFrameworkBridgeComponent({
+  rootComponent: WeatherRoot,
+  isService: true,
+});
+```
+
+在编译阶段，Module Federation Core 与元框架构建插件按以下分工协作生成 `mf-manifest.json`：
+
+1. **Core 静态识别（按需开启）**：`@module-federation/manifest` 在编译期可通过 `manifest: { collectBridgeMetadata: true }` 扫描 `exposes` AST（Core 中默认 `false` 以避免非 Bridge 项目的额外开销；Modern.js 等内置框架会对带 `exposes` 的生产者默认开启），识别到 `createBridgeComponent({ isService: true })` 后，自动在构建统计对象 `stats.exposes[i]` 上标记 `render: 'bridge'` 与 `isService: true`。
+2. **元框架构建插件补充部署路由元信息**：由于 Core 本身不感知元框架将 HTTP 服务挂载在哪个域名和路由前缀下，`ManifestManager` 要求元框架插件（例如通过 `manifest.additionalData` 钩子）为包含 Service expose 的构建补充两个公开地址字段：
+   - `stats.metaData.serviceBaseUrl`：生产者 HTTP 服务的公开基址（例如由框架配置的公开 `origin` + `server.baseUrl` 合成，如 `'https://weather.example.com/weather/'`，与静态资源 CDN `publicPath` 相互独立）；
+   - `stats.exposes[i].servicePath`：该 expose 相对于 `serviceBaseUrl` 的服务端点路径（例如 `'_mf/service/WeatherApp'`）。
+
+```ts title="framework/cli/service-manifest.ts"
+import { getServiceUrl, type Stats } from '@module-federation/sdk';
+
+export function injectServiceManifestMetadata(
+  stats: Stats,
+  serviceOrigin: string,
+  basePath = '/',
+): Stats {
+  const services = stats.exposes.filter((expose) => expose.isService);
+  if (!services.length) return stats;
+
+  const normalizedBase = basePath.endsWith('/') ? basePath : `${basePath}/`;
+  stats.metaData.serviceBaseUrl = `${serviceOrigin}${normalizedBase}`;
+
+  for (const expose of services) {
+    const rawName = (expose.path ?? `./${expose.name}`).replace(/^\.\//, '');
+    expose.servicePath = `_mf/service/${encodeURIComponent(rawName)}`;
+    // 校验合成后的完整 URL 合法性
+    getServiceUrl(stats.metaData.serviceBaseUrl, expose.servicePath);
+  }
+  return stats;
+}
+```
+
+最终生成的公开 `mf-manifest.json`（及平台 Snapshot）中不会保留内部布尔值 `isService`，而是标准化的：
+
+- `metaData.serviceBaseUrl`: `"https://weather.example.com/weather/"`
+- `exposes[i]`: `{ ..., "render": "bridge", "servicePath": "_mf/service/WeatherApp" }`
+
+同时，元框架构建插件还应检查：
+
+- 生产者已开启配套的 Node SSR 构建（否则缺少服务端可执行的 `renderStream` 产物，应在构建期直接给出诊断报错）；
+- 为同一次浏览器与 Node 配对构建注入一致且唯一的 `MF_BUILD_VERSION`（并生成带内容哈希的客户端入口文件，以便旧 HTML 在新版本发布过渡期仍能加载对应客户端资源）。
+
+## 生产者 HTTP 服务端点
+
+在生产者框架服务器启动时，读取本地 Manifest 中带 `servicePath` 的条目，加载对应 Node expose 并绑定 `@module-federation/bridge-react/service-node` 的 `createBridgeServiceHandler`：
+
+```ts title="framework/server/service-route.ts"
+import { createBridgeServiceHandler } from '@module-federation/bridge-react/service-node';
+
+const handler = createBridgeServiceHandler({
+  buildVersion: manifestBuildVersion,
+  // 鉴权必须在每次缓存查询与渲染前执行（也可交由框架前置中间件处理）
+  authorize: authenticateRequest,
+  validate: validateDeploymentConstraints,
+  cache: userCacheConfig, // 可选，如 { maxAgeMs: 60_000 }
+  render: async (info) => {
+    const result = await nodeProducer.renderStream!(info);
+    return {
+      ...result,
+      // 附带本次渲染选定的公开客户端 Snapshot，支持生产者独立切流后浏览器加载匹配客户端代码
+      client: {
+        name: manifest.name,
+        expose: exposePath,
+        snapshot: currentPublicBrowserSnapshot,
+        dependencies: loadedNestedDependencies,
+      },
+    };
+  },
+});
+```
+
+如果框架支持 SSR 在途任务排空与热更新，可在调用 `handler(request, { work })` 时传入服务端本地的 `work` 追踪器，并通过 `info.work` 跟踪框架自身的异步任务（`work` 仅留在服务端内存，不会进入请求体、缓存键或响应流）。
+
+## 宿主运行时与同源网关接入
+
+### Node 宿主（SSR）
+
+在宿主 Node 端运行时自动注册 `@module-federation/bridge-react/service-node` 的 `bridgeServicePlugin`。上游 URL 由运行时根据最终解析出的 Snapshot（`serviceBaseUrl` + `servicePath`）自动计算，插件只需接收服务端私有的可选策略表（或按运行时名称延迟读取的同步函数）：
+
+```ts title="framework/runtime/service.node.ts"
+import { bridgeServicePlugin } from '@module-federation/bridge-react/service-node';
+
+// 延迟读取当前服务进程的私有配置，普通非 Service expose 不会触发读取
+bridgeServicePlugin(() => ({
+  'weather/WeatherApp': {
+    timeoutMs: 15_000,
+    forwardHeaders: ['accept-language'], // 允许透传给生产者业务 Loader 的请求头
+    serviceHeaders: { authorization: `Bearer ${process.env.SERVICE_TOKEN}` }, // 仅服务端上游认证头
+  },
+}));
+```
+
+:::warning 共享策略与凭据边界
+
+- **默认启用 `loaded-first`**：`version-first` 会在选择具体 expose 之前提前拉取远程 Node 容器，遇到包含 Service expose 的远端时会被插件明确报错拦截。
+- **凭据只留服务端**：`serviceHeaders` 与 `forwardHeaders` 必须从服务端私有配置读取，切勿打入浏览器产物或公开 Manifest。
+
+:::
+
+### 浏览器宿主（CSR）与同源网关
+
+1. **浏览器端插件**：注册 `@module-federation/bridge-react/service` 的 `bridgeServicePlugin`，配置统一的同源路径前缀（如 `'/_mf/service/'`）：
+
+```ts title="framework/runtime/service.browser.ts"
+import { bridgeServicePlugin } from '@module-federation/bridge-react/service';
+
+bridgeServicePlugin({
+  ingressPath: '/_mf/service/',
+  services: {
+    'weather/WeatherApp': { timeoutMs: 15_000 },
+  },
+});
+```
+
+2. **宿主服务端同源网关（默认推荐）**：在宿主服务器挂载匹配 `/_mf/service/:encodedModuleId` 的路由处理器：
+   - 校验请求 `Origin` / `Referer`、页面 URL 与参数边界（切勿信任浏览器 POST 体传入任意远程 URL）；
+   - 在服务端根据宿主可信 `remotes` 配置（及服务端 `runtimePlugins`）解析出目标模块的最终 Snapshot，获取可信上游 Service URL；
+   - 附加上游认证头 `serviceHeaders` 与白名单 `forwardHeaders`（可将透明转发层的 `forwardHttpErrors` 设为 `true` 以保留水合前上游 HTTP 状态码），将流式响应回传给浏览器接收器。
+
+3. **纯静态无后端 CSR 宿主（可选 `direct: true` + `cors` 直连模式）**：若消费端部署在无 BFF/网关的纯静态托管环境（CDN / OSS / S3）且生产者公网可达，可在生产者 `createBridgeServiceHandler` 中开启 `cors: ['https://csr-host.example.com']`（支持 `boolean | string | string[]`，自动处理 `OPTIONS` 204 预检、显式 Origin 白名单的 `Access-Control-Allow-Credentials: true` 以及动态 `Access-Control-Request-Headers` 校验），并在浏览器端 `bridgeServicePlugin` 中显式配置 `direct: true`（全局或按模块策略）。开启后浏览器将直接向 Snapshot 中的生产者端点发起请求；默认不携带跨源凭证，如需跨源 Cookie 或浏览器侧非机密请求头，可在策略中显式配置 `credentials: 'include'` 与 `headers`（机密凭据仍应留在服务端 `serviceHeaders`）。凡具备服务端或边缘网关能力的宿主，仍应优先使用默认同源网关模式。
+
+4. **CSR 早期流式预拉取（`prefetchBridgeService`）**：`@module-federation/bridge-react/service`（及主入口）导出了 `prefetchBridgeService` 与 `clearPrefetchedBridgeServices`，并兼容 HTML `<head>` 内联脚本写入 `window.__MF_BRIDGE_PREFETCH__` 的在途流记录。元框架或业务可在宿主 JS 初始化期间、`<ReactRemote />` 挂载之前提前发出 Service 流式 `POST` 并缓冲 NDJSON 帧（默认 TTL 15 秒，支持 `AbortSignal` 取消，并随元数据预热样式与脚本）；待 `<ReactRemote />` 挂载时按请求键直接认领缓冲流并立即刷出首屏 HTML。
+
+## Edge 运行时与自定义传输
+
+在 Cloudflare Workers 等纯 WinterTC 边缘运行时中（无 `node:*`、`Buffer`、`eval` / `vm`），使用专用 Edge 子路径入口并配合 `fetch` / `resolveFetch` 接入 Service Binding 或 Workers for Platforms：
+
+- **构建裁剪**：在 Rspack / Enhanced MF 插件配置中设置 `experiments.optimization.target: 'webworker'`，自动移除 Node `eval` / `vm` 入口加载代码，同时保留非浏览器服务端语义。
+- **零 Node 依赖子路径**：服务端合流使用 `@module-federation/bridge-react/ssr-edge`（调用 `controller.processReadableStream(readableStream)`），Service 端点与插件使用 `@module-federation/bridge-react/service-edge`，生产者入口使用 `@module-federation/bridge-react/server-edge`（或依赖打包器自动匹配 `workerd` / `worker` / `edge-light` 条件导出）。
+- **自定义传输（`fetch` 与 `resolveFetch`）**：`bridgeServicePlugin` 支持按模块 ID、容器名、全局通配 `'*'` 或顶层默认项注入自定义 `fetch` 或按请求动态解析的 `resolveFetch`（同时适用于 Node 与 Edge）：
+
+```ts title="framework/runtime/service.edge.ts"
+import { bridgeServicePlugin } from '@module-federation/bridge-react/service-edge';
+
+bridgeServicePlugin({
+  // 顶层或 '*' 默认策略：例如按 remoteName 路由到 Cloudflare Workers for Platforms
+  '*': {
+    resolveFetch: ({ remoteName }) => {
+      const worker = env.DISPATCHER.get(remoteName);
+      return (input, init) => worker.fetch(input, init);
+    },
+  },
+  // 单模块精确策略：直连同节点 Service Binding（零公网往返）
+  'weather/WeatherApp': {
+    timeoutMs: 15_000,
+    forwardHeaders: ['accept-language'],
+    fetch: (input, init) => env.WEATHER_SERVICE.fetch(input, init),
+  },
+});
+```
+
+## 运行限制与默认配额
+
+- **业务 Props 约束**：跨 HTTP 传输的业务 Props 必须可 JSON 序列化。
+- **`memoryRoute` 边界校验**：`createBridgeServiceHandler` 内置 HTTP 入参校验，自动验证并透传 `/` 开头的 `entryPath`、最多 256 条 `/` 开头 `pathname` 的 `initialEntries`、合法整数 `initialIndex`、可序列化 `initialState` 与 `/` 开头的 `basename`。
+- **结果缓存、体积限制与失败降级**：缓存默认关闭，开启时需指定 `maxAgeMs`（Node 默认上限 128 条 / 32 MiB / 单条 `min(1 MiB, maxBytes)`；Edge Isolate 默认上限 64 条 / 4 MiB / 单条 `min(512 KiB, maxBytes)`，可通过 `maxEntries`、`maxBytes`、`maxEntryBytes` 或 `runtime: 'node' | 'edge'` 调整），HTTP 响应始终带 `Cache-Control: no-store`；单条消息/请求体默认上限 3 MiB、单帧 HTML 2 MiB、待处理队列 4 MiB，默认超时 30 秒直至流完整结束（EOF）。服务端失败请求不会自动重放，也不会静默回退到宿主本地 Node 进程执行；在浏览器端，流式失败或水合异常默认触发组件级就地 CSR 降级（`ssrFallback: 'csr'`，自动补注同步 CSS，可通过 `ssrFallback: 'error'` 关闭或通过 `onSSRFallback` 观测；HTTP `409` 版本冲突不会触发 CSR 重试）。
+- **重定向拒绝**：`fetchBridgeService` 使用 `redirect: 'manual'` 并显式拒绝 3xx 重定向，确保在 `workerd` 与 Node 中行为一致且不会跟随不可信上游跳转。
+
+下一步，请继续阅读 [接入 RSC Service App](/guide/bridge/react/framework-adapter/rsc-service-app.html)。

@@ -4,12 +4,15 @@ import {
   GlobalShareScopeMap,
   Remote,
   Optional,
+  RemoteInfo,
 } from './type';
 import { getFMId } from './utils/tool';
 import {
   GlobalModuleInfo,
+  SlimGlobalModuleInfo,
   ModuleInfo,
   isDebugMode,
+  composeKeyWithSeparator,
 } from '@module-federation/sdk';
 import { warn, error } from './utils/logger';
 import { ModuleFederationRuntimePlugin } from './type/plugin';
@@ -127,7 +130,32 @@ export function resetFederationGlobalInfo(): void {
 export function setGlobalFederationInstance(
   FederationInstance: ModuleFederation,
 ): void {
-  CurrentGlobal.__FEDERATION__.__INSTANCES__.push(FederationInstance);
+  const instances = CurrentGlobal.__FEDERATION__.__INSTANCES__;
+  const { id } = FederationInstance.options;
+  if (id)
+    for (let i = instances.length - 1; i >= 0; i--)
+      if (
+        instances[i].name === FederationInstance.name &&
+        instances[i].options.id === id
+      )
+        instances.splice(i, 1);
+  instances.push(FederationInstance);
+}
+
+type ProviderReference = Pick<RemoteInfo, 'name' | 'buildVersion'> &
+  Partial<Pick<RemoteInfo, 'entry' | 'version'>>;
+/** A provider name and build version identify one container runtime. */
+export function getRemoteFederationInstance(
+  remoteInfo: ProviderReference,
+  instances: readonly ModuleFederation[] = CurrentGlobal.__FEDERATION__
+    .__INSTANCES__,
+): ModuleFederation | undefined {
+  return instances.find((instance) =>
+    remoteInfo.buildVersion
+      ? instance.options.id ===
+        composeKeyWithSeparator(remoteInfo.name, remoteInfo.buildVersion)
+      : instance.name === remoteInfo.name,
+  );
 }
 
 export function getGlobalFederationConstructor():
@@ -212,7 +240,7 @@ export const getTargetSnapshotInfoByModuleInfo = (
     const { version, ...resModuleInfo } = moduleInfo;
     const moduleKeyWithoutVersion = getFMId(resModuleInfo);
     const getModuleInfoWithoutVersion = getInfoWithoutType(
-      nativeGlobal.__FEDERATION__.moduleInfo,
+      snapshot,
       moduleKeyWithoutVersion,
     ).value;
 
@@ -234,19 +262,20 @@ export const getGlobalSnapshotInfoByModuleInfo = (
 
 export const setGlobalSnapshotInfoByModuleInfo = (
   remoteInfo: Remote,
-  moduleDetailInfo: GlobalModuleInfo[string],
+  moduleDetailInfo: GlobalModuleInfo[string] | SlimGlobalModuleInfo[string],
 ): GlobalModuleInfo => {
   const moduleKey = getFMId(remoteInfo);
-  nativeGlobal.__FEDERATION__.moduleInfo[moduleKey] = moduleDetailInfo;
+  nativeGlobal.__FEDERATION__.moduleInfo[moduleKey] =
+    moduleDetailInfo as GlobalModuleInfo[string];
   return nativeGlobal.__FEDERATION__.moduleInfo;
 };
 
 export const addGlobalSnapshot = (
-  moduleInfos: GlobalModuleInfo,
+  moduleInfos: GlobalModuleInfo | SlimGlobalModuleInfo,
 ): (() => void) => {
   nativeGlobal.__FEDERATION__.moduleInfo = {
     ...nativeGlobal.__FEDERATION__.moduleInfo,
-    ...moduleInfos,
+    ...(moduleInfos as GlobalModuleInfo),
   };
   return () => {
     const keys = Object.keys(moduleInfos);

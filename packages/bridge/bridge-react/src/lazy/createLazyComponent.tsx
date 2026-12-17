@@ -1,5 +1,12 @@
-import type { ModuleFederation, getInstance } from '@module-federation/runtime';
-import type { BasicProviderModuleInfo } from '@module-federation/sdk';
+import type {
+  ModuleFederation,
+  getInstance,
+} from '@module-federation/enhanced/runtime';
+import {
+  inferAutoPublicPath,
+  type BasicProviderModuleInfo,
+  type GlobalModuleInfo,
+} from '@module-federation/sdk';
 import React, { ReactNode, useEffect, useRef, useState } from 'react';
 import type { ErrorInfo } from './AwaitDataFetch';
 import type { DataFetchParams, NoSSRRemoteInfo } from './types';
@@ -56,9 +63,67 @@ type SSRAssetDescriptors = {
   stylesheetHrefs: string[];
 };
 
+function isAbsoluteAssetUrl(url: string): boolean {
+  return /^https?:\/\//i.test(url) || url.startsWith('//');
+}
+
+function resolveBrowserPublicPath(
+  snapshot: NonNullable<GlobalModuleInfo[string]>,
+): string {
+  const inferFallbackPrefix = (): string => {
+    if (
+      'remoteEntry' in snapshot &&
+      typeof snapshot.remoteEntry === 'string' &&
+      isAbsoluteAssetUrl(snapshot.remoteEntry)
+    ) {
+      return inferAutoPublicPath(snapshot.remoteEntry);
+    }
+    if (
+      'version' in snapshot &&
+      typeof snapshot.version === 'string' &&
+      isAbsoluteAssetUrl(snapshot.version)
+    ) {
+      return inferAutoPublicPath(snapshot.version);
+    }
+    return '';
+  };
+
+  if (
+    'getPublicPath' in snapshot &&
+    typeof snapshot.getPublicPath === 'string' &&
+    snapshot.getPublicPath
+  ) {
+    const fn = snapshot.getPublicPath.trim();
+    const evaluated = !fn.startsWith('function')
+      ? new Function(fn)()
+      : new Function('return ' + fn)()();
+    if (typeof evaluated === 'string' && evaluated && evaluated !== 'auto') {
+      return evaluated;
+    }
+    return inferFallbackPrefix();
+  }
+
+  if ('publicPath' in snapshot && typeof snapshot.publicPath === 'string') {
+    if (snapshot.publicPath === 'auto' || snapshot.publicPath === '') {
+      return inferFallbackPrefix();
+    }
+    return snapshot.publicPath;
+  }
+
+  return inferFallbackPrefix();
+}
+
+function resolveBrowserAssetUrl(publicPath: string, file: string): string {
+  if (isAbsoluteAssetUrl(file)) {
+    return file;
+  }
+  return `${publicPath}${file}`;
+}
+
 function getTargetModuleInfo(
   id: string,
   instance?: ModuleFederation,
+  resolvedRemoteInfo?: ReturnType<typeof getLoadedRemoteInfos>,
 ):
   | {
       module: BasicProviderModuleInfo['modules'][0];
@@ -69,7 +134,8 @@ function getTargetModuleInfo(
   if (!instance) {
     return;
   }
-  const loadedRemoteInfo = getLoadedRemoteInfos(id, instance);
+  const loadedRemoteInfo =
+    resolvedRemoteInfo || getLoadedRemoteInfos(id, instance);
   if (!loadedRemoteInfo) {
     return;
   }
@@ -77,16 +143,14 @@ function getTargetModuleInfo(
   if (!snapshot) {
     return;
   }
-  const publicPath: string =
-    'publicPath' in snapshot
-      ? snapshot.publicPath
-      : 'getPublicPath' in snapshot
-        ? new Function(snapshot.getPublicPath)()
-        : '';
+  const publicPath = resolveBrowserPublicPath(snapshot);
   if (!publicPath) {
     return;
   }
-  const modules = 'modules' in snapshot ? snapshot.modules : [];
+  const modules =
+    'modules' in snapshot && Array.isArray(snapshot.modules)
+      ? snapshot.modules
+      : [];
   const targetModule = modules.find(
     (m) => m.modulePath === loadedRemoteInfo.expose,
   );
@@ -105,7 +169,10 @@ function getTargetModuleInfo(
   };
 }
 
-function collectSSRAssetDescriptors(options: IProps): SSRAssetDescriptors {
+export function collectSSRAssetDescriptors(
+  options: IProps,
+  resolvedRemoteInfo?: ReturnType<typeof getLoadedRemoteInfos>,
+): SSRAssetDescriptors {
   const {
     id,
     injectLink = true,
@@ -118,17 +185,24 @@ function collectSSRAssetDescriptors(options: IProps): SSRAssetDescriptors {
     return { scriptSrcs, stylesheetHrefs };
   }
 
-  const moduleAndPublicPath = getTargetModuleInfo(id, instance);
+  const moduleAndPublicPath = getTargetModuleInfo(
+    id,
+    instance,
+    resolvedRemoteInfo,
+  );
   if (!moduleAndPublicPath) {
     return { scriptSrcs, stylesheetHrefs };
   }
   const { module: targetModule, publicPath, remoteEntry } = moduleAndPublicPath;
   if (injectLink) {
     const seenStylesheetHrefs = new Set<string>();
-    [...targetModule.assets.css.sync, ...targetModule.assets.css.async]
+    [
+      ...(targetModule.assets?.css?.sync || []),
+      ...(targetModule.assets?.css?.async || []),
+    ]
       .sort()
       .forEach((file) => {
-        const href = `${publicPath}${file}`;
+        const href = resolveBrowserAssetUrl(publicPath, file);
         if (seenStylesheetHrefs.has(href)) {
           return;
         }
@@ -138,9 +212,9 @@ function collectSSRAssetDescriptors(options: IProps): SSRAssetDescriptors {
   }
 
   if (injectScript) {
-    scriptSrcs.push(`${publicPath}${remoteEntry}`);
-    [...targetModule.assets.js.sync].sort().forEach((file) => {
-      scriptSrcs.push(`${publicPath}${file}`);
+    scriptSrcs.push(resolveBrowserAssetUrl(publicPath, remoteEntry));
+    [...(targetModule.assets?.js?.sync || [])].sort().forEach((file) => {
+      scriptSrcs.push(resolveBrowserAssetUrl(publicPath, file));
     });
   }
 
@@ -217,6 +291,18 @@ function getServerNeedRemoteInfo(
 export function createLazyComponent<T, E extends keyof T>(
   options: CreateLazyComponentOptions<T, E>,
 ) {
+  return createLazyComponentResource(options).Component;
+}
+
+// Shared by the public lazy consumer and the unified client-only consumer.
+// Kept out of the public entry points.
+export function createLazyComponentResource<T, E extends keyof T>(
+  options: CreateLazyComponentOptions<T, E> & {
+    resolvedRemoteInfo?: ReturnType<typeof getLoadedRemoteInfos>;
+    /** Only for resources owned by one consumer mount, never a shared factory. */
+    cacheDataForMount?: boolean;
+  },
+) {
   const { instance, injectScript, injectLink } = options;
   if (!instance) {
     throw new Error('instance is required for createLazyComponent!');
@@ -267,7 +353,8 @@ export function createLazyComponent<T, E extends keyof T>(
       if (!moduleId) {
         throw new Error('moduleId is empty');
       }
-      loadedRemoteInfo = getLoadedRemoteInfos(moduleId, instance);
+      loadedRemoteInfo =
+        options.resolvedRemoteInfo || getLoadedRemoteInfos(moduleId, instance);
       if (!loadedRemoteInfo) {
         throw new Error(`can not find loaded remote('${moduleId}') info!`);
       }
@@ -286,6 +373,7 @@ export function createLazyComponent<T, E extends keyof T>(
           remoteSnapshot: loadedRemoteInfo.snapshot,
         }),
         { name: instance.name, version: instance.options.version },
+        options.dataFetchParams,
       );
       logger.debug('getData dataFetchMapKey: ', dataFetchMapKey);
       if (!dataFetchMapKey) {
@@ -320,7 +408,8 @@ export function createLazyComponent<T, E extends keyof T>(
 
   const createLoadedComponent = (m: LoadedModule) => {
     const moduleId = m && m[Symbol.for('mf_module_id')];
-    const loadedRemoteInfo = getLoadedRemoteInfos(moduleId, instance);
+    const loadedRemoteInfo =
+      options.resolvedRemoteInfo || getLoadedRemoteInfos(moduleId, instance);
     loadedRemoteInfo?.snapshot;
     const dataFetchMapKey = loadedRemoteInfo
       ? getDataFetchMapKey(
@@ -331,23 +420,37 @@ export function createLazyComponent<T, E extends keyof T>(
             remoteSnapshot: loadedRemoteInfo.snapshot,
           }),
           { name: instance.name, version: instance?.options.version },
+          options.dataFetchParams,
         )
       : undefined;
     logger.debug('LazyComponent dataFetchMapKey: ', dataFetchMapKey);
 
-    const { scriptSrcs, stylesheetHrefs } = collectSSRAssetDescriptors({
-      id: moduleId,
-      instance,
-      injectLink,
-      injectScript,
-    });
+    const { scriptSrcs, stylesheetHrefs } = collectSSRAssetDescriptors(
+      {
+        id: moduleId,
+        instance,
+        injectLink,
+        injectScript,
+      },
+      options.resolvedRemoteInfo,
+    );
     const assets = [
       ...renderScriptAssets(scriptSrcs),
       <HydratedStylesheetAssets key="stylesheets" hrefs={stylesheetHrefs} />,
     ];
 
     const Com = m[exportName] as React.FC<ComponentType>;
-    if (exportName in m && typeof Com === 'function') {
+    if (
+      exportName in m &&
+      (typeof Com === 'function' ||
+        (Com &&
+          typeof Com === 'object' &&
+          [
+            Symbol.for('react.memo'),
+            Symbol.for('react.forward_ref'),
+            Symbol.for('react.lazy'),
+          ].includes((Com as any).$$typeof)))
+    ) {
       return (props: Omit<ComponentType, 'key'> & { mfData?: unknown }) => (
         <>
           {globalThis.FEDERATION_SSR && dataFetchMapKey && (
@@ -356,7 +459,7 @@ export function createLazyComponent<T, E extends keyof T>(
               dangerouslySetInnerHTML={{
                 __html: String.raw`
                   globalThis['${DATA_FETCH_FUNCTION}'] = globalThis['${DATA_FETCH_FUNCTION}'] || [];
-                  globalThis['${DATA_FETCH_FUNCTION}'].push(['${dataFetchMapKey}',${JSON.stringify(props.mfData)}]);
+                  globalThis['${DATA_FETCH_FUNCTION}'].push([${JSON.stringify(dataFetchMapKey)},${JSON.stringify(props.mfData)}]);
                   `,
               }}
             ></script>
@@ -382,13 +485,26 @@ export function createLazyComponent<T, E extends keyof T>(
     };
   });
 
-  return (props: ComponentType) => {
+  const loadClient = async (): Promise<NoSSRLoadedState> => {
+    const data = await getNoSSRData();
+    const m = await callLoader();
+    const Component = createLoadedComponent(m);
+    return { status: 'loaded', Component, data };
+  };
+
+  let mountDataPromise: ReturnType<typeof getData> | undefined;
+  const initialData = () =>
+    options.cacheDataForMount
+      ? (mountDataPromise ||= getData(options.noSSR))
+      : getData(options.noSSR);
+
+  const Component = (props: ComponentType) => {
     const { key, ...args } = props;
 
     if (!options.noSSR) {
       return (
         <AwaitDataFetch
-          resolve={getData(options.noSSR)}
+          resolve={initialData()}
           loading={options.loading}
           delayLoading={options.delayLoading}
           errorElement={options.fallback}
@@ -404,12 +520,7 @@ export function createLazyComponent<T, E extends keyof T>(
       useEffect(() => {
         let isMounted = true;
 
-        loadPromiseRef.current ??= (async () => {
-          const data = await getNoSSRData();
-          const m = await callLoader();
-          const Component = createLoadedComponent(m);
-          return { status: 'loaded', Component, data };
-        })();
+        loadPromiseRef.current ??= loadClient();
 
         loadPromiseRef.current.then(
           (loadedState) => {
@@ -462,4 +573,5 @@ export function createLazyComponent<T, E extends keyof T>(
       return <LoadedComponent {...args} mfData={state.data} />;
     }
   };
+  return { Component, loadClient };
 }

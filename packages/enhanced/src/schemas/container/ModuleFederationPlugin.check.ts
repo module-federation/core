@@ -19,6 +19,19 @@ const t = {
       EntryRuntime: {
         anyOf: [{ enum: [!1] }, { type: 'string', minLength: 1 }],
       },
+      EarlyRuntimeOptions: {
+        type: 'object',
+        additionalProperties: !1,
+        properties: {
+          afterInit: { type: 'string', minLength: 1 },
+          filename: { type: 'string', minLength: 1 },
+          htmlInjectId: { type: 'string', minLength: 1 },
+          runtimePackages: {
+            type: 'array',
+            items: { type: 'string', minLength: 1 },
+          },
+        },
+      },
       Exposes: {
         anyOf: [
           {
@@ -45,6 +58,7 @@ const t = {
           },
           name: { type: 'string' },
           layer: { type: 'string', minLength: 1 },
+          eager: { type: 'boolean' },
         },
         required: ['import'],
       },
@@ -472,7 +486,7 @@ const t = {
               disableSnapshot: { type: 'boolean' },
               disableRemote: { type: 'boolean' },
               disableShared: { type: 'boolean' },
-              target: { enum: ['web', 'node'] },
+              target: { enum: ['web', 'node', 'webworker'] },
             },
             additionalProperties: !1,
           },
@@ -511,6 +525,7 @@ const t = {
               disableAssetsAnalyze: { type: 'boolean' },
               fileName: { type: 'string' },
               additionalData: { instanceof: 'Function' },
+              collectBridgeMetadata: { type: 'boolean' },
             },
             additionalProperties: !1,
           },
@@ -532,6 +547,13 @@ const t = {
       },
       getPublicPath: { type: 'string' },
       implementation: { type: 'string' },
+      earlyRuntime: {
+        anyOf: [
+          { type: 'boolean' },
+          { type: 'string', minLength: 1 },
+          { $ref: '#/definitions/EarlyRuntimeOptions' },
+        ],
+      },
     },
   },
   r = {
@@ -607,7 +629,7 @@ function i(
       {
         const r = l;
         for (const t in e)
-          if ('import' !== t && 'name' !== t && 'layer' !== t)
+          if ('import' !== t && 'name' !== t && 'layer' !== t && 'eager' !== t)
             return ((i.errors = [{ params: { additionalProperty: t } }]), !1);
         if (r === l) {
           if (void 0 !== e.import) {
@@ -659,7 +681,7 @@ function i(
                 return ((i.errors = [{ params: { type: 'string' } }]), !1);
               f = t === l;
             } else f = !0;
-            if (f)
+            if (f) {
               if (void 0 !== e.layer) {
                 let t = e.layer;
                 const r = l;
@@ -670,6 +692,14 @@ function i(
                 }
                 f = r === l;
               } else f = !0;
+              if (f)
+                if (void 0 !== e.eager) {
+                  const t = l;
+                  if ('boolean' != typeof e.eager)
+                    return ((i.errors = [{ params: { type: 'boolean' } }]), !1);
+                  f = t === l;
+                } else f = !0;
+            }
           }
         }
       }
@@ -3743,9 +3773,9 @@ function D(
                                                     : u.push(e),
                                                     c++);
                                                 }
-                                                var T = r === c;
-                                              } else T = !0;
-                                              if (T) {
+                                                var L = r === c;
+                                              } else L = !0;
+                                              if (L) {
                                                 if (void 0 !== e.consumeTypes) {
                                                   let r = e.consumeTypes;
                                                   const n = c,
@@ -3763,8 +3793,8 @@ function D(
                                                       : u.push(e),
                                                       c++);
                                                   }
-                                                  var L = i === c;
-                                                  if (((o = o || L), !o)) {
+                                                  var R = i === c;
+                                                  if (((o = o || R), !o)) {
                                                     const e = c;
                                                     if (c === e)
                                                       if (
@@ -3791,9 +3821,9 @@ function D(
                                                               : u.push(e),
                                                               c++);
                                                           }
-                                                          var E = e === c;
-                                                        } else E = !0;
-                                                        if (E) {
+                                                          var T = e === c;
+                                                        } else T = !0;
+                                                        if (T) {
                                                           if (
                                                             void 0 !==
                                                             r.abortOnError
@@ -3813,9 +3843,9 @@ function D(
                                                                 : u.push(e),
                                                                 c++);
                                                             }
-                                                            E = e === c;
-                                                          } else E = !0;
-                                                          if (E) {
+                                                            T = e === c;
+                                                          } else T = !0;
+                                                          if (T) {
                                                             if (
                                                               void 0 !==
                                                               r.remoteTypesFolder
@@ -3835,9 +3865,9 @@ function D(
                                                                   : u.push(e),
                                                                   c++);
                                                               }
-                                                              E = e === c;
-                                                            } else E = !0;
-                                                            if (E) {
+                                                              T = e === c;
+                                                            } else T = !0;
+                                                            if (T) {
                                                               if (
                                                                 void 0 !==
                                                                 r.deleteTypesFolder
@@ -3857,9 +3887,9 @@ function D(
                                                                     : u.push(e),
                                                                     c++);
                                                                 }
-                                                                E = e === c;
-                                                              } else E = !0;
-                                                              if (E) {
+                                                                T = e === c;
+                                                              } else T = !0;
+                                                              if (T) {
                                                                 if (
                                                                   void 0 !==
                                                                   r.maxRetries
@@ -3883,9 +3913,9 @@ function D(
                                                                         ),
                                                                       c++);
                                                                   }
-                                                                  E = e === c;
-                                                                } else E = !0;
-                                                                if (E) {
+                                                                  T = e === c;
+                                                                } else T = !0;
+                                                                if (T) {
                                                                   if (
                                                                     void 0 !==
                                                                     r.consumeAPITypes
@@ -3912,9 +3942,9 @@ function D(
                                                                           ),
                                                                         c++);
                                                                     }
-                                                                    E = e === c;
-                                                                  } else E = !0;
-                                                                  if (E) {
+                                                                    T = e === c;
+                                                                  } else T = !0;
+                                                                  if (T) {
                                                                     if (
                                                                       void 0 !==
                                                                       r.runtimePkgs
@@ -3990,11 +4020,11 @@ function D(
                                                                               ),
                                                                             c++);
                                                                         }
-                                                                      E =
+                                                                      T =
                                                                         t === c;
                                                                     } else
-                                                                      E = !0;
-                                                                    if (E) {
+                                                                      T = !0;
+                                                                    if (T) {
                                                                       if (
                                                                         void 0 !==
                                                                         r.remoteTypeUrls
@@ -4030,13 +4060,13 @@ function D(
                                                                               ),
                                                                             c++);
                                                                         }
-                                                                        var R =
+                                                                        var E =
                                                                           o ===
                                                                           c;
                                                                         if (
                                                                           ((s =
                                                                             s ||
-                                                                            R),
+                                                                            E),
                                                                           !s)
                                                                         ) {
                                                                           const t =
@@ -4165,14 +4195,14 @@ function D(
                                                                                                 ),
                                                                                               c++);
                                                                                           }
-                                                                                          var C =
+                                                                                          var I =
                                                                                             e ===
                                                                                             c;
                                                                                         } else
-                                                                                          C =
+                                                                                          I =
                                                                                             !0;
                                                                                         if (
-                                                                                          C
+                                                                                          I
                                                                                         ) {
                                                                                           if (
                                                                                             void 0 !==
@@ -4202,14 +4232,14 @@ function D(
                                                                                                   ),
                                                                                                 c++);
                                                                                             }
-                                                                                            C =
+                                                                                            I =
                                                                                               e ===
                                                                                               c;
                                                                                           } else
-                                                                                            C =
+                                                                                            I =
                                                                                               !0;
                                                                                           if (
-                                                                                            C
+                                                                                            I
                                                                                           )
                                                                                             if (
                                                                                               void 0 !==
@@ -4239,11 +4269,11 @@ function D(
                                                                                                     ),
                                                                                                   c++);
                                                                                               }
-                                                                                              C =
+                                                                                              I =
                                                                                                 e ===
                                                                                                 c;
                                                                                             } else
-                                                                                              C =
+                                                                                              I =
                                                                                                 !0;
                                                                                         }
                                                                                       }
@@ -4292,12 +4322,12 @@ function D(
                                                                                   ),
                                                                                 c++);
                                                                             }
-                                                                          ((R =
+                                                                          ((E =
                                                                             t ===
                                                                             c),
                                                                             (s =
                                                                               s ||
-                                                                              R));
+                                                                              E));
                                                                         }
                                                                         if (s)
                                                                           ((c =
@@ -4326,12 +4356,12 @@ function D(
                                                                               ),
                                                                             c++);
                                                                         }
-                                                                        E =
+                                                                        T =
                                                                           t ===
                                                                           c;
                                                                       } else
-                                                                        E = !0;
-                                                                      if (E) {
+                                                                        T = !0;
+                                                                      if (T) {
                                                                         if (
                                                                           void 0 !==
                                                                           r.timeout
@@ -4360,13 +4390,13 @@ function D(
                                                                                 ),
                                                                               c++);
                                                                           }
-                                                                          E =
+                                                                          T =
                                                                             e ===
                                                                             c;
                                                                         } else
-                                                                          E =
+                                                                          T =
                                                                             !0;
-                                                                        if (E) {
+                                                                        if (T) {
                                                                           if (
                                                                             void 0 !==
                                                                             r.family
@@ -4409,13 +4439,13 @@ function D(
                                                                                   ),
                                                                                 c++);
                                                                             }
-                                                                            E =
+                                                                            T =
                                                                               n ===
                                                                               c;
                                                                           } else
-                                                                            E =
+                                                                            T =
                                                                               !0;
-                                                                          if (E)
+                                                                          if (T)
                                                                             if (
                                                                               void 0 !==
                                                                               r.typesOnBuild
@@ -4444,11 +4474,11 @@ function D(
                                                                                     ),
                                                                                   c++);
                                                                               }
-                                                                              E =
+                                                                              T =
                                                                                 e ===
                                                                                 c;
                                                                             } else
-                                                                              E =
+                                                                              T =
                                                                                 !0;
                                                                         }
                                                                       }
@@ -4470,8 +4500,8 @@ function D(
                                                           : u.push(e),
                                                           c++);
                                                       }
-                                                    ((L = e === c),
-                                                      (o = o || L));
+                                                    ((R = e === c),
+                                                      (o = o || R));
                                                   }
                                                   if (o)
                                                     ((c = s),
@@ -4486,9 +4516,9 @@ function D(
                                                       : u.push(e),
                                                       c++);
                                                   }
-                                                  T = n === c;
-                                                } else T = !0;
-                                                if (T) {
+                                                  L = n === c;
+                                                } else L = !0;
+                                                if (L) {
                                                   if (
                                                     void 0 !== e.tsConfigPath
                                                   ) {
@@ -4507,9 +4537,9 @@ function D(
                                                         : u.push(e),
                                                         c++);
                                                     }
-                                                    T = t === c;
-                                                  } else T = !0;
-                                                  if (T) {
+                                                    L = t === c;
+                                                  } else L = !0;
+                                                  if (L) {
                                                     if (
                                                       void 0 !== e.extraOptions
                                                     ) {
@@ -4530,9 +4560,9 @@ function D(
                                                           : u.push(e),
                                                           c++);
                                                       }
-                                                      T = r === c;
-                                                    } else T = !0;
-                                                    if (T) {
+                                                      L = r === c;
+                                                    } else L = !0;
+                                                    if (L) {
                                                       if (
                                                         void 0 !==
                                                         e.implementation
@@ -4552,9 +4582,9 @@ function D(
                                                             : u.push(e),
                                                             c++);
                                                         }
-                                                        T = t === c;
-                                                      } else T = !0;
-                                                      if (T) {
+                                                        L = t === c;
+                                                      } else L = !0;
+                                                      if (L) {
                                                         if (void 0 !== e.cwd) {
                                                           const t = c;
                                                           if (
@@ -4571,9 +4601,9 @@ function D(
                                                               : u.push(e),
                                                               c++);
                                                           }
-                                                          T = t === c;
-                                                        } else T = !0;
-                                                        if (T)
+                                                          L = t === c;
+                                                        } else L = !0;
+                                                        if (L)
                                                           if (
                                                             void 0 !==
                                                             e.displayErrorInTerminal
@@ -4593,8 +4623,8 @@ function D(
                                                                 : u.push(e),
                                                                 c++);
                                                             }
-                                                            T = t === c;
-                                                          } else T = !0;
+                                                            L = t === c;
+                                                          } else L = !0;
                                                       }
                                                     }
                                                   }
@@ -4769,9 +4799,9 @@ function D(
                                                                 ]),
                                                                 !1
                                                               );
-                                                            var I = e === c;
-                                                          } else I = !0;
-                                                          if (I) {
+                                                            var C = e === c;
+                                                          } else C = !0;
+                                                          if (C) {
                                                             if (
                                                               void 0 !==
                                                               r.disableRemote
@@ -4791,9 +4821,9 @@ function D(
                                                                   ]),
                                                                   !1
                                                                 );
-                                                              I = e === c;
-                                                            } else I = !0;
-                                                            if (I) {
+                                                              C = e === c;
+                                                            } else C = !0;
+                                                            if (C) {
                                                               if (
                                                                 void 0 !==
                                                                 r.disableShared
@@ -4815,9 +4845,9 @@ function D(
                                                                       ]),
                                                                     !1
                                                                   );
-                                                                I = e === c;
-                                                              } else I = !0;
-                                                              if (I)
+                                                                C = e === c;
+                                                              } else C = !0;
+                                                              if (C)
                                                                 if (
                                                                   void 0 !==
                                                                   r.target
@@ -4828,7 +4858,10 @@ function D(
                                                                   if (
                                                                     'web' !==
                                                                       e &&
-                                                                    'node' !== e
+                                                                    'node' !==
+                                                                      e &&
+                                                                    'webworker' !==
+                                                                      e
                                                                   )
                                                                     return (
                                                                       (D.errors =
@@ -4850,8 +4883,8 @@ function D(
                                                                         ]),
                                                                       !1
                                                                     );
-                                                                  I = n === c;
-                                                                } else I = !0;
+                                                                  C = n === c;
+                                                                } else C = !0;
                                                             }
                                                           }
                                                         }
@@ -4988,8 +5021,8 @@ function D(
                                                     : u.push(e),
                                                     c++);
                                                 }
-                                                var V = s === c;
-                                                if (((n = n || V), !n)) {
+                                                var w = s === c;
+                                                if (((n = n || w), !n)) {
                                                   const t = c;
                                                   if (c === t)
                                                     if (
@@ -5039,9 +5072,9 @@ function D(
                                                               : u.push(e),
                                                               c++);
                                                           }
-                                                          var w = t === c;
-                                                        } else w = !0;
-                                                        if (w) {
+                                                          var V = t === c;
+                                                        } else V = !0;
+                                                        if (V) {
                                                           if (
                                                             void 0 !==
                                                             e.disableHotTypesReload
@@ -5061,9 +5094,9 @@ function D(
                                                                 : u.push(e),
                                                                 c++);
                                                             }
-                                                            w = t === c;
-                                                          } else w = !0;
-                                                          if (w)
+                                                            V = t === c;
+                                                          } else V = !0;
+                                                          if (V)
                                                             if (
                                                               void 0 !==
                                                               e.disableDynamicRemoteTypeHints
@@ -5083,8 +5116,8 @@ function D(
                                                                   : u.push(e),
                                                                   c++);
                                                               }
-                                                              w = t === c;
-                                                            } else w = !0;
+                                                              V = t === c;
+                                                            } else V = !0;
                                                         }
                                                       }
                                                     } else {
@@ -5098,7 +5131,7 @@ function D(
                                                         : u.push(e),
                                                         c++);
                                                     }
-                                                  ((V = t === c), (n = n || V));
+                                                  ((w = t === c), (n = n || w));
                                                 }
                                                 if (!n) {
                                                   const e = { params: {} };
@@ -5153,6 +5186,8 @@ function D(
                                                               t &&
                                                             'fileName' !== t &&
                                                             'additionalData' !==
+                                                              t &&
+                                                            'collectBridgeMetadata' !==
                                                               t
                                                           ) {
                                                             const e = {
@@ -5233,7 +5268,7 @@ function D(
                                                                 }
                                                                 N = t === c;
                                                               } else N = !0;
-                                                              if (N)
+                                                              if (N) {
                                                                 if (
                                                                   void 0 !==
                                                                   e.additionalData
@@ -5260,6 +5295,36 @@ function D(
                                                                   }
                                                                   N = t === c;
                                                                 } else N = !0;
+                                                                if (N)
+                                                                  if (
+                                                                    void 0 !==
+                                                                    e.collectBridgeMetadata
+                                                                  ) {
+                                                                    const t = c;
+                                                                    if (
+                                                                      'boolean' !=
+                                                                      typeof e.collectBridgeMetadata
+                                                                    ) {
+                                                                      const e =
+                                                                        {
+                                                                          params:
+                                                                            {
+                                                                              type: 'boolean',
+                                                                            },
+                                                                        };
+                                                                      (null ===
+                                                                      u
+                                                                        ? (u = [
+                                                                            e,
+                                                                          ])
+                                                                        : u.push(
+                                                                            e,
+                                                                          ),
+                                                                        c++);
+                                                                    }
+                                                                    N = t === c;
+                                                                  } else N = !0;
+                                                              }
                                                             }
                                                           }
                                                         }
@@ -5397,11 +5462,11 @@ function D(
                                                                           ),
                                                                         c++);
                                                                     }
-                                                                    var U =
+                                                                    var M =
                                                                       e === c;
                                                                   }
                                                                   if (
-                                                                    U &&
+                                                                    M &&
                                                                     e > 1
                                                                   ) {
                                                                     let e =
@@ -5432,7 +5497,7 @@ function D(
                                                                           ),
                                                                         c++);
                                                                     }
-                                                                    U = r === c;
+                                                                    M = r === c;
                                                                   }
                                                                 }
                                                               else {
@@ -5497,7 +5562,7 @@ function D(
                                                         );
                                                       b = e === c;
                                                     } else b = !0;
-                                                    if (b)
+                                                    if (b) {
                                                       if (
                                                         void 0 !==
                                                         o.implementation
@@ -5519,6 +5584,440 @@ function D(
                                                           );
                                                         b = e === c;
                                                       } else b = !0;
+                                                      if (b)
+                                                        if (
+                                                          void 0 !==
+                                                          o.earlyRuntime
+                                                        ) {
+                                                          let e =
+                                                            o.earlyRuntime;
+                                                          const t = c,
+                                                            r = c;
+                                                          let n = !1;
+                                                          const s = c;
+                                                          if (
+                                                            'boolean' !=
+                                                            typeof e
+                                                          ) {
+                                                            const e = {
+                                                              params: {
+                                                                type: 'boolean',
+                                                              },
+                                                            };
+                                                            (null === u
+                                                              ? (u = [e])
+                                                              : u.push(e),
+                                                              c++);
+                                                          }
+                                                          var U = s === c;
+                                                          if (
+                                                            ((n = n || U), !n)
+                                                          ) {
+                                                            const t = c;
+                                                            if (c === t)
+                                                              if (
+                                                                'string' ==
+                                                                typeof e
+                                                              ) {
+                                                                if (
+                                                                  e.length < 1
+                                                                ) {
+                                                                  const e = {
+                                                                    params: {},
+                                                                  };
+                                                                  (null === u
+                                                                    ? (u = [e])
+                                                                    : u.push(e),
+                                                                    c++);
+                                                                }
+                                                              } else {
+                                                                const e = {
+                                                                  params: {
+                                                                    type: 'string',
+                                                                  },
+                                                                };
+                                                                (null === u
+                                                                  ? (u = [e])
+                                                                  : u.push(e),
+                                                                  c++);
+                                                              }
+                                                            if (
+                                                              ((U = t === c),
+                                                              (n = n || U),
+                                                              !n)
+                                                            ) {
+                                                              const t = c;
+                                                              if (c == c)
+                                                                if (
+                                                                  e &&
+                                                                  'object' ==
+                                                                    typeof e &&
+                                                                  !Array.isArray(
+                                                                    e,
+                                                                  )
+                                                                ) {
+                                                                  const t = c;
+                                                                  for (const t in e)
+                                                                    if (
+                                                                      'afterInit' !==
+                                                                        t &&
+                                                                      'filename' !==
+                                                                        t &&
+                                                                      'htmlInjectId' !==
+                                                                        t &&
+                                                                      'runtimePackages' !==
+                                                                        t
+                                                                    ) {
+                                                                      const e =
+                                                                        {
+                                                                          params:
+                                                                            {
+                                                                              additionalProperty:
+                                                                                t,
+                                                                            },
+                                                                        };
+                                                                      (null ===
+                                                                      u
+                                                                        ? (u = [
+                                                                            e,
+                                                                          ])
+                                                                        : u.push(
+                                                                            e,
+                                                                          ),
+                                                                        c++);
+                                                                      break;
+                                                                    }
+                                                                  if (t === c) {
+                                                                    if (
+                                                                      void 0 !==
+                                                                      e.afterInit
+                                                                    ) {
+                                                                      let t =
+                                                                        e.afterInit;
+                                                                      const r =
+                                                                        c;
+                                                                      if (
+                                                                        c === r
+                                                                      )
+                                                                        if (
+                                                                          'string' ==
+                                                                          typeof t
+                                                                        ) {
+                                                                          if (
+                                                                            t.length <
+                                                                            1
+                                                                          ) {
+                                                                            const e =
+                                                                              {
+                                                                                params:
+                                                                                  {},
+                                                                              };
+                                                                            (null ===
+                                                                            u
+                                                                              ? (u =
+                                                                                  [
+                                                                                    e,
+                                                                                  ])
+                                                                              : u.push(
+                                                                                  e,
+                                                                                ),
+                                                                              c++);
+                                                                          }
+                                                                        } else {
+                                                                          const e =
+                                                                            {
+                                                                              params:
+                                                                                {
+                                                                                  type: 'string',
+                                                                                },
+                                                                            };
+                                                                          (null ===
+                                                                          u
+                                                                            ? (u =
+                                                                                [
+                                                                                  e,
+                                                                                ])
+                                                                            : u.push(
+                                                                                e,
+                                                                              ),
+                                                                            c++);
+                                                                        }
+                                                                      var B =
+                                                                        r === c;
+                                                                    } else
+                                                                      B = !0;
+                                                                    if (B) {
+                                                                      if (
+                                                                        void 0 !==
+                                                                        e.filename
+                                                                      ) {
+                                                                        let t =
+                                                                          e.filename;
+                                                                        const r =
+                                                                          c;
+                                                                        if (
+                                                                          c ===
+                                                                          r
+                                                                        )
+                                                                          if (
+                                                                            'string' ==
+                                                                            typeof t
+                                                                          ) {
+                                                                            if (
+                                                                              t.length <
+                                                                              1
+                                                                            ) {
+                                                                              const e =
+                                                                                {
+                                                                                  params:
+                                                                                    {},
+                                                                                };
+                                                                              (null ===
+                                                                              u
+                                                                                ? (u =
+                                                                                    [
+                                                                                      e,
+                                                                                    ])
+                                                                                : u.push(
+                                                                                    e,
+                                                                                  ),
+                                                                                c++);
+                                                                            }
+                                                                          } else {
+                                                                            const e =
+                                                                              {
+                                                                                params:
+                                                                                  {
+                                                                                    type: 'string',
+                                                                                  },
+                                                                              };
+                                                                            (null ===
+                                                                            u
+                                                                              ? (u =
+                                                                                  [
+                                                                                    e,
+                                                                                  ])
+                                                                              : u.push(
+                                                                                  e,
+                                                                                ),
+                                                                              c++);
+                                                                          }
+                                                                        B =
+                                                                          r ===
+                                                                          c;
+                                                                      } else
+                                                                        B = !0;
+                                                                      if (B) {
+                                                                        if (
+                                                                          void 0 !==
+                                                                          e.htmlInjectId
+                                                                        ) {
+                                                                          let t =
+                                                                            e.htmlInjectId;
+                                                                          const r =
+                                                                            c;
+                                                                          if (
+                                                                            c ===
+                                                                            r
+                                                                          )
+                                                                            if (
+                                                                              'string' ==
+                                                                              typeof t
+                                                                            ) {
+                                                                              if (
+                                                                                t.length <
+                                                                                1
+                                                                              ) {
+                                                                                const e =
+                                                                                  {
+                                                                                    params:
+                                                                                      {},
+                                                                                  };
+                                                                                (null ===
+                                                                                u
+                                                                                  ? (u =
+                                                                                      [
+                                                                                        e,
+                                                                                      ])
+                                                                                  : u.push(
+                                                                                      e,
+                                                                                    ),
+                                                                                  c++);
+                                                                              }
+                                                                            } else {
+                                                                              const e =
+                                                                                {
+                                                                                  params:
+                                                                                    {
+                                                                                      type: 'string',
+                                                                                    },
+                                                                                };
+                                                                              (null ===
+                                                                              u
+                                                                                ? (u =
+                                                                                    [
+                                                                                      e,
+                                                                                    ])
+                                                                                : u.push(
+                                                                                    e,
+                                                                                  ),
+                                                                                c++);
+                                                                            }
+                                                                          B =
+                                                                            r ===
+                                                                            c;
+                                                                        } else
+                                                                          B =
+                                                                            !0;
+                                                                        if (B)
+                                                                          if (
+                                                                            void 0 !==
+                                                                            e.runtimePackages
+                                                                          ) {
+                                                                            let t =
+                                                                              e.runtimePackages;
+                                                                            const r =
+                                                                              c;
+                                                                            if (
+                                                                              c ===
+                                                                              r
+                                                                            )
+                                                                              if (
+                                                                                Array.isArray(
+                                                                                  t,
+                                                                                )
+                                                                              ) {
+                                                                                const e =
+                                                                                  t.length;
+                                                                                for (
+                                                                                  let r = 0;
+                                                                                  r <
+                                                                                  e;
+                                                                                  r++
+                                                                                ) {
+                                                                                  let e =
+                                                                                    t[
+                                                                                      r
+                                                                                    ];
+                                                                                  const n =
+                                                                                    c;
+                                                                                  if (
+                                                                                    c ===
+                                                                                    n
+                                                                                  )
+                                                                                    if (
+                                                                                      'string' ==
+                                                                                      typeof e
+                                                                                    ) {
+                                                                                      if (
+                                                                                        e.length <
+                                                                                        1
+                                                                                      ) {
+                                                                                        const e =
+                                                                                          {
+                                                                                            params:
+                                                                                              {},
+                                                                                          };
+                                                                                        (null ===
+                                                                                        u
+                                                                                          ? (u =
+                                                                                              [
+                                                                                                e,
+                                                                                              ])
+                                                                                          : u.push(
+                                                                                              e,
+                                                                                            ),
+                                                                                          c++);
+                                                                                      }
+                                                                                    } else {
+                                                                                      const e =
+                                                                                        {
+                                                                                          params:
+                                                                                            {
+                                                                                              type: 'string',
+                                                                                            },
+                                                                                        };
+                                                                                      (null ===
+                                                                                      u
+                                                                                        ? (u =
+                                                                                            [
+                                                                                              e,
+                                                                                            ])
+                                                                                        : u.push(
+                                                                                            e,
+                                                                                          ),
+                                                                                        c++);
+                                                                                    }
+                                                                                  if (
+                                                                                    n !==
+                                                                                    c
+                                                                                  )
+                                                                                    break;
+                                                                                }
+                                                                              } else {
+                                                                                const e =
+                                                                                  {
+                                                                                    params:
+                                                                                      {
+                                                                                        type: 'array',
+                                                                                      },
+                                                                                  };
+                                                                                (null ===
+                                                                                u
+                                                                                  ? (u =
+                                                                                      [
+                                                                                        e,
+                                                                                      ])
+                                                                                  : u.push(
+                                                                                      e,
+                                                                                    ),
+                                                                                  c++);
+                                                                              }
+                                                                            B =
+                                                                              r ===
+                                                                              c;
+                                                                          } else
+                                                                            B =
+                                                                              !0;
+                                                                      }
+                                                                    }
+                                                                  }
+                                                                } else {
+                                                                  const e = {
+                                                                    params: {
+                                                                      type: 'object',
+                                                                    },
+                                                                  };
+                                                                  (null === u
+                                                                    ? (u = [e])
+                                                                    : u.push(e),
+                                                                    c++);
+                                                                }
+                                                              ((U = t === c),
+                                                                (n = n || U));
+                                                            }
+                                                          }
+                                                          if (!n) {
+                                                            const e = {
+                                                              params: {},
+                                                            };
+                                                            return (
+                                                              null === u
+                                                                ? (u = [e])
+                                                                : u.push(e),
+                                                              c++,
+                                                              (D.errors = u),
+                                                              !1
+                                                            );
+                                                          }
+                                                          ((c = r),
+                                                            null !== u &&
+                                                              (r
+                                                                ? (u.length = r)
+                                                                : (u = null)),
+                                                            (b = t === c));
+                                                        } else b = !0;
+                                                    }
                                                   }
                                                 }
                                               }

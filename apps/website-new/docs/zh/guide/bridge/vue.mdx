@@ -1,0 +1,159 @@
+import Collapse from '@components/Collapse';
+
+# Vue 3 Bridge
+
+> NPM 包：`@module-federation/bridge-vue3`
+
+`@module-federation/bridge-vue3` 为 Vue 3 提供独立 `Vue.App` 实例的桥接导出与远程模块挂载能力：
+
+- `createBridgeComponent`：将单个 Vue 3 组件或带 Vue Router 的完整应用包装为远程 Bridge 模块；
+- `createRemoteAppComponent`：在 Vue 3 宿主中挂载远程 Bridge 模块（支持 Vue 3 或跨框架的 React Bridge 模块）。
+
+## 安装
+
+import { PackageManagerTabs } from '@theme';
+
+<PackageManagerTabs
+  command={{
+    npm: 'npm install @module-federation/bridge-vue3 @module-federation/enhanced',
+    yarn: 'yarn add @module-federation/bridge-vue3 @module-federation/enhanced',
+    pnpm: 'pnpm add @module-federation/bridge-vue3 @module-federation/enhanced',
+  }}
+/>
+
+## 导出组件或应用
+
+使用 `createBridgeComponent` 包装根组件；如果导出的是带路由的应用或需要安装 Vue 插件，可在 `appOptions` 中配置 `app` 实例并返回 `{ router }`：
+
+```ts title="src/export-app.ts"
+import { createBridgeComponent } from '@module-federation/bridge-vue3';
+import App from './App.vue';
+import router from './router';
+import customPlugin from './plugins/custom-vue-plugin';
+
+export default createBridgeComponent({
+  rootComponent: App,
+  appOptions: ({ app }) => {
+    app.use(customPlugin);
+    return { router };
+  },
+});
+```
+
+在构建工具的 Module Federation 插件中暴露该模块：
+
+```ts title="rsbuild.config.ts"
+import { defineConfig } from '@rsbuild/core';
+import { pluginModuleFederation } from '@module-federation/rsbuild-plugin';
+
+export default defineConfig({
+  plugins: [
+    pluginModuleFederation({
+      name: 'remote1',
+      exposes: {
+        './export-app': './src/export-app.ts',
+      },
+      shared: ['vue', 'vue-router'],
+    }),
+  ],
+});
+```
+
+## 加载远程模块
+
+在宿主中配置 `remotes` 后，通过 `createRemoteAppComponent` 搭配 `loadRemote` 加载并挂载：
+
+```ts title="src/router.ts"
+import { createRouter, createWebHistory } from 'vue-router';
+import { createRemoteAppComponent } from '@module-federation/bridge-vue3';
+import { loadRemote } from '@module-federation/enhanced/runtime';
+import Home from './views/Home.vue';
+
+const Remote1 = createRemoteAppComponent({
+  loader: () => loadRemote('remote1/export-app'),
+  rootAttrs: { class: 'remote-container' },
+});
+
+export default createRouter({
+  history: createWebHistory(),
+  routes: [
+    { path: '/', component: Home },
+    { path: '/remote1/:pathMatch(.*)*', component: Remote1 },
+  ],
+});
+```
+
+## API
+
+### createBridgeComponent
+
+```ts
+createBridgeComponent(options: BridgeInfo): BridgeProvider
+```
+
+**参数**
+
+| 参数 | 类型 | 必填 | 说明 |
+| :--- | :--- | :--- | :--- |
+| `rootComponent` | `VueComponent` | 是 | 要挂载的 Vue 根组件 |
+| `appOptions` | `(params: { app, basename?, memoryRoute? }) => { router?: Router } \| void` | 否 | 为独立创建的 `Vue.App` 实例注册插件、指令并返回路由实例 |
+
+**返回值**
+
+返回 Bridge Provider 工厂函数，包含 `render(info)` 与 `destroy({ dom })` 生命周期。
+
+### createRemoteAppComponent
+
+```ts
+createRemoteAppComponent<T, E extends keyof T>(options): DefineComponent
+```
+
+**参数**
+
+| 参数 | 类型 | 默认值 | 说明 |
+| :--- | :--- | :--- | :--- |
+| `loader` | `() => Promise<T>` | 必填 | 加载远程模块的函数，如 `() => loadRemote('remote1/export-app')` |
+| `export` | `string` | `'default'` | 指定远程模块导出名称 |
+| `asyncComponentOptions` | `Omit<AsyncComponentOptions, 'loader'>` | `undefined` | 透传给 Vue `defineAsyncComponent` 的异步加载选项 |
+| `rootAttrs` | `Record<string, unknown>` | `undefined` | 绑定到远程挂载根容器 DOM 节点上的属性 |
+
+**返回值**
+
+返回一个 Vue 组件，支持传入 `basename`、`memoryRoute` 及透传业务 Props。
+
+<Collapse title="完整类型定义">
+
+```ts
+function createBridgeComponent(bridgeInfo: {
+  rootComponent: VueComponent;
+  appOptions?: (params: {
+    app: Vue.App<VueComponent>;
+    basename?: string;
+    memoryRoute?: { entryPath: string };
+    [key: string]: any;
+  }) => { router?: Router } | void;
+}): () => {
+  render(info: {
+    name?: string;
+    basename?: string;
+    memoryRoute?: { entryPath: string };
+    dom?: HTMLElement;
+  }): void;
+  destroy(info: { dom: HTMLElement }): void;
+};
+
+function createRemoteAppComponent<T, E extends keyof T>(options: {
+  loader: () => Promise<T>;
+  export?: E;
+  asyncComponentOptions?: Omit<AsyncComponentOptions, 'loader'>;
+  rootAttrs?: Record<string, unknown>;
+}): (props: {
+  basename?: string;
+  memoryRoute?: { entryPath: string };
+  [key: string]: unknown;
+}) => DefineComponent;
+```
+
+</Collapse>
+
+完整跨框架与路由联动示例可参考 [router-demo 示例仓库](https://github.com/module-federation/core/tree/main/apps/router-demo)。

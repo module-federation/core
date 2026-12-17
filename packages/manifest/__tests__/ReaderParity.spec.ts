@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { Configuration, Stats } from 'webpack';
 import { StatsPlugin } from '../src/StatsPlugin';
+import { setCompilationBuildVersion } from '../src/buildVersion';
 
 // The graph collector has no public switch. Wrap it so a build can run the
 // stats reader instead, and so a test can check which reader produced a row.
@@ -672,6 +673,12 @@ async function emit(
       ...(fixture.plugins?.(directory) || []),
     ],
   });
+  compiler.hooks.thisCompilation.tap(
+    { name: 'TestBuildVersion', stage: -1000 },
+    (compilation) => {
+      setCompilationBuildVersion(compilation, 'test-build-version');
+    },
+  );
   new StatsPlugin(options, { pluginVersion: 'test', bundler: 'webpack' }).apply(
     compiler,
   );

@@ -35,6 +35,10 @@ export interface ExposesConfig {
    * Layer in which to build the exposed module.
    */
   layer?: string;
+  /**
+   * Include the exposed module eagerly inside the container remote entry chunk.
+   */
+  eager?: boolean;
 }
 
 /**
@@ -346,6 +350,11 @@ export interface AdditionalDataOptions {
 export interface PluginManifestOptions {
   filePath?: string;
   disableAssetsAnalyze?: boolean;
+  /**
+   * Statically analyze exposed modules for Bridge / Service App exports (`render: 'bridge'`, `isService`).
+   * @default false
+   */
+  collectBridgeMetadata?: boolean;
   fileName?: string;
   additionalData?: (
     options: AdditionalDataOptions,
@@ -510,7 +519,7 @@ export interface ModuleFederationPluginOptions {
       /**
        * Target environment for the build
        */
-      target?: 'web' | 'node';
+      target?: 'web' | 'node' | 'webworker';
     };
   };
   bridge?: {
@@ -552,6 +561,23 @@ export interface ModuleFederationPluginOptions {
   injectTreeShakingUsedExports?: boolean;
   treeShakingSharedExcludePlugins?: string[];
   treeShakingSharedPlugins?: string[];
+  /**
+   * Bundle `@module-federation/runtime` into an early HTML script, externalize it
+   * from the main application entry, and initialize the federation instance before
+   * the main app runs.
+   */
+  earlyRuntime?: boolean | string | EarlyRuntimeOptions;
+}
+
+export interface EarlyRuntimeOptions {
+  /** Module path whose default export runs synchronously after the early federation instance is created. */
+  afterInit?: string;
+  /** Output filename for the early runtime asset (supports bundler filename placeholders such as `[contenthash:8]`). */
+  filename?: string;
+  /** Replaces `<template id="..."></template>` in emitted HTML with the early runtime script tag. */
+  htmlInjectId?: string;
+  /** Additional runtime package specifiers externalized from the main compilation onto the early runtime global. */
+  runtimePackages?: string[];
 }
 
 export type SharedStrategy = 'version-first' | 'loaded-first';

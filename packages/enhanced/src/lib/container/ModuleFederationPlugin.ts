@@ -5,11 +5,16 @@
 
 'use strict';
 import { DtsPlugin } from '@module-federation/dts-plugin';
-import { ContainerManager, utils } from '@module-federation/managers';
-import { StatsPlugin } from '@module-federation/manifest';
+import { ContainerManager } from '@module-federation/managers';
+import {
+  EarlyRuntimePlugin,
+  ExposeEagerPlugin,
+  StatsPlugin,
+  getFederationBuildIdentifier,
+  normalizeEarlyRuntimeOption,
+} from '@module-federation/manifest';
 import {
   bindLoggerToCompiler,
-  composeKeyWithSeparator,
   type moduleFederationPlugin,
   infrastructureLogger,
 } from '@module-federation/sdk';
@@ -106,9 +111,8 @@ class ModuleFederationPlugin implements WebpackPluginInstance {
     ).length;
 
     if (name && MFPluginNum < 2) {
-      definePluginOptions['FEDERATION_BUILD_IDENTIFIER'] = JSON.stringify(
-        composeKeyWithSeparator(name, utils.getBuildVersion()),
-      );
+      definePluginOptions['FEDERATION_BUILD_IDENTIFIER'] =
+        getFederationBuildIdentifier(compiler, name);
     }
 
     const disableSnapshot = experiments?.optimization?.disableSnapshot ?? false;
@@ -146,9 +150,14 @@ class ModuleFederationPlugin implements WebpackPluginInstance {
       const manualTarget = experiments.optimization.target as
         | 'web'
         | 'node'
+        | 'webworker'
         | undefined;
       // Ensure the target is one of the expected values before setting
-      if (manualTarget === 'web' || manualTarget === 'node') {
+      if (
+        manualTarget === 'web' ||
+        manualTarget === 'node' ||
+        manualTarget === 'webworker'
+      ) {
         definePluginOptions['ENV_TARGET'] = JSON.stringify(manualTarget);
       }
     }
@@ -224,15 +233,19 @@ class ModuleFederationPlugin implements WebpackPluginInstance {
       remoteType as moduleFederationPlugin.ExternalsType;
 
     let disableManifest = options.manifest === false;
+    let eagerExposeEntries: Array<{ exposeKey: string; requests: string[] }> =
+      [];
     if (useContainerPlugin) {
       ContainerPlugin.patchChunkSplit(compiler, name);
-    }
-    this._patchBundlerConfig(compiler);
-    if (!disableManifest && useContainerPlugin) {
       try {
         const containerManager = new ContainerManager();
         containerManager.init(options);
-        options.exposes = containerManager.containerPluginExposesOptions;
+        eagerExposeEntries = containerManager.eagerExposeEntries;
+        if (!disableManifest) {
+          options.exposes = containerManager.containerPluginExposesOptions;
+        } else if (eagerExposeEntries.length > 0) {
+          options.exposes = containerManager.containerPluginExposesOptions;
+        }
       } catch (err) {
         if (err instanceof Error) {
           err.message = `[ ModuleFederationPlugin ]: Manifest will not generate, because: ${err.message}`;
@@ -240,7 +253,22 @@ class ModuleFederationPlugin implements WebpackPluginInstance {
         infrastructureLogger.warn(err);
         disableManifest = true;
       }
+      if (eagerExposeEntries.length > 0) {
+        new ExposeEagerPlugin({
+          containerName: name,
+          entries: eagerExposeEntries,
+          shared: options.shared,
+        }).apply(compiler);
+      }
     }
+    const earlyRuntimeOptions = normalizeEarlyRuntimeOption(
+      options.earlyRuntime,
+      options,
+    );
+    if (earlyRuntimeOptions) {
+      new EarlyRuntimePlugin(earlyRuntimeOptions).apply(compiler);
+    }
+    this._patchBundlerConfig(compiler);
 
     if (
       library &&

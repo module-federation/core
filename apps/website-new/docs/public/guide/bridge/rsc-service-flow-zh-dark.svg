@@ -1,0 +1,76 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1084" height="396" viewBox="0 0 1084 396">
+  <style>
+    text { font-family: -apple-system, BlinkMacSystemFont, "Inter", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif; }
+    .mono { font-family: "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace; }
+  </style>
+  <defs>
+    <pattern id="mfrsc-zh-dark-grid" width="16" height="16" patternUnits="userSpaceOnUse">
+      <circle cx="1" cy="1" r="0.8" fill="#27272a" />
+    </pattern>
+    <marker id="mfrsc-zh-dark-arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 8 5 L 0 8.5 z" fill="#a1a1aa" />
+    </marker>
+    <marker id="mfrsc-zh-dark-arrow-blue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 8 5 L 0 8.5 z" fill="#60a5fa" />
+    </marker>
+  </defs>
+  <rect x="0" y="0" width="1084" height="396" rx="10" fill="#111113" stroke="#27272a" stroke-width="1" />
+  <rect x="1" y="1" width="1082" height="394" rx="9" fill="url(#mfrsc-zh-dark-grid)" />
+  
+  <text x="32" y="38" font-size="14" font-weight="600" fill="#f4f4f5">RSC Service App 多路复用流与纯 Flight 刷新协议</text>
+
+  <!-- Lane 1: First Screen html+flight -->
+  <rect x="32" y="56" width="1020" height="154" rx="8" fill="#18181b" stroke="#60a5fa" stroke-width="1.25" stroke-dasharray="5 4" />
+  <text x="48" y="80" font-size="11.5" font-weight="600" fill="#93c5fd">首屏渲染 · 单连接多路复用（acceptMode: "html+flight"）</text>
+
+  <rect x="48" y="96" width="266" height="96" rx="7" fill="#172554" stroke="#60a5fa" stroke-width="1.25" />
+  <text x="181" y="122" text-anchor="middle" font-size="13" font-weight="600" fill="#93c5fd">生产者 /rsc-server</text>
+  <text x="181" y="143" text-anchor="middle" class="mono" font-size="10.5" font-weight="600" fill="#93c5fd">flightStream.tee()</text>
+  <text x="181" y="170" text-anchor="middle" font-size="11" fill="#a1a1aa">一次渲染同时产出 HTML 帧与 Flight 帧</text>
+
+  <line x1="314" y1="144" x2="404" y2="144" stroke="#60a5fa" stroke-width="1.5" marker-end="url(#mfrsc-zh-dark-arrow-blue)" />
+  <text x="359" y="129" text-anchor="middle" font-size="10.5" font-weight="500" fill="#93c5fd">NDJSON 流</text>
+  <text x="359" y="162" text-anchor="middle" class="mono" font-size="10" fill="#a1a1aa">html + flight</text>
+
+  <rect x="410" y="96" width="264" height="96" rx="7" fill="#202024" stroke="#e4e4e7" stroke-width="1.2" />
+  <text x="542" y="122" text-anchor="middle" font-size="13" font-weight="600" fill="#f4f4f5">宿主 SSR 控制器</text>
+  <text x="542" y="143" text-anchor="middle" class="mono" font-size="10" fill="#93c5fd">createBridgeSSRController</text>
+  <text x="542" y="170" text-anchor="middle" font-size="11" fill="#a1a1aa">合流输出 HTML 并内联 Flight 引导数据</text>
+
+  <line x1="674" y1="144" x2="764" y2="144" stroke="#60a5fa" stroke-width="1.5" marker-end="url(#mfrsc-zh-dark-arrow-blue)" />
+  <text x="719" y="129" text-anchor="middle" font-size="10.5" font-weight="500" fill="#93c5fd">同流送达</text>
+  <text x="719" y="162" text-anchor="middle" font-size="10" fill="#a1a1aa">零二次请求</text>
+
+  <rect x="770" y="96" width="266" height="96" rx="7" fill="#202024" stroke="#e4e4e7" stroke-width="1.2" />
+  <text x="903" y="122" text-anchor="middle" font-size="13" font-weight="600" fill="#f4f4f5">浏览器 /rsc-client</text>
+  <text x="903" y="143" text-anchor="middle" class="mono" font-size="9.5" fill="#93c5fd">createBridgeRscClientComponent</text>
+  <text x="903" y="170" text-anchor="middle" font-size="10.5" fill="#a1a1aa">首屏同步水合，内部 &lt;Suspense&gt; 继续流式到达</text>
+
+  <!-- Lane 2: Flight-only refresh -->
+  <rect x="32" y="224" width="1020" height="150" rx="8" fill="#18181b" stroke="#52525b" stroke-width="1.2" stroke-dasharray="5 4" />
+  <text x="48" y="248" font-size="11.5" font-weight="600" fill="#a1a1aa">Props 更新 / CSR 挂载 · 跳过 HTML SSR（acceptMode: "flight"）</text>
+
+  <rect x="48" y="264" width="246" height="92" rx="7" fill="#202024" stroke="#e4e4e7" stroke-width="1.2" />
+  <text x="171" y="290" text-anchor="middle" font-size="13" font-weight="600" fill="#f4f4f5">浏览器 /rsc-client</text>
+  <text x="171" y="311" text-anchor="middle" class="mono" font-size="10.5" fill="#a1a1aa">同源网关 ingressPath</text>
+  <text x="171" y="337" text-anchor="middle" font-size="11" fill="#a1a1aa">仅请求 Flight 字节流</text>
+
+  <line x1="294" y1="310" x2="410" y2="310" stroke="#a1a1aa" stroke-width="1.4" marker-end="url(#mfrsc-zh-dark-arrow)" />
+  <text x="352" y="295" text-anchor="middle" class="mono" font-size="10" font-weight="600" fill="#a1a1aa">POST 请求</text>
+  <text x="352" y="328" text-anchor="middle" class="mono" font-size="9.5" fill="#a1a1aa">纯 flight 模式</text>
+
+  <rect x="416" y="264" width="252" height="92" rx="7" fill="#202024" stroke="#e4e4e7" stroke-width="1.2" />
+  <text x="542" y="290" text-anchor="middle" font-size="13" font-weight="600" fill="#f4f4f5">生产者 /rsc-server</text>
+  <text x="542" y="311" text-anchor="middle" class="mono" font-size="10.5" fill="#a1a1aa">跳过 HTML SSR</text>
+  <text x="542" y="337" text-anchor="middle" font-size="11" fill="#a1a1aa">仅输出纯 Flight 帧，开销极低</text>
+
+  <line x1="668" y1="310" x2="784" y2="310" stroke="#60a5fa" stroke-width="1.5" marker-end="url(#mfrsc-zh-dark-arrow-blue)" />
+  <text x="726" y="295" text-anchor="middle" font-size="10.5" font-weight="500" fill="#93c5fd">Flight 帧</text>
+  <text x="726" y="328" text-anchor="middle" class="mono" font-size="9.5" fill="#a1a1aa">startTransition</text>
+
+  <rect x="790" y="264" width="246" height="92" rx="7" fill="#172554" stroke="#60a5fa" stroke-width="1.25" />
+  <text x="913" y="290" text-anchor="middle" font-size="13" font-weight="600" fill="#93c5fd">客户端无缝更新</text>
+  <text x="913" y="311" text-anchor="middle" font-size="11" font-weight="500" fill="#f4f4f5">复用现有 React Root</text>
+  <text x="913" y="337" text-anchor="middle" font-size="11" fill="#a1a1aa">保留本地 Client Component 状态</text>
+
+</svg>

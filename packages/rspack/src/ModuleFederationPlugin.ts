@@ -1,3 +1,4 @@
+import { DevHMRSignalPlugin } from './DevHMRSignalPlugin';
 import type {
   Compiler,
   Falsy,
@@ -7,12 +8,17 @@ import type {
 } from '@rspack/core';
 import {
   bindLoggerToCompiler,
-  composeKeyWithSeparator,
   moduleFederationPlugin,
 } from '@module-federation/sdk';
 
-import { StatsPlugin } from '@module-federation/manifest';
-import { ContainerManager, utils } from '@module-federation/managers';
+import {
+  EarlyRuntimePlugin,
+  ExposeEagerPlugin,
+  StatsPlugin,
+  getFederationBuildIdentifier,
+  normalizeEarlyRuntimeOption,
+} from '@module-federation/manifest';
+import { ContainerManager } from '@module-federation/managers';
 import { DtsPlugin } from '@module-federation/dts-plugin';
 import ReactBridgePlugin from '@module-federation/bridge-react-webpack-plugin';
 import path from 'node:path';
@@ -113,9 +119,8 @@ export class ModuleFederationPlugin implements RspackPluginInstance {
     const { name, experiments, exposes } = this._options;
     const definePluginOptions: Record<string, string | boolean> = {};
     if (name) {
-      definePluginOptions['FEDERATION_BUILD_IDENTIFIER'] = JSON.stringify(
-        composeKeyWithSeparator(name, utils.getBuildVersion()),
-      );
+      definePluginOptions['FEDERATION_BUILD_IDENTIFIER'] =
+        getFederationBuildIdentifier(compiler as any, name);
     }
     // Add FEDERATION_OPTIMIZE_NO_SNAPSHOT_PLUGIN
     const disableSnapshot = experiments?.optimization?.disableSnapshot ?? false;
@@ -137,9 +142,14 @@ export class ModuleFederationPlugin implements RspackPluginInstance {
       const manualTarget = experiments.optimization.target as
         | 'web'
         | 'node'
+        | 'webworker'
         | undefined;
       // Ensure the target is one of the expected values before setting
-      if (manualTarget === 'web' || manualTarget === 'node') {
+      if (
+        manualTarget === 'web' ||
+        manualTarget === 'node' ||
+        manualTarget === 'webworker'
+      ) {
         definePluginOptions['ENV_TARGET'] = JSON.stringify(manualTarget);
       }
     }
@@ -177,11 +187,28 @@ export class ModuleFederationPlugin implements RspackPluginInstance {
     }
     this._checkSingleton(compiler);
     this._patchBundlerConfig(compiler);
+    new DevHMRSignalPlugin().apply(compiler);
     const containerManager = new ContainerManager();
     containerManager.init(options);
+    const eagerExposeEntries = containerManager.eagerExposeEntries;
 
     if (containerManager.enable) {
       this._patchChunkSplit(compiler, options.name);
+      if (eagerExposeEntries.length > 0) {
+        new ExposeEagerPlugin({
+          containerName: options.name,
+          entries: eagerExposeEntries,
+          shared: options.shared,
+        }).apply(compiler as any);
+      }
+    }
+
+    const earlyRuntimeOptions = normalizeEarlyRuntimeOption(
+      options.earlyRuntime,
+      options,
+    );
+    if (earlyRuntimeOptions) {
+      new EarlyRuntimePlugin(earlyRuntimeOptions).apply(compiler as any);
     }
 
     // must before ModuleFederationPlugin
@@ -220,7 +247,10 @@ export class ModuleFederationPlugin implements RspackPluginInstance {
       dtsPlugin.apply(compiler);
       dtsPlugin.addRuntimePlugins();
     }
-    if (!disableManifest && options.exposes) {
+    if (
+      (!disableManifest || eagerExposeEntries.length > 0) &&
+      options.exposes
+    ) {
       try {
         options.exposes = containerManager.containerPluginExposesOptions;
       } catch (err) {
@@ -232,8 +262,9 @@ export class ModuleFederationPlugin implements RspackPluginInstance {
       }
     }
 
+    const { earlyRuntime: _earlyRuntime, ...nativeRspackOptions } = options;
     new compiler.webpack.container.ModuleFederationPlugin(
-      options as unknown as ModuleFederationPluginOptions,
+      nativeRspackOptions as unknown as ModuleFederationPluginOptions,
     ).apply(compiler);
 
     let runtimePath: string;
@@ -457,3 +488,10 @@ export {
   TreeShakingSharedPlugin,
   type TreeShakingSharedPluginOptions,
 } from './TreeShakingSharedPlugin';
+export {
+  ExposeEagerPlugin,
+  EarlyRuntimePlugin,
+  type ExposeEagerEntry,
+  type ExposeEagerPluginObjectOptions,
+  type EarlyRuntimePluginOptions,
+} from '@module-federation/manifest';

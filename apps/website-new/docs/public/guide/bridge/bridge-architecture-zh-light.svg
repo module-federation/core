@@ -1,0 +1,87 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1084" height="404" viewBox="0 0 1084 404">
+  <style>
+    text { font-family: -apple-system, BlinkMacSystemFont, "Inter", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif; }
+    .mono { font-family: "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace; }
+  </style>
+  <defs>
+    <pattern id="d1-zh-light-grid" width="16" height="16" patternUnits="userSpaceOnUse">
+      <circle cx="1" cy="1" r="0.8" fill="#e4e4e7" />
+    </pattern>
+    <marker id="d1-zh-light-arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 8 5 L 0 8.5 z" fill="#71717a" />
+    </marker>
+    <marker id="d1-zh-light-arrow-blue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 8 5 L 0 8.5 z" fill="#2563eb" />
+    </marker>
+  </defs>
+  <rect x="0" y="0" width="1084" height="404" rx="10" fill="#fafafa" stroke="#e4e4e7" stroke-width="1" />
+  <rect x="1" y="1" width="1082" height="402" rx="9" fill="url(#d1-zh-light-grid)" />
+  
+  <line x1="424" y1="28" x2="424" y2="376" stroke="#e4e4e7" stroke-width="1" />
+
+  <text x="32" y="42" font-size="14" font-weight="600" fill="#18181b">普通组件共享（共用宿主实例）</text>
+  <text x="32" y="62" font-size="12" fill="#71717a">远程组件拼入宿主同一棵树，必须共用单例框架运行时</text>
+
+  <rect x="32" y="84" width="360" height="252" rx="8" fill="#ffffff" stroke="#a1a1aa" stroke-width="1.25" stroke-dasharray="5 4" />
+  <text x="48" y="108" class="mono" font-size="11.5" font-weight="600" fill="#52525b">Host Root · React 19 (singleton: true)</text>
+
+  <rect x="142" y="128" width="140" height="38" rx="6" fill="#ffffff" stroke="#18181b" stroke-width="1.25" />
+  <text x="212" y="151" text-anchor="middle" class="mono" font-size="12.5" font-weight="500" fill="#18181b">&lt;HostApp /&gt;</text>
+
+  <path d="M 212 166 L 212 194 M 116 194 L 296 194" stroke="#71717a" stroke-width="1.2" fill="none" />
+  <line x1="116" y1="194" x2="116" y2="215" stroke="#71717a" stroke-width="1.2" marker-end="url(#d1-zh-light-arrow)" />
+  <line x1="296" y1="194" x2="296" y2="215" stroke="#71717a" stroke-width="1.2" marker-end="url(#d1-zh-light-arrow)" />
+
+  <rect x="56" y="218" width="120" height="38" rx="6" fill="#f4f4f5" stroke="#d4d4d8" stroke-width="1.2" />
+  <text x="116" y="241" text-anchor="middle" class="mono" font-size="12" fill="#52525b">&lt;Navbar /&gt;</text>
+
+  <rect x="216" y="218" width="156" height="38" rx="6" fill="#ffffff" stroke="#18181b" stroke-width="1.4" />
+  <text x="294" y="241" text-anchor="middle" class="mono" font-size="12" font-weight="600" fill="#18181b">&lt;RemoteButton /&gt;</text>
+  <text x="294" y="278" text-anchor="middle" font-size="11" fill="#71717a">直接共用宿主 React &amp; Context</text>
+
+  <text x="212" y="366" text-anchor="middle" font-size="11.5" fill="#52525b">跨框架或大版本不一致会触发多实例冲突，无法独立运行子路由</text>
+
+  <text x="456" y="42" font-size="14" font-weight="600" fill="#18181b">Bridge 挂载（独立实例渲染）</text>
+  <text x="456" y="62" font-size="12" fill="#71717a">宿主提供 DOM 容器，远程模块用自己的框架实例独立挂载（组件与子应用通用）</text>
+
+  <rect x="456" y="84" width="214" height="252" rx="8" fill="#ffffff" stroke="#a1a1aa" stroke-width="1.25" stroke-dasharray="5 4" />
+  <text x="472" y="108" class="mono" font-size="11.5" font-weight="600" fill="#52525b">Host Root · React 19</text>
+
+  <rect x="498" y="128" width="130" height="38" rx="6" fill="#ffffff" stroke="#18181b" stroke-width="1.25" />
+  <text x="563" y="151" text-anchor="middle" class="mono" font-size="12.5" font-weight="500" fill="#18181b">&lt;HostApp /&gt;</text>
+  <line x1="563" y1="166" x2="563" y2="215" stroke="#71717a" stroke-width="1.2" marker-end="url(#d1-zh-light-arrow)" />
+
+  <rect x="486" y="218" width="154" height="42" rx="6" fill="#eff6ff" stroke="#2563eb" stroke-width="1.3" />
+  <text x="563" y="243" text-anchor="middle" class="mono" font-size="12" font-weight="600" fill="#1d4ed8">&lt;div ref={dom} /&gt;</text>
+  <text x="563" y="280" text-anchor="middle" font-size="11" fill="#71717a">空 DOM 挂载节点</text>
+
+  <rect x="798" y="84" width="254" height="252" rx="8" fill="#ffffff" stroke="#2563eb" stroke-width="1.4" stroke-dasharray="5 4" />
+  <text x="814" y="108" class="mono" font-size="11.5" font-weight="600" fill="#1d4ed8">Remote Root · 独立框架实例</text>
+  <text x="814" y="125" font-size="11" fill="#71717a">Vue 3 / React 16–19</text>
+
+  <line x1="640" y1="239" x2="792" y2="239" stroke="#2563eb" stroke-width="1.6" marker-end="url(#d1-zh-light-arrow-blue)" />
+  <rect x="703" y="208" width="62" height="22" rx="5" fill="#eff6ff" stroke="#bfdbfe" stroke-width="1" />
+  <text x="734" y="223" text-anchor="middle" class="mono" font-size="11" font-weight="600" fill="#1d4ed8">Bridge</text>
+  <rect x="684" y="245" width="100" height="30" rx="3" fill="#fafafa" fill-opacity="0.92" />
+  <text x="734" y="258" text-anchor="middle" class="mono" font-size="10" fill="#71717a">render / destroy</text>
+  <text x="734" y="271" text-anchor="middle" class="mono" font-size="10" fill="#71717a">route sync</text>
+
+  <rect x="836" y="142" width="178" height="36" rx="6" fill="#ffffff" stroke="#18181b" stroke-width="1.25" />
+  <text x="925" y="164" text-anchor="middle" class="mono" font-size="11.5" font-weight="500" fill="#18181b">createRoot / createApp</text>
+
+  <path d="M 925 178 L 925 202 M 866 202 L 984 202" stroke="#71717a" stroke-width="1.2" fill="none" />
+  <line x1="866" y1="202" x2="866" y2="219" stroke="#71717a" stroke-width="1.2" marker-end="url(#d1-zh-light-arrow)" />
+  <line x1="984" y1="202" x2="984" y2="219" stroke="#71717a" stroke-width="1.2" marker-end="url(#d1-zh-light-arrow)" />
+
+  <rect x="814" y="222" width="104" height="58" rx="6" fill="#f4f4f5" stroke="#18181b" stroke-width="1.2" />
+  <text x="866" y="244" text-anchor="middle" font-size="12" font-weight="600" fill="#18181b">单个组件</text>
+  <text x="866" y="263" text-anchor="middle" class="mono" font-size="10.5" fill="#52525b">&lt;UserCard /&gt;</text>
+
+  <rect x="932" y="222" width="104" height="58" rx="6" fill="#f4f4f5" stroke="#18181b" stroke-width="1.2" />
+  <text x="984" y="244" text-anchor="middle" font-size="12" font-weight="600" fill="#18181b">完整子应用</text>
+  <text x="984" y="263" text-anchor="middle" class="mono" font-size="10.5" fill="#52525b">&lt;SubApp /&gt;</text>
+
+  <text x="925" y="306" text-anchor="middle" font-size="11" fill="#71717a">二选一：组件隔离或带路由微应用</text>
+  <text x="755" y="366" text-anchor="middle" font-size="11.5" fill="#52525b">实例与 Context 彻底隔离，支持跨框架/跨版本，自带生命周期与路由协同</text>
+
+</svg>

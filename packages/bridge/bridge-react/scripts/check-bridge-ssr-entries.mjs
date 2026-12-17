@@ -1,0 +1,107 @@
+import assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import {
+  createMockBridgeInstance,
+  runStreamingSSRProbe,
+} from './ssr-probe-helper.mjs';
+
+const require = createRequire(import.meta.url);
+const React = require('react');
+const { renderToPipeableStream } = require('react-dom/server');
+
+// Test each native loader in its own process, without another format warming
+// imports or hiding a declaration/runtime format mismatch.
+const modes = process.argv[2] === '--native-probe' ? [process.argv[3]] : [];
+if (!modes.length) {
+  for (const mode of ['require', 'import']) {
+    const result = spawnSync(
+      process.execPath,
+      [fileURLToPath(import.meta.url), '--native-probe', mode],
+      { encoding: 'utf8', timeout: 15000 },
+    );
+    if (result.stderr) process.stderr.write(result.stderr);
+    assert.equal(
+      result.status,
+      0,
+      result.error?.message || result.stdout || result.stderr,
+    );
+    assert(
+      !result.stderr.includes('MODULE_TYPELESS_PACKAGE_JSON'),
+      `${mode} reparsed its native entry`,
+    );
+  }
+  console.log(
+    'Bridge SSR ESM/CJS entries share their context and keep Node dependencies outside browser entries.',
+  );
+}
+
+for (const mode of modes) {
+  const load = (name) => (mode === 'require' ? require(name) : import(name));
+  const [
+    { createReactRemote },
+    { BridgeSSRContext },
+    { createBridgeSSRController },
+    { createBridgeComponent },
+    legacyBase,
+    legacyServer,
+  ] = await Promise.all([
+    load('@module-federation/bridge-react/base'),
+    load('@module-federation/bridge-react/ssr'),
+    load('@module-federation/bridge-react/ssr-node'),
+    load('@module-federation/bridge-react/server'),
+    load(
+      `@module-federation/bridge-react/dist/base.node.${mode === 'import' ? 'es' : 'cjs'}.js`,
+    ),
+    load(
+      `@module-federation/bridge-react/dist/server.${mode === 'import' ? 'es' : 'cjs'}.js`,
+    ),
+  ]);
+  assert.strictEqual(legacyBase.createReactRemote, createReactRemote);
+  assert.strictEqual(legacyServer.createBridgeComponent, createBridgeComponent);
+
+  let renders = 0;
+  const factory = createBridgeComponent({
+    rootComponent: () => null,
+    async renderStream(_app, info) {
+      renders++;
+      assert.equal(info.basename, '/inventory');
+      const html = `<button>built SSR content 世界 &amp; 🌿</button><script nonce="test">function $RC(a,b){document.getElementById(a)};$RC("${info.identifierPrefix}B:0","${info.identifierPrefix}S:0")</script>`;
+      return {
+        stream: new ReadableStream({
+          start(controller) {
+            for (const byte of Buffer.from(html))
+              controller.enqueue(Uint8Array.of(byte));
+            controller.close();
+          },
+        }),
+        snapshot: Promise.resolve({ loaderData: 'restored' }),
+        abort() {},
+      };
+    },
+  });
+  const Remote = createReactRemote({
+    remote: () => factory,
+    instance: createMockBridgeInstance(factory),
+    basename: '/inventory',
+  });
+  const { html, errors } = await runStreamingSSRProbe({
+    React,
+    renderToPipeableStream,
+    BridgeSSRContext,
+    createBridgeSSRController,
+    Remote,
+    requestUrl: 'https://host.test/inventory/detail/42',
+  });
+  assert.deepEqual(errors, []);
+  assert.equal(renders, 1, `${mode} entry did not share the SSR context`);
+  assert.match(html, /built SSR content 世界 &amp; 🌿/);
+  assert.match(html, /data-mf-react-transport/);
+  assert.match(html, /function \$MF_[0-9a-f]+_RC/);
+  assert(
+    !html.includes('function $RC('),
+    'Producer completion helper was not isolated',
+  );
+  assert.match(html, /"type":"done"/);
+}

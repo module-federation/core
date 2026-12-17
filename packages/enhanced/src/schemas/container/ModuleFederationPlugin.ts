@@ -38,6 +38,41 @@ export default {
         },
       ],
     },
+    EarlyRuntimeOptions: {
+      description:
+        'Configuration for bundling and injecting an early Module Federation runtime script before the application entry.',
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        afterInit: {
+          description:
+            'Module path whose default export runs synchronously after the early federation instance is created.',
+          type: 'string',
+          minLength: 1,
+        },
+        filename: {
+          description:
+            'Output filename for the early runtime asset (supports bundler filename placeholders such as [contenthash:8]).',
+          type: 'string',
+          minLength: 1,
+        },
+        htmlInjectId: {
+          description:
+            'Replaces <template id="..."></template> in emitted HTML with the early runtime script tag.',
+          type: 'string',
+          minLength: 1,
+        },
+        runtimePackages: {
+          description:
+            'Additional runtime package specifiers externalized from the main compilation onto the early runtime global.',
+          type: 'array',
+          items: {
+            type: 'string',
+            minLength: 1,
+          },
+        },
+      },
+    },
     Exposes: {
       description:
         'Modules that should be exposed by this container. When provided, property name is used as public name, otherwise public name is automatically inferred from request.',
@@ -87,6 +122,11 @@ export default {
           description: 'Layer in which to build the exposed module.',
           type: 'string',
           minLength: 1,
+        },
+        eager: {
+          description:
+            'Include the exposed module eagerly inside the container remote entry chunk.',
+          type: 'boolean',
         },
       },
       required: ['import'],
@@ -1004,7 +1044,7 @@ export default {
             },
             target: {
               description: 'Target environment for the build',
-              enum: ['web', 'node'],
+              enum: ['web', 'node', 'webworker'],
             },
           },
           additionalProperties: false,
@@ -1089,6 +1129,11 @@ export default {
                 'Function that provides additional data to the manifest',
               instanceof: 'Function',
             },
+            collectBridgeMetadata: {
+              description:
+                'Enable static Bridge metadata collection during manifest generation',
+              type: 'boolean',
+            },
           },
           additionalProperties: false,
         },
@@ -1127,6 +1172,22 @@ export default {
     implementation: {
       description: 'Bundler runtime path',
       type: 'string',
+    },
+    earlyRuntime: {
+      description:
+        'Bundle @module-federation/runtime into an early HTML script, externalize it from the application entry, and initialize the federation instance before the main app runs.',
+      anyOf: [
+        {
+          type: 'boolean',
+        },
+        {
+          type: 'string',
+          minLength: 1,
+        },
+        {
+          $ref: '#/definitions/EarlyRuntimeOptions',
+        },
+      ],
     },
   },
 } as const;
