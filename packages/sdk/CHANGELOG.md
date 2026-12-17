@@ -1,5 +1,41 @@
 # @module-federation/sdk
 
+## 2.9.7
+
+## 2.9.6
+
+## 2.9.5
+
+### Patch Changes
+
+- 394619a: Preserve same-scope, same-version shared layer variants during runtime registration, selection, remote replacement, and snapshot asset matching. Keep unlayered share-scope entries compatible with older runtimes; layered requests prefer an exact layer and use an unlayered provider only when the requested layer is absent.
+
+  Keep shared-scope initialization compatible with the native Lynx bytecode parser.
+
+  Register packages and versions as own entries without reusing inherited properties on share scopes.
+
+- 5c54699: Preserve same-version shared implementations in different scalar share scopes during Webpack runtime registration and manifest generation. Keep each scope’s assets separate while retaining legacy public shared IDs. Resolve aliased shared configuration by share key, scope, and layer, and preserve disabled version requirements. Emit the public share key in `mf-stats.json` and `mf-manifest.json` even when `disableAssetsAnalyze` is enabled.
+
+  Shares without their own scope inherit the plugin's scope. Both manifest readers use the matching prefix's options for subpath shares in default and custom scopes.
+
+- 394619a: Preserve shared and exposed module layers when reading Rspack and webpack stats or regenerating manifests. Keep public expose aliases, resolved imports, requirements, and chunk assets associated, including multi-import exposes and disabled asset analysis.
+
+  Support named expose layers in enhanced Webpack. Preserve module-rule precedence and assets for merged expose chunks, and accept the same layer configuration with manifests enabled or disabled.
+
+  Resolve relative shared requests and fallbacks with an explicit issuer layer from the importing module's directory.
+
+## 2.9.4
+
+### Patch Changes
+
+- 28187fb: Support webpack 5.112's relocated internals while preserving older layouts. Resolve each candidate through the caller's resolver and accept it only inside the caller's webpack package.
+
+  Resolve the active compiler in CommonJS and ES modules. `getWebpackPath` returns the entry of the webpack package that contains the compiler, or an empty string for a bundled compiler. Keep the SDK browser entry free of Node-only resolver dependencies.
+
+  Generate output paths with webpack's `chunkRootOutputDir` on 5.110 and later. On older webpack, use the real chunk filename so hashes containing `/` have the correct depth. This applies to the federation runtime and the Node chunk loading and public path runtime modules.
+
+  For async startup with ESM output, check `output.module` instead of `experiments.outputModule`, which webpack 5.112 ignores. Detect top-level await from `output.environment.topLevelAwait` on webpack 5.111 and later, and treat it as available on 5.102 to 5.110, where webpack removed `experiments.topLevelAwait`. Use namespace imports in independent shared builds so packages without a default export compile.
+
 ## 2.9.3
 
 ### Patch Changes

@@ -61,15 +61,20 @@ const jobs = [
         runCommand('pnpm', ['install', '--frozen-lockfile'], ctx),
       ),
       step('Install Cypress', (ctx) =>
-        runCommand('npx', ['cypress', 'install'], ctx),
+        runCommand('pnpm', ['exec', 'cypress', 'install'], ctx),
       ),
       step('Check code format', (ctx) =>
         runCommand('node', ['tools/scripts/check-format-changed.mjs'], ctx),
       ),
-      step('Test CI affected policy', (ctx) =>
+      step('Test CI affected policy and E2E helpers', (ctx) =>
         runCommand(
           'node',
-          ['--test', 'tools/scripts/ci-is-affected.test.mjs'],
+          [
+            '--test',
+            'tools/scripts/ci-is-affected.test.mjs',
+            'tools/scripts/e2e-process-utils.test.mjs',
+            'tools/scripts/run-modern-e2e.test.mjs',
+          ],
           ctx,
         ),
       ),
@@ -265,33 +270,6 @@ const jobs = [
     ],
   },
   {
-    name: 'e2e-next-dev',
-    env: {
-      ...SKIP_DEVTOOLS_POSTINSTALL_ENV,
-      NEXT_PRIVATE_LOCAL_WEBPACK: 'true',
-    },
-    steps: [
-      ...e2eSetupSteps('next'),
-      step('E2E Test for Next.js Dev', (ctx) =>
-        runWhenAffected(ctx, () =>
-          runCommand('pnpm', ['run', 'e2e:next:dev'], ctx),
-        ),
-      ),
-    ],
-  },
-  {
-    name: 'e2e-next-prod',
-    env: SKIP_DEVTOOLS_POSTINSTALL_ENV,
-    steps: [
-      ...e2eSetupSteps('next'),
-      step('E2E Test for Next.js Prod', (ctx) =>
-        runWhenAffected(ctx, () =>
-          runCommand('pnpm', ['run', 'e2e:next:prod'], ctx),
-        ),
-      ),
-    ],
-  },
-  {
     name: 'e2e-treeshake',
     env: SKIP_DEVTOOLS_POSTINSTALL_ENV,
     steps: [
@@ -457,7 +435,7 @@ const jobs = [
         ),
       ),
       step('Install Cypress', (ctx) =>
-        runCommand('npx', ['cypress', 'install'], ctx),
+        runCommand('pnpm', ['exec', 'cypress', 'install'], ctx),
       ),
       step('Build packages', (ctx) => runPackagesBuild(ctx)),
       step('Install xvfb', (ctx) =>

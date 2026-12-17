@@ -1,5 +1,38 @@
 # @module-federation/cli
 
+## 2.9.7
+
+### Patch Changes
+
+- @module-federation/sdk@2.9.7
+- @module-federation/dts-plugin@2.9.7
+
+## 2.9.6
+
+### Patch Changes
+
+- Updated dependencies [057acf3]
+  - @module-federation/dts-plugin@2.9.6
+  - @module-federation/sdk@2.9.6
+
+## 2.9.5
+
+### Patch Changes
+
+- Updated dependencies [394619a]
+- Updated dependencies [5c54699]
+- Updated dependencies [394619a]
+  - @module-federation/sdk@2.9.5
+  - @module-federation/dts-plugin@2.9.5
+
+## 2.9.4
+
+### Patch Changes
+
+- Updated dependencies [28187fb]
+  - @module-federation/sdk@2.9.4
+  - @module-federation/dts-plugin@2.9.4
+
 ## 2.9.3
 
 ### Patch Changes

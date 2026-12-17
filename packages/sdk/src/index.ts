@@ -1,6 +1,7 @@
 export * from './constant';
 export * from './types';
 export * from './utils';
+export * from './requiredVersion';
 export {
   generateSnapshotFromManifest,
   isManifestProvider,
@@ -20,4 +21,5 @@ export * from './env';
 export * from './dom';
 export * from './node';
 export * from './normalizeOptions';
+export { disambiguateSharedScopes } from './disambiguateSharedScopes';
 export { createModuleFederationConfig } from './createModuleFederationConfig';

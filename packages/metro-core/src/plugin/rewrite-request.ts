@@ -25,30 +25,33 @@ export function createRewriteRequest({
 }: CreateRewriteRequestOptions) {
   const hostEntryName = removeExtension(originalEntryFilename);
   const remoteEntryName = removeExtension(remoteEntryFilename);
-  const relativeTmpDirPath = path
-    .relative(config.projectRoot, tmpDirPath)
-    .split(path.sep)
-    .join(path.posix.sep);
-  const hostEntryPathRegex = getEntryPathRegex(hostEntryName);
-  const remoteEntryPathRegex = getEntryPathRegex(remoteEntryName);
+  const serverRoot = config.server.unstable_serverRoot ?? config.projectRoot;
+  const relativeTmpDirPath = encodePath(path.relative(serverRoot, tmpDirPath));
+  const projectDir = encodePath(path.relative(serverRoot, config.projectRoot));
+  const entryRoutes = new Map<string, string>();
+  for (const name of [hostEntryName, remoteEntryName]) {
+    for (const suffix of ['.bundle', '.js.bundle']) {
+      const entry = encodePath(name) + suffix;
+      const target = `/${relativeTmpDirPath}/${entry}`;
+      entryRoutes.set(`/${entry}`, target);
+      if (projectDir) entryRoutes.set(`/${projectDir}/${entry}`, target);
+    }
+  }
+
+  function rewriteEntry(url: string, pathname: string) {
+    const entry = entryRoutes.get(pathname);
+    if (entry !== undefined) return replacePath(url, entry);
+  }
 
   return function rewriteRequest(url: string) {
-    const root = config.projectRoot;
     const { pathname } = new URL(url, 'protocol://host');
-    // rewrite /index.bundle -> /<tmp-dir>/index.bundle
-    if (pathname.match(hostEntryPathRegex)) {
-      const target = `${relativeTmpDirPath}/${hostEntryName}`;
-      return url.replace(hostEntryName, target);
-    }
-    // rewrite /mini.bundle -> /<tmp-dir>/mini.bundle
-    if (pathname.match(remoteEntryPathRegex)) {
-      const target = `${relativeTmpDirPath}/${remoteEntryName}`;
-      return url.replace(remoteEntryName, target);
-    }
-    // rewrite /mf-manifest.json -> /[metro-project]/node_modules/.mf-metro/mf-manifest.json
-    if (pathname.startsWith(`/${MANIFEST_FILENAME}`)) {
-      const target = toPosixPath(manifestPath.replace(root, '[metro-project]'));
-      return url.replace(MANIFEST_FILENAME, target);
+    const entry = rewriteEntry(url, pathname);
+    if (entry !== undefined) return entry;
+    if (pathname === `/${MANIFEST_FILENAME}`) {
+      const target = toPosixPath(
+        manifestPath.replace(config.projectRoot, '[metro-project]'),
+      );
+      return replacePath(url, '/' + target);
     }
     // rewrite /@mf-types.zip and /@mf-types.d.ts -> /<tmp-dir>/<type-asset>
     const dtsAssets = getDtsAssetNames?.();
@@ -57,16 +60,31 @@ export function createRewriteRequest({
       .find((value) => pathname === `/${value}`);
     if (dtsAssetName) {
       const target = `${relativeTmpDirPath}/${dtsAssetName}`;
-      return url.replace(dtsAssetName, target);
+      return replacePath(url, '/' + target);
     }
-    // pass through to original rewriteRequestUrl
+
+    // Expo resolves its native virtual entry to the app entry here. Metro
+    // rewrites each request only once, so map that result before returning it.
     if (config.server.rewriteRequestUrl) {
-      return config.server.rewriteRequestUrl(url);
+      const rewrittenUrl = config.server.rewriteRequestUrl(url);
+      if (rewrittenUrl === url) return url;
+      const rewrittenPath = new URL(rewrittenUrl, 'protocol://host').pathname;
+      return rewriteEntry(rewrittenUrl, rewrittenPath) ?? rewrittenUrl;
     }
     return url;
   };
 }
 
-function getEntryPathRegex(entryFilename: string) {
-  return new RegExp(`^\\/${entryFilename}(\\.js)?(\\.bundle)$`);
+function encodePath(filePath: string) {
+  return encodeURI(toPosixPath(filePath))
+    .replaceAll('#', '%23')
+    .replaceAll('?', '%3F');
+}
+
+// Keep the origin, query and fragment exactly as the configured hook returned them.
+function replacePath(url: string, pathname: string) {
+  return url.replace(
+    /^((?:[a-z][a-z\d+.-]*:)?\/\/[^/?#]*)?[^?#]*/i,
+    (_, origin = '') => origin + pathname,
+  );
 }

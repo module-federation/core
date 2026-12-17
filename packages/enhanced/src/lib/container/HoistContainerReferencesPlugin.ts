@@ -87,7 +87,7 @@ class HoistContainerReferences implements WebpackPluginInstance {
     const { chunkGraph, moduleGraph } = compilation;
     const allModulesToHoist = new Set<Module>();
 
-    // Process container entry dependencies (needed for nextjs-mf exposed modules)
+    // Process exposed modules referenced by container entries.
     for (const dep of containerEntryDependencies) {
       const containerEntryModule = moduleGraph.getModule(dep);
       if (!containerEntryModule) continue;
@@ -242,7 +242,7 @@ export function getAllReferencedModules(
       }
 
       // Handle 'initial' type (skipping async blocks)
-      if (type === 'initial') {
+      if (type === 'initial' && connection.dependency) {
         const parentBlock = compilation.moduleGraph.getParentBlock(
           connection.dependency,
         );

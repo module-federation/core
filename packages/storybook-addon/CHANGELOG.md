@@ -1,5 +1,43 @@
 # @module-federation/storybook-addon
 
+## 6.0.26
+
+### Patch Changes
+
+- Updated dependencies [3365035]
+  - @module-federation/enhanced@2.9.7
+  - @module-federation/sdk@2.9.7
+
+## 6.0.25
+
+### Patch Changes
+
+- @module-federation/enhanced@2.9.6
+- @module-federation/sdk@2.9.6
+
+## 6.0.24
+
+### Patch Changes
+
+- Updated dependencies [d6cd24b]
+- Updated dependencies [394619a]
+- Updated dependencies [394619a]
+- Updated dependencies [5c54699]
+- Updated dependencies [394619a]
+- Updated dependencies [394619a]
+  - @module-federation/enhanced@2.9.5
+  - @module-federation/sdk@2.9.5
+
+## 6.0.23
+
+### Patch Changes
+
+- Updated dependencies [28187fb]
+- Updated dependencies [28187fb]
+- Updated dependencies [28187fb]
+  - @module-federation/enhanced@2.9.4
+  - @module-federation/sdk@2.9.4
+
 ## 6.0.22
 
 ### Patch Changes

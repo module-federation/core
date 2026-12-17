@@ -103,6 +103,7 @@ export type InitializeSharingData = WithStatus<{
       name: string;
       version: string;
       factory: SharedGetter;
+      layer?: string;
       eager?: boolean;
       singleton?: boolean;
       requiredVersion?: string;
@@ -211,16 +212,23 @@ export interface GetSharedFallbackGetterOptions {
   shareKey: string;
   factory: SharedGetter;
   version?: string;
+  scope?: string | string[];
+  layer?: string;
   webpackRequire: WebpackRequire;
   libraryType?: string;
 }
 
 export interface Federation {
+  // Emitted provider scopes opt this build into declared dispatch. An empty
+  // list still opts in; undefined preserves legacy unlayered initialization.
+  declaredShareScopes?: string[];
   runtime?: typeof runtime;
   instance?: runtime.ModuleFederation;
   initOptions?: InitOptions;
   installInitialConsumes?: (options: InstallInitialConsumesOptions) => any;
   bundlerRuntime?: {
+    supportsSharedIdentity?: boolean;
+    supportsDeclaredShareScopes?: boolean;
     remotes: (options: RemotesOptions) => void;
     consumes: (options: ConsumesOptions) => void;
     I: typeof initializeSharing;
@@ -252,5 +260,15 @@ export interface Federation {
   };
   libraryType?: string;
   // { react: [  [ react/19.0.0/index.js , 19.0.0, react_global_name,  ]  ] }
-  sharedFallback?: Record<string, Array<[string, string, string]>>;
+  sharedFallback?: Record<
+    string,
+    Array<
+      [
+        string,
+        string,
+        string,
+        { shareScope: string | string[]; layer?: string }?,
+      ]
+    >
+  >;
 }
