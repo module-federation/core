@@ -1399,4 +1399,66 @@ describe('@module-federation/sdk deployment helpers', () => {
       bareRelativeClient.getApplications(makeCtx({ pathname: '/' })),
     ).rejects.toThrow(/absolute endpoint URL or a trusted "baseUrl"/);
   });
+
+  it('prevents out-of-order concurrent HTTP responses from regressing the local sid ledger', async () => {
+    let resolveSlowA!: (value: Response) => void;
+    const slowAPromise = new Promise<Response>((resolve) => {
+      resolveSlowA = resolve;
+    });
+    const seenSids: Array<string | null> = [];
+
+    const httpClient = createHttpDeploymentClient({
+      endpoint: 'https://portal.test/api/discovery',
+      fetch: (async (input: RequestInfo | URL) => {
+        const parsed = new URL(String(input));
+        seenSids.push(parsed.searchParams.get('sid'));
+        const pathname = parsed.searchParams.get('pathname');
+        if (pathname === '/a') {
+          return slowAPromise;
+        }
+        return new Response(
+          JSON.stringify({
+            phase: 'route',
+            sid: 's2',
+            routes: [],
+            moduleInfo: {},
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        );
+      }) as typeof fetch,
+    });
+
+    httpClient.lifecycle.hydrate({
+      version: 1,
+      acceptedSids: { root: 's1' },
+    });
+
+    const reqA = httpClient.getApplications(
+      makeCtx({ pathname: '/a', phase: 'route' }),
+    );
+    const reqB = httpClient.getApplications(
+      makeCtx({ pathname: '/b', phase: 'route' }),
+    );
+
+    // /b finishes first with s2; /a finishes later with stale s1
+    await reqB;
+    resolveSlowA(
+      new Response(
+        JSON.stringify({
+          phase: 'route',
+          sid: 's1',
+          routes: [],
+          moduleInfo: {},
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      ),
+    );
+    await reqA;
+
+    // Next request must carry s2, not regressed s1
+    await httpClient.getApplications(
+      makeCtx({ pathname: '/c', phase: 'route' }),
+    );
+    expect(seenSids).toEqual(['s1', 's1', 's2']);
+  });
 });

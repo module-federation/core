@@ -60,6 +60,7 @@ interface SidLedger {
     transactionId?: string,
     explicitSid?: string,
   ): string | undefined;
+  getEpoch(bucket: string, seedSid?: string): number;
   assertMatches(
     bucket: string,
     receivedSid: string | undefined,
@@ -70,7 +71,12 @@ interface SidLedger {
       label?: string;
     },
   ): void;
-  stage(bucket: string, sid: string | undefined, transactionId?: string): void;
+  stage(
+    bucket: string,
+    sid: string | undefined,
+    transactionId?: string,
+    requestEpoch?: number,
+  ): void;
   commit(transactionId: string): void;
   discard(transactionId: string): void;
   dehydrate(): Record<string, string>;
@@ -83,7 +89,46 @@ interface SidLedger {
  */
 function createSidLedger(): SidLedger {
   const accepted = new Map<string, string>();
-  const staged = new Map<string, Map<string, string>>();
+  const epochs = new Map<string, number>();
+  const sidEpochs = new Map<string, Map<string, number>>();
+  const staged = new Map<
+    string,
+    Map<string, { sid: string; requestEpoch?: number }>
+  >();
+
+  const recordAccepted = (bucket: string, sid: string) => {
+    const prev = accepted.get(bucket);
+    let nextEpoch = epochs.get(bucket) ?? 0;
+    if (prev !== sid) {
+      nextEpoch += 1;
+      epochs.set(bucket, nextEpoch);
+      accepted.set(bucket, sid);
+    } else if (nextEpoch === 0) {
+      nextEpoch = 1;
+      epochs.set(bucket, nextEpoch);
+    }
+    let history = sidEpochs.get(bucket);
+    if (!history) {
+      history = new Map();
+      sidEpochs.set(bucket, history);
+    }
+    history.set(sid, nextEpoch);
+  };
+
+  const isStaleConcurrent = (
+    bucket: string,
+    requestEpoch: number | undefined,
+    sid: string | undefined,
+  ): boolean => {
+    if (requestEpoch === undefined) return false;
+    const currentSid = accepted.get(bucket);
+    const currentEpoch = epochs.get(bucket) ?? 0;
+    if (!currentSid || currentEpoch <= requestEpoch) return false;
+    if (sid === undefined) return true;
+    if (sid === currentSid) return false;
+    const recorded = sidEpochs.get(bucket)?.get(sid);
+    return recorded !== undefined && recorded < currentEpoch;
+  };
 
   const getExpected = (
     bucket: string,
@@ -94,13 +139,19 @@ function createSidLedger(): SidLedger {
     const committed = accepted.get(bucket);
     if (committed !== undefined) return committed;
     if (transactionId) {
-      return staged.get(transactionId)?.get(bucket);
+      return staged.get(transactionId)?.get(bucket)?.sid;
     }
     return undefined;
   };
 
   return {
     getExpected,
+    getEpoch(bucket, seedSid) {
+      if (!accepted.has(bucket) && seedSid) {
+        recordAccepted(bucket, seedSid);
+      }
+      return epochs.get(bucket) ?? 0;
+    },
     assertMatches(bucket, receivedSid, options) {
       const expectedSid = getExpected(
         bucket,
@@ -122,10 +173,13 @@ function createSidLedger(): SidLedger {
         );
       }
     },
-    stage(bucket, sid, transactionId) {
+    stage(bucket, sid, transactionId, requestEpoch) {
       if (sid === undefined) return;
+      if (isStaleConcurrent(bucket, requestEpoch, sid)) {
+        return;
+      }
       if (!transactionId) {
-        accepted.set(bucket, sid);
+        recordAccepted(bucket, sid);
         return;
       }
       let tx = staged.get(transactionId);
@@ -133,13 +187,15 @@ function createSidLedger(): SidLedger {
         tx = new Map();
         staged.set(transactionId, tx);
       }
-      tx.set(bucket, sid);
+      tx.set(bucket, { sid, requestEpoch });
     },
     commit(transactionId) {
       const tx = staged.get(transactionId);
       if (!tx) return;
-      for (const [bucket, sid] of tx) {
-        accepted.set(bucket, sid);
+      for (const [bucket, entry] of tx) {
+        if (!isStaleConcurrent(bucket, entry.requestEpoch, entry.sid)) {
+          recordAccepted(bucket, entry.sid);
+        }
       }
       staged.delete(transactionId);
     },
@@ -155,7 +211,7 @@ function createSidLedger(): SidLedger {
         raw as Record<string, unknown>,
       )) {
         if (typeof sid === 'string') {
-          accepted.set(bucket, sid);
+          recordAccepted(bucket, sid);
         }
       }
     },
@@ -329,6 +385,7 @@ export function createDeploymentClient(
     record: MountSourceRecord,
     sid: string | undefined,
     transactionId?: string,
+    requestEpoch?: number,
   ) => {
     if (!transactionId) {
       committedMounts.set(mountId, record);
@@ -340,7 +397,7 @@ export function createDeploymentClient(
       }
       txMounts.set(mountId, record);
     }
-    sidLedger.stage(record.source, sid, transactionId);
+    sidLedger.stage(record.source, sid, transactionId, requestEpoch);
   };
 
   const getApplications = (async (
@@ -349,6 +406,7 @@ export function createDeploymentClient(
     ctx.signal?.throwIfAborted();
 
     if (!ctx.consumer) {
+      const requestEpoch = sidLedger.getEpoch(rootSource, ctx.sid);
       const snapshot = await readDeployment({
         source: rootSource,
         deploymentId: rootDeploymentId,
@@ -381,6 +439,7 @@ export function createDeploymentClient(
         },
         snapshot.sid,
         ctx.transactionId,
+        requestEpoch,
       );
       return formatDeploymentResult(snapshot, ctx, projection);
     }
@@ -615,6 +674,7 @@ export function createHttpDeploymentClient(
       ctx.transactionId,
       ctx.sid,
     );
+    const requestEpoch = sidLedger.getEpoch(bucket, expectedSid);
     const isAbsoluteEndpoint = /^https?:\/\//i.test(endpoint);
     const hasBrowserOrigin =
       typeof window !== 'undefined' &&
@@ -726,7 +786,7 @@ export function createHttpDeploymentClient(
       });
     }
 
-    sidLedger.stage(bucket, result.sid, ctx.transactionId);
+    sidLedger.stage(bucket, result.sid, ctx.transactionId, requestEpoch);
     if (ctx.consumer) {
       stageAncestry(
         ctx.mountId,
