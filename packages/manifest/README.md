@@ -7,8 +7,11 @@ This package contains the manifest plugin for webpack/rspack internal.
 ### Provider metadata proposal
 
 [RFC #5082](https://github.com/module-federation/core/issues/5082) is closed as
-not planned. This draft and [the native Rspack draft](https://github.com/web-infra-dev/rspack/pull/15687)
-are independent of the layers PRs.
+not planned. The JavaScript plugin collects provider metadata when it
+generates the stats. When Rspack supplies its own stats, the plugin preserves
+them. Rspack 2.1.10 omits provider records in that mode.
+[Rspack #15687](https://github.com/web-infra-dev/rspack/pull/15687) tracks
+native support.
 
 With asset analysis enabled, a shared entry with multiple concrete version/import
 pairs can report each pair's files in `providers`. Both `mf-stats.json` and
