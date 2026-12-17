@@ -1,8 +1,8 @@
 ---
-'@module-federation/sdk': major
-'@module-federation/utilities': major
-'@module-federation/node': major
-'@module-federation/typescript': major
+'@module-federation/sdk': minor
+'@module-federation/utilities': minor
+'@module-federation/node': minor
+'@module-federation/typescript': minor
 ---
 
 Remove the Next.js federation integration and its framework-specific public APIs.
@@ -11,6 +11,6 @@ Remove the Next.js federation integration and its framework-specific public APIs
 - Remove the `NextFederationPluginOptions` and `NextFederationPluginExtraOptions` exports from utilities.
 - Remove `NextFederationPlugin` recognition from the Node chunk correlation and TypeScript plugins, together with Next.js peer dependency metadata.
 
-The `@module-federation/nextjs-mf` workspace package, Next.js examples, dedicated CI jobs, and integration guides are removed from this repository. Existing published package versions are unchanged; applications relying on this integration must remain on those versions or migrate before adopting this release.
+The `@module-federation/nextjs-mf` workspace package, Next.js examples, dedicated CI jobs, and integration guides are removed from this repository. Applications that rely on this integration must stay on compatible published versions or migrate before upgrading.
 
-Generic webpack resolution, Node federation and SSR, and framework-independent utilities remain supported. The SDK major version participates in the existing fixed release group.
+Generic webpack resolution, Node federation and SSR, and framework-independent utilities remain supported.
