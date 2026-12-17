@@ -18,6 +18,7 @@ import { getExposeItem, getShareItem } from './ModuleHandler';
 import {
   getAssetsByChunkGroup,
   getAssetsByChunk,
+  getOriginGroupFiles,
   getAssetsByChunkIDs,
   getSharedIdentityKey,
   createSharedOptionsLookup,
@@ -179,7 +180,10 @@ export function collectGraph(
         }
         for (const chunk of chunkGraph.getModuleChunksIterable(target)) {
           const assets = getAssetsByChunk(chunk, entryNames);
-          for (const file of chunk.files) {
+          for (const file of [
+            ...chunk.files,
+            ...getOriginGroupFiles(chunk, (origin) => origin === module),
+          ]) {
             if (file.includes(HOT_UPDATE_SUFFIX)) continue;
             assets[file.endsWith('.css') ? 'css' : 'js'].sync.push(file);
           }

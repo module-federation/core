@@ -4,7 +4,16 @@ import { ModuleHandler } from '../src/ModuleHandler';
 import { StatsManager } from '../src/StatsManager';
 import { ManifestManager } from '../src/ManifestManager';
 import type { Stats } from '@module-federation/sdk';
-import { mkdtemp, realpath, writeFile, readFile, rm } from 'node:fs/promises';
+import {
+  copyFile,
+  mkdir,
+  mkdtemp,
+  realpath,
+  writeFile,
+  readFile,
+  rm,
+} from 'node:fs/promises';
+import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { StatsPlugin } from '../src/StatsPlugin';
@@ -18,9 +27,14 @@ const { ModuleFederationPlugin: EnhancedPlugin } = nodeRequire(
   '../../enhanced/dist/src/webpack.js',
 );
 
-it.each([false, true])(
-  'reports the assets of the selected providers (layered: %s)',
-  async (layered) => {
+it.each([
+  [false, false],
+  [true, false],
+  [false, true],
+  [true, true],
+])(
+  'reports the assets of the selected providers (layered: %s, split: %s)',
+  async (layered, split) => {
     const directory = await realpath(
       await mkdtemp(path.join(layered ? __dirname : tmpdir(), 'mf-providers-')),
     );
@@ -28,7 +42,7 @@ it.each([false, true])(
       await writeFile(path.join(directory, 'package.json'), '{}');
       await writeFile(
         path.join(directory, 'entry.js'),
-        layered
+        (layered
           ? `
       module.exports = async version => {
         const factory = await __webpack_require__.federation.instance.loadShare('shared', {
@@ -42,14 +56,20 @@ it.each([false, true])(
         await __webpack_init_sharing__('default');
         return (await __webpack_share_scopes__.default.shared[version].get())();
       };
-    `,
+    `) +
+          // Another lazy group shares common.js. Its files are not provider files.
+          "module.exports.third = () => import('./third.js');",
       );
-      for (const label of ['first', 'second']) {
+      for (const label of ['first', 'second', 'third']) {
         await writeFile(
           path.join(directory, `${label}.js`),
-          `module.exports = "provider-${label}-marker";`,
+          `module.exports = "provider-${label}-marker:" + require("./common");`,
         );
       }
+      await writeFile(
+        path.join(directory, 'common.js'),
+        'module.exports = "common-marker";',
+      );
       const options = {
         name: 'host',
         shared: {
@@ -78,6 +98,25 @@ it.each([false, true])(
           library: { type: 'commonjs2' },
         },
         experiments: { layers: true },
+        // Moves common.js out of each provider chunk into the provider's
+        // unnamed lazy chunk group.
+        optimization: split
+          ? {
+              splitChunks: {
+                chunks: 'async',
+                minSize: 0,
+                cacheGroups: {
+                  common: {
+                    // Webpack's schema rejects a RegExp or function from the
+                    // test realm. A string matches a path prefix.
+                    test: path.join(directory, 'common.js'),
+                    name: 'common',
+                    enforce: true,
+                  },
+                },
+              },
+            }
+          : undefined,
         plugins: [
           layered
             ? new EnhancedPlugin({ ...options, dts: false, manifest: false })
@@ -116,19 +155,37 @@ it.each([false, true])(
         path.join(directory, 'main.js'),
       );
       for (const [index, provider] of providers.entries()) {
-        expect(provider.assets.js.sync).toHaveLength(1);
-        const marker = await load(provider.version);
-        expect(marker).toBe(
-          `provider-${index === 0 ? 'first' : 'second'}-marker`,
-        );
-        const source = await readFile(
-          path.join(directory, provider.assets.js.sync[0]),
-          'utf8',
-        );
+        const sync = provider.assets.js.sync;
+        expect(sync).toHaveLength(split ? 2 : 1);
+        if (split) expect(sync).toContain('common.js');
+        const marker = `provider-${index === 0 ? 'first' : 'second'}-marker`;
+        expect(await load(provider.version)).toBe(`${marker}:common-marker`);
+        const source = (
+          await Promise.all(
+            sync.map((file) => readFile(path.join(directory, file), 'utf8')),
+          )
+        ).join('\n');
         expect(source).toContain(marker);
         expect(source).not.toContain(
           `provider-${index === 0 ? 'second' : 'first'}-marker`,
         );
+        expect(source).not.toContain('provider-third-marker');
+        // The entry and the declared files alone must load the provider.
+        const isolated = path.join(directory, `isolated-${provider.version}`);
+        await mkdir(isolated);
+        for (const file of ['main.js', ...sync])
+          await copyFile(path.join(directory, file), path.join(isolated, file));
+        const child = spawnSync(
+          process.execPath,
+          [
+            '-e',
+            'require("./main.js")(process.argv[1]).then(console.log)',
+            provider.version,
+          ],
+          { cwd: isolated, encoding: 'utf8' },
+        );
+        expect(child.stderr).toBe('');
+        expect(child.stdout.trim()).toBe(`${marker}:common-marker`);
       }
       const manifest = JSON.parse(
         await readFile(path.join(directory, 'mf-manifest.json'), 'utf8'),

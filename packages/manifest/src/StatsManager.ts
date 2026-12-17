@@ -23,6 +23,7 @@ import type { StatsCompilation } from 'webpack/lib/stats/DefaultStatsFactoryPlug
 import {
   isDev,
   getAssetsByChunk,
+  getOriginGroupFiles,
   findChunk,
   getAssetsByChunkIDs,
   getSharedModules,
@@ -446,7 +447,15 @@ class StatsManager {
           const chunk = findChunk(chunkID, compilation.chunks);
           if (!chunk) continue;
           const assets = getAssetsByChunk(chunk, entryPointNames);
-          for (const file of chunk.files) {
+          for (const file of [
+            ...chunk.files,
+            ...getOriginGroupFiles(
+              chunk,
+              (origin) =>
+                providerModule.identifier !== undefined &&
+                origin.identifier() === providerModule.identifier,
+            ),
+          ]) {
             if (file.includes(HOT_UPDATE_SUFFIX)) continue;
             assets[file.endsWith('.css') ? 'css' : 'js'].sync.push(file);
           }
