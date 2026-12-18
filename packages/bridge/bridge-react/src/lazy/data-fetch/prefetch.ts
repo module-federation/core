@@ -119,6 +119,23 @@ function emitServicePreloadLinks(
   for (const href of preload.moduleScripts || []) emit(href, 'modulepreload');
 }
 
+function cloneSerializable<T>(value: T): T {
+  if (value === undefined) return value;
+  return JSON.parse(
+    JSON.stringify(value, (_key, item) => {
+      if (
+        typeof item === 'function' ||
+        typeof item === 'symbol' ||
+        typeof item === 'bigint' ||
+        (typeof item === 'number' && !Number.isFinite(item))
+      ) {
+        throw Error('Service props must be JSON serializable.');
+      }
+      return item;
+    }),
+  ) as T;
+}
+
 function queueEarlyServicePrefetch(
   service: BrowserServiceRequest,
   preloadAssets: BrowserServicePreloadAssets | undefined,
@@ -133,6 +150,8 @@ function queueEarlyServicePrefetch(
   const win = window as unknown as Record<string, any>;
   if (signal?.aborted) return undefined;
   if (typeof (service.fetch || window.fetch) !== 'function') return undefined;
+  const timeoutMs = service.timeoutMs ?? 30_000;
+  if (!Number.isSafeInteger(timeoutMs) || timeoutMs <= 0) return undefined;
 
   let endpoint: URL;
   try {
@@ -153,13 +172,24 @@ function queueEarlyServicePrefetch(
   emitServicePreloadLinks(preloadAssets, nonce);
 
   const pageUrl = new URL(request.url, window.location.href).href;
+  const props = cloneSerializable(request.props ?? {});
+  const memoryRoute = cloneSerializable(request.memoryRoute);
+  const headers =
+    service.headers !== undefined ? { ...service.headers } : undefined;
+  const snapshotRequest = {
+    url: pageUrl,
+    ...(request.basename !== undefined ? { basename: request.basename } : {}),
+    ...(memoryRoute !== undefined ? { memoryRoute } : {}),
+    ...(nonce ? { nonce } : {}),
+    props,
+  };
   const identity = buildQueuedServiceIdentity(
     endpoint.href,
     service.moduleName,
     pageUrl,
     service.credentials,
-    service.headers,
-    request,
+    headers,
+    snapshotRequest,
   );
   const queue: any[] = (win[EARLY_SERVICE_PREFETCH_KEY] ||= []);
   const now = Date.now();
@@ -171,7 +201,11 @@ function queueEarlyServicePrefetch(
     abort(reason?: unknown) {
       const idx = queue.indexOf(record);
       if (idx !== -1) queue.splice(idx, 1);
-      clearTimeout(record.timer);
+      if (typeof record.detach === 'function') {
+        record.detach();
+      } else {
+        clearTimeout(record.timer);
+      }
       if (!record.controller.signal.aborted) {
         record.controller.abort(reason);
       }
@@ -191,20 +225,24 @@ function queueEarlyServicePrefetch(
         ? existing.ttlMs
         : DEFAULT_SERVICE_PREFETCH_TTL_MS;
     if (existing.createdAt && now > existing.createdAt + existingTtl) continue;
-    let existingEndpointHref: string;
-    try {
-      existingEndpointHref = new URL(existing.url, window.location.href).href;
-    } catch {
-      continue;
+    let existingIdentity: string | undefined =
+      typeof existing.identity === 'string' ? existing.identity : undefined;
+    if (!existingIdentity) {
+      let existingEndpointHref: string;
+      try {
+        existingEndpointHref = new URL(existing.url, window.location.href).href;
+      } catch {
+        continue;
+      }
+      existingIdentity = buildQueuedServiceIdentity(
+        existingEndpointHref,
+        existing.moduleName,
+        existing.request?.url || window.location.href,
+        existing.credentials,
+        existing.headers,
+        existing.request || {},
+      );
     }
-    const existingIdentity = buildQueuedServiceIdentity(
-      existingEndpointHref,
-      existing.moduleName,
-      existing.request?.url || window.location.href,
-      existing.credentials,
-      existing.headers,
-      existing.request || {},
-    );
     if (existingIdentity === identity) {
       return makeHandle(existing);
     }
@@ -215,7 +253,6 @@ function queueEarlyServicePrefetch(
   const renderId = `mf-early-${seq}`;
   const identifierPrefix = bridgeIdentifierPrefix(renderId, 'mf-client');
   const controller = new AbortController();
-  const props = request.props ?? {};
 
   const fetchInit: RequestInit = {
     method: 'POST',
@@ -223,7 +260,7 @@ function queueEarlyServicePrefetch(
       ? { credentials: service.credentials }
       : {}),
     headers: {
-      ...service.headers,
+      ...headers,
       'content-type': 'application/json',
       accept: 'application/x-ndjson',
       'x-mf-bridge-buffer-bytes': '4194304',
@@ -235,22 +272,18 @@ function queueEarlyServicePrefetch(
       request: {
         instanceId: renderId,
         identifierPrefix,
-        url: pageUrl,
+        ...snapshotRequest,
         moduleName: service.moduleName,
-        ...(request.basename !== undefined
-          ? { basename: request.basename }
-          : {}),
-        ...(request.memoryRoute !== undefined
-          ? { memoryRoute: request.memoryRoute }
-          : {}),
-        ...(nonce ? { nonce } : {}),
-        props,
       },
     }),
   };
-  const response = service.fetch
+  const rawResponse = service.fetch
     ? service.fetch(endpoint.href, fetchInit)
     : window.fetch(endpoint.href, fetchInit);
+
+  let detachSignal: (() => void) | undefined;
+  let cancelProbe: (() => void) | undefined;
+  let timeoutTimer: ReturnType<typeof setTimeout> | undefined;
 
   const record: any = {
     url: endpoint.href,
@@ -262,55 +295,135 @@ function queueEarlyServicePrefetch(
     ...(service.credentials !== undefined
       ? { credentials: service.credentials }
       : {}),
-    ...(service.headers !== undefined ? { headers: service.headers } : {}),
+    ...(headers !== undefined ? { headers } : {}),
     ...(service.fetch !== undefined ? { fetch: service.fetch } : {}),
+    ...(signal ? { signal } : {}),
+    identity,
     ttlMs: DEFAULT_SERVICE_PREFETCH_TTL_MS,
     createdAt: now,
     renderId,
     identifierPrefix,
-    request: {
-      url: pageUrl,
-      ...(request.basename !== undefined ? { basename: request.basename } : {}),
-      ...(request.memoryRoute !== undefined
-        ? { memoryRoute: request.memoryRoute }
-        : {}),
-      ...(nonce ? { nonce } : {}),
-      props,
-    },
+    request: snapshotRequest,
     controller,
-    response,
   };
+  const detach = () => {
+    clearTimeout(record.timer);
+    clearTimeout(timeoutTimer);
+    timeoutTimer = undefined;
+    detachSignal?.();
+    detachSignal = undefined;
+    cancelProbe?.();
+    cancelProbe = undefined;
+  };
+  record.detach = detach;
   const evict = () => {
     const idx = queue.indexOf(record);
     if (idx !== -1) queue.splice(idx, 1);
-    clearTimeout(record.timer);
+    detach();
   };
   record.timer = setTimeout(() => {
     evict();
-    controller.abort();
+    if (!controller.signal.aborted) controller.abort();
   }, DEFAULT_SERVICE_PREFETCH_TTL_MS);
-  response.then(
+  timeoutTimer = setTimeout(() => {
+    evict();
+    if (!controller.signal.aborted) {
+      controller.abort(new Error('Bridge service request timed out.'));
+    }
+  }, timeoutMs);
+
+  const wrappedResponse = rawResponse.then(
     (res) => {
-      if (!res || !res.ok) evict();
+      if (record.adopted) return res;
+      const contentType = res?.headers?.get?.('content-type');
+      if (
+        !res ||
+        res.type === 'opaqueredirect' ||
+        (typeof res.status === 'number' ? res.status !== 200 : !res.ok) ||
+        (typeof contentType === 'string' &&
+          !contentType.startsWith('application/x-ndjson'))
+      ) {
+        evict();
+        void res?.body?.cancel?.().catch?.(() => {});
+        return res;
+      }
+      if (!res.body || typeof res.body.tee !== 'function') {
+        clearTimeout(timeoutTimer);
+        timeoutTimer = undefined;
+        record.transferComplete = true;
+        return res;
+      }
+      const [probe, body] = res.body.tee();
+      const reader = probe.getReader();
+      cancelProbe = () => {
+        void reader.cancel().catch(() => {});
+      };
+      let bufferedBytes = 0;
+      void (async () => {
+        try {
+          while (!record.adopted && !controller.signal.aborted) {
+            const next = await reader.read();
+            if (record.adopted || controller.signal.aborted) break;
+            if (next.done) {
+              clearTimeout(timeoutTimer);
+              timeoutTimer = undefined;
+              record.transferComplete = true;
+              break;
+            }
+            bufferedBytes += next.value?.byteLength ?? 0;
+            if (bufferedBytes > 4194304) {
+              evict();
+              if (!controller.signal.aborted) {
+                controller.abort(
+                  new Error('Bridge service buffer limit exceeded.'),
+                );
+              }
+              break;
+            }
+          }
+        } catch {
+          if (!record.adopted) {
+            evict();
+            if (!controller.signal.aborted) controller.abort();
+          }
+        } finally {
+          cancelProbe = undefined;
+          try {
+            reader.releaseLock();
+          } catch {}
+        }
+      })();
+      return typeof Response === 'function'
+        ? new Response(body, {
+            status: res.status,
+            statusText: res.statusText,
+            headers: res.headers,
+          })
+        : ({ ...res, body } as Response);
     },
-    () => {
-      evict();
+    (err) => {
+      if (!record.adopted) evict();
+      throw err;
     },
   );
+  wrappedResponse.catch(() => {});
+  record.response = wrappedResponse;
+
   if (signal) {
     const onAbort = () => {
       evict();
-      controller.abort(signal.reason);
+      if (!controller.signal.aborted) {
+        controller.abort(signal.reason);
+      }
     };
     if (signal.aborted) {
       onAbort();
-    } else {
-      signal.addEventListener('abort', onAbort, { once: true });
-      response.then(
-        () => signal.removeEventListener('abort', onAbort),
-        () => signal.removeEventListener('abort', onAbort),
-      );
+      return undefined;
     }
+    detachSignal = () => signal.removeEventListener('abort', onAbort);
+    // Keep listening past response headers so aborting during body streaming
+    // cancels the underlying transfer and evicts the record until adopted.
+    signal.addEventListener('abort', onAbort, { once: true });
   }
   queue.push(record);
   return makeHandle(record);

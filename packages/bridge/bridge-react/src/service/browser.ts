@@ -77,6 +77,11 @@ export interface EarlyBridgeServicePrefetchRecord {
   credentials?: RequestCredentials;
   headers?: Record<string, string>;
   fetch?: typeof fetch;
+  signal?: AbortSignal;
+  identity?: string;
+  adopted?: boolean;
+  transferComplete?: boolean;
+  detach?: () => void;
   ttlMs?: number;
   createdAt?: number;
   renderId: string;
@@ -571,10 +576,14 @@ function startPrefetchSession(
       detachExternalSignal(entry);
       prefetchEntries.delete(entry);
       runtime.release(sessionId);
+      if (!aborter.signal.aborted) {
+        aborter.abort(error);
+      }
       return;
     }
     if (!aborter.signal.aborted) {
       runtime.accept(sessionId, bridgeErrorFrame(error, String(error)));
+      aborter.abort(error);
     }
   });
 
@@ -622,9 +631,34 @@ export function adoptEarlyBridgeServicePrefetches(): void {
     ) {
       continue;
     }
-    if (record.controller.signal.aborted) {
+    record.adopted = true;
+    record.detach?.();
+    if (record.controller.signal.aborted || record.signal?.aborted) {
       clearTimeout(record.timer);
+      if (!record.controller.signal.aborted) {
+        record.controller.abort(record.signal?.reason);
+      }
       continue;
+    }
+    let effectiveTimeoutMs = record.timeoutMs;
+    if (!record.transferComplete) {
+      const baseTimeoutMs = record.timeoutMs ?? 30_000;
+      if (
+        Number.isSafeInteger(baseTimeoutMs) &&
+        baseTimeoutMs > 0 &&
+        record.createdAt &&
+        record.createdAt > 0
+      ) {
+        const elapsed = Date.now() - record.createdAt;
+        if (elapsed >= baseTimeoutMs) {
+          clearTimeout(record.timer);
+          record.controller.abort(
+            new Error('Bridge service request timed out.'),
+          );
+          continue;
+        }
+        effectiveTimeoutMs = Math.max(1, Math.floor(baseTimeoutMs - elapsed));
+      }
     }
     try {
       startPrefetchSession(
@@ -632,10 +666,11 @@ export function adoptEarlyBridgeServicePrefetches(): void {
           url: record.url,
           moduleName: record.moduleName,
           direct: record.direct,
-          timeoutMs: record.timeoutMs,
+          timeoutMs: effectiveTimeoutMs,
           credentials: record.credentials,
           headers: record.headers,
           fetch: record.fetch,
+          signal: record.signal,
           ttlMs: record.ttlMs,
           request: record.request,
         },
@@ -677,6 +712,7 @@ export function clearPrefetchedBridgeServices(
         0,
         earlyRecords.length,
       ) as EarlyBridgeServicePrefetchRecord[]) {
+        record?.detach?.();
         clearTimeout(record?.timer);
         record?.controller?.abort(reason);
       }

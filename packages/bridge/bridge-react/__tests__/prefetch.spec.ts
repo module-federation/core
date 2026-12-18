@@ -578,5 +578,294 @@ describe('prefetch', () => {
         (globalThis as Record<PropertyKey, unknown>)[hookKey] = prevHook;
       }
     });
+
+    it('snapshots props at POST time so mutating the caller props object never aliases another request or mount', async () => {
+      const hookKey = Symbol.for('module-federation/bridge-service-prefetch');
+      const prevHook = (globalThis as Record<PropertyKey, unknown>)[hookKey];
+      delete (globalThis as Record<PropertyKey, unknown>)[hookKey];
+      const win = window as unknown as Record<string, any>;
+      delete win.__MF_BRIDGE_PREFETCH__;
+      try {
+        const sentOrders: number[] = [];
+        const fetchSpy = jest.fn(async (_url: string, init?: RequestInit) => {
+          const body = JSON.parse(String(init?.body || '{}'));
+          const orderNum = body.request.props.order;
+          sentOrders.push(orderNum);
+          const frames = [
+            {
+              type: 'meta',
+              protocol: 'module-federation/bridge-ssr/producer/v1',
+              mode: 'ssr',
+              hydration: 'progressive',
+              buildVersion: '1.0.0',
+              identifierPrefix: body.request.identifierPrefix,
+              stylesheets: [],
+            },
+            { type: 'html', seq: 1, html: `<p>order-${orderNum}</p>` },
+            { type: 'ready', seq: 2, snapshot: {} },
+            { type: 'done', seq: 3 },
+          ];
+          const stream = new ReadableStream<Uint8Array>({
+            start(c) {
+              for (const f of frames) {
+                c.enqueue(encoder.encode(`${JSON.stringify(f)}\n`));
+              }
+              c.close();
+            },
+          });
+          return new Response(stream, {
+            status: 200,
+            headers: { 'content-type': 'application/x-ndjson' },
+          });
+        });
+        registerBridgeServiceIngress(mockInstance, '/_modern/mf/service');
+        registerBridgeServices(mockInstance, {
+          orders: { fetch: fetchSpy as unknown as typeof fetch },
+        });
+
+        const targetUrl = `${window.location.origin}/orders/mutable`;
+        const mutableProps = { order: 1, filter: { tab: 'summary' } };
+        await prefetch({
+          id: 'orders/App',
+          instance: mockInstance,
+          url: targetUrl,
+          basename: '/orders',
+          props: mutableProps,
+        });
+
+        // Mutate the original object in place after the 1st POST was serialized
+        mutableProps.order = 2;
+        mutableProps.filter.tab = 'details';
+
+        await prefetch({
+          id: 'orders/App',
+          instance: mockInstance,
+          url: targetUrl,
+          basename: '/orders',
+          props: { order: 2, filter: { tab: 'details' } },
+        });
+
+        expect(fetchSpy).toHaveBeenCalledTimes(2);
+        expect(sentOrders).toEqual([1, 2]);
+        expect(win.__MF_BRIDGE_PREFETCH__).toHaveLength(2);
+
+        const resolved = resolveBrowserService(mockInstance, 'orders/App')!;
+        const el = document.createElement('div');
+        document.body.appendChild(el);
+        const ac = new AbortController();
+        try {
+          const received = receiveBridgeService(
+            el,
+            'mount-order-2',
+            {
+              moduleName: resolved.moduleName,
+              url: targetUrl,
+              basename: '/orders',
+              props: mutableProps,
+              signal: ac.signal,
+            },
+            resolved,
+          );
+          await received.done;
+          expect(fetchSpy).toHaveBeenCalledTimes(2);
+          expect(el.innerHTML).toContain('order-2');
+          expect(el.innerHTML).not.toContain('order-1');
+          received.release();
+        } finally {
+          el.remove();
+        }
+      } finally {
+        (globalThis as Record<PropertyKey, unknown>)[hookKey] = prevHook;
+      }
+    });
+
+    it('cancels an open streaming body when AbortSignal fires after response headers arrive (both queued and adopted)', async () => {
+      const hookKey = Symbol.for('module-federation/bridge-service-prefetch');
+      const prevHook = (globalThis as Record<PropertyKey, unknown>)[hookKey];
+      delete (globalThis as Record<PropertyKey, unknown>)[hookKey];
+      const win = window as unknown as Record<string, any>;
+      delete win.__MF_BRIDGE_PREFETCH__;
+      try {
+        const transportSignals: AbortSignal[] = [];
+        const openBodyFetch = jest.fn(
+          async (_url: string, init?: RequestInit) => {
+            if (init?.signal) transportSignals.push(init.signal);
+            const stream = new ReadableStream<Uint8Array>({
+              start(c) {
+                c.enqueue(
+                  encoder.encode(
+                    `${JSON.stringify({
+                      type: 'meta',
+                      protocol: 'module-federation/bridge-ssr/producer/v1',
+                      mode: 'ssr',
+                      hydration: 'progressive',
+                      buildVersion: '1.0.0',
+                      identifierPrefix: 'mf-client-',
+                      stylesheets: [],
+                    })}\n`,
+                  ),
+                );
+                // Keep body stream open indefinitely
+              },
+            });
+            return new Response(stream, {
+              status: 200,
+              headers: { 'content-type': 'application/x-ndjson' },
+            });
+          },
+        );
+        registerBridgeServiceIngress(mockInstance, '/_modern/mf/service');
+        registerBridgeServices(mockInstance, {
+          orders: { fetch: openBodyFetch as unknown as typeof fetch },
+        });
+
+        // 1) Signal aborts while still queued (after headers resolved, body still open)
+        const nav1 = new AbortController();
+        await prefetch({
+          id: 'orders/App',
+          instance: mockInstance,
+          url: `${window.location.origin}/orders/open-1`,
+          signal: nav1.signal,
+        });
+        await new Promise((r) => setTimeout(r, 15));
+        expect(transportSignals[0]?.aborted).toBe(false);
+        expect(win.__MF_BRIDGE_PREFETCH__).toHaveLength(1);
+
+        nav1.abort('leave-before-adopt');
+        expect(transportSignals[0]?.aborted).toBe(true);
+        expect(win.__MF_BRIDGE_PREFETCH__).toHaveLength(0);
+
+        // 2) Signal aborts AFTER adoptEarlyBridgeServicePrefetches() takes over the open stream
+        const nav2 = new AbortController();
+        await prefetch({
+          id: 'orders/App',
+          instance: mockInstance,
+          url: `${window.location.origin}/orders/open-2`,
+          signal: nav2.signal,
+        });
+        await new Promise((r) => setTimeout(r, 15));
+        const { adoptEarlyBridgeServicePrefetches } =
+          await import('../src/service/browser');
+        adoptEarlyBridgeServicePrefetches();
+        expect(win.__MF_BRIDGE_PREFETCH__).toHaveLength(0);
+        expect(transportSignals[1]?.aborted).toBe(false);
+
+        nav2.abort('leave-after-adopt');
+        expect(transportSignals[1]?.aborted).toBe(true);
+      } finally {
+        (globalThis as Record<PropertyKey, unknown>)[hookKey] = prevHook;
+      }
+    });
+
+    it('enforces configured timeoutMs from POST start on hanging headers/body while keeping completed responses cached for TTL', async () => {
+      const hookKey = Symbol.for('module-federation/bridge-service-prefetch');
+      const prevHook = (globalThis as Record<PropertyKey, unknown>)[hookKey];
+      delete (globalThis as Record<PropertyKey, unknown>)[hookKey];
+      const win = window as unknown as Record<string, any>;
+      delete win.__MF_BRIDGE_PREFETCH__;
+      try {
+        registerBridgeServiceIngress(mockInstance, '/_modern/mf/service');
+
+        // 1) Hanging headers abort & evict after timeoutMs (15ms)
+        let pendingSignal: AbortSignal | undefined;
+        const hangingFetch = jest.fn(
+          (_url: string, init?: RequestInit) =>
+            new Promise<Response>(() => {
+              pendingSignal = init?.signal ?? undefined;
+            }),
+        );
+        registerBridgeServices(mockInstance, {
+          orders: {
+            timeoutMs: 15,
+            fetch: hangingFetch as unknown as typeof fetch,
+          },
+        });
+        await prefetch({
+          id: 'orders/App',
+          instance: mockInstance,
+          url: `${window.location.origin}/orders/slow-headers`,
+        });
+        expect(win.__MF_BRIDGE_PREFETCH__).toHaveLength(1);
+        await new Promise((r) => setTimeout(r, 45));
+        expect(pendingSignal?.aborted).toBe(true);
+        expect(win.__MF_BRIDGE_PREFETCH__).toHaveLength(0);
+
+        // 2) Fast headers + hanging body also abort & evict after timeoutMs (15ms)
+        let openBodySignal: AbortSignal | undefined;
+        const hangingBodyFetch = jest.fn(
+          async (_url: string, init?: RequestInit) => {
+            openBodySignal = init?.signal ?? undefined;
+            return new Response(new ReadableStream({ start() {} }), {
+              status: 200,
+              headers: { 'content-type': 'application/x-ndjson' },
+            });
+          },
+        );
+        registerBridgeServices(mockInstance, {
+          orders: {
+            timeoutMs: 15,
+            fetch: hangingBodyFetch as unknown as typeof fetch,
+          },
+        });
+        await prefetch({
+          id: 'orders/App',
+          instance: mockInstance,
+          url: `${window.location.origin}/orders/slow-body`,
+        });
+        await new Promise((r) => setTimeout(r, 45));
+        expect(openBodySignal?.aborted).toBe(true);
+        expect(win.__MF_BRIDGE_PREFETCH__).toHaveLength(0);
+
+        // 3) Fast completed response stays cached past timeoutMs (25ms) for the unconsumed cache TTL
+        let fastSignal: AbortSignal | undefined;
+        const fastFetch = jest.fn(async (_url: string, init?: RequestInit) => {
+          fastSignal = init?.signal ?? undefined;
+          const body = JSON.parse(String(init?.body || '{}'));
+          return makeNdjsonResponse(body.request.identifierPrefix);
+        });
+        registerBridgeServices(mockInstance, {
+          orders: {
+            timeoutMs: 25,
+            fetch: fastFetch as unknown as typeof fetch,
+          },
+        });
+        const fastUrl = `${window.location.origin}/orders/fast-complete`;
+        await prefetch({
+          id: 'orders/App',
+          instance: mockInstance,
+          url: fastUrl,
+          basename: '/orders',
+        });
+        await new Promise((r) => setTimeout(r, 60));
+        expect(fastSignal?.aborted).toBe(false);
+        expect(win.__MF_BRIDGE_PREFETCH__).toHaveLength(1);
+
+        const resolved = resolveBrowserService(mockInstance, 'orders/App')!;
+        const el = document.createElement('div');
+        document.body.appendChild(el);
+        const ac = new AbortController();
+        try {
+          const received = receiveBridgeService(
+            el,
+            'mount-fast-complete',
+            {
+              moduleName: resolved.moduleName,
+              url: fastUrl,
+              basename: '/orders',
+              signal: ac.signal,
+            },
+            resolved,
+          );
+          await received.done;
+          expect(fastFetch).toHaveBeenCalledTimes(1);
+          expect(el.innerHTML).toContain('streamed-service');
+          received.release();
+        } finally {
+          el.remove();
+        }
+      } finally {
+        (globalThis as Record<PropertyKey, unknown>)[hookKey] = prevHook;
+      }
+    });
   });
 });
