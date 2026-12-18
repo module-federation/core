@@ -80,6 +80,7 @@ try {
   });
   run('node', ['smoke-cjs.cjs'], { cwd: consumerDir });
   run('node', ['smoke-esm.mjs'], { cwd: consumerDir });
+  run('node', ['runtime-cjs-identity.cjs'], { cwd: consumerDir });
   run('node', ['node_modules/@module-federation/cli/bin/mf.js', '--help'], {
     cwd: consumerDir,
   });

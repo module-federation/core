@@ -76,88 +76,79 @@ export function parseCaretTrim(range: string): string {
   return range.replace(parseRegex(caretTrim), '$1^');
 }
 
-export function parseCarets(range: string): string {
+function boundedRange(
+  major: string,
+  minor: string | number,
+  patch: string | number,
+  preRelease: string | undefined,
+  nextMajor: string | number,
+  nextMinor: string | number = 0,
+  nextPatch: string | number = 0,
+): string {
+  return `>=${major}.${minor}.${patch}${preRelease ? `-${preRelease}` : ''} <${nextMajor}.${nextMinor}.${nextPatch}-0`;
+}
+
+function parseShortRange(
+  range: string,
+  pattern: string,
+  isCaret: boolean,
+): string {
   return range
     .trim()
     .split(/\s+/)
     .map((rangeVersion) =>
       rangeVersion.replace(
-        parseRegex(caret),
+        parseRegex(pattern),
         (_, major, minor, patch, preRelease) => {
-          if (isXVersion(major)) {
-            return '';
-          } else if (isXVersion(minor)) {
-            return `>=${major}.0.0 <${Number(major) + 1}.0.0-0`;
-          } else if (isXVersion(patch)) {
-            if (major === '0') {
-              return `>=${major}.${minor}.0 <${major}.${Number(minor) + 1}.0-0`;
-            } else {
-              return `>=${major}.${minor}.0 <${Number(major) + 1}.0.0-0`;
-            }
-          } else if (preRelease) {
-            if (major === '0') {
-              if (minor === '0') {
-                return `>=${major}.${minor}.${patch}-${preRelease} <${major}.${minor}.${
-                  Number(patch) + 1
-                }-0`;
-              } else {
-                return `>=${major}.${minor}.${patch}-${preRelease} <${major}.${
-                  Number(minor) + 1
-                }.0-0`;
-              }
-            } else {
-              return `>=${major}.${minor}.${patch}-${preRelease} <${
-                Number(major) + 1
-              }.0.0-0`;
-            }
-          } else {
-            if (major === '0') {
-              if (minor === '0') {
-                return `>=${major}.${minor}.${patch} <${major}.${minor}.${
-                  Number(patch) + 1
-                }-0`;
-              } else {
-                return `>=${major}.${minor}.${patch} <${major}.${
-                  Number(minor) + 1
-                }.0-0`;
-              }
-            }
-
-            return `>=${major}.${minor}.${patch} <${Number(major) + 1}.0.0-0`;
+          if (isXVersion(major)) return '';
+          if (isXVersion(minor)) {
+            return boundedRange(major, 0, 0, undefined, Number(major) + 1);
           }
+          const missingPatch = isXVersion(patch);
+          if (missingPatch) {
+            patch = 0;
+            preRelease = undefined;
+          }
+          if (isCaret && major !== '0') {
+            return boundedRange(
+              major,
+              minor,
+              patch,
+              preRelease,
+              Number(major) + 1,
+            );
+          }
+          if (isCaret && minor === '0' && !missingPatch) {
+            return boundedRange(
+              major,
+              minor,
+              patch,
+              preRelease,
+              major,
+              minor,
+              Number(patch) + 1,
+            );
+          }
+          return boundedRange(
+            major,
+            minor,
+            patch,
+            preRelease,
+            major,
+            Number(minor) + 1,
+          );
         },
       ),
     )
     .join(' ');
 }
 
-export function parseTildes(range: string): string {
-  return range
-    .trim()
-    .split(/\s+/)
-    .map((rangeVersion) =>
-      rangeVersion.replace(
-        parseRegex(tilde),
-        (_, major, minor, patch, preRelease) => {
-          if (isXVersion(major)) {
-            return '';
-          } else if (isXVersion(minor)) {
-            return `>=${major}.0.0 <${Number(major) + 1}.0.0-0`;
-          } else if (isXVersion(patch)) {
-            return `>=${major}.${minor}.0 <${major}.${Number(minor) + 1}.0-0`;
-          } else if (preRelease) {
-            return `>=${major}.${minor}.${patch}-${preRelease} <${major}.${
-              Number(minor) + 1
-            }.0-0`;
-          }
+export function parseCarets(range: string): string {
+  return parseShortRange(range, caret, true);
+}
 
-          return `>=${major}.${minor}.${patch} <${major}.${
-            Number(minor) + 1
-          }.0-0`;
-        },
-      ),
-    )
-    .join(' ');
+export function parseTildes(range: string): string {
+  return parseShortRange(range, tilde, false);
 }
 
 export function parseXRanges(range: string): string {
@@ -226,11 +217,16 @@ export function parseXRanges(range: string): string {
 
               return `${gtlt + major}.${minor}.${patch}${preRelease}`;
             } else if (isXMinor) {
-              return `>=${major}.0.0${preRelease} <${Number(major) + 1}.0.0-0`;
+              return boundedRange(major, 0, 0, undefined, Number(major) + 1);
             } else if (isXPatch) {
-              return `>=${major}.${minor}.0${preRelease} <${major}.${
-                Number(minor) + 1
-              }.0-0`;
+              return boundedRange(
+                major,
+                minor,
+                0,
+                undefined,
+                major,
+                Number(minor) + 1,
+              );
             }
 
             return ret;
