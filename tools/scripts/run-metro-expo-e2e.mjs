@@ -22,10 +22,6 @@ import {
   selectIosSimulator,
 } from './metro-expo-native.mjs';
 import {
-  captureNativeFailureOutput,
-  collectAndroidGradleDiagnostics,
-} from './metro-expo-gradle.mjs';
-import {
   EXPO_GO_APP_ID,
   EXPO_GO_PROVISION_PORT,
   assertExpoGoColdRequests,
@@ -315,14 +311,6 @@ async function main() {
           cwd: HOST,
           run,
           pnpm,
-          onAndroidBuildFailure: ({ output }) =>
-            collectAndroidGradleDiagnostics({
-              cwd: HOST,
-              artifacts,
-              buildOutput: output,
-              env: FIXTURE_ENV,
-              signal: abort.signal,
-            }),
         });
         if (options.platform === 'ios') {
           await writeFile(
@@ -457,40 +445,9 @@ async function main() {
     // Real source edit through the remote's Metro watcher. A full reload would
     // reset either counter and fail the flow, even if the new text appears.
     await writeFile(CARD, revisionB);
-    await flow('refresh', target);
+    await flow('refresh', target, 'refresh', 'B');
 
-    const armedRetry = await requestControl('POST');
-    if (
-      !armedRetry.armed ||
-      armedRetry.rejected !== 0 ||
-      armedRetry.requests !== 0
-    ) {
-      throw new Error(
-        `Remote split retry requires a fresh request: ${JSON.stringify(armedRetry)}`,
-      );
-    }
-    await flow('retry-failure', target);
-    const failedRetry = await requestControl('GET');
-    if (
-      failedRetry.armed ||
-      failedRetry.rejected !== 1 ||
-      failedRetry.requests !== 1
-    ) {
-      throw new Error(
-        `Expected exactly one rejected remote split request before retry: ${JSON.stringify(failedRetry)}`,
-      );
-    }
-    await flow('retry-success', target);
-    const retry = await requestControl('GET');
-    if (retry.armed || retry.rejected !== 1 || retry.requests < 2) {
-      throw new Error(
-        `Transient failure was not exercised correctly: ${JSON.stringify(retry)}`,
-      );
-    }
-    await writeFile(
-      join(artifacts, 'retry.json'),
-      JSON.stringify(retry, null, 2) + '\n',
-    );
+    await checkRemoteRetry(target);
 
     // Prove that Metro observed the invalid source, then repair it. Merely
     // toggling the file quickly could otherwise produce a false green.
@@ -517,7 +474,7 @@ async function main() {
       'Remote revision C',
     );
     await writeFile(CARD, revisionC);
-    await flow('syntax-recovery', target);
+    await flow('refresh', target, 'syntax-recovery', 'C');
     if (expoGo) {
       await run('xcrun', ['simctl', 'terminate', device, EXPO_GO_APP_ID]);
       await openExpoGoProject({
@@ -795,7 +752,7 @@ async function findPackageRoot(entry, expectedName) {
   throw new Error(`Cannot locate ${expectedName} from ${entry}`);
 }
 
-async function flow(name, { platform, device, appId }, label = name) {
+async function flow(name, { platform, device, appId }, label = name, revision) {
   await run(
     'maestro',
     [
@@ -805,6 +762,7 @@ async function flow(name, { platform, device, appId }, label = name) {
       'test',
       '-e',
       `APP_ID=${appId}`,
+      ...(revision ? ['-e', `REVISION=${revision}`] : []),
       '--format',
       'junit',
       '--output',
@@ -814,6 +772,41 @@ async function flow(name, { platform, device, appId }, label = name) {
       join(HOST, `e2e/${name}.yaml`),
     ],
     { log: `${label}.log` },
+  );
+}
+
+async function checkRemoteRetry(target) {
+  const armedRetry = await requestControl('POST');
+  if (
+    !armedRetry.armed ||
+    armedRetry.rejected !== 0 ||
+    armedRetry.requests !== 0
+  ) {
+    throw new Error(
+      `Remote split retry requires a fresh request: ${JSON.stringify(armedRetry)}`,
+    );
+  }
+  await flow('retry-failure', target);
+  const failedRetry = await requestControl('GET');
+  if (
+    failedRetry.armed ||
+    failedRetry.rejected !== 1 ||
+    failedRetry.requests !== 1
+  ) {
+    throw new Error(
+      `Expected exactly one rejected remote split request before retry: ${JSON.stringify(failedRetry)}`,
+    );
+  }
+  await flow('retry-success', target);
+  const retry = await requestControl('GET');
+  if (retry.armed || retry.rejected !== 1 || retry.requests < 2) {
+    throw new Error(
+      `Transient failure was not exercised correctly: ${JSON.stringify(retry)}`,
+    );
+  }
+  await writeFile(
+    join(artifacts, 'retry.json'),
+    JSON.stringify(retry, null, 2) + '\n',
   );
 }
 
@@ -868,12 +861,7 @@ function start(command, args, options = {}) {
   };
   child.stdout.on('data', append);
   child.stderr.on('data', append);
-  const drained = new Promise((done) => {
-    child.once('close', () => {
-      if (stream) stream.end(done);
-      else done();
-    });
-  });
+  child.once('close', () => stream?.end());
   // Background servers can exit before the next phase starts. Observe failures
   // immediately while preserving the original rejecting promise for commands.
   const exited = promise.catch((error) => ({
@@ -885,7 +873,6 @@ function start(command, args, options = {}) {
     child,
     promise,
     exited,
-    drained,
     output: () => output,
     command,
   };
@@ -902,27 +889,14 @@ async function run(command, args, options) {
     await withAbort(item.promise);
     return item.output();
   }
-  try {
-    await withAbort(
-      runGuardedCommand(
-        command,
-        Promise.race(servers.map(({ exited }) => exited)),
-        () => item,
-        () => abort.signal.aborted,
-      ),
-    );
-  } catch (error) {
-    if (options?.captureFailureOutput) {
-      try {
-        options.captureFailureOutput(await captureNativeFailureOutput(item));
-      } catch (captureError) {
-        console.warn(
-          '[metro-expo-e2e] Native failure capture failed: ' + captureError,
-        );
-      }
-    }
-    throw error;
-  }
+  await withAbort(
+    runGuardedCommand(
+      command,
+      Promise.race(servers.map(({ exited }) => exited)),
+      () => item,
+      () => abort.signal.aborted,
+    ),
+  );
   return item.output();
 }
 

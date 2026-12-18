@@ -15,7 +15,7 @@ appId: ${APP_ID}
     centerElement: true
 - scrollUntilVisible:
     element:
-      text: 'Remote revision B'
+      text: 'Remote revision ${REVISION}'
     direction: DOWN
     timeout: 60000
     centerElement: true

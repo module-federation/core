@@ -199,7 +199,6 @@ export async function buildNativeApp({
   cwd,
   run,
   pnpm,
-  onAndroidBuildFailure,
 }) {
   if (!['android', 'ios'].includes(platform))
     throw new Error(`Unsupported native platform: ${platform}`);
@@ -222,43 +221,20 @@ export async function buildNativeApp({
     });
     return buildIosSimulatorApp({ appId, device, cwd, run, pnpm });
   }
-  let buildOutput;
-  try {
-    await pnpm(
-      [
-        'exec',
-        'expo',
-        `run:${platform}`,
-        '--no-install',
-        '--no-bundler',
-        ...(platform === 'android' ? ['--variant', 'debug'] : []),
-        '--device',
-        device,
-      ],
-      {
-        cwd,
-        log: 'native-build.log',
-        ...(platform === 'android'
-          ? {
-              captureFailureOutput: (output) => {
-                buildOutput = output;
-              },
-            }
-          : {}),
-      },
-    );
-  } catch (error) {
-    if (platform === 'android' && onAndroidBuildFailure) {
-      try {
-        await onAndroidBuildFailure({ error, output: buildOutput });
-      } catch (diagnosticError) {
-        console.warn(
-          '[metro-expo-e2e] Gradle diagnostics failed: ' + diagnosticError,
-        );
-      }
-    }
-    throw error;
-  }
+  await pnpm(
+    [
+      'exec',
+      'expo',
+      'run:android',
+      '--no-install',
+      '--no-bundler',
+      '--variant',
+      'debug',
+      '--device',
+      device,
+    ],
+    { cwd, log: 'native-build.log' },
+  );
 }
 
 async function buildIosSimulatorApp({ appId, device, cwd, run, pnpm }) {

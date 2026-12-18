@@ -205,10 +205,6 @@ Successful runs write `result.json`. Bundle tests record
   BackBoard logs help identify missed taps.
 - For Android startup, inspect `emulator.log`, `readiness.json` and
   `lifecycle.json` under `e2e/artifacts/android-emulator/`.
-- If Gradle cannot resolve the Foojay plugin marker, the Linux runner checks
-  the marker separately with the same wrapper and repositories. It keeps the
-  last 256 KiB of output and stops the check after 40 seconds. The original
-  build failure still fails the job.
 
 These tests use explicit native entries on localhost. They do not cover web,
 Expo Router, production exports, EAS Update, tunnels or separate project and
