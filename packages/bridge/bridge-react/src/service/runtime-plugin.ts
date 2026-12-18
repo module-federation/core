@@ -335,18 +335,10 @@ export default function bridgeServicePlugin(
       if (typeof options.ingressPath === 'string' && options.ingressPath) {
         registerBridgeServiceIngress(instance, options.ingressPath);
       }
-      const earlyPrefetches =
-        typeof window !== 'undefined'
-          ? (window as unknown as Record<string, unknown>)
-              .__MF_BRIDGE_PREFETCH__
-          : undefined;
-      if (Array.isArray(earlyPrefetches) && earlyPrefetches.length > 0) {
-        void import('./browser').then(
-          ({ adoptEarlyBridgeServicePrefetches }) => {
-            adoptEarlyBridgeServicePrefetches();
-          },
-        );
-      }
+      // Leave any queued `window.__MF_BRIDGE_PREFETCH__` records in place rather than
+      // importing `./browser` here (which would pull the ~30 kB streaming DOM runtime
+      // into single-chunk `mf-early-runtime.js`); `receiveBridgeService()` and
+      // `prefetchBridgeService()` adopt them automatically once `./browser` loads.
       const hasBeforeLoadRemote =
         typeof instance.remoteHandler?.hooks?.lifecycle?.beforeLoadRemote
           ?.on === 'function';
