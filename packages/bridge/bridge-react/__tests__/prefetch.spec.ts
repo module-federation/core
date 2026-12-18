@@ -433,5 +433,150 @@ describe('prefetch', () => {
       expect(res).toBeUndefined();
       expect(fetchSpy).not.toHaveBeenCalled();
     });
+
+    it('queues onto window.__MF_BRIDGE_PREFETCH__ when service/browser is unloaded, coalesces duplicates, and preserves custom fetch on adopt', async () => {
+      const hookKey = Symbol.for('module-federation/bridge-service-prefetch');
+      const prevHook = (globalThis as Record<PropertyKey, unknown>)[hookKey];
+      delete (globalThis as Record<PropertyKey, unknown>)[hookKey];
+      delete (window as unknown as Record<string, unknown>)
+        .__MF_BRIDGE_PREFETCH__;
+      try {
+        const fetchSpy = jest.fn(async (_url: string, init?: RequestInit) => {
+          const body = JSON.parse(String(init?.body || '{}'));
+          return makeNdjsonResponse(body.request.identifierPrefix);
+        });
+        registerBridgeServiceIngress(mockInstance, '/_modern/mf/service');
+        registerBridgeServices(mockInstance, {
+          orders: { fetch: fetchSpy as unknown as typeof fetch },
+        });
+
+        const targetUrl = `${window.location.origin}/orders/99?view=full`;
+        const h1 = await prefetch({
+          id: 'orders/App',
+          instance: mockInstance,
+          url: targetUrl,
+          basename: '/orders',
+          props: { b: 2, a: 1 },
+          preloadComponentResource: true,
+        });
+        const h2 = await prefetch({
+          id: 'orders/App',
+          instance: mockInstance,
+          url: targetUrl,
+          basename: '/orders',
+          props: { a: 1, b: 2 },
+        });
+
+        expect(h1).toBeDefined();
+        expect(h2).toBeDefined();
+        expect(fetchSpy).toHaveBeenCalledTimes(1);
+        const queue = (window as unknown as Record<string, any>)
+          .__MF_BRIDGE_PREFETCH__;
+        expect(Array.isArray(queue)).toBe(true);
+        expect(queue).toHaveLength(1);
+        expect(queue[0].fetch).toBe(fetchSpy);
+
+        // Once service/browser runs, receiveBridgeService adopts & claims with 1 fetch total
+        const resolved = resolveBrowserService(mockInstance, 'orders/App')!;
+        const el = document.createElement('div');
+        document.body.appendChild(el);
+        const ac = new AbortController();
+        try {
+          const received = receiveBridgeService(
+            el,
+            'mount-queued',
+            {
+              moduleName: resolved.moduleName,
+              url: targetUrl,
+              basename: '/orders',
+              props: { a: 1, b: 2 },
+              signal: ac.signal,
+            },
+            resolved,
+          );
+          await received.done;
+          expect(fetchSpy).toHaveBeenCalledTimes(1);
+          expect(el.innerHTML).toContain('streamed-service');
+          received.release();
+        } finally {
+          el.remove();
+        }
+      } finally {
+        (globalThis as Record<PropertyKey, unknown>)[hookKey] = prevHook;
+      }
+    });
+
+    it('evicts queued early prefetch records on abort or failure and skips already-aborted signals', async () => {
+      const hookKey = Symbol.for('module-federation/bridge-service-prefetch');
+      const prevHook = (globalThis as Record<PropertyKey, unknown>)[hookKey];
+      delete (globalThis as Record<PropertyKey, unknown>)[hookKey];
+      const win = window as unknown as Record<string, any>;
+      delete win.__MF_BRIDGE_PREFETCH__;
+      try {
+        // 1. Already-aborted signal does not call fetch
+        const neverFetch = jest.fn();
+        registerBridgeServiceIngress(mockInstance, '/_modern/mf/service');
+        registerBridgeServices(mockInstance, {
+          orders: { fetch: neverFetch as unknown as typeof fetch },
+        });
+        const preAborted = new AbortController();
+        preAborted.abort();
+        const skipped = await prefetch({
+          id: 'orders/App',
+          instance: mockInstance,
+          url: `${window.location.origin}/orders/aborted`,
+          signal: preAborted.signal,
+        });
+        expect(skipped).toBeUndefined();
+        expect(neverFetch).not.toHaveBeenCalled();
+
+        // 2. handle.abort() removes record and aborts its controller
+        const pendingFetch = jest.fn(() => new Promise<Response>(() => {}));
+        registerBridgeServices(mockInstance, {
+          orders: { fetch: pendingFetch as unknown as typeof fetch },
+        });
+        const handle = (await prefetch({
+          id: 'orders/App',
+          instance: mockInstance,
+          url: `${window.location.origin}/orders/cancel`,
+        })) as { abort: (reason?: unknown) => void; done: Promise<void> };
+        const record = win.__MF_BRIDGE_PREFETCH__[0];
+        expect(record).toBeDefined();
+        handle.abort('nav');
+        expect(record.controller.signal.aborted).toBe(true);
+        expect(win.__MF_BRIDGE_PREFETCH__).toHaveLength(0);
+
+        // 3. Non-2xx and rejected fetches silently evict
+        const failFetch = jest.fn(
+          async () => new Response('err', { status: 500 }),
+        );
+        registerBridgeServices(mockInstance, {
+          orders: { fetch: failFetch as unknown as typeof fetch },
+        });
+        const h500 = (await prefetch({
+          id: 'orders/App',
+          instance: mockInstance,
+          url: `${window.location.origin}/orders/500`,
+        })) as { done: Promise<void> };
+        await h500.done;
+        await Promise.resolve();
+        expect(win.__MF_BRIDGE_PREFETCH__).toHaveLength(0);
+
+        const rejectFetch = jest.fn(() => Promise.reject(new Error('net')));
+        registerBridgeServices(mockInstance, {
+          orders: { fetch: rejectFetch as unknown as typeof fetch },
+        });
+        const hErr = (await prefetch({
+          id: 'orders/App',
+          instance: mockInstance,
+          url: `${window.location.origin}/orders/err`,
+        })) as { done: Promise<void> };
+        await hErr.done;
+        await Promise.resolve();
+        expect(win.__MF_BRIDGE_PREFETCH__).toHaveLength(0);
+      } finally {
+        (globalThis as Record<PropertyKey, unknown>)[hookKey] = prevHook;
+      }
+    });
   });
 });

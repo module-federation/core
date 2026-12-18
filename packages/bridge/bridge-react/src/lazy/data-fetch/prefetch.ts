@@ -8,14 +8,313 @@ import {
 } from '../utils';
 import logger from '../logger';
 import { helpers } from '@module-federation/enhanced/runtime';
-import { getServiceUrl, type ModuleInfo } from '@module-federation/sdk';
+import {
+  getServiceUrl,
+  isStaticResourcesEqual,
+  type ModuleInfo,
+} from '@module-federation/sdk';
 import { MF_DATA_FETCH_STATUS, MF_DATA_FETCH_TYPE } from '../constant';
 import {
   collectBrowserServicePreloadAssets,
   resolveBrowserService,
+  type BrowserServicePreloadAssets,
+  type BrowserServiceRequest,
 } from '../../service/config';
+import { bridgeIdentifierPrefix } from '../../ssr-stream/identity';
 import type { BridgeSSRRequest } from '../../types';
 import type { DataFetchParams } from '../types';
+
+const EARLY_SERVICE_PREFETCH_KEY = '__MF_BRIDGE_PREFETCH__';
+const SERVICE_PREFETCH_HOOK_KEY = Symbol.for(
+  'module-federation/bridge-service-prefetch',
+);
+const DEFAULT_SERVICE_PREFETCH_TTL_MS = 15_000;
+
+function normalizeBaseKey(raw?: string): string {
+  if (!raw) return '';
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  if (trimmed === '/') return '/';
+  return (trimmed.startsWith('/') ? trimmed : `/${trimmed}`).replace(
+    /\/+$/,
+    '',
+  );
+}
+
+function stableJson(value: unknown): string {
+  if (Array.isArray(value))
+    return `[${value.map((v) => stableJson(v) ?? 'null').join(',')}]`;
+  if (value && typeof value === 'object') {
+    const record = value as Record<string, unknown>;
+    const entries = Object.keys(record)
+      .sort()
+      .filter((k) => record[k] !== undefined)
+      .map((k) => `${JSON.stringify(k)}:${stableJson(record[k])}`);
+    return `{${entries.join(',')}}`;
+  }
+  return JSON.stringify(value);
+}
+
+function normalizeHeadersKey(headers?: Record<string, string>): string {
+  if (!headers) return '';
+  const map: Record<string, string> = {};
+  for (const [k, v] of Object.entries(headers)) {
+    if (v !== undefined) map[k.toLowerCase()] = String(v);
+  }
+  return stableJson(map);
+}
+
+function buildQueuedServiceIdentity(
+  endpointHref: string,
+  moduleName: string,
+  pageUrl: string,
+  credentials: RequestCredentials | undefined,
+  headers: Record<string, string> | undefined,
+  request: {
+    basename?: string;
+    memoryRoute?: BridgeSSRRequest['memoryRoute'];
+    props?: Record<string, unknown>;
+  },
+): string {
+  const parsed = new URL(pageUrl, window.location.href);
+  return JSON.stringify([
+    endpointHref,
+    moduleName,
+    `${parsed.origin}${parsed.pathname}${parsed.search}`,
+    normalizeBaseKey(request.basename),
+    request.memoryRoute ? stableJson(request.memoryRoute) : '',
+    stableJson(request.props ?? {}),
+    credentials ?? 'same-origin',
+    normalizeHeadersKey(headers),
+  ]);
+}
+
+function emitServicePreloadLinks(
+  preload: BrowserServicePreloadAssets | undefined,
+  nonce: string | undefined,
+): void {
+  if (!preload || typeof document === 'undefined' || !document.head) return;
+  const hasTag = (tag: 'link' | 'script', attr: 'href' | 'src', url: string) =>
+    Array.from(document.getElementsByTagName(tag)).some((el) => {
+      const existing = el.getAttribute(attr);
+      return Boolean(existing && isStaticResourcesEqual(existing, url));
+    });
+  const emit = (
+    href: string,
+    rel: 'preload' | 'modulepreload',
+    asType?: 'script' | 'style',
+  ) => {
+    if (!href || hasTag('link', 'href', href)) return;
+    if (asType !== 'style' && hasTag('script', 'src', href)) return;
+    const link = document.createElement('link');
+    link.rel = rel;
+    if (asType) link.as = asType;
+    link.href = href;
+    if (nonce) link.nonce = nonce;
+    link.onerror = () => link.remove();
+    document.head.appendChild(link);
+  };
+  for (const href of preload.styles || []) emit(href, 'preload', 'style');
+  for (const href of preload.scripts || []) emit(href, 'preload', 'script');
+  for (const href of preload.moduleScripts || []) emit(href, 'modulepreload');
+}
+
+function queueEarlyServicePrefetch(
+  service: BrowserServiceRequest,
+  preloadAssets: BrowserServicePreloadAssets | undefined,
+  signal: AbortSignal | undefined,
+  request: {
+    url: string;
+    basename?: string;
+    memoryRoute?: BridgeSSRRequest['memoryRoute'];
+    props?: Record<string, unknown>;
+  },
+): { done: Promise<void>; abort: (reason?: unknown) => void } | undefined {
+  const win = window as unknown as Record<string, any>;
+  if (signal?.aborted) return undefined;
+  if (typeof (service.fetch || window.fetch) !== 'function') return undefined;
+
+  let endpoint: URL;
+  try {
+    endpoint = new URL(service.url, window.location.href);
+  } catch {
+    return undefined;
+  }
+  if (service.direct === false && endpoint.origin !== window.location.origin) {
+    return undefined;
+  }
+
+  const rawNonce = (
+    typeof document !== 'undefined'
+      ? document.querySelector<HTMLScriptElement>('script[nonce]')
+      : null
+  )?.nonce;
+  const nonce = rawNonce && rawNonce !== 'undefined' ? rawNonce : undefined;
+  emitServicePreloadLinks(preloadAssets, nonce);
+
+  const pageUrl = new URL(request.url, window.location.href).href;
+  const identity = buildQueuedServiceIdentity(
+    endpoint.href,
+    service.moduleName,
+    pageUrl,
+    service.credentials,
+    service.headers,
+    request,
+  );
+  const queue: any[] = (win[EARLY_SERVICE_PREFETCH_KEY] ||= []);
+  const now = Date.now();
+  const makeHandle = (record: any) => ({
+    done: Promise.resolve(record.response).then(
+      () => undefined,
+      () => undefined,
+    ),
+    abort(reason?: unknown) {
+      const idx = queue.indexOf(record);
+      if (idx !== -1) queue.splice(idx, 1);
+      clearTimeout(record.timer);
+      if (!record.controller.signal.aborted) {
+        record.controller.abort(reason);
+      }
+    },
+  });
+
+  for (const existing of queue) {
+    if (
+      !existing ||
+      existing.controller?.signal?.aborted ||
+      (existing.fetch ?? undefined) !== (service.fetch ?? undefined)
+    ) {
+      continue;
+    }
+    const existingTtl =
+      typeof existing.ttlMs === 'number' && existing.ttlMs > 0
+        ? existing.ttlMs
+        : DEFAULT_SERVICE_PREFETCH_TTL_MS;
+    if (existing.createdAt && now > existing.createdAt + existingTtl) continue;
+    let existingEndpointHref: string;
+    try {
+      existingEndpointHref = new URL(existing.url, window.location.href).href;
+    } catch {
+      continue;
+    }
+    const existingIdentity = buildQueuedServiceIdentity(
+      existingEndpointHref,
+      existing.moduleName,
+      existing.request?.url || window.location.href,
+      existing.credentials,
+      existing.headers,
+      existing.request || {},
+    );
+    if (existingIdentity === identity) {
+      return makeHandle(existing);
+    }
+  }
+
+  const seq = (win.__MF_BRIDGE_PREFETCH_SEQ__ =
+    (win.__MF_BRIDGE_PREFETCH_SEQ__ || 0) + 1);
+  const renderId = `mf-early-${seq}`;
+  const identifierPrefix = bridgeIdentifierPrefix(renderId, 'mf-client');
+  const controller = new AbortController();
+  const props = request.props ?? {};
+
+  const fetchInit: RequestInit = {
+    method: 'POST',
+    ...(service.credentials !== undefined
+      ? { credentials: service.credentials }
+      : {}),
+    headers: {
+      ...service.headers,
+      'content-type': 'application/json',
+      accept: 'application/x-ndjson',
+      'x-mf-bridge-buffer-bytes': '4194304',
+    },
+    redirect: 'manual',
+    signal: controller.signal,
+    body: JSON.stringify({
+      protocol: 'module-federation/bridge-ssr/producer/v1',
+      request: {
+        instanceId: renderId,
+        identifierPrefix,
+        url: pageUrl,
+        moduleName: service.moduleName,
+        ...(request.basename !== undefined
+          ? { basename: request.basename }
+          : {}),
+        ...(request.memoryRoute !== undefined
+          ? { memoryRoute: request.memoryRoute }
+          : {}),
+        ...(nonce ? { nonce } : {}),
+        props,
+      },
+    }),
+  };
+  const response = service.fetch
+    ? service.fetch(endpoint.href, fetchInit)
+    : window.fetch(endpoint.href, fetchInit);
+
+  const record: any = {
+    url: endpoint.href,
+    moduleName: service.moduleName,
+    direct: Boolean(service.direct),
+    ...(service.timeoutMs !== undefined
+      ? { timeoutMs: service.timeoutMs }
+      : {}),
+    ...(service.credentials !== undefined
+      ? { credentials: service.credentials }
+      : {}),
+    ...(service.headers !== undefined ? { headers: service.headers } : {}),
+    ...(service.fetch !== undefined ? { fetch: service.fetch } : {}),
+    ttlMs: DEFAULT_SERVICE_PREFETCH_TTL_MS,
+    createdAt: now,
+    renderId,
+    identifierPrefix,
+    request: {
+      url: pageUrl,
+      ...(request.basename !== undefined ? { basename: request.basename } : {}),
+      ...(request.memoryRoute !== undefined
+        ? { memoryRoute: request.memoryRoute }
+        : {}),
+      ...(nonce ? { nonce } : {}),
+      props,
+    },
+    controller,
+    response,
+  };
+  const evict = () => {
+    const idx = queue.indexOf(record);
+    if (idx !== -1) queue.splice(idx, 1);
+    clearTimeout(record.timer);
+  };
+  record.timer = setTimeout(() => {
+    evict();
+    controller.abort();
+  }, DEFAULT_SERVICE_PREFETCH_TTL_MS);
+  response.then(
+    (res) => {
+      if (!res || !res.ok) evict();
+    },
+    () => {
+      evict();
+    },
+  );
+  if (signal) {
+    const onAbort = () => {
+      evict();
+      controller.abort(signal.reason);
+    };
+    if (signal.aborted) {
+      onAbort();
+    } else {
+      signal.addEventListener('abort', onAbort, { once: true });
+      response.then(
+        () => signal.removeEventListener('abort', onAbort),
+        () => signal.removeEventListener('abort', onAbort),
+      );
+    }
+  }
+  queue.push(record);
+  return makeHandle(record);
+}
 
 export type PrefetchOptions = {
   id: string;
@@ -174,22 +473,35 @@ export async function prefetch(options: PrefetchOptions) {
     const preloadAssets = preloadComponentResource
       ? collectBrowserServicePreloadAssets(snapshotObj, targetMetadata)
       : undefined;
-    const { prefetchBridgeService } = await import('../../service/browser');
-    return prefetchBridgeService({
-      ...resolvedService,
-      ...(preloadAssets ? { preloadAssets } : {}),
-      ...(options.signal ? { signal: options.signal } : {}),
-      request: {
-        ...(resolvedUrl ? { url: resolvedUrl } : {}),
-        ...(options.basename !== undefined
-          ? { basename: options.basename }
-          : {}),
-        ...(options.memoryRoute !== undefined
-          ? { memoryRoute: options.memoryRoute }
-          : {}),
-        ...(options.props !== undefined ? { props: options.props } : {}),
-      },
-    });
+    const serviceRequest = {
+      url: resolvedUrl || window.location.href,
+      ...(options.basename !== undefined ? { basename: options.basename } : {}),
+      ...(options.memoryRoute !== undefined
+        ? { memoryRoute: options.memoryRoute }
+        : {}),
+      ...(options.props !== undefined ? { props: options.props } : {}),
+    };
+    // Reuse the full `prefetchBridgeService` when `service/browser` is already loaded
+    // (preserving dedupe with already-adopted sessions); otherwise queue a lightweight
+    // raw `fetch` record onto `window.__MF_BRIDGE_PREFETCH__` without pulling the ~30 kB
+    // streaming DOM runtime into `bridge-react/prefetch` or `mf-early-runtime.js`.
+    const loadedPrefetch = (globalThis as Record<PropertyKey, unknown>)[
+      SERVICE_PREFETCH_HOOK_KEY
+    ] as ((opts: Record<string, unknown>) => unknown) | undefined;
+    if (typeof loadedPrefetch === 'function') {
+      return loadedPrefetch({
+        ...resolvedService,
+        ...(preloadAssets ? { preloadAssets } : {}),
+        ...(options.signal ? { signal: options.signal } : {}),
+        request: serviceRequest,
+      });
+    }
+    return queueEarlyServicePrefetch(
+      resolvedService,
+      preloadAssets,
+      options.signal,
+      serviceRequest,
+    );
   }
 
   if (preloadComponentResource) {

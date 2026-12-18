@@ -76,6 +76,7 @@ export interface EarlyBridgeServicePrefetchRecord {
   timeoutMs?: number;
   credentials?: RequestCredentials;
   headers?: Record<string, string>;
+  fetch?: typeof fetch;
   ttlMs?: number;
   createdAt?: number;
   renderId: string;
@@ -410,7 +411,7 @@ function startPrefetchSession(
     credentials: options.credentials,
     transportHeaders: options.headers,
     requestHeaders: options.request?.headers,
-    customFetch: adopted ? undefined : options.fetch,
+    customFetch: adopted ? adopted.fetch : options.fetch,
   });
 
   const now = Date.now();
@@ -634,6 +635,7 @@ export function adoptEarlyBridgeServicePrefetches(): void {
           timeoutMs: record.timeoutMs,
           credentials: record.credentials,
           headers: record.headers,
+          fetch: record.fetch,
           ttlMs: record.ttlMs,
           request: record.request,
         },
@@ -655,6 +657,12 @@ export function prefetchBridgeService(
 ): BridgeServicePrefetchHandle {
   adoptEarlyBridgeServicePrefetches();
   return startPrefetchSession(options);
+}
+
+if (typeof globalThis !== 'undefined') {
+  (globalThis as Record<PropertyKey, unknown>)[
+    Symbol.for('module-federation/bridge-service-prefetch')
+  ] = prefetchBridgeService;
 }
 
 /** Abort and clear all unclaimed prefetched Service sessions. */
