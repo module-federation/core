@@ -1,4 +1,4 @@
-import { Chunk, ChunkGroup, Compilation } from 'webpack';
+import { Chunk, ChunkGroup, Compilation, Module } from 'webpack';
 import type {
   StatsCompilation,
   StatsModule,
@@ -370,6 +370,26 @@ export function getAssetsByChunk(
   };
 
   return assets;
+}
+
+// A lazy provider loads the chunk group its async block creates. That group
+// has no name, so getAssetsByChunk skips it, yet the runtime loads every chunk
+// in it, including split chunks. Return the files of the groups of `chunk`
+// that a module matching `isOrigin` created.
+export function getOriginGroupFiles(
+  chunk: Chunk,
+  isOrigin: (module: Module) => boolean,
+): string[] {
+  const files = new Set<string>();
+  for (const group of chunk.groupsIterable) {
+    if (
+      (group.origins ?? []).some(
+        (origin) => origin.module && isOrigin(origin.module),
+      )
+    )
+      for (const file of group.getFiles()) files.add(file);
+  }
+  return [...files];
 }
 
 // The container loads one chunk group for an expose. Sync assets are that
