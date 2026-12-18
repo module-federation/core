@@ -7,12 +7,16 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   rmSync,
   writeFileSync,
   readFileSync,
 } from 'fs';
+import { createServer } from 'http';
+import type { AddressInfo } from 'net';
 import os from 'os';
 import { join } from 'path';
+import { pathToFileURL } from 'url';
 import {
   afterAll,
   beforeEach,
@@ -29,8 +33,24 @@ import {
   retrieveTypesArchiveDestinationPath,
   retrieveTypesZipPath,
 } from './archiveHandler';
-import { fileLog } from '../../server';
+import * as server from '../../server';
+import { logger } from '../../server';
 import * as utils from './utils';
+
+const realNativeFetch = utils.nativeFetch;
+
+const readTree = (root: string, folder = ''): Record<string, string> =>
+  readdirSync(join(root, folder), { withFileTypes: true }).reduce(
+    (tree, entry) => {
+      const entryPath = folder ? `${folder}/${entry.name}` : entry.name;
+      if (entry.isDirectory()) {
+        return { ...tree, ...readTree(root, entryPath) };
+      }
+      tree[entryPath] = readFileSync(join(root, entryPath)).toString('hex');
+      return tree;
+    },
+    {} as Record<string, string>,
+  );
 
 describe('archiveHandler', () => {
   const tmpDir = mkdtempSync(join(os.tmpdir(), 'archive-handler'));
@@ -409,6 +429,188 @@ describe('archiveHandler', () => {
       await expect(() =>
         downloadTypesArchive(hostOptions)([destinationFolder, fileToDownload]),
       ).rejects.toThrow(/Network error: Unable to download federated mocks/);
+    });
+
+    describe('local source', () => {
+      const sourceFolder = join(tmpDir, 'local remote');
+      const archiveFile = join(sourceFolder, '@mf-types.zip');
+      const archivePath = join(tmpDir, destinationFolder);
+      const archiveEntries: Record<string, Buffer> = {
+        'sample.d.ts': Buffer.from('export declare const bar: number;'),
+        'compiled-types/nested/deep.d.ts': Buffer.from(
+          'export declare const deep: string;\n',
+        ),
+        'compiled-types/empty.d.ts': Buffer.from(''),
+        'compiled-types/bytes.bin': Buffer.from([0, 255, 13, 10, 128]),
+      };
+      const expectedTree = Object.fromEntries(
+        Object.entries(archiveEntries).map(([name, content]) => [
+          name,
+          content.toString('hex'),
+        ]),
+      );
+      let nativeFetchMock: MockInstance<typeof utils.nativeFetch>;
+      let fileLogSpy: MockInstance<typeof server.fileLog>;
+      const readFailures = () =>
+        fileLogSpy.mock.calls.filter(([message]) =>
+          message.startsWith('Error during types archive read'),
+        );
+
+      beforeEach(() => {
+        rmSync(sourceFolder, { recursive: true, force: true });
+        mkdirSync(sourceFolder, { recursive: true });
+        const zip = new AdmZip();
+        Object.entries(archiveEntries).forEach(([name, content]) => {
+          zip.addFile(name, content);
+        });
+        zip.writeZip(archiveFile);
+        nativeFetchMock = rs
+          .spyOn(utils, 'nativeFetch')
+          .mockRejectedValue(new Error('local source must not use network'));
+        fileLogSpy = rs.spyOn(server, 'fileLog');
+      });
+
+      it('should extract an archive from a file URL', async () => {
+        const fileUrl = pathToFileURL(archiveFile).href;
+        expect(fileUrl).toContain('local%20remote');
+
+        const result = await downloadTypesArchive(hostOptions)([
+          destinationFolder,
+          { path: fileUrl },
+        ]);
+
+        expect(result).toEqual([destinationFolder, archivePath]);
+        expect(readTree(archivePath)).toEqual(expectedTree);
+        expect(nativeFetchMock).not.toHaveBeenCalled();
+      });
+
+      it('should extract an archive from an absolute path', async () => {
+        const result = await downloadTypesArchive(hostOptions)([
+          destinationFolder,
+          { path: archiveFile },
+        ]);
+
+        expect(result).toEqual([destinationFolder, archivePath]);
+        expect(readTree(archivePath)).toEqual(expectedTree);
+        expect(nativeFetchMock).not.toHaveBeenCalled();
+      });
+
+      it('should not apply maxRetries to a local source', async () => {
+        const result = await downloadTypesArchive({
+          ...hostOptions,
+          maxRetries: 0,
+        })([destinationFolder, { path: archiveFile }]);
+
+        expect(result).toEqual([destinationFolder, archivePath]);
+        expect(readTree(archivePath)).toEqual(expectedTree);
+      });
+
+      it('should resolve a relative path against the host context', async () => {
+        const result = await downloadTypesArchive({
+          ...hostOptions,
+          context: tmpDir,
+        })([destinationFolder, { path: './local remote/@mf-types.zip' }]);
+
+        expect(result).toEqual([destinationFolder, archivePath]);
+        expect(readTree(archivePath)).toEqual(expectedTree);
+        expect(nativeFetchMock).not.toHaveBeenCalled();
+      });
+
+      it('should produce the same tree as the HTTP source', async () => {
+        const httpFolder = 'typesHostFolderHttp';
+        const httpPath = join(tmpDir, httpFolder);
+        [archivePath, httpPath].forEach((folder) => {
+          mkdirSync(folder, { recursive: true });
+          writeFileSync(join(folder, 'stale.d.ts'), 'stale content');
+        });
+        nativeFetchMock.mockImplementation(realNativeFetch as any);
+        const server = createServer((_request, response) => {
+          response.writeHead(200, { 'content-type': 'application/zip' });
+          response.end(readFileSync(archiveFile));
+        });
+        await new Promise<void>((done) =>
+          server.listen(0, '127.0.0.1', () => done()),
+        );
+        const { port } = server.address() as AddressInfo;
+
+        try {
+          const httpUrl = `http://127.0.0.1:${port}/@mf-types.zip`;
+          await downloadTypesArchive(hostOptions)([httpFolder, httpUrl]);
+          expect(nativeFetchMock).toHaveBeenCalledTimes(1);
+
+          await downloadTypesArchive(hostOptions)([
+            destinationFolder,
+            { path: pathToFileURL(archiveFile).href },
+          ]);
+          expect(nativeFetchMock).toHaveBeenCalledTimes(1);
+
+          expect(readTree(httpPath)).toEqual(expectedTree);
+          expect(readTree(archivePath)).toEqual(readTree(httpPath));
+        } finally {
+          await new Promise((done) => server.close(done));
+          rmSync(httpPath, { recursive: true, force: true });
+        }
+      });
+
+      it('should fail once when the file is missing', async () => {
+        const missingFile = join(sourceFolder, 'missing.zip');
+        writeFileSync(join(archivePath, 'old.d.ts'), 'old content');
+        const errorLogger = rs
+          .spyOn(logger, 'error')
+          .mockImplementation(() => undefined);
+
+        await expect(() =>
+          downloadTypesArchive(hostOptions)([
+            destinationFolder,
+            { path: pathToFileURL(missingFile).href },
+          ]),
+        ).rejects.toThrow(/ENOENT/);
+
+        expect(readFailures()).toHaveLength(1);
+        expect(errorLogger).toHaveBeenCalledTimes(1);
+        expect(errorLogger.mock.calls[0][0]).toContain(
+          'Failed to read types archive from',
+        );
+        expect(existsSync(join(archivePath, 'old.d.ts'))).toBeTruthy();
+        expect(nativeFetchMock).not.toHaveBeenCalled();
+      });
+
+      it('should continue without error for a missing file when abortOnError is false', async () => {
+        const errorLogger = rs
+          .spyOn(logger, 'error')
+          .mockImplementation(() => undefined);
+
+        const result = await downloadTypesArchive({
+          ...hostOptions,
+          abortOnError: false,
+        })([
+          destinationFolder,
+          { path: pathToFileURL(join(sourceFolder, 'missing.zip')).href },
+        ]);
+
+        expect(result).toBeUndefined();
+        expect(errorLogger).toHaveBeenCalledTimes(1);
+        expect(nativeFetchMock).not.toHaveBeenCalled();
+      });
+
+      it('should fail once when the file is not a zip', async () => {
+        const invalidFile = join(sourceFolder, 'invalid.zip');
+        writeFileSync(invalidFile, 'not a valid zip file');
+        const errorLogger = rs
+          .spyOn(logger, 'error')
+          .mockImplementation(() => undefined);
+
+        await expect(() =>
+          downloadTypesArchive(hostOptions)([
+            destinationFolder,
+            { path: invalidFile },
+          ]),
+        ).rejects.toThrow(/Invalid or unsupported zip format/);
+
+        expect(readFailures()).toHaveLength(1);
+        expect(errorLogger).toHaveBeenCalledTimes(1);
+        expect(nativeFetchMock).not.toHaveBeenCalled();
+      });
     });
   });
 });
