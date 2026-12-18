@@ -523,6 +523,54 @@ const fixtures: Fixture[] = [
         ]);
     },
   },
+  {
+    // One named split chunk holds the share's fallback and a package the
+    // expose imports. The share lists that chunk, and the expose keeps its own.
+    name: 'named split chunk with a share fallback and an expose dependency',
+    files: {
+      'package.json': pkg('named-split-chunk', '1.0.0'),
+      'index.js': 'console.log("host");',
+      'util.js': `
+        import big from 'lib-big';
+        import shared from 'lib-a';
+        import './util.css';
+        export default () => big + shared;`,
+      'util.css': '.util { color: red; }',
+      'node_modules/lib-a/package.json': pkg('lib-a', '1.0.0'),
+      'node_modules/lib-a/index.js': 'export default "a";',
+      'node_modules/lib-big/package.json': pkg('lib-big', '1.0.0'),
+      'node_modules/lib-big/index.js': 'export default "big";',
+    },
+    webpack: (directory) => ({
+      experiments: { css: true },
+      optimization: {
+        splitChunks: {
+          cacheGroups: {
+            vendor: {
+              test: path.join(directory, 'node_modules'),
+              name: 'vendor',
+              chunks: 'all',
+              enforce: true,
+            },
+          },
+        },
+      },
+    }),
+    federation: {
+      name: 'container',
+      filename: 'container.js',
+      exposes: { './Util': { import: './util.js', name: 'util_chunk' } },
+      shared: { 'lib-a': {} },
+    },
+    check: (manifest) => {
+      const { js, css } = row(manifest.exposes, 'Util').assets;
+      expect(js.sync).toEqual(['util_chunk.js']);
+      expect(css.sync).toEqual(['util_chunk.css']);
+      expect(row(manifest.shared, 'lib-a').assets.js.sync).toEqual([
+        'vendor.js',
+      ]);
+    },
+  },
   ...provideSharedFixtures,
   ...prefixSingletonFixtures,
   ...requiredVersionFixtures,
