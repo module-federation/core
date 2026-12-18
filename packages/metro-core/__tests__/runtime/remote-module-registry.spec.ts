@@ -167,6 +167,52 @@ async function serveRemote(name: string, failFirst: string) {
 }
 
 describe('remote module registry', () => {
+  it('keeps each new load on the runtime that started it', async () => {
+    const owners: string[] = [];
+    const initializeOwner = (owner: string) => {
+      init({
+        name: `registryOwnerHost${owner}`,
+        remotes: [
+          {
+            name: `registryOwnerRemote${owner}`,
+            alias: 'registryOwnerRemote',
+            entry: `http://localhost/registry-owner-${owner}.bundle`,
+          },
+        ],
+        plugins: [
+          {
+            name: 'registry-owner-container',
+            loadEntry: () => {
+              owners.push(owner);
+              return {
+                init() {},
+                get: () => () => ({ owner }),
+              };
+            },
+          },
+        ],
+      });
+    };
+    initializeOwner('A');
+    const { registry, requireShared } = evaluateRegistry(runtime);
+    const firstId = 'registryOwnerRemote/Card';
+    const first = registry.loadRemoteToRegistry(firstId);
+    const imported = requireShared(firstId);
+
+    initializeOwner('B');
+    await first;
+
+    expect(imported.owner).toBe('A');
+    expect(requireShared(firstId)).toBe(imported);
+    // A later uncached request uses the current runtime, while the first
+    // request's consumers retain the exports from its original runtime.
+    const nextId = 'registryOwnerRemote/Next';
+    await registry.loadRemoteToRegistry(nextId);
+    expect(requireShared(nextId).owner).toBe('B');
+    expect(imported.owner).toBe('A');
+    expect(owners).toEqual(['A', 'B']);
+  });
+
   it.each(['manifest', 'bundle'])(
     'loads a remote again after its %s failed to load, into the module its importers hold',
     async (failing) => {
@@ -177,49 +223,47 @@ describe('remote module registry', () => {
       const loads: string[] = [];
       const joined: Promise<string>[] = [];
       let reentering = false;
-      // what React Native's bundle loader does: reject a response that is not
-      // OK, and evaluate the bundle otherwise
-      Object.assign(globalThis, {
-        __DEV__: false,
-        __METRO_GLOBAL_PREFIX__: '',
-        __loadBundleAsync: async (url: string) => {
+      try {
+        // what React Native's bundle loader does: reject a response that is not
+        // OK, and evaluate the bundle otherwise
+        rs.stubGlobal('__DEV__', false);
+        rs.stubGlobal('__METRO_GLOBAL_PREFIX__', '');
+        rs.stubGlobal('__loadBundleAsync', async (url: string) => {
           const response = await fetch(url);
           if (!response.ok) {
             throw new Error(`HTTP ${response.status}`);
           }
           new Function(await response.text())();
-        },
-      });
-      init({
-        name: `${name}Host`,
-        remotes: [{ name, entry: remote.manifestUrl }],
-        plugins: [
-          MetroCorePlugin(),
-          {
-            name: 'record-loads',
-            beforeRequest: (args) => {
-              loads.push(args.id);
-              // a hook that loads the module itself joins the load
-              if (!reentering) {
-                reentering = true;
-                joined.push(
-                  registry.loadRemoteToRegistry(args.id).then(
-                    () => 'fulfilled',
-                    () => 'rejected',
-                  ),
-                );
-                reentering = false;
-              }
-              return args;
+        });
+        init({
+          name: `${name}Host`,
+          remotes: [{ name, entry: remote.manifestUrl }],
+          plugins: [
+            MetroCorePlugin(),
+            {
+              name: 'record-loads',
+              beforeRequest: (args) => {
+                loads.push(args.id);
+                // a hook that loads the module itself joins the load
+                if (!reentering) {
+                  reentering = true;
+                  joined.push(
+                    registry.loadRemoteToRegistry(args.id).then(
+                      () => 'fulfilled',
+                      () => 'rejected',
+                    ),
+                  );
+                  reentering = false;
+                }
+                return args;
+              },
             },
-          },
-        ],
-      });
-      globalThis.__FEDERATION__.__NATIVE__ ??= {};
-      const { registry, requireShared } = evaluateRegistry(runtime);
-      const id = `${name}/Card`;
+          ],
+        });
+        globalThis.__FEDERATION__.__NATIVE__ ??= {};
+        const { registry, requireShared } = evaluateRegistry(runtime);
+        const id = `${name}/Card`;
 
-      try {
         const failed = Promise.allSettled([
           registry.loadRemoteToRegistry(id),
           registry.loadRemoteToRegistry(id),
@@ -248,6 +292,7 @@ describe('remote module registry', () => {
             : ['mf-manifest.json', `${name}.bundle`, `${name}.bundle`],
         );
       } finally {
+        rs.unstubAllGlobals();
         await remote.close();
       }
     },

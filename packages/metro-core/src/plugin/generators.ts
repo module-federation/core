@@ -142,6 +142,7 @@ function getSharedModuleEntry(name: string, options: ShareObject[string]) {
       singleton: options.singleton,
       eager: options.eager,
       requiredVersion: options.requiredVersion,
+      strictVersion: options.strictVersion,
     },
     get: options.eager
       ? '__GET_SYNC_PLACEHOLDER__'

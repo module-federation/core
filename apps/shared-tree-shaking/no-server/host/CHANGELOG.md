@@ -1,5 +1,18 @@
 # modernjs-ssr-nested-remote
 
+## 1.0.26
+
+### Patch Changes
+
+- Updated dependencies [3365035]
+  - @module-federation/enhanced@2.9.7
+
+## 1.0.25
+
+### Patch Changes
+
+- @module-federation/enhanced@2.9.6
+
 ## 1.0.24
 
 ### Patch Changes

@@ -1,5 +1,18 @@
 # node-dynamic-remote
 
+## 1.0.24
+
+### Patch Changes
+
+- @module-federation/node@2.7.57
+
+## 1.0.23
+
+### Patch Changes
+
+- Updated dependencies [b14966f]
+  - @module-federation/node@2.7.56
+
 ## 1.0.22
 
 ### Patch Changes

@@ -1,5 +1,24 @@
 # @module-federation/webpack-bundler-runtime
 
+## 2.9.7
+
+### Patch Changes
+
+- 3365035: Use one compiler-emitted `declaredShareScopes` record to enable layer-aware share scope initialization and identify local provider scopes. An empty list enables declared dispatch without providers; an absent record preserves ordinary unlayered host and container behavior.
+
+  Layered builds must upgrade the compiler and runtime together. The new runtime does not read the two fields emitted by Enhanced 2.9.5. New layered output requires `supportsDeclaredShareScopes` from the bundler runtime. Unlayered builds do not require this capability, including those that use multiple share scopes.
+  - @module-federation/runtime@2.9.7
+  - @module-federation/sdk@2.9.7
+  - @module-federation/error-codes@2.9.7
+
+## 2.9.6
+
+### Patch Changes
+
+- @module-federation/runtime@2.9.6
+- @module-federation/sdk@2.9.6
+- @module-federation/error-codes@2.9.6
+
 ## 2.9.5
 
 ### Patch Changes

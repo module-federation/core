@@ -13,6 +13,7 @@ import { Server } from '../../utils/metro-compat';
 import type { Config } from '../types';
 import { createModulePathRemapper } from '../utils/create-module-path-remapper';
 import { createResolver } from '../utils/create-resolver';
+import { getExpoBundleOptions, loadExpoEnv } from '../utils/expo';
 import loadMetroConfig from '../utils/load-metro-config';
 import {
   normalizeOutputRelativePath,
@@ -109,6 +110,8 @@ async function bundleFederatedRemote(
   cfg: Config,
   args: BundleFederatedRemoteArgs,
 ): Promise<void> {
+  loadExpoEnv(cfg.root, args.dev);
+
   const rawConfig = await loadMetroConfig(cfg, {
     maxWorkers: args.maxWorkers,
     resetCache: args.resetCache,
@@ -177,7 +180,9 @@ async function bundleFederatedRemote(
 
   // wrap the resolveRequest with our own remapper
   // to replace the paths of remote/shared modules
-  const modulePathRemapper = createModulePathRemapper();
+  const modulePathRemapper = createModulePathRemapper(
+    rawConfig.server.unstable_serverRoot ?? rawConfig.projectRoot,
+  );
 
   const config = mergeConfig(rawConfig, {
     resolver: {
@@ -230,7 +235,7 @@ async function bundleFederatedRemote(
     path.relative(config.projectRoot, containerEntryFilepath),
   );
   resolver.resolve({
-    from: config.projectRoot,
+    from: `${config.projectRoot}/.`,
     to: `./${relativeContainerEntryPath}`,
   });
 
@@ -267,6 +272,8 @@ async function bundleFederatedRemote(
       };
       return acc;
     }, {} as ModuleDescriptor);
+
+  const expoBundleOptions = getExpoBundleOptions(cfg.root, args.dev);
 
   const requests = Object.entries({
     ...containerModule,
@@ -309,12 +316,15 @@ async function bundleFederatedRemote(
 
       return {
         targetDir: path.dirname(moduleBundleFilepath),
-        requestOpts: getRequestOpts(args, {
-          isContainerModule,
-          entryFile: moduleInputFilepath,
-          sourceUrl: moduleBundleUrl,
-          sourceMapUrl: moduleSourceMapUrl,
-        }),
+        requestOpts: {
+          ...getRequestOpts(args, {
+            isContainerModule,
+            entryFile: moduleInputFilepath,
+            sourceUrl: moduleBundleUrl,
+            sourceMapUrl: moduleSourceMapUrl,
+          }),
+          ...expoBundleOptions,
+        },
         saveBundleOpts: getSaveBundleOpts(args, {
           bundleOutput: moduleBundleFilepath,
           sourcemapOutput: moduleSourceMapFilepath,

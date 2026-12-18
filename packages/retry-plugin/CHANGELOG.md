@@ -1,5 +1,19 @@
 # @module-federation/retry-plugin
 
+## 2.9.7
+
+### Patch Changes
+
+- @module-federation/runtime@2.9.7
+- @module-federation/sdk@2.9.7
+
+## 2.9.6
+
+### Patch Changes
+
+- @module-federation/runtime@2.9.6
+- @module-federation/sdk@2.9.6
+
 ## 2.9.5
 
 ### Patch Changes

@@ -1,5 +1,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { validRange } from 'semver';
+import {
+  getRequiredVersionFromDescriptionFile,
+  normalizeVersion,
+} from '@module-federation/sdk';
 import type {
   ModuleFederationConfig,
   ModuleFederationConfigNormalized,
@@ -76,11 +81,13 @@ function getNormalizedShared(
     }
   }
 
-  // default requiredVersion
+  // default requiredVersion, read from package.json the way webpack does
   for (const sharedName of Object.keys(shared)) {
-    if (!shared[sharedName].requiredVersion) {
-      shared[sharedName].requiredVersion =
-        pkg.dependencies?.[sharedName] || pkg.devDependencies?.[sharedName];
+    if (shared[sharedName].requiredVersion === undefined) {
+      shared[sharedName].requiredVersion = getNormalizedRequiredVersion(
+        pkg,
+        sharedName,
+      );
     }
   }
 
@@ -93,6 +100,80 @@ function getNormalizedShared(
   }
 
   return shared;
+}
+
+function getNormalizedRequiredVersion(
+  pkg: Record<string, any>,
+  sharedName: string,
+): string | undefined {
+  let inferred = getRequiredVersionFromDescriptionFile(pkg, sharedName);
+  if (!inferred) return inferred;
+
+  const field = [
+    'optionalDependencies',
+    'dependencies',
+    'peerDependencies',
+    'devDependencies',
+  ].find(
+    (field) =>
+      pkg[field] && typeof pkg[field] === 'object' && sharedName in pkg[field],
+  );
+  const dependency = field ? pkg[field][sharedName] : undefined;
+  if (typeof dependency !== 'string') return inferred;
+  let request = dependency.trim();
+
+  // The SDK treats a leading "v" or digit as a range before parsing Git URLs.
+  // Give GitHub shorthand an explicit protocol so names such as vercel/next.js
+  // still reach its Git parser, without changing that shared SDK behavior.
+  if (
+    inferred === request &&
+    /^[a-z\d][a-z\d-]*\/[a-z\d_.-]+(?:#|$)/i.test(request)
+  ) {
+    request = `github:${request}`;
+    inferred = normalizeVersion(request);
+  }
+
+  const hash = request.indexOf('#');
+  if (hash === -1) return inferred;
+  // Some supported URLs derive the requirement from the path (for example,
+  // GitHub /tree/version). Leave those results with the SDK's parser.
+  if (normalizeVersion(request.slice(0, hash))) return inferred;
+
+  const rawRef = request.slice(hash + 1).trim();
+  let ref: string;
+  try {
+    ref = decodeURIComponent(rawRef);
+  } catch {
+    return inferred;
+  }
+
+  const withoutSemverPrefix = (value: string) =>
+    value.slice(0, 7).toLowerCase() === 'semver:' && value.length > 7
+      ? value.slice(7)
+      : value;
+  // The SDK already recognizes the Git URL. Its legacy parser decodes full
+  // URLs but leaves shorthand fragments encoded, and lowercases their text.
+  // Only adjust a fragment that accounts for that parser's actual result.
+  if (
+    ![rawRef, ref].some(
+      (value) =>
+        withoutSemverPrefix(value).toLowerCase() === inferred.toLowerCase(),
+    )
+  ) {
+    return inferred;
+  }
+
+  if (ref.slice(0, 7).toLowerCase() === 'semver:') {
+    // An explicit declaration belongs to the consumer's range validation.
+    // In particular, an empty/invalid declaration must not become a wildcard.
+    return ref.slice(7).trim() || inferred;
+  }
+
+  const tag = ref.trim();
+  const range = tag.startsWith('V') ? `v${tag.slice(1)}` : tag;
+  // Unmarked numeric refs can be Git commits even though semver treats them
+  // as major-version ranges. Branch names and other commits imply no range.
+  return /^\d+$/.test(range) || !validRange(range) ? '' : range;
 }
 
 function getNormalizedShareStrategy(options: ModuleFederationConfig) {
@@ -164,10 +245,7 @@ function getNormalizedRuntimePlugins(
   return normalizedRuntimePlugins;
 }
 
-function getProjectPackageJson(projectRoot: string): {
-  dependencies?: Record<string, string>;
-  devDependencies?: Record<string, string>;
-} {
+function getProjectPackageJson(projectRoot: string): Record<string, any> {
   const packageJsonPath = path.join(projectRoot, 'package.json');
   return JSON.parse(fs.readFileSync(packageJsonPath, 'utf-8'));
 }
