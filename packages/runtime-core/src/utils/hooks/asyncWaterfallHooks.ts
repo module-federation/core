@@ -1,11 +1,11 @@
 import { error, warn } from '../logger';
 import { isObject } from '../tool';
-import { SyncHook } from './syncHook';
+import { HookBase } from './hookBase';
 import { checkReturnData } from './syncWaterfallHook';
 
 type CallbackReturnType<T> = T | void | Promise<T | void>;
 
-export class AsyncWaterfallHook<T extends object> extends SyncHook<
+export class AsyncWaterfallHook<T extends object> extends HookBase<
   [T],
   CallbackReturnType<T>
 > {
@@ -15,7 +15,7 @@ export class AsyncWaterfallHook<T extends object> extends SyncHook<
     this.type = type;
   }
 
-  override emit(data: T): Promise<T> {
+  emit(data: T): Promise<T> {
     if (!isObject(data)) {
       error(`The response data for the "${this.type}" hook must be an object.`);
     }

@@ -6,6 +6,7 @@ import { Global, addGlobalSnapshot } from '../src/global';
 import {
   AsyncHook,
   AsyncWaterfallHook,
+  HookBase,
   SyncHook,
   SyncWaterfallHook,
 } from '../src/utils/hooks';
@@ -849,6 +850,28 @@ describe('hooks', () => {
     );
     assert(loadEntryTestRes);
     expect(loadEntryTestRes).toBe('./testtest');
+  });
+
+  it('hook classes share HookBase without async emit overriding SyncHook', () => {
+    const sync = new SyncHook<[string], string | void>('sync');
+    const asyncHook = new AsyncHook<[string], string | void | false>('async');
+    const syncWaterfall = new SyncWaterfallHook<{ id: string }>(
+      'sync-waterfall',
+    );
+    const asyncWaterfall = new AsyncWaterfallHook<{ id: string }>(
+      'async-waterfall',
+    );
+
+    expect(sync).toBeInstanceOf(HookBase);
+    expect(asyncHook).toBeInstanceOf(HookBase);
+    expect(syncWaterfall).toBeInstanceOf(HookBase);
+    expect(asyncWaterfall).toBeInstanceOf(HookBase);
+
+    // Async / waterfall hooks must not inherit SyncHook.emit (scriptc SC1090 / TS2416).
+    expect(asyncHook).not.toBeInstanceOf(SyncHook);
+    expect(asyncWaterfall).not.toBeInstanceOf(SyncHook);
+    expect(syncWaterfall).not.toBeInstanceOf(SyncHook);
+    expect(sync).toBeInstanceOf(SyncHook);
   });
 
   it('sync hooks preserve previous returned value when later listeners return nothing', () => {
