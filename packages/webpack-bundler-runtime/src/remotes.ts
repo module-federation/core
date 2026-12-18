@@ -33,7 +33,8 @@ export function remotes(options: RemotesOptions) {
       // @ts-ignore seems not work
       getScope.push(data);
       if (data.p) {
-        return promises.push(data.p as Promise<any>);
+        if (data.p !== 1) promises.push(data.p as Promise<any>);
+        return;
       }
       const onError = (error?: Error) => {
         if (!error) {
