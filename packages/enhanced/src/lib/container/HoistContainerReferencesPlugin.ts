@@ -12,10 +12,24 @@ import ContainerEntryDependency from './ContainerEntryDependency';
 import FederationRuntimeDependency from './runtime/FederationRuntimeDependency';
 import RemoteToExternalDependency from './RemoteToExternalDependency';
 import FallbackDependency from './FallbackDependency';
+import { WEBPACK_MODULE_TYPE_REMOTE } from '../Constants';
 
 const { AsyncDependenciesBlock, ExternalModule } = require(
   normalizeWebpackPath('webpack'),
 ) as typeof import('webpack');
+
+// ContainerReferencePlugin registers RemoteModule instances through the same
+// hook that carries dependencies. Check the module type instead of
+// `instanceof Module`, which fails when another copy of webpack or enhanced is
+// involved.
+function isRemoteModule(value: unknown): value is Module {
+  return (
+    !!value &&
+    typeof value === 'object' &&
+    (value as Module).type === WEBPACK_MODULE_TYPE_REMOTE &&
+    typeof (value as Module).identifier === 'function'
+  );
+}
 
 const PLUGIN_NAME = 'HoistContainerReferences';
 
@@ -153,10 +167,51 @@ class HoistContainerReferences implements WebpackPluginInstance {
       }
     }
 
-    // Process remote dependencies
+    // Process remote dependencies. RemoteModule.build() registers the
+    // RemoteToExternalDependency/FallbackDependency it creates, which resolves
+    // to the external (or fallback) module. ContainerReferencePlugin's
+    // factorize hook registers the RemoteModule itself, which is not a
+    // dependency, so getModule() returns nothing for it. When a RemoteModule is
+    // restored from the persistent cache, needBuild() is false and build() does
+    // not run, so only the RemoteModule from factorize is registered. That
+    // instance is a fresh one that webpack replaced with the cached module, so
+    // look the cached module up by its identifier and hoist the modules it
+    // references directly.
+    const remoteModulesToHoistFrom: Module[] = [];
     for (const remoteDep of remoteDependencies) {
       const remoteModule = moduleGraph.getModule(remoteDep);
-      if (!remoteModule) continue;
+      if (remoteModule) {
+        remoteModulesToHoistFrom.push(remoteModule);
+      } else if (isRemoteModule(remoteDep)) {
+        // Start from the modules the cached RemoteModule references (the
+        // external or fallback module), the same modules the dependencies
+        // registered by build() resolve to. The RemoteModule itself stays in
+        // its own chunk.
+        const cachedRemoteModule = compilation.modules.has(remoteDep)
+          ? remoteDep
+          : compilation.findModule(remoteDep.identifier());
+        if (!cachedRemoteModule) continue;
+        // Only the direct targets (the external or fallback module). Their own
+        // closures are traversed once by the loop below.
+        const moduleGraphModule =
+          moduleGraph._getModuleGraphModule(cachedRemoteModule);
+        for (const connection of moduleGraphModule?.outgoingConnections ?? []) {
+          const referenced = connection.module;
+          if (!referenced) continue;
+          if (connection.getActiveState(undefined) === false) continue;
+          if (
+            connection.dependency &&
+            moduleGraph.getParentBlock(connection.dependency) instanceof
+              AsyncDependenciesBlock
+          ) {
+            continue;
+          }
+          remoteModulesToHoistFrom.push(referenced);
+        }
+      }
+    }
+
+    for (const remoteModule of remoteModulesToHoistFrom) {
       const referencedRemoteModules = getAllReferencedModules(
         compilation,
         remoteModule,
