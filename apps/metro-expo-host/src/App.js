@@ -50,7 +50,7 @@ export default function App() {
 
   async function loadRetry() {
     const attempt = ++retryAttempt.current;
-    setRetryStatus('Retry import pending');
+    setRetryStatus(`Retry import ${attempt} pending`);
     console.info(
       '[expo-e2e:retry-attempt]',
       JSON.stringify({ attempt, phase: 'start' }),
@@ -62,7 +62,7 @@ export default function App() {
         JSON.stringify({ attempt, phase: 'resolved' }),
       );
       setRetry(() => module.default);
-      setRetryStatus('Retry import succeeded');
+      setRetryStatus(`Retry import ${attempt} succeeded`);
     } catch (error) {
       console.info(
         '[expo-e2e:retry-attempt]',
@@ -74,7 +74,7 @@ export default function App() {
         }),
       );
       console.info('[expo-e2e:expected-import-error]', String(error));
-      setRetryStatus('Retry import failed');
+      setRetryStatus(`Retry import ${attempt} failed`);
     }
   }
 

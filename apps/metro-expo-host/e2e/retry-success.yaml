@@ -6,9 +6,18 @@ appId: ${APP_ID}
     direction: DOWN
     timeout: 60000
     centerElement: true
-- tapOn: 'Load retry remote'
+# Retry a missed tap only until the app starts this attempt.
+- retry:
+    maxRetries: 2
+    commands:
+      - runFlow:
+          when:
+            visible: 'Retry import 1 failed'
+          commands:
+            - tapOn: 'Load retry remote'
+      - assertVisible: 'Retry import 2 (pending|failed|succeeded)'
 - extendedWaitUntil:
-    visible: 'Retry import succeeded'
+    visible: 'Retry import 2 succeeded'
     timeout: 60000
 - scrollUntilVisible:
     element:
