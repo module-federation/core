@@ -1,0 +1,265 @@
+---
+title: Fetchalo Plugin
+description: Lade Manifests, Entries, Chunks, CSS und Medien von Remotes über dein eigenes fetch, damit jede Anfrage Header wie Authorization mitschicken kann.
+---
+
+import { PackageManagerTabs, Tabs, Tab } from '@theme';
+
+# Fetchalo Plugin {#fetchalo-plugin}
+
+[fetchalo](https://github.com/gioboa/fetchalo) ist ein Community-Plugin, das JS, CSS
+und Medien von den Origins deiner Wahl über dein eigenes `fetch` lädt. Jede
+Anfrage an diese Origins kann dann Header wie `Authorization: Bearer …`
+mitschicken, ohne einen Service Worker.
+
+Browser können `<script type="module">`, `import()`, `<link>`, `<img>` oder CSS-`url()`-Anfragen
+keine Header hinzufügen. Service Worker können das, aber nur in einem sicheren
+Kontext (HTTPS oder `localhost`) und nur einen pro Scope. fetchalo funktioniert
+auch auf reinen HTTP-Hosts, zum Beispiel bei Remotes in einem LAN hinter einem API-Key.
+
+Mit Module Federation lädt das Runtime-Plugin `fetchalo/federation` die Manifests
+der Remotes, `module`/`esm` Remote Entries, Chunks, CSS und Medien über fetchalo.
+
+## Installieren {#install}
+
+<PackageManagerTabs
+  command={{
+    npm: 'npm add fetchalo',
+    yarn: 'yarn add fetchalo',
+    pnpm: 'pnpm add fetchalo',
+    bun: 'bun add fetchalo',
+  }}
+/>
+
+Peer Dependencies (alle optional): `webpack` 5, `@rspack/core` oder `vite` 5-8.
+
+## Konfiguration {#configuration}
+
+Das Plugin kannst du zur Build-Zeit oder zur Laufzeit einbinden.
+
+<Tabs>
+  <Tab label="Rspack">
+    <Tabs>
+      <Tab label="rspack.config.js">
+      ```js title="rspack.config.js"
+      const {ModuleFederationPlugin} = require('@module-federation/enhanced/rspack');
+      const {FetchaloPlugin} = require('fetchalo/rspack');
+
+      module.exports = {
+        plugins: [
+          new FetchaloPlugin('./src/fetchalo.config.js'),
+          new ModuleFederationPlugin({
+            // other options
+            runtimePlugins: [
+              require.resolve('fetchalo/federation')
+            ]
+          }),
+        ],
+      };
+      ```
+      </Tab>
+      <Tab label="src/fetchalo.config.js">
+      ```js title="src/fetchalo.config.js"
+      /** @type {import('fetchalo').FetchaloConfig} */
+      export default {
+        origins: ['https://remote.example'],
+        headers: async (url) => ({ Authorization: `Bearer ${await getToken()}` }),
+      };
+      ```
+      </Tab>
+    </Tabs>
+  </Tab>
+  <Tab label="Webpack">
+    <Tabs>
+      <Tab label="webpack.config.js">
+      ```js title="webpack.config.js"
+      const {ModuleFederationPlugin} = require('@module-federation/enhanced/webpack');
+      const {FetchaloPlugin} = require('fetchalo/webpack');
+
+      module.exports = {
+        plugins: [
+          new FetchaloPlugin('./src/fetchalo.config.js'),
+          new ModuleFederationPlugin({
+            // other options
+            runtimePlugins: [
+              require.resolve('fetchalo/federation')
+            ]
+          }),
+        ],
+      };
+      ```
+      </Tab>
+      <Tab label="src/fetchalo.config.js">
+      ```js title="src/fetchalo.config.js"
+      /** @type {import('fetchalo').FetchaloConfig} */
+      export default {
+        origins: ['https://remote.example'],
+        headers: async (url) => ({ Authorization: `Bearer ${await getToken()}` }),
+      };
+      ```
+      </Tab>
+    </Tabs>
+  </Tab>
+  <Tab label="Vite">
+    <Tabs>
+      <Tab label="vite.config.ts">
+      ```ts title="vite.config.ts"
+      import {defineConfig} from 'vite';
+      import {federation} from '@module-federation/vite';
+      import {fetchalo} from 'fetchalo';
+
+      export default defineConfig({
+        plugins: [
+          fetchalo('./src/fetchalo.config.ts'),
+          federation({
+            // other options
+            runtimePlugins: ['fetchalo/federation'],
+          }),
+        ],
+      });
+      ```
+      </Tab>
+      <Tab label="src/fetchalo.config.ts">
+      ```ts title="src/fetchalo.config.ts"
+      import type {FetchaloConfig} from 'fetchalo';
+
+      export default {
+        origins: ['https://remote.example'],
+        headers: async (url) => ({ Authorization: `Bearer ${await getToken()}` }),
+      } satisfies FetchaloConfig;
+      ```
+      </Tab>
+    </Tabs>
+  </Tab>
+  <Tab label="Module Federation Runtime">
+    ```ts title="app.ts"
+    import {createInstance} from '@module-federation/enhanced/runtime';
+    import fetchaloFederation from 'fetchalo/federation';
+
+    const mf = createInstance({
+      name: 'host',
+      remotes: [
+        {
+          name: 'remote1',
+          entry: 'https://remote.example/mf-manifest.json',
+          type: 'module',
+        },
+      ],
+      plugins: [
+        fetchaloFederation({
+          origins: ['https://remote.example'],
+          headers: (url) => ({ Authorization: `Bearer ${getToken()}` }),
+        }),
+      ],
+    });
+    ```
+  </Tab>
+</Tabs>
+
+Mit Rspack oder Webpack stellt `FetchaloPlugin` den fetchalo-Client, die
+[Konfigurationsdatei](#config-file) und es-module-shims jedem Entry voran, damit
+sie vor der App laufen. Mit Vite injiziert das Plugin `fetchalo` sie an den Anfang
+von `<head>`. In beiden Fällen lädt `fetchalo/federation` in `runtimePlugins` das
+Manifest und den Remote Entry über fetchalo.
+
+Mit der Module-Federation-Runtime-API übergibst du Origins und Header direkt an
+`fetchalo/federation`: Es installiert fetchalo und es-module-shims auf der Seite,
+sobald es erzeugt wird. `mf.registerPlugins([fetchaloFederation({ ... })])`
+funktioniert ebenfalls, solange es vor dem ersten Remote-Load läuft. Mehrere
+Instanzen teilen sich die erste Installation. In einem Webpack- oder Rspack-Host
+verwende stattdessen das Build-Plugin: Es verhindert, dass der Bundler
+es-module-shims parst.
+
+Mit Vite kannst du fetchalo auch nur über `runtimePlugins` installieren, ohne das
+Vite-Plugin: Gib eine eigene Datei an, die
+`fetchaloFederation({ origins, headers })` zurückgibt. Dateien, die die App anfordert,
+bevor die Federation-Runtime startet, sind dann nicht abgedeckt. Siehe die
+[fetchalo-README](https://github.com/gioboa/fetchalo#usage).
+
+## Konfigurationsdatei {#config-file}
+
+Die Build-Plugins erhalten den Pfad einer Konfigurationsdatei (`.js` oder `.ts`)
+und laden sie im Browser vor der App. Ihr Default-Export enthält:
+
+- `origins`: die Origins, deren Dateien die Header erhalten.
+- `headers`: wird bei jeder Anfrage aufgerufen und kann deshalb ein erneuertes Token zurückgeben.
+
+Die Konfigurationsdatei darf keine Dateien aus den `origins` importieren. Sie wird
+mit der App gebündelt und kann deshalb Build-Zeit-Werte lesen, etwa `import.meta.env`
+mit Vite oder `DefinePlugin`-Konstanten mit Webpack/Rspack. Für Werte, die im
+Browser berechnet werden, exportiere eine Funktion, die die Konfiguration zurückgibt,
+oder ein Promise davon:
+
+```ts title="src/fetchalo.config.ts"
+export default async (): Promise<FetchaloConfig> => ({
+  origins: await fetch('/api/remote-origins').then((res) => res.json()),
+  headers: (url) => ({ Authorization: `Bearer ${getToken()}` }),
+});
+```
+
+`fetchaloFederation()` im Tab Module Federation Runtime akzeptiert auch ein Promise
+von `{ origins, headers }`. Bis eine als Promise übergebene Konfiguration aufgelöst
+ist, warten Anfragen an die Origins darauf, und `window.fetchalo.ready` wird
+aufgelöst, sobald das geschehen ist.
+
+## API {#api}
+
+```ts
+// fetchalo/federation: installs fetchalo when given a config; without one, uses
+// the fetchalo that a build plugin installed.
+fetchaloFederation(config?: FetchaloConfig | Promise<FetchaloConfig>);
+
+// Build plugins: the path of the config file.
+new FetchaloPlugin(configPath: string); // fetchalo/webpack, fetchalo/rspack
+fetchalo(configPath: string); // Vite
+
+// The config file's default export:
+export default FetchaloConfig | (() => FetchaloConfig | Promise<FetchaloConfig>);
+
+type FetchaloConfig = {
+  origins: string[];
+  headers: (url: string) => HeadersInit | undefined | Promise<HeadersInit | undefined>;
+};
+```
+
+## CORS {#cors}
+
+Der Remote-Server muss den CORS-Preflight für den Header beantworten, mit
+`Access-Control-Allow-Origin` und `Access-Control-Allow-Headers: Authorization`.
+
+## Abgedeckte Anfragen {#requests-covered}
+
+Für Dateien auf den konfigurierten `origins`:
+
+| Anfrage                                                                                 | Geladen von                                                                                          |
+| --------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| JS-Module: Entries, statische Imports, `import()`                                       | [es-module-shims](https://github.com/guybedford/es-module-shims) im Shim-Modus, mit seinem `fetch`-Hook |
+| Module-Federation-Manifests und Remote Entries                                          | Runtime-Plugin `fetchalo/federation`                                                                 |
+| `<link rel="stylesheet">` und ihre `@import`s                                           | abgerufen und über `blob:`-URLs ausgeliefert                                                         |
+| `url()` in diesen Stylesheets, `<style>`-Text, CSSOM-Regeln (CSS-in-JS) und Inline-Styles | zu `blob:`-URLs umgeschrieben                                                                        |
+| `<img>`, `<source>`, `<video>`, `<audio>`: `src`, `srcset`, `poster`                    | abgerufen und über `blob:`-URLs ausgeliefert                                                         |
+
+`<link rel="modulepreload|preload|prefetch">`-Hinweise auf diese Origins werden
+verworfen: es-module-shims lädt die Module, und andere Dateien werden beim
+Verwenden geladen.
+
+## Einschränkungen {#limitations}
+
+- Nur im Browser, kein SSR.
+- Nur `module`/`esm`-Remotes aus der Build-Ausgabe. `var`-Remotes werden über
+  `<script>`-Tags geladen, die keine Header mitschicken können.
+- Nicht abgedeckt: Elemente im HTML der Seite, SVG-`<image>`, `<iframe>`,
+  `<object>`, Worker, `adoptedStyleSheets`, mit `innerHTML` erzeugte Elemente
+  und `fetch()`-Aufrufe des geladenen Codes selbst.
+- Medien werden vollständig in eine `blob:`-URL geladen: kein Streaming und keine
+  Range-Requests. `blob:`-URLs bleiben für die Lebensdauer der Seite erhalten.
+- Es patcht DOM-Prototypen (`appendChild`, `setAttribute`, `insertRule`,
+  Media-Setter), nur für die konfigurierten Origins.
+
+## Beispiele {#examples}
+
+Das fetchalo-Repository enthält
+[vollständige Beispiele](https://github.com/gioboa/fetchalo/tree/main/examples),
+die in Chromium, Firefox und WebKit laufen: ein Remote, der seine Dateien nur mit
+einem `Authorization`-Header ausliefert, und Hosts, die mit Webpack, Rspack, Vite
+und der Module-Federation-Runtime-API gebaut sind.
