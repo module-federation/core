@@ -84,9 +84,9 @@ Las opciones se pueden combinar. Llamar a una API de una capacidad desactivada l
 
 - Tipo: `'web' | 'node'`
 - Obligatorio: No
-- Valor por defecto: se infiere de la opción `target` de Webpack (normalmente `'web'`)
+- Valor por defecto: sin configurar
 
-Esta opción define la constante global `ENV_TARGET` durante el build, especificando el entorno de ejecución previsto.
+Webpack y Rspack solo definen `ENV_TARGET` si se configura `experiments.optimization.target` de forma explícita. No lo infieren de la opción `target` del bundler.
 
 **Impacto:**
 
