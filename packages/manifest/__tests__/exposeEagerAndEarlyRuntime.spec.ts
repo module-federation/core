@@ -648,7 +648,7 @@ export const hostInstance = getInstance();
           'utf8',
         );
         expect(earlyCode).not.toContain('createScriptNode');
-        expect(earlyCode).not.toContain('loadScriptNode');
+        expect(earlyCode).not.toContain('getNodeEntryExports');
         expect(earlyCode).not.toContain('Failed to load Node.js entry');
         expect(earlyCode).not.toContain('createDiscoveryHandler');
         expect(earlyCode).not.toContain('createMemoryDeploymentStore');

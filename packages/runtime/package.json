@@ -23,8 +23,6 @@
     "README.md"
   ],
   "sideEffects": [
-    "./dist/bundler.browser.js",
-    "./dist/bundler.browser.cjs",
     "./dist/index.js",
     "./dist/index.cjs",
     "./dist/bundler.js",
@@ -32,20 +30,6 @@
   ],
   "exports": {
     ".": {
-      "browser": {
-        "module": {
-          "types": "./dist/index.d.ts",
-          "default": "./dist/bundler.browser.js"
-        },
-        "import": {
-          "types": "./dist/index.d.ts",
-          "default": "./dist/bundler.browser.js"
-        },
-        "require": {
-          "types": "./dist/index.d.cts",
-          "default": "./dist/bundler.browser.cjs"
-        }
-      },
       "module": {
         "types": "./dist/index.d.ts",
         "default": "./dist/index.js"
@@ -101,17 +85,7 @@
         "default": "./dist/core.cjs"
       }
     },
-    "./bundler": {
-      "browser": {
-        "module": "./dist/bundler.browser.js",
-        "import": "./dist/bundler.browser.js",
-        "require": "./dist/bundler.browser.cjs",
-        "default": "./dist/bundler.browser.js"
-      },
-      "types": "./dist/bundler.d.ts",
-      "default": "./dist/bundler.js"
-    },
-    "./bundler-browser": "./dist/bundler.browser.js",
+    "./bundler": "./dist/bundler.js",
     "./*": "./*"
   },
   "typesVersions": {
@@ -130,9 +104,6 @@
       ],
       "bundler": [
         "./dist/bundler.d.ts"
-      ],
-      "bundler-browser": [
-        "./dist/bundler.browser.d.ts"
       ]
     }
   },

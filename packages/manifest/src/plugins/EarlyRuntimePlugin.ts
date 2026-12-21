@@ -14,7 +14,6 @@ const DEFAULT_FILENAME = 'static/js/mf-early-runtime.[contenthash:8].js';
 const DEFAULT_RUNTIME_REQUESTS = [
   '@module-federation/runtime',
   '@module-federation/runtime/bundler',
-  '@module-federation/runtime/bundler-browser',
 ] as const;
 
 type RuntimePluginEntry = string | [string, Record<string, unknown>];
@@ -132,7 +131,6 @@ function resolveRuntimeEntry(context: string, implementation?: string): string {
   candidateDirs.push([context], [process.cwd()], undefined);
 
   const specifiers = [
-    '@module-federation/runtime/bundler-browser',
     '@module-federation/runtime/bundler',
     '@module-federation/runtime',
   ];

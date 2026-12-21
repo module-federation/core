@@ -166,21 +166,6 @@ describe('runtime resolution compatibility', () => {
       '/legacy/runtime/dist/index.cjs',
     );
   });
-  it('prefers the browser bundler runtime entry when options.browser is true', () => {
-    const resolve = jest.fn((request: string) => {
-      if (request === '@module-federation/runtime/bundler-browser') {
-        return '/workspace/runtime/dist/bundler.browser.js';
-      }
-      throw new Error(`Unexpected request: ${request}`);
-    }) as typeof require.resolve;
-
-    expect(
-      resolveRspackRuntimeAlias('/workspace/runtime-tools', resolve, {
-        browser: true,
-      }),
-    ).toBe('/workspace/runtime/dist/bundler.browser.js');
-  });
-
   it('tree-shakes Node/deployment code and avoids CJS/ESM dual SDK bundling in production browser remoteEntry', async () => {
     const require = process
       .getBuiltinModule('module')
@@ -248,7 +233,8 @@ describe('runtime resolution compatibility', () => {
         'utf8',
       );
       expect(remoteEntry).not.toContain('createScriptNode');
-      expect(remoteEntry).not.toContain('loadScriptNode');
+      expect(remoteEntry).not.toContain('getNodeEntryExports');
+      expect(remoteEntry).not.toContain('Failed to load Node.js entry');
       expect(remoteEntry).not.toContain('createDiscoveryHandler');
       expect(remoteEntry).not.toContain('createMemoryDeploymentStore');
       expect(remoteEntry).not.toContain('Failed to get remoteEntry exports.');

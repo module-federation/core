@@ -39,7 +39,6 @@ export const PLUGIN_NAME = 'RspackModuleFederationPlugin';
 
 type ResolveFn = typeof require.resolve;
 type RuntimeEntrySpec = {
-  browserBundler?: string;
   bundler: string;
   esm: string;
   cjs: string;
@@ -91,9 +90,7 @@ function resolveRuntimeEntry(
   implementation: string | undefined,
   resolve: ResolveFn = require.resolve,
 ) {
-  const candidates = spec.browserBundler
-    ? [spec.browserBundler, spec.bundler, spec.esm, spec.cjs]
-    : [spec.bundler, spec.esm, spec.cjs];
+  const candidates = [spec.bundler, spec.esm, spec.cjs];
   const modulePaths = implementation ? [implementation] : undefined;
   let lastError: unknown;
 
@@ -128,13 +125,9 @@ export function resolveRspackRuntimeImplementation(
 export function resolveRspackRuntimeAlias(
   implementation: string,
   resolve: ResolveFn = require.resolve,
-  options?: { browser?: boolean },
 ) {
   return resolveRuntimeEntry(
     {
-      browserBundler: options?.browser
-        ? '@module-federation/runtime/bundler-browser'
-        : undefined,
       bundler: '@module-federation/runtime/bundler',
       esm: '@module-federation/runtime/dist/index.js',
       cjs: '@module-federation/runtime/dist/index.cjs',
@@ -362,11 +355,7 @@ export class ModuleFederationPlugin implements RspackPluginInstance {
 
     let runtimePath: string;
     try {
-      runtimePath = resolveRspackRuntimeAlias(
-        implementationPath,
-        require.resolve,
-        { browser: isBrowserBuild },
-      );
+      runtimePath = resolveRspackRuntimeAlias(implementationPath);
     } catch (err) {
       const detail = err instanceof Error ? err.message : String(err);
       throw new Error(

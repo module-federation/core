@@ -31,7 +31,6 @@ const buildConfig = {
       types: 'src/types.ts',
       core: 'src/core.ts',
       bundler: 'src/bundler.ts',
-      'bundler.browser': 'src/bundler.browser.ts',
     },
     external: ['@module-federation/*'],
     dts: {
