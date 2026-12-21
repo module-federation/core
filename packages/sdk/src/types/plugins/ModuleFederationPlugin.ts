@@ -578,6 +578,12 @@ export interface EarlyRuntimeOptions {
   htmlInjectId?: string;
   /** Additional runtime package specifiers externalized from the main compilation onto the early runtime global. */
   runtimePackages?: string[];
+  /** Optional remotes forwarded to `federationRuntime.init({ name, remotes, plugins })`, overriding top-level `remotes` for the early runtime bundle. */
+  remotes?: Remotes;
+  /** Optional runtime plugins forwarded to `federationRuntime.init(...)`, overriding top-level `runtimePlugins` for the early runtime bundle. */
+  runtimePlugins?: (string | [string, Record<string, unknown>])[];
+  /** Optional runtime implementation resolution path, overriding top-level `implementation` for the early runtime bundle. */
+  implementation?: string;
 }
 
 export type SharedStrategy = 'version-first' | 'loaded-first';
