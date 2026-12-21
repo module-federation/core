@@ -6,5 +6,6 @@ export {
 export {
   EarlyRuntimePlugin,
   normalizeEarlyRuntimeOption,
+  preferPackageEsmRuntimePluginPath,
   type EarlyRuntimePluginOptions,
 } from './EarlyRuntimePlugin';

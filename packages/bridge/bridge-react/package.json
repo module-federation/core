@@ -51,6 +51,10 @@
           "default": "./dist/index.node.cjs"
         }
       },
+      "module": {
+        "types": "./dist/index.d.mts",
+        "default": "./dist/index.mjs"
+      },
       "import": {
         "types": "./dist/index.d.mts",
         "default": "./dist/index.mjs"
@@ -89,6 +93,10 @@
           "default": "./dist/base.node.cjs"
         }
       },
+      "module": {
+        "types": "./dist/base.d.mts",
+        "default": "./dist/base.mjs"
+      },
       "import": {
         "types": "./dist/base.d.mts",
         "default": "./dist/base.mjs"
@@ -99,6 +107,10 @@
       }
     },
     "./v18": {
+      "module": {
+        "types": "./dist/v18.d.mts",
+        "default": "./dist/v18.mjs"
+      },
       "import": {
         "types": "./dist/v18.d.mts",
         "default": "./dist/v18.mjs"
@@ -109,6 +121,10 @@
       }
     },
     "./v19": {
+      "module": {
+        "types": "./dist/v19.d.mts",
+        "default": "./dist/v19.mjs"
+      },
       "import": {
         "types": "./dist/v19.d.mts",
         "default": "./dist/v19.mjs"
@@ -119,6 +135,10 @@
       }
     },
     "./router": {
+      "module": {
+        "types": "./dist/router.d.mts",
+        "default": "./dist/router.mjs"
+      },
       "import": {
         "types": "./dist/router.d.mts",
         "default": "./dist/router.mjs"
@@ -129,6 +149,10 @@
       }
     },
     "./plugin": {
+      "module": {
+        "types": "./dist/plugin.d.mts",
+        "default": "./dist/plugin.mjs"
+      },
       "import": {
         "types": "./dist/plugin.d.mts",
         "default": "./dist/plugin.mjs"
@@ -139,6 +163,10 @@
       }
     },
     "./router-v5": {
+      "module": {
+        "types": "./dist/router-v5.d.mts",
+        "default": "./dist/router-v5.mjs"
+      },
       "import": {
         "types": "./dist/router-v5.d.mts",
         "default": "./dist/router-v5.mjs"
@@ -149,6 +177,10 @@
       }
     },
     "./router-v6": {
+      "module": {
+        "types": "./dist/router-v6.d.mts",
+        "default": "./dist/router-v6.mjs"
+      },
       "import": {
         "types": "./dist/router-v6.d.mts",
         "default": "./dist/router-v6.mjs"
@@ -159,6 +191,10 @@
       }
     },
     "./router-v7": {
+      "module": {
+        "types": "./dist/router-v7.d.mts",
+        "default": "./dist/router-v7.mjs"
+      },
       "import": {
         "types": "./dist/router-v7.d.mts",
         "default": "./dist/router-v7.mjs"
@@ -169,6 +205,10 @@
       }
     },
     "./lazy-utils": {
+      "module": {
+        "types": "./dist/lazy-utils.d.mts",
+        "default": "./dist/lazy-utils.mjs"
+      },
       "import": {
         "types": "./dist/lazy-utils.d.mts",
         "default": "./dist/lazy-utils.mjs"
@@ -179,6 +219,10 @@
       }
     },
     "./data-fetch-utils": {
+      "module": {
+        "types": "./dist/data-fetch-utils.d.mts",
+        "default": "./dist/data-fetch-utils.mjs"
+      },
       "import": {
         "types": "./dist/data-fetch-utils.d.mts",
         "default": "./dist/data-fetch-utils.mjs"
@@ -189,6 +233,10 @@
       }
     },
     "./data-fetch": {
+      "module": {
+        "types": "./dist/data-fetch.d.mts",
+        "default": "./dist/data-fetch.mjs"
+      },
       "import": {
         "types": "./dist/data-fetch.d.mts",
         "default": "./dist/data-fetch.mjs"
@@ -209,6 +257,10 @@
       }
     },
     "./lazy-load-component-plugin": {
+      "module": {
+        "types": "./dist/lazy-load-component-plugin.d.mts",
+        "default": "./dist/lazy-load-component-plugin.mjs"
+      },
       "import": {
         "types": "./dist/lazy-load-component-plugin.d.mts",
         "default": "./dist/lazy-load-component-plugin.mjs"
@@ -219,6 +271,10 @@
       }
     },
     "./size-limited-cache": {
+      "module": {
+        "types": "./dist/size-limited-cache.d.mts",
+        "default": "./dist/size-limited-cache.mjs"
+      },
       "import": {
         "types": "./dist/size-limited-cache.d.mts",
         "default": "./dist/size-limited-cache.mjs"
@@ -229,6 +285,10 @@
       }
     },
     "./data-loader": {
+      "module": {
+        "types": "./dist/data-loader.d.mts",
+        "default": "./dist/data-loader.mjs"
+      },
       "import": {
         "types": "./dist/data-loader.d.mts",
         "default": "./dist/data-loader.mjs"
@@ -239,6 +299,10 @@
       }
     },
     "./prefetch": {
+      "module": {
+        "types": "./dist/prefetch.d.mts",
+        "default": "./dist/prefetch.mjs"
+      },
       "import": {
         "types": "./dist/prefetch.d.mts",
         "default": "./dist/prefetch.mjs"

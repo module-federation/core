@@ -17,6 +17,7 @@ import {
   StatsPlugin,
   getFederationBuildIdentifier,
   normalizeEarlyRuntimeOption,
+  preferPackageEsmRuntimePluginPath,
 } from '@module-federation/manifest';
 import { ContainerManager } from '@module-federation/managers';
 import { DtsPlugin } from '@module-federation/dts-plugin';
@@ -328,11 +329,6 @@ export class ModuleFederationPlugin implements RspackPluginInstance {
       }
     }
 
-    const { earlyRuntime: _earlyRuntime, ...nativeRspackOptions } = options;
-    new compiler.webpack.container.ModuleFederationPlugin(
-      nativeRspackOptions as unknown as ModuleFederationPluginOptions,
-    ).apply(compiler);
-
     const optimizationTarget = options.experiments?.optimization?.target as
       | 'web'
       | 'node'
@@ -342,6 +338,27 @@ export class ModuleFederationPlugin implements RspackPluginInstance {
       compiler.options.target,
       optimizationTarget,
     );
+
+    if (isBrowserBuild && Array.isArray(options.runtimePlugins)) {
+      options.runtimePlugins = options.runtimePlugins.map((entry) => {
+        if (typeof entry === 'string' && path.isAbsolute(entry)) {
+          return preferPackageEsmRuntimePluginPath(entry);
+        }
+        if (
+          Array.isArray(entry) &&
+          typeof entry[0] === 'string' &&
+          path.isAbsolute(entry[0])
+        ) {
+          return [preferPackageEsmRuntimePluginPath(entry[0]), entry[1]];
+        }
+        return entry;
+      });
+    }
+
+    const { earlyRuntime: _earlyRuntime, ...nativeRspackOptions } = options;
+    new compiler.webpack.container.ModuleFederationPlugin(
+      nativeRspackOptions as unknown as ModuleFederationPluginOptions,
+    ).apply(compiler);
 
     let runtimePath: string;
     try {

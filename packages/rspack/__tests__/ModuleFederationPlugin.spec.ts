@@ -205,6 +205,9 @@ describe('runtime resolution compatibility', () => {
           filename: 'remoteEntry.js',
           manifest: false,
           dts: false,
+          runtimePlugins: [
+            require.resolve('@module-federation/bridge-react/plugin'),
+          ],
           exposes: {
             './noop': `data:text/javascript,${encodeURIComponent('export default 42;')}`,
           },

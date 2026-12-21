@@ -161,14 +161,102 @@ function discoverMFPluginOptions(
   return undefined;
 }
 
+function collectDeclaredPackageFiles(value: unknown, out: Set<string>): void {
+  if (typeof value === 'string') {
+    out.add(value.replace(/^\.\//, ''));
+    return;
+  }
+  if (Array.isArray(value)) {
+    value.forEach((item) => collectDeclaredPackageFiles(item, out));
+    return;
+  }
+  if (value && typeof value === 'object') {
+    Object.values(value).forEach((item) =>
+      collectDeclaredPackageFiles(item, out),
+    );
+  }
+}
+
+export function preferPackageEsmRuntimePluginPath(
+  resolvedPath: string,
+): string {
+  const isCjsExt = resolvedPath.endsWith('.cjs');
+  const hasCjsDir = /[\\/]dist[\\/]cjs[\\/]/.test(resolvedPath);
+  if (!isCjsExt && !hasCjsDir) {
+    return resolvedPath;
+  }
+
+  const candidates: string[] = [];
+  if (hasCjsDir) {
+    const esmDirBase = resolvedPath.replace(
+      /([\\/])dist\1cjs\1/,
+      '$1dist$1esm$1',
+    );
+    if (esmDirBase.endsWith('.cjs')) {
+      candidates.push(
+        `${esmDirBase.slice(0, -4)}.mjs`,
+        `${esmDirBase.slice(0, -4)}.js`,
+      );
+    } else {
+      candidates.push(esmDirBase);
+    }
+  }
+  if (isCjsExt) {
+    candidates.push(
+      `${resolvedPath.slice(0, -4)}.mjs`,
+      `${resolvedPath.slice(0, -4)}.js`,
+    );
+  }
+
+  const existingCandidates = candidates.filter((c) => fs.existsSync(c));
+  if (existingCandidates.length === 0) {
+    return resolvedPath;
+  }
+
+  let dir = path.dirname(resolvedPath);
+  for (let depth = 0; depth < 5; depth++) {
+    const pkgJsonPath = path.join(dir, 'package.json');
+    if (fs.existsSync(pkgJsonPath)) {
+      try {
+        const pkg = JSON.parse(fs.readFileSync(pkgJsonPath, 'utf8')) as {
+          module?: string;
+          exports?: unknown;
+        };
+        const declared = new Set<string>();
+        collectDeclaredPackageFiles(pkg.module, declared);
+        collectDeclaredPackageFiles(pkg.exports, declared);
+        for (const candidate of existingCandidates) {
+          const rel = path.relative(dir, candidate).replace(/\\/g, '/');
+          if (declared.has(rel)) {
+            return candidate;
+          }
+        }
+      } catch {
+        // Ignore malformed package.json
+      }
+      break;
+    }
+    const parent = path.dirname(dir);
+    if (parent === dir) break;
+    dir = parent;
+  }
+
+  return resolvedPath;
+}
+
 function normalizeRuntimePluginEntry(
   entry: unknown,
   context: string,
 ): RuntimePluginEntry | undefined {
-  const normalizeReq = (req: string) =>
-    path.isAbsolute(req) || !req.startsWith('.')
-      ? req
-      : path.resolve(context, req);
+  const normalizeReq = (req: string) => {
+    const resolved =
+      path.isAbsolute(req) || !req.startsWith('.')
+        ? req
+        : path.resolve(context, req);
+    return path.isAbsolute(resolved)
+      ? preferPackageEsmRuntimePluginPath(resolved)
+      : resolved;
+  };
   if (typeof entry === 'string' && entry) {
     return normalizeReq(entry);
   }

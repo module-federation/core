@@ -8,6 +8,7 @@
 '@module-federation/manifest': patch
 '@module-federation/enhanced': patch
 '@module-federation/rspack': patch
+'@module-federation/bridge-react': patch
 ---
 
 perf(runtime): unify browser ESM resolution and tree-shake Node/deployment/error-desc dead code in browser bundles
