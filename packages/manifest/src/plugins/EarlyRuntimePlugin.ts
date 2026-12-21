@@ -14,6 +14,7 @@ const DEFAULT_FILENAME = 'static/js/mf-early-runtime.[contenthash:8].js';
 const DEFAULT_RUNTIME_REQUESTS = [
   '@module-federation/runtime',
   '@module-federation/runtime/bundler',
+  '@module-federation/runtime/bundler-browser',
 ] as const;
 
 type RuntimePluginEntry = string | [string, Record<string, unknown>];
@@ -131,6 +132,7 @@ function resolveRuntimeEntry(context: string, implementation?: string): string {
   candidateDirs.push([context], [process.cwd()], undefined);
 
   const specifiers = [
+    '@module-federation/runtime/bundler-browser',
     '@module-federation/runtime/bundler',
     '@module-federation/runtime',
   ];
@@ -656,6 +658,7 @@ export class EarlyRuntimePlugin implements WebpackPluginInstance {
     const webpackLike = (compiler as any).rspack || compiler.webpack;
     const ExternalsPlugin = webpackLike?.ExternalsPlugin;
     const EntryPlugin = webpackLike?.EntryPlugin;
+    const DefinePlugin = webpackLike?.DefinePlugin;
     const LimitChunkCountPlugin = webpackLike?.optimize?.LimitChunkCountPlugin;
     const RawSource = webpackLike?.sources?.RawSource;
 
@@ -677,6 +680,18 @@ export class EarlyRuntimePlugin implements WebpackPluginInstance {
       );
 
     new ExternalsPlugin('global', runtimeExternals).apply(compiler);
+
+    const hasExplicitOptimizationTarget = Boolean(
+      discoveredMF?.experiments?.optimization &&
+      typeof discoveredMF.experiments.optimization === 'object' &&
+      'target' in discoveredMF.experiments.optimization &&
+      discoveredMF.experiments.optimization.target,
+    );
+    if (DefinePlugin && !hasExplicitOptimizationTarget) {
+      new DefinePlugin({
+        ENV_TARGET: JSON.stringify('web'),
+      }).apply(compiler);
+    }
 
     const assetStore = new WeakMap<Compilation, string>();
 

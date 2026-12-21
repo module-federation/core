@@ -166,6 +166,96 @@ describe('runtime resolution compatibility', () => {
       '/legacy/runtime/dist/index.cjs',
     );
   });
+  it('prefers the browser bundler runtime entry when options.browser is true', () => {
+    const resolve = jest.fn((request: string) => {
+      if (request === '@module-federation/runtime/bundler-browser') {
+        return '/workspace/runtime/dist/bundler.browser.js';
+      }
+      throw new Error(`Unexpected request: ${request}`);
+    }) as typeof require.resolve;
+
+    expect(
+      resolveRspackRuntimeAlias('/workspace/runtime-tools', resolve, {
+        browser: true,
+      }),
+    ).toBe('/workspace/runtime/dist/bundler.browser.js');
+  });
+
+  it('tree-shakes Node/deployment code and avoids CJS/ESM dual SDK bundling in production browser remoteEntry', async () => {
+    const require = process
+      .getBuiltinModule('module')
+      .createRequire(__filename);
+    const { rspack }: typeof import('@rspack/core') = require('@rspack/core');
+    const outputPath = await mkdtemp(join(tmpdir(), 'mf-rspack-treeshake-'));
+    const fs = require('node:fs') as typeof import('node:fs');
+
+    const compiler = rspack({
+      mode: 'production',
+      target: 'web',
+      devtool: false,
+      entry: `data:text/javascript,${encodeURIComponent('export const ok = 1;')}`,
+      output: {
+        path: outputPath,
+        filename: '[name].js',
+        publicPath: 'https://cdn.example.test/',
+      },
+      plugins: [
+        new ModuleFederationPlugin({
+          name: 'browser_remote_treeshake',
+          filename: 'remoteEntry.js',
+          manifest: false,
+          dts: false,
+          exposes: {
+            './noop': `data:text/javascript,${encodeURIComponent('export default 42;')}`,
+          },
+          experiments: {
+            optimization: {
+              target: 'web',
+            },
+          },
+        }),
+      ],
+    });
+
+    try {
+      const stats = await new Promise<any>((resolve, reject) => {
+        compiler.run((error, stats) => {
+          if (error) return reject(error);
+          if (stats?.hasErrors()) {
+            return reject(
+              new Error(stats.toString({ all: false, errors: true })),
+            );
+          }
+          resolve(stats);
+        });
+      });
+
+      const statsJson = stats.toJson({ modules: true });
+      const moduleIds: string[] = (statsJson.modules || []).map(
+        (m: any) => m.nameForCondition || m.identifier || m.name || '',
+      );
+      expect(
+        moduleIds.filter(
+          (id) => id.endsWith('.cjs') && id.includes('packages/'),
+        ),
+      ).toEqual([]);
+
+      const remoteEntry = fs.readFileSync(
+        join(outputPath, 'remoteEntry.js'),
+        'utf8',
+      );
+      expect(remoteEntry).not.toContain('createScriptNode');
+      expect(remoteEntry).not.toContain('loadScriptNode');
+      expect(remoteEntry).not.toContain('createDiscoveryHandler');
+      expect(remoteEntry).not.toContain('createMemoryDeploymentStore');
+      expect(remoteEntry).not.toContain('Failed to get remoteEntry exports.');
+    } finally {
+      await new Promise<void>((resolve, reject) => {
+        compiler.close((error) => (error ? reject(error) : resolve()));
+      });
+      await rm(outputPath, { recursive: true, force: true });
+    }
+  });
 });
 
 describe('runtime capability optimization defines', () => {

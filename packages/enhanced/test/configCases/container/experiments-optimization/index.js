@@ -57,6 +57,11 @@ if (!globalThis.__EXPERIMENTS_OPTIMIZATION_CASE__) {
     expect(webRemoteEntry).not.toContain('snapshot-plugin');
     expect(webRemoteEntry).not.toContain('generate-preload-assets-plugin');
     expect(webRemoteEntry).not.toContain('Failed to load Node.js entry');
+    expect(webRemoteEntry).not.toContain('createScriptNode is disabled');
+    expect(webRemoteEntry).not.toContain('loadScriptNode is disabled');
+    expect(webRemoteEntry).not.toContain('createDiscoveryHandler');
+    expect(webRemoteEntry).not.toContain('createMemoryDeploymentStore');
+    expect(webRemoteEntry).not.toContain('Failed to get remoteEntry exports.');
   });
 
   it('should preserve node loading and snapshot plugins in the node CJS bundle', () => {

@@ -34,17 +34,65 @@ const { mkdirpSync } = require(
 
 type ResolveFn = typeof require.resolve;
 type RuntimeEntrySpec = {
+  browserBundler?: string;
   bundler: string;
   esm: string;
   cjs: string;
 };
+
+function isNonBrowserTargetName(target: string): boolean {
+  return (
+    target === 'node' ||
+    target === 'async-node' ||
+    target.startsWith('node') ||
+    target === 'webworker' ||
+    target.startsWith('electron-main') ||
+    target.startsWith('electron-preload') ||
+    target === 'nwjs' ||
+    target.startsWith('nwjs')
+  );
+}
+
+export function isBrowserCompilerTarget(
+  compilerTarget: Compiler['options']['target'],
+  optimizationTarget?: 'web' | 'node' | 'webworker',
+): boolean {
+  if (optimizationTarget === 'web') {
+    return true;
+  }
+  if (optimizationTarget === 'node' || optimizationTarget === 'webworker') {
+    return false;
+  }
+  if (!compilerTarget) {
+    return false;
+  }
+  const targets = Array.isArray(compilerTarget)
+    ? compilerTarget
+    : [compilerTarget];
+  if (
+    targets.length === 0 ||
+    targets.some((t) => typeof t !== 'string' || isNonBrowserTargetName(t))
+  ) {
+    return false;
+  }
+  return targets.some(
+    (t) =>
+      typeof t === 'string' &&
+      (t === 'web' ||
+        t === 'browserslist' ||
+        t.startsWith('browserslist:') ||
+        /^es\d+$/.test(t)),
+  );
+}
 
 function resolveRuntimeEntry(
   spec: RuntimeEntrySpec,
   implementation: string | undefined,
   resolve: ResolveFn = require.resolve,
 ) {
-  const candidates = [spec.bundler, spec.esm, spec.cjs];
+  const candidates = spec.browserBundler
+    ? [spec.browserBundler, spec.bundler, spec.esm, spec.cjs]
+    : [spec.bundler, spec.esm, spec.cjs];
   const modulePaths = implementation ? [implementation] : undefined;
   let lastError: unknown;
 
@@ -80,6 +128,7 @@ function resolveRuntimeEntryWithFallback(
 export function resolveRuntimePaths(
   implementation?: string,
   resolve: ResolveFn = require.resolve,
+  options?: { browser?: boolean },
 ) {
   // Prefer the dedicated bundler subpath so webpack can tree-shake across the
   // runtime package boundary. Fall back to the legacy dist contract for older
@@ -108,6 +157,9 @@ export function resolveRuntimePaths(
     ),
     runtimePath: resolveRuntimeEntry(
       {
+        browserBundler: options?.browser
+          ? '@module-federation/runtime/bundler-browser'
+          : undefined,
         bundler: '@module-federation/runtime/bundler',
         esm: '@module-federation/runtime/dist/index.js',
         cjs: '@module-federation/runtime/dist/index.cjs',
@@ -449,8 +501,16 @@ class FederationRuntimePlugin {
   getRuntimeAlias(compiler: Compiler) {
     const { implementation } = this.options || {};
     const alias: any = compiler.options.resolve.alias || {};
+    const optimizationTarget = this.options?.experiments?.optimization
+      ?.target as 'web' | 'node' | 'webworker' | undefined;
+    const isBrowser = isBrowserCompilerTarget(
+      compiler.options?.target,
+      optimizationTarget,
+    );
 
-    const resolvedPaths = resolveRuntimePaths(implementation);
+    const resolvedPaths = resolveRuntimePaths(implementation, require.resolve, {
+      browser: isBrowser,
+    });
 
     this.runtimeToolsPath = resolvedPaths.runtimeToolsPath;
     this.bundlerRuntimePath = resolvedPaths.bundlerRuntimePath;
@@ -468,6 +528,7 @@ class FederationRuntimePlugin {
   setRuntimeAlias(compiler: Compiler) {
     const { implementation } = this.options || {};
     const alias: any = compiler.options.resolve.alias || {};
+    const hadUserRuntimeAlias = Boolean(alias['@module-federation/runtime$']);
     const runtimePath = this.getRuntimeAlias(compiler);
     alias['@module-federation/runtime$'] =
       alias['@module-federation/runtime$'] || runtimePath;
@@ -479,6 +540,32 @@ class FederationRuntimePlugin {
     // Set up aliases for the federation runtime and tools
     // This ensures that the correct versions are used throughout the project
     compiler.options.resolve.alias = alias;
+
+    if (!hadUserRuntimeAlias && compiler.hooks?.afterEnvironment?.tap) {
+      compiler.hooks.afterEnvironment.tap(this.constructor.name, () => {
+        const currentAlias: any = compiler.options?.resolve?.alias;
+        if (
+          !currentAlias ||
+          currentAlias['@module-federation/runtime$'] !== runtimePath
+        ) {
+          return;
+        }
+        const optimizationTarget = this.options?.experiments?.optimization
+          ?.target as 'web' | 'node' | 'webworker' | undefined;
+        if (
+          isBrowserCompilerTarget(compiler.options?.target, optimizationTarget)
+        ) {
+          const browserPaths = resolveRuntimePaths(
+            implementation,
+            require.resolve,
+            { browser: true },
+          );
+          this.runtimePath = browserPaths.runtimePath;
+          currentAlias['@module-federation/runtime$'] =
+            browserPaths.runtimePath;
+        }
+      });
+    }
   }
 
   apply(compiler: Compiler) {
@@ -534,7 +621,20 @@ class FederationRuntimePlugin {
         `container_${createHash(`${compiler.options.name ?? ''} ${compiler.context}`).slice(0, 8)}`;
     }
 
-    const resolvedPaths = resolveRuntimePaths(this.options?.implementation);
+    const resolvedPaths = resolveRuntimePaths(
+      this.options?.implementation,
+      require.resolve,
+      {
+        browser: isBrowserCompilerTarget(
+          compiler.options?.target,
+          this.options?.experiments?.optimization?.target as
+            | 'web'
+            | 'node'
+            | 'webworker'
+            | undefined,
+        ),
+      },
+    );
     this.bundlerRuntimePath = resolvedPaths.bundlerRuntimePath;
     this.runtimePath = resolvedPaths.runtimePath;
     this.runtimeToolsPath = resolvedPaths.runtimeToolsPath;

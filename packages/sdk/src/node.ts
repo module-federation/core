@@ -3,7 +3,7 @@ import { CreateScriptHookNode, FetchHook } from './types';
 // Declare the ENV_TARGET constant that will be defined by DefinePlugin
 declare const ENV_TARGET: 'web' | 'node' | 'webworker';
 
-const sdkImportCache = new Map<string, Promise<any>>();
+const sdkImportCache = /*#__PURE__*/ new Map<string, Promise<any>>();
 
 function importNodeModule<T>(name: string): Promise<T> {
   if (!name) {
@@ -303,7 +303,7 @@ export const loadScriptNode =
 // Node builtins are process resources. Remote graphs are owned by one entry
 // execution instead, so retiring a container releases its graph and late lazy
 // imports of a retained container still use that container's modules.
-const nodeBuiltinModuleCache = new Map<string, any>();
+const nodeBuiltinModuleCache = /*#__PURE__*/ new Map<string, any>();
 
 type LoadModuleOptions = {
   modules: Map<string, any>;

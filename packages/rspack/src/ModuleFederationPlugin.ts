@@ -38,10 +38,41 @@ export const PLUGIN_NAME = 'RspackModuleFederationPlugin';
 
 type ResolveFn = typeof require.resolve;
 type RuntimeEntrySpec = {
+  browserBundler?: string;
   bundler: string;
   esm: string;
   cjs: string;
 };
+
+function isNonBrowserTarget(
+  compilerTarget: Compiler['options']['target'],
+  optimizationTarget?: 'web' | 'node' | 'webworker',
+): boolean {
+  if (optimizationTarget === 'node' || optimizationTarget === 'webworker') {
+    return true;
+  }
+  if (optimizationTarget === 'web') {
+    return false;
+  }
+  if (!compilerTarget) {
+    return false;
+  }
+  const targets = Array.isArray(compilerTarget)
+    ? compilerTarget
+    : [compilerTarget];
+  return targets.some(
+    (t) =>
+      typeof t === 'string' &&
+      (t === 'node' ||
+        t === 'async-node' ||
+        t.startsWith('node') ||
+        t === 'webworker' ||
+        t.startsWith('electron-main') ||
+        t.startsWith('electron-preload') ||
+        t === 'nwjs' ||
+        t.startsWith('nwjs')),
+  );
+}
 
 function hasExposes(
   exposes: moduleFederationPlugin.ModuleFederationPluginOptions['exposes'],
@@ -59,7 +90,9 @@ function resolveRuntimeEntry(
   implementation: string | undefined,
   resolve: ResolveFn = require.resolve,
 ) {
-  const candidates = [spec.bundler, spec.esm, spec.cjs];
+  const candidates = spec.browserBundler
+    ? [spec.browserBundler, spec.bundler, spec.esm, spec.cjs]
+    : [spec.bundler, spec.esm, spec.cjs];
   const modulePaths = implementation ? [implementation] : undefined;
   let lastError: unknown;
 
@@ -94,9 +127,13 @@ export function resolveRspackRuntimeImplementation(
 export function resolveRspackRuntimeAlias(
   implementation: string,
   resolve: ResolveFn = require.resolve,
+  options?: { browser?: boolean },
 ) {
   return resolveRuntimeEntry(
     {
+      browserBundler: options?.browser
+        ? '@module-federation/runtime/bundler-browser'
+        : undefined,
       bundler: '@module-federation/runtime/bundler',
       esm: '@module-federation/runtime/dist/index.js',
       cjs: '@module-federation/runtime/dist/index.cjs',
@@ -104,6 +141,35 @@ export function resolveRspackRuntimeAlias(
     implementation,
     resolve,
   );
+}
+
+function resolveRspackBundlerRuntimeEsmMigration(
+  implementation: string,
+  resolve: ResolveFn = require.resolve,
+): { cjsPath: string; esmPath: string } | undefined {
+  try {
+    const cjsPath = resolve('@module-federation/webpack-bundler-runtime', {
+      paths: [implementation],
+    });
+    if (!cjsPath.endsWith('.cjs')) {
+      return undefined;
+    }
+    const esmPath = resolveRuntimeEntry(
+      {
+        bundler: '@module-federation/webpack-bundler-runtime/bundler',
+        esm: '@module-federation/webpack-bundler-runtime/dist/index.js',
+        cjs: '@module-federation/webpack-bundler-runtime/dist/index.cjs',
+      },
+      implementation,
+      resolve,
+    );
+    if (esmPath && !esmPath.endsWith('.cjs') && esmPath !== cjsPath) {
+      return { cjsPath, esmPath };
+    }
+  } catch {
+    // Ignore when custom implementation does not include webpack-bundler-runtime
+  }
+  return undefined;
 }
 
 export class ModuleFederationPlugin implements RspackPluginInstance {
@@ -267,9 +333,23 @@ export class ModuleFederationPlugin implements RspackPluginInstance {
       nativeRspackOptions as unknown as ModuleFederationPluginOptions,
     ).apply(compiler);
 
+    const optimizationTarget = options.experiments?.optimization?.target as
+      | 'web'
+      | 'node'
+      | 'webworker'
+      | undefined;
+    const isBrowserBuild = !isNonBrowserTarget(
+      compiler.options.target,
+      optimizationTarget,
+    );
+
     let runtimePath: string;
     try {
-      runtimePath = resolveRspackRuntimeAlias(implementationPath);
+      runtimePath = resolveRspackRuntimeAlias(
+        implementationPath,
+        require.resolve,
+        { browser: isBrowserBuild },
+      );
     } catch (err) {
       const detail = err instanceof Error ? err.message : String(err);
       throw new Error(
@@ -277,11 +357,29 @@ export class ModuleFederationPlugin implements RspackPluginInstance {
       );
     }
 
+    const bundlerRuntimeMigration = isBrowserBuild
+      ? resolveRspackBundlerRuntimeEsmMigration(implementationPath)
+      : undefined;
+
     compiler.hooks.afterPlugins.tap('PatchAliasWebpackPlugin', () => {
-      compiler.options.resolve.alias = {
-        ...compiler.options.resolve.alias,
+      const nextAlias: Record<string, string | false | string[]> = {
+        ...(compiler.options.resolve.alias || {}),
         '@module-federation/runtime$': runtimePath,
       };
+      if (isBrowserBuild) {
+        const prefixRuntimeAlias = nextAlias['@module-federation/runtime'];
+        if (
+          typeof prefixRuntimeAlias === 'string' &&
+          prefixRuntimeAlias.endsWith('.cjs')
+        ) {
+          delete nextAlias['@module-federation/runtime'];
+        }
+        if (bundlerRuntimeMigration) {
+          nextAlias[bundlerRuntimeMigration.cjsPath] =
+            bundlerRuntimeMigration.esmPath;
+        }
+      }
+      compiler.options.resolve.alias = nextAlias;
     });
 
     if (!disableManifest) {
