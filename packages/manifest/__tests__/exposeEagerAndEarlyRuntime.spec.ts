@@ -582,4 +582,80 @@ export const hostInstance = getInstance();
       fs.rmSync(rootDir, { recursive: true, force: true });
     }
   });
+
+  it('Rspack & Webpack 5 (production): tree-shakes Node/deployment/error-desc dead code from mf-early-runtime.js', async () => {
+    for (const bundlerName of ['rspack', 'webpack'] as const) {
+      const rootDir = fs.mkdtempSync(
+        path.join(os.tmpdir(), `mf-early-prod-${bundlerName}-`),
+      );
+      try {
+        setupConsumerFixture(rootDir);
+        const distDir = path.join(rootDir, 'dist');
+        const compiler =
+          bundlerName === 'rspack'
+            ? rspack({
+                mode: 'production',
+                target: 'web',
+                devtool: false,
+                context: rootDir,
+                entry: { index: './src/index.js' },
+                output: {
+                  path: distDir,
+                  filename: 'static/js/[name].js',
+                  publicPath: '/',
+                },
+                plugins: [
+                  createEmitHtmlPlugin(
+                    '<!doctype html><html><head><script defer src="/static/js/index.js"></script></head><body></body></html>',
+                  ),
+                  new EarlyRuntimePlugin({
+                    name: `prod_host_${bundlerName}`,
+                    afterInit: './src/after-init.js',
+                  }) as any,
+                ],
+              })
+            : webpack({
+                mode: 'production',
+                target: 'web',
+                devtool: false,
+                context: rootDir,
+                entry: { index: './src/index.js' },
+                output: {
+                  path: distDir,
+                  filename: 'static/js/[name].js',
+                  publicPath: '/',
+                },
+                plugins: [
+                  createEmitHtmlPlugin(
+                    '<!doctype html><html><head><script defer src="/static/js/index.js"></script></head><body></body></html>',
+                  ),
+                  new EarlyRuntimePlugin({
+                    name: `prod_host_${bundlerName}`,
+                    afterInit: './src/after-init.js',
+                  }),
+                ],
+              });
+
+        const stats = await runCompiler(compiler);
+        expect(stats.hasErrors()).toBe(false);
+
+        const earlyFile = fs
+          .readdirSync(path.join(distDir, 'static/js'))
+          .find((f) => f.startsWith('mf-early-runtime.'))!;
+        expect(earlyFile).toBeDefined();
+        const earlyCode = fs.readFileSync(
+          path.join(distDir, 'static/js', earlyFile),
+          'utf8',
+        );
+        expect(earlyCode).not.toContain('createScriptNode');
+        expect(earlyCode).not.toContain('getNodeEntryExports');
+        expect(earlyCode).not.toContain('Failed to load Node.js entry');
+        expect(earlyCode).not.toContain('createDiscoveryHandler');
+        expect(earlyCode).not.toContain('createMemoryDeploymentStore');
+        expect(earlyCode).not.toContain('Failed to get remoteEntry exports.');
+      } finally {
+        fs.rmSync(rootDir, { recursive: true, force: true });
+      }
+    }
+  });
 });

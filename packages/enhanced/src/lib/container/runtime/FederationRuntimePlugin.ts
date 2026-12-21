@@ -6,6 +6,7 @@ import type {
   Compilation,
   Chunk,
 } from 'webpack';
+import { preferPackageEsmRuntimePluginPath } from '@module-federation/manifest';
 import { normalizeWebpackPath } from '@module-federation/sdk/normalize-webpack-path';
 import { moduleFederationPlugin } from '@module-federation/sdk';
 import FederationRuntimeModule from './FederationRuntimeModule';
@@ -38,6 +39,19 @@ type RuntimeEntrySpec = {
   esm: string;
   cjs: string;
 };
+
+function isNonBrowserTargetName(target: string): boolean {
+  return (
+    target === 'node' ||
+    target === 'async-node' ||
+    target.startsWith('node') ||
+    target === 'webworker' ||
+    target.startsWith('electron-main') ||
+    target.startsWith('electron-preload') ||
+    target === 'nwjs' ||
+    target.startsWith('nwjs')
+  );
+}
 
 function resolveRuntimeEntry(
   spec: RuntimeEntrySpec,
@@ -138,10 +152,16 @@ function warn(compiler: Compiler, message: string) {
   messages.add(message);
 }
 
-function resolveRuntimePluginPath(compiler: Compiler, entry: string) {
+function resolveRuntimePluginPath(
+  compiler: Compiler,
+  entry: string,
+  preferEsm = false,
+) {
   const fromContext = path.resolve(compiler.context, entry);
   if (path.isAbsolute(entry) || fs.existsSync(fromContext)) {
-    return fromContext;
+    return preferEsm
+      ? preferPackageEsmRuntimePluginPath(fromContext)
+      : fromContext;
   }
   const fromCwd = path.resolve(entry);
   if (!fs.existsSync(fromCwd)) {
@@ -151,7 +171,7 @@ function resolveRuntimePluginPath(compiler: Compiler, entry: string) {
     compiler,
     `runtimePlugins entry ${JSON.stringify(entry)} was found relative to the working directory, not the compiler context ${compiler.context}. Relative runtimePlugins paths resolve against the context. Update the path; the working-directory fallback will be removed.`,
   );
-  return fromCwd;
+  return preferEsm ? preferPackageEsmRuntimePluginPath(fromCwd) : fromCwd;
 }
 
 class FederationRuntimePlugin {
@@ -185,6 +205,22 @@ class FederationRuntimePlugin {
     let runtimePluginTemplates = '';
     const runtimePluginCalls: string[] = [];
 
+    const optimizationTarget = options?.experiments?.optimization?.target as
+      | 'web'
+      | 'node'
+      | 'webworker'
+      | undefined;
+    const preferEsmPlugins =
+      optimizationTarget === 'web' ||
+      (!optimizationTarget &&
+        !isNonBrowserTargetName(
+          String(
+            Array.isArray(compiler.options?.target)
+              ? compiler.options.target[0] || ''
+              : compiler.options?.target || '',
+          ),
+        ));
+
     if (Array.isArray(runtimePlugins)) {
       runtimePlugins.forEach((runtimePlugin, index) => {
         if (!runtimePlugin) {
@@ -195,7 +231,11 @@ class FederationRuntimePlugin {
           ? runtimePlugin[0]
           : runtimePlugin;
         const runtimePluginPath = normalizeToPosixPath(
-          resolveRuntimePluginPath(compiler, runtimePluginEntry),
+          resolveRuntimePluginPath(
+            compiler,
+            runtimePluginEntry,
+            preferEsmPlugins,
+          ),
         );
         const paramsStr =
           Array.isArray(runtimePlugin) && runtimePlugin.length > 1

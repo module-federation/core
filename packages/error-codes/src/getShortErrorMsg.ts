@@ -9,7 +9,8 @@ export const getShortErrorMsg = (
   args?: Record<string, unknown>,
   originalErrorMsg?: string,
 ) => {
-  const msg = [`${[errorDescMap[errorCode]]} #${errorCode}`];
+  const desc = errorDescMap?.[errorCode];
+  const msg = [desc ? `${desc} #${errorCode}` : `#${errorCode}`];
   args && msg.push(`args: ${JSON.stringify(args)}`);
   msg.push(getDocsUrl(errorCode));
   originalErrorMsg && msg.push(`Original Error Message:\n ${originalErrorMsg}`);

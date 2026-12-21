@@ -19,8 +19,13 @@
   "publishConfig": {
     "access": "public"
   },
+  "sideEffects": false,
   "exports": {
     ".": {
+      "module": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      },
       "import": {
         "types": "./dist/index.d.ts",
         "default": "./dist/index.js"
@@ -31,6 +36,10 @@
       }
     },
     "./runtime": {
+      "module": {
+        "types": "./dist/runtime.d.ts",
+        "default": "./dist/runtime.js"
+      },
       "import": {
         "types": "./dist/runtime.d.ts",
         "default": "./dist/runtime.js"
@@ -41,6 +50,10 @@
       }
     },
     "./runtime-core": {
+      "module": {
+        "types": "./dist/runtime-core.d.ts",
+        "default": "./dist/runtime-core.js"
+      },
       "import": {
         "types": "./dist/runtime-core.d.ts",
         "default": "./dist/runtime-core.js"
@@ -51,6 +64,10 @@
       }
     },
     "./webpack-bundler-runtime": {
+      "module": {
+        "types": "./dist/webpack-bundler-runtime.d.ts",
+        "default": "./dist/webpack-bundler-runtime.js"
+      },
       "import": {
         "types": "./dist/webpack-bundler-runtime.d.ts",
         "default": "./dist/webpack-bundler-runtime.js"

@@ -1,6 +1,13 @@
 // For a detailed explanation regarding each configuration property, visit:
 // https://jestjs.io/docs/en/configuration.html
 
+const { readFileSync } = require('fs');
+
+const { exclude: _, ...swcJestConfig } = JSON.parse(
+  readFileSync(`${__dirname}/.swcrc`, 'utf-8'),
+);
+swcJestConfig.swcrc ??= false;
+
 module.exports = {
   clearMocks: true,
   testEnvironment: 'jsdom',
@@ -19,7 +26,7 @@ module.exports = {
     '/dist/',
   ],
   transform: {
-    '^.+\\.(t|j)sx?$': ['@swc/jest'],
+    '^.+\\.(t|j)sx?$': ['@swc/jest', swcJestConfig],
   },
   rootDir: __dirname,
   testMatch: ['<rootDir>__tests__/**/**.spec.[jt]s?(x)'],

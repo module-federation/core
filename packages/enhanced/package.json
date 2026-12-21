@@ -54,6 +54,7 @@
     },
     "./runtime": {
       "types": "./dist/src/runtime.d.ts",
+      "module": "./dist/src/runtime.mjs",
       "import": "./dist/src/runtime.mjs",
       "require": "./dist/src/runtime.js"
     }

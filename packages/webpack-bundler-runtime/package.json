@@ -25,6 +25,7 @@
   "main": "./dist/index.cjs",
   "module": "./dist/index.js",
   "types": "./dist/index.d.ts",
+  "sideEffects": false,
   "dependencies": {
     "@module-federation/error-codes": "workspace:*",
     "@module-federation/runtime": "workspace:*",
@@ -32,6 +33,10 @@
   },
   "exports": {
     ".": {
+      "module": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      },
       "import": {
         "types": "./dist/index.d.ts",
         "default": "./dist/index.js"
@@ -42,6 +47,10 @@
       }
     },
     "./constant": {
+      "module": {
+        "types": "./dist/constant.d.ts",
+        "default": "./dist/constant.js"
+      },
       "import": {
         "types": "./dist/constant.d.ts",
         "default": "./dist/constant.js"
@@ -53,6 +62,10 @@
     },
     "./bundler": "./dist/bundler.js",
     "./clear-cache": {
+      "module": {
+        "types": "./dist/clear-cache.d.ts",
+        "default": "./dist/clear-cache.js"
+      },
       "import": {
         "types": "./dist/clear-cache.d.ts",
         "default": "./dist/clear-cache.js"

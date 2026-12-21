@@ -11,6 +11,7 @@ export {
   ExposeEagerPlugin,
   EarlyRuntimePlugin,
   normalizeEarlyRuntimeOption,
+  preferPackageEsmRuntimePluginPath,
   type ExposeEagerEntry,
   type ExposeEagerPluginObjectOptions,
   type EarlyRuntimePluginOptions,
