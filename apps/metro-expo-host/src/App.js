@@ -33,9 +33,7 @@ class RemoteBoundary extends Component {
 
   render() {
     return this.state.error ? (
-      <Text testID="startup-error">
-        Remote startup failed: {String(this.state.error)}
-      </Text>
+      <Text>Remote startup failed: {String(this.state.error)}</Text>
     ) : (
       this.props.children
     );
@@ -73,7 +71,6 @@ export default function App() {
           stack: error?.stack,
         }),
       );
-      console.info('[expo-e2e:expected-import-error]', String(error));
       setRetryStatus(`Retry import ${attempt} failed`);
     }
   }

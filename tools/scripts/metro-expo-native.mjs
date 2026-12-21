@@ -135,28 +135,32 @@ export function selectAndroidEmulator(output, requested) {
   );
 }
 
-export function selectIosSimulator(output, requested) {
+export function listIosSimulators(output) {
   const { devices } = JSON.parse(output);
   if (!devices || typeof devices !== 'object' || Array.isArray(devices)) {
     throw new Error('simctl did not return a devices map.');
   }
-  const candidates = Object.entries(devices).flatMap(([runtime, values]) => {
+  return Object.entries(devices).flatMap(([runtime, values]) => {
     if (
       !/^com\.apple\.CoreSimulator\.SimRuntime\.iOS-\d+(?:-\d+)*$/.test(runtime)
     )
       return [];
     if (!Array.isArray(values))
       throw new Error(`simctl returned invalid devices for ${runtime}.`);
-    return values
-      .filter(
-        (device) =>
-          device.isAvailable === true &&
-          typeof device.udid === 'string' &&
-          /^iPhone(?: |$)/.test(device.name) &&
-          ['Booted', 'Shutdown'].includes(device.state),
-      )
-      .map(({ name, udid, state }) => ({ name, udid, state, runtime }));
+    return values.map((device) => ({ ...device, runtime }));
   });
+}
+
+export function selectIosSimulator(output, requested) {
+  const candidates = listIosSimulators(output)
+    .filter(
+      (device) =>
+        device.isAvailable === true &&
+        typeof device.udid === 'string' &&
+        /^iPhone(?: |$)/.test(device.name) &&
+        ['Booted', 'Shutdown'].includes(device.state),
+    )
+    .map(({ name, udid, state, runtime }) => ({ name, udid, state, runtime }));
   if (requested) {
     const match = candidates.find(({ udid }) => udid === requested);
     if (match) return match;
@@ -200,11 +204,7 @@ export async function buildNativeApp({
   run,
   pnpm,
 }) {
-  if (!['android', 'ios'].includes(platform))
-    throw new Error(`Unsupported native platform: ${platform}`);
   if (platform === 'ios') {
-    if (typeof appId !== 'string' || !appId)
-      throw new Error('The iOS build requires the expected app bundle ID.');
     // --no-install skips both JS dependencies and CocoaPods in Expo CLI.
     // Generate the project without resolving another JS dependency graph,
     // then explicitly install its native dependencies before the Debug build.

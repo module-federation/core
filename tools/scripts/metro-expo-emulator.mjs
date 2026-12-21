@@ -1,8 +1,11 @@
-import { spawn } from 'node:child_process';
+import { execFile } from 'node:child_process';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
+import { promisify } from 'node:util';
+
+const execFileAsync = promisify(execFile);
 
 const BOOT_TIMEOUT_MS = 900_000;
 const COMMAND_TIMEOUT_MS = 10_000;
@@ -57,82 +60,21 @@ export function parseLauncherFocus(output) {
   };
 }
 
-export function runAdbCommand(command, args, { timeoutMs, signal }) {
-  signal?.throwIfAborted();
-  return new Promise((resolveCommand, reject) => {
-    const child = spawn(command, args, { stdio: ['ignore', 'pipe', 'pipe'] });
-    let stdout = '';
-    let stderr = '';
-    let bytes = 0;
-    let settled = false;
-    let timer;
-    const finish = (error) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      signal?.removeEventListener('abort', onAbort);
-      if (error !== undefined) {
-        // Only this ADB client is owned here. Emulator lifecycle belongs to
-        // the caller; never kill an ADB server or an unrelated process.
-        if (child.exitCode === null && child.signalCode === null)
-          child.kill('SIGKILL');
-        child.stdout.destroy();
-        child.stderr.destroy();
-        if (error && typeof error === 'object' && Object.isExtensible(error)) {
-          error.stdout = stdout;
-          error.stderr = stderr;
-        }
-        reject(error);
-      } else {
-        resolveCommand({ stdout, stderr });
-      }
-    };
-    const onAbort = () => finish(signal.reason);
-    const append = (name, data) => {
-      bytes += data.length;
-      if (bytes > OUTPUT_LIMIT) {
-        finish(
-          Object.assign(new Error('ADB readiness output exceeded 1 MiB.'), {
-            code: 'OUTPUT_LIMIT',
-          }),
-        );
-      } else if (name === 'stdout') {
-        stdout += data.toString();
-      } else {
-        stderr += data.toString();
-      }
-    };
-    child.stdout.on('data', (data) => append('stdout', data));
-    child.stderr.on('data', (data) => append('stderr', data));
-    child.once('error', finish);
-    child.once('close', (code, exitSignal) => {
-      finish(
-        code === 0
-          ? undefined
-          : Object.assign(
-              new Error(
-                `ADB readiness command exited ${exitSignal ?? code}: ${args.join(' ')}`,
-              ),
-              { code, signal: exitSignal },
-            ),
-      );
-    });
-    // The timer bounds completion even if a descendant keeps a pipe open.
-    timer = setTimeout(
-      () =>
-        finish(
-          Object.assign(
-            new Error(
-              `ADB readiness command exceeded ${timeoutMs}ms: ${args.join(' ')}`,
-            ),
-            { code: 'COMMAND_TIMEOUT' },
-          ),
-        ),
-      timeoutMs,
-    );
-    signal?.addEventListener('abort', onAbort, { once: true });
-    if (signal?.aborted) onAbort();
+export async function runAdbCommand(command, args, { timeoutMs, signal }) {
+  const pending = execFileAsync(command, args, {
+    timeout: timeoutMs,
+    killSignal: 'SIGKILL',
+    maxBuffer: OUTPUT_LIMIT,
+    signal,
   });
+  // ADB must not wait for input.
+  pending.child.stdin?.end();
+  try {
+    return await pending;
+  } catch (error) {
+    if (error.killed && error.code === null) error.code = 'COMMAND_TIMEOUT';
+    throw error;
+  }
 }
 
 export async function waitForAndroidLauncher({
@@ -151,14 +93,6 @@ export async function waitForAndroidLauncher({
     throw new Error('Select an emulator with --device=emulator-<port>.');
   if (!adbPath)
     throw new Error('ANDROID_HOME is required to locate platform-tools/adb.');
-  for (const [name, value, maximum] of [
-    ['timeoutMs', timeoutMs, BOOT_TIMEOUT_MS],
-    ['commandTimeoutMs', commandTimeoutMs, COMMAND_TIMEOUT_MS],
-    ['pollIntervalMs', pollIntervalMs, 1000],
-  ]) {
-    if (!Number.isInteger(value) || value < 1 || value > maximum)
-      throw new Error(`${name} must be between 1 and ${maximum}.`);
-  }
   const started = now();
   const deadline = started + timeoutMs;
   const report = {

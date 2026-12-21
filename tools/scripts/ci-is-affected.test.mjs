@@ -79,16 +79,19 @@ test('treats the Metro workflow as input to only the Metro suite', () => {
   );
 });
 
-test('treats every Expo script as input to only the Expo suite', () => {
-  const scripts = readdirSync(SCRIPT_DIR).filter((name) =>
-    name.includes('metro-expo'),
-  );
-  assert.ok(scripts.length > 0);
+test('treats every Expo script and workflow as input to only the Expo suite', () => {
+  const inputs = ['tools/scripts', '.github/workflows'].flatMap((directory) => {
+    const files = readdirSync(join(ROOT, directory))
+      .filter((name) => name.includes('metro-expo'))
+      .map((name) => `${directory}/${name}`);
+    assert.ok(files.length > 0, directory);
+    return files;
+  });
 
-  for (const script of scripts) {
+  for (const input of inputs) {
     const decisions = computeE2ESuiteDecisions({
       affectedPackageNames: new Set(),
-      changedFiles: [`tools/scripts/${script}`],
+      changedFiles: [input],
     });
 
     assert.deepEqual(
@@ -96,7 +99,7 @@ test('treats every Expo script as input to only the Expo suite', () => {
         .filter(([, shouldRun]) => shouldRun)
         .map(([suiteName]) => suiteName),
       ['metroExpo'],
-      script,
+      input,
     );
   }
 });

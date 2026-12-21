@@ -1,10 +1,10 @@
 #!/usr/bin/env node
 import { createHash } from 'node:crypto';
 import { createWriteStream } from 'node:fs';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { createServer } from 'node:net';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, join, relative, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { Script } from 'node:vm';
@@ -36,26 +36,13 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const HOST = join(ROOT, 'apps/metro-expo-host');
 const REMOTE = join(ROOT, 'apps/metro-expo-remote');
 const CARD = join(REMOTE, 'src/Card.js');
+const METRO_CORE = join(ROOT, 'packages/metro-core');
 const APP_ID = 'com.modulefederation.expoe2e';
 // Expo's CLI, native virtual-entry rewrite, and Metro must agree on the root.
 // Set the public opt-out before any child CLI starts, including provisioning.
 const FIXTURE_ENV = {
   ...process.env,
   EXPO_NO_METRO_WORKSPACE_ROOT: '1',
-};
-const EXPECTED = {
-  expo: '58.1.0',
-  '@expo/cli': '58.1.22',
-  '@expo/metro-config': '58.0.24',
-  '@babel/types': '7.29.15',
-  'expo-modules-core': '58.2.0',
-  react: '19.3.0',
-  'react-native': '0.88.1',
-  metro: '0.87.1',
-  'metro-config': '0.87.1',
-  'metro-file-map': '0.87.1',
-  'metro-resolver': '0.87.1',
-  'metro-source-map': '0.87.1',
 };
 const children = [];
 const servers = [];
@@ -71,26 +58,19 @@ process.once('SIGTERM', () => abort.abort(new Error('Interrupted by SIGTERM')));
 main().catch(async (error) => {
   console.error('[metro-expo-e2e]', error);
   if (artifacts) {
-    await writeFile(
-      join(artifacts, 'failure.json'),
-      JSON.stringify(
-        {
-          passed: false,
-          error: String(error),
-          stack: error.stack,
-          ...(error instanceof AggregateError
-            ? {
-                causes: error.errors.map((cause) => ({
-                  error: String(cause),
-                  stack: cause?.stack,
-                })),
-              }
-            : {}),
-        },
-        null,
-        2,
-      ) + '\n',
-    );
+    await writeArtifact('failure.json', {
+      passed: false,
+      error: String(error),
+      stack: error.stack,
+      ...(error instanceof AggregateError
+        ? {
+            causes: error.errors.map((cause) => ({
+              error: String(cause),
+              stack: cause?.stack,
+            })),
+          }
+        : {}),
+    });
   }
   process.exitCode = 1;
 });
@@ -207,20 +187,13 @@ async function main() {
       await pnpm(['--filter', '@module-federation/metro', 'run', 'build']);
     }
     const versions = await verifyFixture();
-    await writeFile(
-      join(artifacts, 'versions.json'),
-      JSON.stringify(
-        {
-          mode,
-          platform: options.platform,
-          runtime: expoGo ? 'expo-go' : 'development-build',
-          device: deviceInfo ?? device,
-          versions,
-        },
-        null,
-        2,
-      ) + '\n',
-    );
+    await writeArtifact('versions.json', {
+      mode,
+      platform: options.platform,
+      runtime: expoGo ? 'expo-go' : 'development-build',
+      device: deviceInfo ?? device,
+      versions,
+    });
     if (options.check) {
       console.log(
         '[metro-expo-e2e] Package/source preflight passed; no native test ran.',
@@ -292,10 +265,7 @@ async function main() {
           run,
         });
         await assertPortFree(EXPO_GO_PROVISION_PORT);
-        await writeFile(
-          join(artifacts, 'expo-go-provision.json'),
-          JSON.stringify(expoGoInfo, null, 2) + '\n',
-        );
+        await writeArtifact('expo-go-provision.json', expoGoInfo);
       } else {
         originalHostManifest = await readFile(
           join(HOST, 'package.json'),
@@ -313,10 +283,7 @@ async function main() {
           pnpm,
         });
         if (options.platform === 'ios') {
-          await writeFile(
-            join(artifacts, 'native-ios-install.json'),
-            JSON.stringify(nativeBuild, null, 2) + '\n',
-          );
+          await writeArtifact('native-ios-install.json', nativeBuild);
         } else
           await run('adb', ['-s', device, 'shell', 'am', 'force-stop', APP_ID]);
       }
@@ -436,10 +403,11 @@ async function main() {
     if (expoGo) {
       const requests = await readRequestCounts();
       assertExpoGoColdRequests(requests);
-      await writeFile(
-        join(artifacts, 'expo-go-cold-start.json'),
-        JSON.stringify({ ...expoGoLaunch, device, requests }, null, 2) + '\n',
-      );
+      await writeArtifact('expo-go-cold-start.json', {
+        ...expoGoLaunch,
+        device,
+        requests,
+      });
     }
 
     // Real source edit through the remote's Metro watcher. A full reload would
@@ -518,10 +486,7 @@ async function main() {
     if (fixtureServersStarted) {
       try {
         const diagnostics = await collectExpoRequestDiagnostics();
-        await writeFile(
-          join(artifacts, 'failure-requests.json'),
-          JSON.stringify(diagnostics, null, 2) + '\n',
-        );
+        await writeArtifact('failure-requests.json', diagnostics);
       } catch (diagnosticError) {
         console.error(
           '[metro-expo-e2e] Could not capture request diagnostics:',
@@ -537,10 +502,7 @@ async function main() {
           artifacts,
           run,
         });
-        await writeFile(
-          join(artifacts, 'expo-go-failure-diagnostics.json'),
-          JSON.stringify(diagnostics, null, 2) + '\n',
-        );
+        await writeArtifact('expo-go-failure-diagnostics.json', diagnostics);
       } catch (diagnosticError) {
         console.error(
           '[metro-expo-e2e] Could not capture Expo Go diagnostics:',
@@ -584,10 +546,7 @@ async function checkBundles(revisionB, platform) {
       'Remote manifest did not describe the expected fixture exposes.',
     );
   }
-  await writeFile(
-    join(artifacts, 'mf-manifest.json'),
-    JSON.stringify(manifest, null, 2) + '\n',
-  );
+  await writeArtifact('mf-manifest.json', manifest);
   const componentUrl = `http://127.0.0.1:8082/src/Card.bundle?${options}&modulesOnly=true&runModule=false`;
   await checkBundle(`http://127.0.0.1:8081/index.bundle?${options}`, 'host');
   await checkBundle(
@@ -644,17 +603,26 @@ async function getBundle(url) {
   return code;
 }
 
+async function writeArtifact(name, value) {
+  await writeFile(join(artifacts, name), JSON.stringify(value, null, 2) + '\n');
+}
+
 async function writeResult(result) {
-  await writeFile(
-    join(artifacts, 'result.json'),
-    JSON.stringify({ passed: true, ...result }, null, 2) + '\n',
-  );
+  await writeArtifact('result.json', { passed: true, ...result });
 }
 
 async function verifyFixture() {
   const patch = JSON.parse(
     await readFile(join(HOST, 'patches/metadata.json'), 'utf8'),
   );
+  // Check both apps against the host's exact pins, so they cannot drift apart.
+  const host = JSON.parse(await readFile(join(HOST, 'package.json'), 'utf8'));
+  const pins = Object.fromEntries(
+    Object.entries({ ...host.dependencies, ...host.devDependencies }).filter(
+      ([, version]) => !version.startsWith('workspace:'),
+    ),
+  );
+  const builtFiles = await listPublishedFiles(METRO_CORE);
   const results = {};
   for (const [name, cwd] of [
     ['host', HOST],
@@ -662,7 +630,7 @@ async function verifyFixture() {
   ]) {
     const require = createRequire(join(cwd, 'package.json'));
     const versions = {};
-    for (const [dependency, expected] of Object.entries(EXPECTED)) {
+    for (const [dependency, expected] of Object.entries(pins)) {
       const manifest = JSON.parse(
         await readFile(require.resolve(`${dependency}/package.json`), 'utf8'),
       );
@@ -691,29 +659,18 @@ async function verifyFixture() {
     const metroFromCore = JSON.parse(
       await readFile(coreRequire.resolve('metro/package.json'), 'utf8'),
     );
-    if (metroFromCore.version !== EXPECTED.metro) {
+    if (metroFromCore.version !== pins.metro) {
       throw new Error(
-        `${name}: Core resolves Metro ${metroFromCore.version}, expected ${EXPECTED.metro}. Its workspace dependency must be injected into the app's peer context.`,
+        `${name}: Core resolves Metro ${metroFromCore.version}, expected ${pins.metro}. Its workspace dependency must be injected into the app's peer context.`,
       );
     }
-    for (const file of [
-      'dist/index.js',
-      'dist/plugin/index.js',
-      'dist/plugin/babel-transformer.js',
-      'dist/plugin/resolver.js',
-      'dist/plugin/serializer.js',
-      'dist/modules/asyncRequire.ts',
-      'dist/modules/metroCorePlugin.ts',
-      'dist/runtime/remote-entry.js',
-      'dist/runtime/remote-hmr.js',
-      'dist/runtime/remote-module-registry.js',
-      'dist/modules/getDevServer.ts',
-      'babel-plugin/patch-require.js',
-      'babel-plugin/index.js',
-    ]) {
-      const installed = await readFile(join(coreRoot, file));
-      const built = await readFile(join(ROOT, 'packages/metro-core', file));
-      if (hash(installed) !== hash(built)) {
+    for (const file of builtFiles) {
+      const installed = await readFile(join(coreRoot, file)).catch((error) => {
+        if (error.code === 'ENOENT') return null;
+        throw error;
+      });
+      const built = await readFile(join(METRO_CORE, file));
+      if (installed === null || !installed.equals(built)) {
         throw new Error(
           `${name}: injected Core ${file} is stale. Build with pnpm 10.28.0 and syncInjectedDepsAfterScripts configured.`,
         );
@@ -734,6 +691,21 @@ async function verifyFixture() {
     };
   }
   return results;
+}
+
+async function listPublishedFiles(root) {
+  const { files } = JSON.parse(
+    await readFile(join(root, 'package.json'), 'utf8'),
+  );
+  const entries = await Promise.all(
+    files.map((directory) =>
+      readdir(join(root, directory), { recursive: true, withFileTypes: true }),
+    ),
+  );
+  return entries
+    .flat()
+    .filter((entry) => entry.isFile())
+    .map((entry) => relative(root, join(entry.parentPath, entry.name)));
 }
 
 async function findPackageRoot(entry, expectedName) {
@@ -804,10 +776,7 @@ async function checkRemoteRetry(target) {
       `Transient failure was not exercised correctly: ${JSON.stringify(retry)}`,
     );
   }
-  await writeFile(
-    join(artifacts, 'retry.json'),
-    JSON.stringify(retry, null, 2) + '\n',
-  );
+  await writeArtifact('retry.json', retry);
 }
 
 async function requestControl(method) {

@@ -59,10 +59,14 @@ jobs:
         with:
           node-version: '24'
           cache: pnpm
+          # These jobs install a subset, so keep it out of the shared cache.
+          cache-dependency-path: |
+            pnpm-lock.yaml
+            apps/metro-expo-host/package.json
       - name: Install fixture and local package build dependencies
         run: pnpm install --frozen-lockfile --filter metro-expo-host... --filter metro-expo-remote... --filter .
       - name: Test fixture transport and native orchestration
-        run: node --test tools/scripts/metro-expo-fixture.test.mjs tools/scripts/metro-expo-native.test.mjs tools/scripts/metro-expo-go.test.mjs tools/scripts/metro-expo-emulator.test.mjs tools/scripts/metro-expo-emulator-runner.test.mjs
+        run: node --test 'tools/scripts/metro-expo-*.test.mjs'
       - name: Compile real Expo bundles and verify file watching
         run: node tools/scripts/run-metro-expo-e2e.mjs --bundles --platform=${{ matrix.platform }}
       - name: Upload bundle contract evidence
@@ -98,6 +102,10 @@ jobs:
         with:
           node-version: '24'
           cache: pnpm
+          # These jobs install a subset, so keep it out of the shared cache.
+          cache-dependency-path: |
+            pnpm-lock.yaml
+            apps/metro-expo-host/package.json
       - name: Install fixture and local package build dependencies
         run: pnpm install --frozen-lockfile --filter metro-expo-host... --filter metro-expo-remote... --filter .
       - name: Set up Java 17
@@ -159,6 +167,10 @@ jobs:
         with:
           node-version: '24'
           cache: pnpm
+          # These jobs install a subset, so keep it out of the shared cache.
+          cache-dependency-path: |
+            pnpm-lock.yaml
+            apps/metro-expo-host/package.json
       - name: Install fixture and local package build dependencies
         run: pnpm install --frozen-lockfile --filter metro-expo-host... --filter metro-expo-remote... --filter .
       - name: Set up Ruby

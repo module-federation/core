@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join } from 'node:path';
 import { stripVTControlCharacters } from 'node:util';
 import { HOST_ENTRY_PATHS } from '../../apps/metro-expo-host/test-server.js';
+import { listIosSimulators } from './metro-expo-native.mjs';
 
 export const EXPO_GO_APP_ID = 'host.exp.Exponent';
 export const EXPO_GO_PROVISION_PORT = 8083;
@@ -10,8 +11,8 @@ const EXPO_GO_DOWNLOADER = 'expo-go@0.2.0';
 const EXPO_GO_SDK = '58';
 const EXPO_GO_VERSION = '58.0.9';
 
-export function expoGoLaunchUrl(port = 8081) {
-  const url = new URL(`exp://127.0.0.1:${port}`);
+export function expoGoLaunchUrl() {
+  const url = new URL('exp://127.0.0.1:8081');
   // Public SDK 58 launch options, also added by Expo CLI in noninteractive runs.
   // https://docs.expo.dev/develop/development-builds/development-workflows/
   url.searchParams.set('__expo_disable_fab', '1');
@@ -21,19 +22,9 @@ export function expoGoLaunchUrl(port = 8081) {
 }
 
 export function assertSoleBootedIosSimulator(output, selectedUdid) {
-  const { devices } = JSON.parse(output);
-  if (!devices || typeof devices !== 'object' || Array.isArray(devices)) {
-    throw new Error('simctl did not return a devices map.');
-  }
-  const booted = Object.entries(devices).flatMap(([runtime, values]) => {
-    if (
-      !/^com\.apple\.CoreSimulator\.SimRuntime\.iOS-\d+(?:-\d+)*$/.test(runtime)
-    )
-      return [];
-    if (!Array.isArray(values))
-      throw new Error(`simctl returned invalid devices for ${runtime}.`);
-    return values.filter(({ state }) => state === 'Booted');
-  });
+  const booted = listIosSimulators(output).filter(
+    ({ state }) => state === 'Booted',
+  );
   // `expo start --ios` has no public UDID argument. A sole booted iOS device
   // makes its documented simulator selection deterministic without private APIs.
   if (booted.length !== 1 || booted[0].udid !== selectedUdid) {

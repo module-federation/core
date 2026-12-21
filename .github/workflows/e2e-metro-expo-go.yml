@@ -61,6 +61,10 @@ jobs:
         with:
           node-version: '24'
           cache: pnpm
+          # These jobs install a subset, so keep it out of the shared cache.
+          cache-dependency-path: |
+            pnpm-lock.yaml
+            apps/metro-expo-host/package.json
       - name: Install fixture and local package build dependencies
         run: pnpm install --frozen-lockfile --filter metro-expo-host... --filter metro-expo-remote... --filter .
       - name: Check fixture transport and native orchestration

@@ -21,6 +21,7 @@ const SERIAL = 'emulator-5554';
 const AVD_NAME = 'metro-expo';
 const IMAGE = 'system-images;android-35;default;x86_64';
 const PROFILE = 'pixel_6';
+const CLEANUP_TIMEOUT_MS = 20_000;
 const RESOURCES = {
   'hw.cpu.ncore': 4,
   'hw.ramSize': '2048M',
@@ -35,7 +36,6 @@ export async function runAndroidEmulator({
   setupTimeoutMs = 120_000,
   adbTimeoutMs = 10_000,
   readinessTimeoutMs = 915_000,
-  cleanupTimeoutMs = 20_000,
 } = {}) {
   signal?.throwIfAborted();
   const sdk = env.ANDROID_HOME ? resolve(env.ANDROID_HOME) : undefined;
@@ -119,7 +119,7 @@ export async function runAndroidEmulator({
             item.shutdownSignal = name;
           },
         }),
-        cleanupTimeoutMs,
+        CLEANUP_TIMEOUT_MS,
         'stopping an owned Android test process',
       );
       if (requireLive && !item.shutdownSignal) {

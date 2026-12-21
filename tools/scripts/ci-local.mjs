@@ -210,14 +210,7 @@ const jobs = [
         runWhenAffected(ctx, () =>
           runCommand(
             'node',
-            [
-              '--test',
-              'tools/scripts/metro-expo-fixture.test.mjs',
-              'tools/scripts/metro-expo-native.test.mjs',
-              'tools/scripts/metro-expo-go.test.mjs',
-              'tools/scripts/metro-expo-emulator.test.mjs',
-              'tools/scripts/metro-expo-emulator-runner.test.mjs',
-            ],
+            ['--test', 'tools/scripts/metro-expo-*.test.mjs'],
             ctx,
           ),
         ),
@@ -242,21 +235,23 @@ const jobs = [
     env: SKIP_DEVTOOLS_POSTINSTALL_ENV,
     steps: [
       installDependenciesStep(),
+      checkAffectedStep(null, 'metroExpo'),
       step('Test Expo Go provisioning and transport evidence', (ctx) =>
-        runCommand(
-          'node',
-          [
-            '--test',
-            'tools/scripts/metro-expo-fixture.test.mjs',
-            'tools/scripts/metro-expo-native.test.mjs',
-            'tools/scripts/metro-expo-go.test.mjs',
-          ],
-          ctx,
+        runWhenAffected(ctx, () =>
+          runCommand(
+            'node',
+            [
+              '--test',
+              'tools/scripts/metro-expo-fixture.test.mjs',
+              'tools/scripts/metro-expo-native.test.mjs',
+              'tools/scripts/metro-expo-go.test.mjs',
+            ],
+            ctx,
+          ),
         ),
       ),
-      step(
-        'Run Expo Go acceptance in both sharing configurations',
-        async (ctx) => {
+      step('Run Expo Go acceptance in both sharing configurations', (ctx) =>
+        runWhenAffected(ctx, async () => {
           for (const shareExpo of ['0', '1']) {
             await runCommand(
               'node',
@@ -271,7 +266,7 @@ const jobs = [
               },
             );
           }
-        },
+        }),
       ),
     ],
   },
