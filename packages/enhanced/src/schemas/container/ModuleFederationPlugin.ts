@@ -71,6 +71,38 @@ export default {
             minLength: 1,
           },
         },
+        remotes: {
+          $ref: '#/definitions/Remotes',
+        },
+        runtimePlugins: {
+          description:
+            'Runtime plugin file paths or package names to be included in federation runtime',
+          type: 'array',
+          items: {
+            anyOf: [
+              {
+                type: 'string',
+              },
+              {
+                type: 'array',
+                items: [
+                  {
+                    type: 'string',
+                  },
+                  {
+                    type: 'object',
+                  },
+                ],
+                minItems: 2,
+                maxItems: 2,
+              },
+            ],
+          },
+        },
+        implementation: {
+          description: 'Bundler runtime path',
+          type: 'string',
+        },
       },
     },
     Exposes: {
