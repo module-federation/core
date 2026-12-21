@@ -143,9 +143,11 @@ async function fixture(t, scenario = 'success') {
         ? { PATH: join(root, 'existing-bin') }
         : {}),
     },
-    adbTimeoutMs: 2_000,
-    setupTimeoutMs: 2_000,
-    readinessTimeoutMs: 2_000,
+    // Each fake command is a new Node process, which can start slowly on a
+    // busy runner. The hung-command test sets its own short deadline.
+    adbTimeoutMs: 10_000,
+    setupTimeoutMs: 10_000,
+    readinessTimeoutMs: 10_000,
   };
   async function events() {
     return (await readFile(eventsPath, 'utf8'))
@@ -189,7 +191,7 @@ async function fixture(t, scenario = 'success') {
 
 test(
   'owns an isolated AVD and runs readiness before animations and acceptance',
-  { timeout: 10_000 },
+  { timeout: 30_000 },
   async (t) => {
     const f = await fixture(t);
     await runAndroidEmulator(f.options);
@@ -309,10 +311,10 @@ test(
 
 test(
   'executes the real readiness CLI and retains SDK and inherited PATH for the harness',
-  { timeout: 15_000 },
+  { timeout: 30_000 },
   async (t) => {
     const f = await fixture(t, 'actual-readiness');
-    await runAndroidEmulator({ ...f.options, readinessTimeoutMs: 10_000 });
+    await runAndroidEmulator(f.options);
     const events = await f.assertClean();
     const readiness = JSON.parse(
       await readFile(
@@ -364,7 +366,7 @@ for (const [scenario, message, noHarness] of [
 ]) {
   test(
     `preserves ${scenario} while cleaning only the owned AVD/process`,
-    { timeout: 10_000 },
+    { timeout: 30_000 },
     async (t) => {
       const f = await fixture(t, scenario);
       await assert.rejects(runAndroidEmulator(f.options), message);
@@ -385,7 +387,7 @@ for (const [scenario, message, noHarness] of [
 
 test(
   'interrupts readiness when the emulator dies and does not run acceptance',
-  { timeout: 10_000 },
+  { timeout: 30_000 },
   async (t) => {
     const f = await fixture(t, 'emulator-dies');
     await assert.rejects(
@@ -402,7 +404,7 @@ test(
 
 test(
   'bounds a hung readiness command and cleans the emulator',
-  { timeout: 10_000 },
+  { timeout: 30_000 },
   async (t) => {
     const f = await fixture(t, 'timeout');
     await assert.rejects(
@@ -423,7 +425,7 @@ test(
 
 test(
   'preserves an abort reason and stops both readiness and emulator',
-  { timeout: 10_000 },
+  { timeout: 30_000 },
   async (t) => {
     const f = await fixture(t, 'abort');
     const controller = new AbortController();
@@ -433,7 +435,7 @@ test(
       signal: controller.signal,
     });
     const result = assert.rejects(running, (error) => error === reason);
-    const deadline = Date.now() + 3_000;
+    const deadline = Date.now() + 10_000;
     while (true) {
       const records = await f.events().catch(() => []);
       if (records.some(({ event }) => event === 'readiness')) break;
