@@ -8,7 +8,6 @@ const packageRoot = path.resolve(__dirname, '..');
 const installedIndex = '<title>installed assets</title>';
 const customIndex = '<title>custom assets</title>';
 
-// Prints what an application receives for the UI root and for a static asset.
 const consumerBody = `
 const handlers = new Map();
 const [distDir] = process.argv.slice(2);
@@ -52,7 +51,6 @@ const runConsumer = (file: string, ...args: string[]) =>
   );
 
 beforeAll(() => {
-  // The space checks that module URLs are decoded into file paths.
   consumerRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'treeshake adapter-'));
   customDist = path.join(consumerRoot, 'custom');
   const installedRoot = path.join(
