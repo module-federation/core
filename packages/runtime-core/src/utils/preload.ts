@@ -14,7 +14,8 @@ import {
 import { matchRemote } from './manifest';
 import { assert } from './logger';
 import { ModuleFederation } from '../core';
-import { getRemoteEntry, isEsmRemoteType } from './load';
+import { loadRemoteEntry, isEsmRemoteType } from './load';
+import { RemoteRegistration } from '../remote/registration';
 import { getPreloadedAsset, setPreloadedAsset } from '../global';
 
 export function defaultPreloadArgs(
@@ -115,22 +116,31 @@ async function waitForRemoteEntryPreload(
   entryRemoteInfo: RemoteInfo,
   context: ResourceLoadContext,
 ): Promise<PreloadAssetResult> {
-  const cachedRemote = host.moduleCache.get(entryRemoteInfo.name);
+  const registration =
+    remoteInfo.name === entryRemoteInfo.name
+      ? RemoteRegistration.of(remoteInfo)
+      : undefined;
+  const cachedRemote = (registration?.moduleCache ?? host.moduleCache).get(
+    entryRemoteInfo.name,
+  );
   const url = entryRemoteInfo.entry;
   if (cachedRemote?.remoteEntryExports) {
     return createAssetResult(context, url, 'cached');
   }
 
   try {
-    const remoteEntryExports = await getRemoteEntry({
-      origin: host,
-      remoteInfo: entryRemoteInfo,
-      remoteEntryExports: cachedRemote?.remoteEntryExports,
-      resourceContext: {
-        ...context,
-        url,
+    const remoteEntryExports = await loadRemoteEntry(
+      {
+        origin: host,
+        remoteInfo: entryRemoteInfo,
+        remoteEntryExports: cachedRemote?.remoteEntryExports,
+        resourceContext: {
+          ...context,
+          url,
+        },
       },
-    });
+      registration,
+    );
     if (!remoteEntryExports) {
       throw new Error(`Failed to load remoteEntry "${url}".`);
     }
@@ -189,10 +199,15 @@ function waitForLinkPreload({
             url: hookUrl,
           },
         });
-        if (res instanceof HTMLLinkElement) {
+        if (!res) return;
+        if (
+          res instanceof HTMLLinkElement ||
+          'link' in res ||
+          'timeout' in res
+        ) {
           return res;
         }
-        return res;
+        return;
       },
       needDeleteLink,
     });
@@ -233,7 +248,7 @@ function waitForScriptPreload({
         );
       },
       attrs,
-      createScriptHook: (hookUrl: string, hookAttrs: any) => {
+      createScriptHook: (hookUrl, hookAttrs) => {
         const res = host.loaderHook.lifecycle.createScript.emit({
           url: hookUrl,
           attrs: hookAttrs,
@@ -243,10 +258,15 @@ function waitForScriptPreload({
             url: hookUrl,
           },
         });
-        if (res instanceof HTMLScriptElement) {
+        if (!res) return;
+        if (
+          res instanceof HTMLScriptElement ||
+          'script' in res ||
+          'timeout' in res
+        ) {
           return res;
         }
-        return res;
+        return;
       },
       needDeleteScript: true,
     });
