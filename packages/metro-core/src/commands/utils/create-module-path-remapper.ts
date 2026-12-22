@@ -1,5 +1,6 @@
 import path from 'node:path';
 import type { Resolution } from 'metro-resolver';
+import { getBundleSourcePath } from '../../plugin/helpers';
 
 export function createModulePathRemapper(serverRoot: string) {
   const mappings = new Map<string, string>();
@@ -12,7 +13,7 @@ export function createModulePathRemapper(serverRoot: string) {
       const absoluteOverridePath = [
         path.resolve(serverRoot),
         '.',
-        path.normalize(overridePath),
+        path.normalize(getBundleSourcePath(overridePath)),
       ].join(path.sep);
       mappings.set(originalPath, absoluteOverridePath);
       reverseMappings.set(absoluteOverridePath, originalPath);
