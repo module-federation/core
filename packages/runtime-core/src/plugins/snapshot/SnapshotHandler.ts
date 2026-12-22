@@ -18,6 +18,7 @@ import {
   error,
   optionsToMFContext,
   getRemoteInfo,
+  getFMId,
 } from '../../utils';
 import {
   getGlobalSnapshot,
@@ -75,6 +76,7 @@ export class SnapshotHandler {
   loadingHostSnapshot: Promise<GlobalModuleInfo | void> | null = null;
   HostInstance: ModuleFederation;
   manifestCache: Map<string, Manifest> = new Map();
+  private overriddenManifestUrls = new Map<string, Set<string>>();
   hooks = new PluginSystem({
     beforeLoadRemoteSnapshot: new AsyncHook<
       [
@@ -241,6 +243,12 @@ export class SnapshotHandler {
             globalRemoteSnapshot.remoteEntry ||
             '';
         snapshotKey = { ...moduleInfo, entry: manifestUrl };
+        let manifestUrls = this.overriddenManifestUrls.get(moduleInfo.name);
+        if (!manifestUrls) {
+          manifestUrls = new Set();
+          this.overriddenManifestUrls.set(moduleInfo.name, manifestUrls);
+        }
+        manifestUrls.add(manifestUrl);
       } else if (isRemoteInfoWithEntry(moduleInfo)) {
         manifestUrl = moduleInfo.entry;
       } else {
@@ -290,6 +298,20 @@ export class SnapshotHandler {
     remoteSnapshot: GlobalModuleInfo[string] | undefined;
   } {
     return getGlobalRemoteInfo(moduleInfo, this.HostInstance);
+  }
+
+  removeManifests(remote: Remote): void {
+    const manifestUrls =
+      this.overriddenManifestUrls.get(remote.name) || new Set<string>();
+    this.overriddenManifestUrls.delete(remote.name);
+    if ('entry' in remote) {
+      manifestUrls.add(remote.entry);
+    }
+    manifestUrls.forEach((manifestUrl) => {
+      this.manifestCache.delete(manifestUrl);
+      delete this.manifestLoading[manifestUrl];
+      delete getGlobalSnapshot()[getFMId({ ...remote, entry: manifestUrl })];
+    });
   }
 
   private async getManifestJson(
