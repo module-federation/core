@@ -2,6 +2,7 @@
 const babelTransformer = require(__BABEL_TRANSFORMER_PATH__);
 const federationOptions = __FEDERATION_OPTIONS__;
 const patches = __BABEL_PATCHES__;
+const pluginsCacheKey = __BABEL_PLUGINS_CACHE_KEY__;
 const patchScriptRuntimeAst = require(__SCRIPT_RUNTIME_PATCH_PATH__);
 /* eslint-enable no-undef */
 
@@ -32,6 +33,7 @@ module.exports = {
     return JSON.stringify([
       babelTransformer.getCacheKey?.(...args) ?? '',
       patchScriptRuntimeAst.getCacheKey(),
+      pluginsCacheKey,
     ]);
   },
 };
