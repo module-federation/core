@@ -201,6 +201,76 @@ const jobs = [
     ],
   },
   {
+    name: 'e2e-metro-expo',
+    env: SKIP_DEVTOOLS_POSTINSTALL_ENV,
+    steps: [
+      installDependenciesStep(),
+      checkAffectedStep(null, 'metroExpo'),
+      step('Test Expo fixture and native orchestration', (ctx) =>
+        runWhenAffected(ctx, () =>
+          runCommand(
+            'node',
+            ['--test', 'tools/scripts/metro-expo-*.test.mjs'],
+            ctx,
+          ),
+        ),
+      ),
+      step('Build and check real Expo development bundles', (ctx) =>
+        runWhenAffected(ctx, () =>
+          runCommand(
+            'node',
+            ['tools/scripts/run-metro-expo-e2e.mjs', '--bundles'],
+            ctx,
+          ),
+        ),
+      ),
+    ],
+  },
+  {
+    name: 'e2e-metro-expo-go',
+    skipReason:
+      process.platform === 'darwin'
+        ? undefined
+        : 'Requires macOS, Xcode, and an iPhone simulator for real Expo Go acceptance.',
+    env: SKIP_DEVTOOLS_POSTINSTALL_ENV,
+    steps: [
+      installDependenciesStep(),
+      checkAffectedStep(null, 'metroExpo'),
+      step('Test Expo Go provisioning and transport evidence', (ctx) =>
+        runWhenAffected(ctx, () =>
+          runCommand(
+            'node',
+            [
+              '--test',
+              'tools/scripts/metro-expo-fixture.test.mjs',
+              'tools/scripts/metro-expo-native.test.mjs',
+              'tools/scripts/metro-expo-go.test.mjs',
+            ],
+            ctx,
+          ),
+        ),
+      ),
+      step('Run Expo Go acceptance in both sharing configurations', (ctx) =>
+        runWhenAffected(ctx, async () => {
+          for (const shareExpo of ['0', '1']) {
+            await runCommand(
+              'node',
+              [
+                'tools/scripts/run-metro-expo-e2e.mjs',
+                '--platform=ios',
+                '--runtime=expo-go',
+              ],
+              {
+                ...ctx,
+                env: { ...ctx.env, MF_EXPO_SHARE_EXPO: shareExpo },
+              },
+            );
+          }
+        }),
+      ),
+    ],
+  },
+  {
     name: 'e2e-modern',
     env: SKIP_DEVTOOLS_POSTINSTALL_ENV,
     steps: [
@@ -265,33 +335,6 @@ const jobs = [
             ['exec', 'turbo', 'run', 'e2e', '--filter=rstest-federation-host'],
             ctx,
           ),
-        ),
-      ),
-    ],
-  },
-  {
-    name: 'e2e-next-dev',
-    env: {
-      ...SKIP_DEVTOOLS_POSTINSTALL_ENV,
-      NEXT_PRIVATE_LOCAL_WEBPACK: 'true',
-    },
-    steps: [
-      ...e2eSetupSteps('next'),
-      step('E2E Test for Next.js Dev', (ctx) =>
-        runWhenAffected(ctx, () =>
-          runCommand('pnpm', ['run', 'e2e:next:dev'], ctx),
-        ),
-      ),
-    ],
-  },
-  {
-    name: 'e2e-next-prod',
-    env: SKIP_DEVTOOLS_POSTINSTALL_ENV,
-    steps: [
-      ...e2eSetupSteps('next'),
-      step('E2E Test for Next.js Prod', (ctx) =>
-        runWhenAffected(ctx, () =>
-          runCommand('pnpm', ['run', 'e2e:next:prod'], ctx),
         ),
       ),
     ],

@@ -1,10 +1,14 @@
 import { createRequire } from 'node:module';
 import path from 'node:path';
-import { describe, expect, it } from '@rstest/core';
+import { afterAll, beforeAll, describe, expect, it } from '@rstest/core';
 import type { Dependency, Module } from 'metro';
 import type { Resolution } from 'metro-resolver';
 import { createModulePathRemapper } from '../../../src/commands/utils/create-module-path-remapper';
-import { metroVersions } from '../../compatibility/consumer';
+import {
+  createMetroConsumer,
+  metroVersions,
+  type MetroConsumer,
+} from '../../compatibility/consumer';
 
 const workspaceRoot = path.resolve(process.cwd(), 'remapper-workspace');
 const projectRoot = path.join(workspaceRoot, 'apps/remote');
@@ -13,6 +17,12 @@ const localRequire = createRequire(import.meta.url);
 describe.each(metroVersions)(
   'remote bundle paths with Metro $version',
   ({ alias }) => {
+    let consumer: MetroConsumer;
+    beforeAll(() => {
+      consumer = createMetroConsumer(alias);
+    });
+    afterAll(() => consumer?.cleanup());
+
     const metroRoot = path.dirname(
       localRequire.resolve(`${alias}/package.json`),
     );
@@ -28,11 +38,19 @@ describe.each(metroVersions)(
       ['project root', projectRoot],
       ['explicit workspace server root', workspaceRoot],
     ])('keeps exposed and shared URLs relative to the %s', (_, serverRoot) => {
+      // The remapper and serializer must resolve the same Metro version.
+      const { createModulePathRemapper } = consumer.require(
+        path.join(
+          consumer.packageDir,
+          'dist/commands/utils/create-module-path-remapper.js',
+        ),
+      ) as typeof import('../../../src/commands/utils/create-module-path-remapper');
       const remapper = createModulePathRemapper(serverRoot);
       const entry = path.join(projectRoot, 'node_modules/.mf-metro/remote.js');
       const modules = [
         ['./native.js', 'exposed/native.bundle'],
         ['./screens/details.js', 'exposed/screens/details.bundle'],
+        ['./screens/day.js', 'exposed/screens/day.view.bundle'],
         [
           '../../node_modules/@scope/library/index.js',
           'shared/@scope/library.bundle',
@@ -55,8 +73,9 @@ describe.each(metroVersions)(
         expect(path.isAbsolute(resolution.filePath)).toBe(true);
         expect(remapper.reverse(resolution.filePath)).toBe(originalPath);
         ids.push(originalPath);
-        paths[originalPath] =
-          `/${path.normalize(bundle)}?modulesOnly=true&runModule=false`;
+        const bundlePath =
+          alias === 'metro-088' ? bundle : path.normalize(bundle);
+        paths[originalPath] = `/${bundlePath}?modulesOnly=true&runModule=false`;
         dependencies.set(source, {
           absolutePath: resolution.filePath,
           data: {
