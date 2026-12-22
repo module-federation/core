@@ -46,6 +46,14 @@ export function expoGoProvisioningCompleted(output) {
   );
 }
 
+// A slow simulator can time out the CLI's `simctl openurl`, and the CLI then
+// exits. It only retries this itself when the simulator is shut down.
+function expoGoProvisioningOpenTimedOut(output) {
+  return /\(domain=NSPOSIXErrorDomain, code=60\):\s+Simulator device failed to open exp:\/\/127\.0\.0\.1:8083\b/.test(
+    stripVTControlCharacters(output),
+  );
+}
+
 async function readExpoGoMetadata(container, run) {
   if (!isAbsolute(container) || container.includes('\n')) {
     throw new Error(`Unexpected Expo Go app container: ${container}`);
@@ -93,7 +101,44 @@ export async function provisionExpoGo({
   let process;
   let metadata;
   let opened = false;
+  let openAttempts = 0;
   const failures = [];
+  const openProject = async () => {
+    openAttempts++;
+    const suffix = openAttempts > 1 ? '-retry' : '';
+    // Expo Go can have a process ID before its home screen can receive a URL.
+    // Wait for the screen before the CLI opens the project.
+    opened = true;
+    await launchShell(suffix);
+    // Downloads and foreground readiness can take minutes. Check selection
+    // immediately before the CLI chooses its sole booted simulator.
+    await validateDevice();
+    process = startPnpm(
+      [
+        'exec',
+        'expo',
+        'start',
+        '--ios',
+        '--go',
+        '--localhost',
+        '--port',
+        String(EXPO_GO_PROVISION_PORT),
+        '--clear',
+      ],
+      {
+        cwd,
+        env: { ...env, EXPO_NO_DEV_MENU: '1' },
+        log: `expo-go-provision${suffix}.log`,
+      },
+    );
+    // Retain the public CLI open operation, including its first-open scheme
+    // approval. Do not reproduce its private simulator preference handling.
+    await until(
+      () => expoGoProvisioningCompleted(process.output()),
+      300_000,
+      'Expo Go installation and project launch on the selected simulator',
+    );
+  };
   try {
     // The documented standalone downloader separates installation from URL
     // delivery. Keep its copied binary outside the uploaded artifact tree.
@@ -143,44 +188,27 @@ export async function provisionExpoGo({
       return readExpoGoMetadata(container, run);
     };
     await installedMetadata();
-    // Expo Go can have a process ID before its home screen can receive a URL.
-    // Wait for the screen before the CLI opens the project.
-    opened = true;
-    await launchShell();
-    // Downloads and foreground readiness can take minutes. Check selection
-    // immediately before the CLI chooses its sole booted simulator.
-    await validateDevice();
-    process = startPnpm(
-      [
-        'exec',
-        'expo',
-        'start',
-        '--ios',
-        '--go',
-        '--localhost',
-        '--port',
-        String(EXPO_GO_PROVISION_PORT),
-        '--clear',
-      ],
-      {
-        cwd,
-        env: { ...env, EXPO_NO_DEV_MENU: '1' },
-        log: 'expo-go-provision.log',
-      },
-    );
-    // Retain the public CLI open operation, including its first-open scheme
-    // approval. Do not reproduce its private simulator preference handling.
-    await until(
-      () => expoGoProvisioningCompleted(process.output()),
-      300_000,
-      'Expo Go installation and project launch on the selected simulator',
-    );
+    try {
+      await openProject();
+    } catch (error) {
+      if (!process || !expoGoProvisioningOpenTimedOut(process.output())) {
+        throw error;
+      }
+      console.warn(
+        `[metro-expo-e2e] The simulator timed out opening the setup URL. Retrying once. ${error}`,
+      );
+      const timedOut = process;
+      process = undefined;
+      await stop(timedOut);
+      await openProject();
+    }
     await validateDevice();
     metadata = {
       ...(await installedMetadata()),
       downloader: EXPO_GO_DOWNLOADER,
       sdk: EXPO_GO_SDK,
       provisioningPort: EXPO_GO_PROVISION_PORT,
+      openAttempts,
       acceptancePort: 8081,
       acceptanceExecuted: false,
     };

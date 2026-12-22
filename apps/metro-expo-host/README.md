@@ -110,7 +110,9 @@ build for SDK 58, verify it before changing the pin.
 
 Maestro waits for the Expo Go home screen before the CLI opens the project
 on port 8083 for scheme approval. The runner then stops Expo Go and the CLI.
-That traffic does not count toward startup.
+That traffic does not count toward startup. If the simulator times out opening
+this setup URL, the runner tries once more and records `openAttempts: 2` in
+`expo-go-provision.json`. The test's own URL is never retried.
 
 For the test, the runner starts fresh Metro servers on ports 8081 and 8082.
 Maestro waits for `DEVELOPMENT SERVERS` on each launch. A process ID alone
