@@ -427,26 +427,20 @@ export function createBridgeRscClientComponent<T = Record<string, unknown>>(
         };
         rootMap.set(dom, entry);
 
-        const decoded = params.decodeRscStream(flight, info);
         let initialPayload: React.ReactNode;
         try {
           initialPayload = await resolveShellPayload(
-            decoded,
+            params.decodeRscStream(flight, info),
             hydrateController.signal,
           );
         } catch (error) {
-          signal?.removeEventListener('abort', onOuterAbort);
-          entry.hydrating = false;
-          entry.abortHydrate = undefined;
-          if (entry.disposed || hydrateController.signal.aborted) {
-            if (rootMap.get(dom) === entry && !entry.root) {
-              rootMap.delete(dom);
-            }
-            return;
-          }
-          if (rootMap.get(dom) === entry && !entry.root) {
+          const cancelled = entry.disposed || hydrateController.signal.aborted;
+          if (rootMap.get(dom) === entry) {
             rootMap.delete(dom);
+            // A render queued while hydrating also belongs to this failed root.
+            disposeEntry(entry);
           }
+          if (cancelled) return;
           throw error;
         }
         signal?.removeEventListener('abort', onOuterAbort);
@@ -500,9 +494,10 @@ export function createBridgeRscClientComponent<T = Record<string, unknown>>(
         }
         let activeAbort: ((reason?: unknown) => void) | undefined;
         let activeFlight: ReadableStream<Uint8Array> | undefined;
-        const abortStream = () => {
+        const abortStream = (
+          reason: unknown = new Error('Bridge RSC flight request superseded'),
+        ) => {
           signal?.removeEventListener('abort', onOuterAbort);
-          const reason = new Error('Bridge RSC flight request superseded');
           if (!controller.signal.aborted) controller.abort(reason);
           activeAbort?.(reason);
           if (activeFlight && !activeFlight.locked) {
@@ -589,18 +584,20 @@ export function createBridgeRscClientComponent<T = Record<string, unknown>>(
           return;
         }
 
-        ensureStylesheets(response.stylesheets);
-        const decoded = params.decodeRscStream(response.flight, info);
         let nextPayload: React.ReactNode;
         try {
-          nextPayload = await resolveShellPayload(decoded, controller.signal);
+          ensureStylesheets(response.stylesheets);
+          nextPayload = await resolveShellPayload(
+            params.decodeRscStream(response.flight, info),
+            controller.signal,
+          );
         } catch (error) {
-          if (isThenable(decoded)) {
-            void Promise.resolve(decoded).catch(() => {});
-          }
-          signal?.removeEventListener('abort', onOuterAbort);
+          const cancelled = controller.signal.aborted || activeEntry.disposed;
+          const pending =
+            !activeEntry.disposed && activeEntry.abortPending === abortStream;
           cleanupPendingCsrEntry();
-          if (controller.signal.aborted || activeEntry.disposed) return;
+          if (pending) abortStream(error);
+          if (cancelled) return;
           throw error;
         }
         signal?.removeEventListener('abort', onOuterAbort);
