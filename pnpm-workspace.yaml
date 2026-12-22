@@ -4,7 +4,6 @@ packages:
   - 'packages/bridge/*'
   - 'packages/enhanced'
   - 'apps/runtime-demo/*'
-  - 'apps/next-app-router/*'
   - 'apps/modern-component-data-fetch/*'
   - 'apps/modernjs-ssr/*'
   - 'apps/shared-tree-shaking/*/*'
@@ -15,3 +14,9 @@ packages:
   - 'webpack'
   - 'assemble-release-plan'
   - 'packages/runtime-plugins/*'
+
+syncInjectedDepsAfterScripts:
+  - build
+
+patchedDependencies:
+  expo@58.1.0: apps/metro-expo-host/patches/expo@58.1.0.patch

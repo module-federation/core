@@ -70,7 +70,7 @@ The architecture and discipline rules come from sokra's public webpack record. T
 
 - **Package roles.** [references/repo-map.md](references/repo-map.md) locates the plugin layers and their review concerns. Confirm paths and ownership in the current checkout.
   - `enhanced` is the webpack plugin layer. Every rule above applies, except the runtime split below.
-  - `node`, `nextjs-mf`, `dts-plugin`, `manifest`, and `utilities` compose on top of it and follow the same rules.
+  - `node`, `dts-plugin`, `manifest`, and `utilities` compose on top of it and follow the same rules.
   - `rspack` and `rsbuild-plugin` wrap rspack's native MF plugin. They shape options; module and dependency internals live in rspack itself.
   - `runtime-core` and `webpack-bundler-runtime` hold the runtime logic.
   - `sdk` owns the shared option types.
