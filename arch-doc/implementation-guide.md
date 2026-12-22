@@ -23,7 +23,7 @@ Use `architecture-overview.md` for the canonical repo-wide package taxonomy. Thi
 | Runtime behavior | `runtime-core`, `runtime`, `webpack-bundler-runtime`, `runtime-tools` | Add lifecycle hooks, remote/share/snapshot loading behavior, singleton APIs, or bundler runtime bridges. |
 | Webpack/Rspack compiler behavior | `enhanced`, `rspack` | Add/adjust container, reference, sharing, runtime module, schema, tree-shaking, or startup plugins. |
 | Rsbuild/Rspress/Esbuild/Metro behavior | `rsbuild-plugin`, `rspress-plugin`, `esbuild`, `metro-core`, metro adapter packages | Wrap the core container/runtime contract in platform hooks, resolvers, serializers, dev-server middleware, or CLI commands. |
-| Framework behavior | `nextjs-mf`, `node`, `modern-js`, `modern-js-v3`, bridge packages, `storybook-addon` | Compose existing build/runtime packages with framework-specific lifecycle, SSR, rendering, router, or server concerns. |
+| Framework behavior | `node`, `modern-js`, `modern-js-v3`, bridge packages, `storybook-addon` | Compose existing build/runtime packages with framework-specific lifecycle, SSR, rendering, router, or server concerns. |
 | Metadata/type behavior | `manifest`, `managers`, `dts-plugin`, `third-party-dts-extractor`, `typescript`, `cli` | Normalize config, emit/consume manifests and stats, generate/serve type declarations, or expose CLI/scaffold workflows. |
 | Validation surface | `apps/*`, `packages/playground`, `apps/website-new`, `treeshake-*` | Add examples, e2e fixtures, or docs/playground integration that prove the behavior. |
 

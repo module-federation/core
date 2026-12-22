@@ -16,7 +16,6 @@ update-commit-messages.sh
 # dependencies
 node_modules
 ./webpack-lib
-next.js
 # IDEs and editors
 /.idea
 .project
@@ -47,8 +46,7 @@ testem.log
 .DS_Store
 Thumbs.db
 
-# Next.js
-.next
+# Tooling metadata
 .netlify
 migrations.json
 
