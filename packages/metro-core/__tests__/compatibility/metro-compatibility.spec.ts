@@ -67,6 +67,7 @@ function createSerializerFixture(
       entry,
       `host__d(function(global, require, _importDefault, _importAll, module, exports, dependencyMap) {
         global.execution = [require(dependencyMap[0]), require(dependencyMap[1])];
+        global.asyncPath = dependencyMap.paths[dependencyMap[2]];
       });`,
       [
         dependency('shop/Button', remote),
@@ -116,11 +117,12 @@ function createSerializerFixture(
   ];
   return {
     entry,
+    later,
     module,
     options,
     preModules,
-    // Serializers only read the graph's dependencies.
     graph: {
+      transformOptions: { platform: 'ios' },
       dependencies: new Map(modules.map((item) => [item.path, item])),
     } as ReadOnlyGraph,
     config: {
@@ -220,6 +222,7 @@ describe.each(metroVersions)(
           __DEV__: false,
           __METRO_GLOBAL_PREFIX__: 'host',
           execution: [],
+          asyncPath: '',
           __EARLY_SHARED__: [],
           __EARLY_REMOTES__: [],
           preludeRan: false,
@@ -234,9 +237,27 @@ describe.each(metroVersions)(
         ]);
         expect(Array.from(main.__EARLY_REMOTES__)).toEqual(['shop/Button']);
         expect(main.preludeRan).toBe(true);
-        expect(code).toContain('virtual/later.bundle');
+        const asyncUrl = new URL(main.asyncPath, options.sourceUrl);
+        expect(asyncUrl.searchParams.get('platform')).toBe('ios');
+        expect(asyncUrl.pathname).toBe(
+          alias === 'metro-088'
+            ? '/virtual/later.js.bundle'
+            : '/virtual/later.bundle',
+        );
 
-        for (const modulesOnly of [true, false]) {
+        // The loader removes only the .bundle suffix from Metro's split URL.
+        const devId = asyncUrl.pathname.slice(1, -'.bundle'.length);
+        const devSerializer = getModuleFederationSerializer(
+          fixture.config,
+          false,
+        );
+        if (!devSerializer)
+          throw new Error('Expected a development serializer');
+        for (const [serialize, filename, bundleId, modulesOnly] of [
+          [serializer, entry, 'exposed/card', true],
+          [serializer, entry, 'exposed/card', false],
+          [devSerializer, fixture.later, devId, true],
+        ] as const) {
           const deps = {
             shared: {} as Record<string, string[]>,
             remotes: {} as Record<string, string[]>,
@@ -248,7 +269,7 @@ describe.each(metroVersions)(
             execution: [],
             preludeRan: false,
           };
-          const split = await serializer(entry, preModules, graph, {
+          const split = await serialize(filename, preModules, graph, {
             ...options,
             runModule: false,
             modulesOnly,
@@ -258,14 +279,12 @@ describe.each(metroVersions)(
             context,
           );
           expect(Array.from(context.execution)).toEqual(['remote', 'shared']);
-          expect(Array.from(deps.shared['exposed/card'])).toEqual([
+          expect(Array.from(deps.shared[bundleId])).toEqual([
             'react',
             'react-native',
             'lodash',
           ]);
-          expect(Array.from(deps.remotes['exposed/card'])).toEqual([
-            'shop/Button',
-          ]);
+          expect(Array.from(deps.remotes[bundleId])).toEqual(['shop/Button']);
           expect(context.preludeRan).toBe(!modulesOnly);
         }
 
@@ -274,6 +293,7 @@ describe.each(metroVersions)(
           'node_modules/library/index.js',
         );
         const nodeGraph = {
+          ...graph,
           dependencies: new Map([
             [nodeEntry, fixture.module(nodeEntry, 'host__d(function() {});')],
           ]),
