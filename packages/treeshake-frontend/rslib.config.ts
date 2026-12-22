@@ -11,6 +11,11 @@ export default defineConfig({
       dts: {
         distPath: './dist/adapter',
       },
+      shims: {
+        esm: {
+          __dirname: true,
+        },
+      },
     },
     {
       format: 'cjs',
