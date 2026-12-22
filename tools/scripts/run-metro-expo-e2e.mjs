@@ -245,11 +245,11 @@ async function main() {
           cwd: HOST,
           env: metroEnv,
           runPnpm: pnpm,
-          launchShell: () =>
+          launchShell: (suffix) =>
             flow(
               'expo-go-shell',
               { platform: 'ios', device, appId: EXPO_GO_APP_ID },
-              'expo-go-provision-shell',
+              `expo-go-provision-shell${suffix}`,
             ),
           startPnpm: (...args) => {
             const process = packageManager.start(...args);

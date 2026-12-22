@@ -273,6 +273,110 @@ test('an interrupted provisioning run still stops the CLI and Go', async () => {
   );
 });
 
+// Copied from the CI failure this retry exists for: simctl gave up on the URL,
+// then the CLI exited.
+const openTimeout = (port) =>
+  `An error was encountered processing the command (domain=NSPOSIXErrorDomain, code=60):
+Simulator device failed to open exp://127.0.0.1:${port}?__expo_disable_fab=1.
+Operation timed out
+`;
+
+// Each CLI start takes the next output; one that never gets ready has exited.
+function provisioningWithCliOutputs(outputs) {
+  const fixture = provisioningFixture();
+  const { options, events } = fixture;
+  const failures = [];
+  const logs = [];
+  const shells = [];
+  const stopped = [];
+  let output;
+  options.launchShell = async (suffix) => {
+    events.push('home-visible');
+    shells.push(suffix);
+  };
+  options.startPnpm = (_args, { log }) => {
+    events.push('cli-start');
+    logs.push(log);
+    const own = outputs[logs.length - 1];
+    output = own;
+    return { output: () => own };
+  };
+  options.until = async (predicate) => {
+    if (predicate()) return events.push('cli-ready');
+    const failure = new Error(`CLI exited: ${output}`);
+    failures.push(failure);
+    throw failure;
+  };
+  options.stop = async (cli) => {
+    assert.ok(!stopped.includes(cli), 'a CLI is stopped only once');
+    stopped.push(cli);
+    events.push('cli-stop');
+  };
+  return { ...fixture, failures, logs, shells };
+}
+
+test('a simulator URL timeout during provisioning restarts the CLI once from Home', async () => {
+  const { options, events, logs, shells } = provisioningWithCliOutputs([
+    openTimeout(8083),
+    ready,
+  ]);
+  const info = await provisionExpoGo(options);
+  assert.equal(info.openAttempts, 2);
+  // The first CLI releases port 8083 before the second one starts.
+  assertInOrder(events, [
+    'home-visible',
+    'cli-start',
+    'cli-stop',
+    'home-visible',
+    'device-check',
+    'cli-start',
+    'cli-ready',
+    'metadata-installed',
+    'cli-stop',
+    'go-stop',
+  ]);
+  assert.equal(count(events, 'download'), 1);
+  assert.equal(count(events, 'install'), 1);
+  assert.equal(count(events, 'cli-start'), 2);
+  assert.equal(count(events, 'cli-stop'), 2);
+  // The first attempt's evidence is not overwritten.
+  assert.equal(new Set(logs).size, 2);
+  assert.equal(new Set(shells).size, 2);
+});
+
+test('a second simulator URL timeout fails provisioning with its own error', async () => {
+  const { options, events, failures } = provisioningWithCliOutputs([
+    openTimeout(8083),
+    openTimeout(8083),
+    ready,
+  ]);
+  await assert.rejects(
+    provisionExpoGo(options),
+    (error) => error === failures[1],
+  );
+  assert.equal(count(events, 'cli-start'), 2);
+  assert.deepEqual(events.slice(-2), ['cli-stop', 'go-stop']);
+});
+
+for (const [name, output] of [
+  ['another port', openTimeout(8081)],
+  ['another simctl error', openTimeout(8083).replace('code=60', 'code=61')],
+  ['a Metro failure', 'Error: Unable to resolve module ./missing\n'],
+]) {
+  test(`${name} during provisioning is not retried`, async () => {
+    const { options, events, failures } = provisioningWithCliOutputs([
+      output,
+      ready,
+    ]);
+    await assert.rejects(
+      provisionExpoGo(options),
+      (error) => error === failures[0],
+    );
+    assert.equal(count(events, 'cli-start'), 1);
+    assert.equal(count(events, 'cli-stop'), 1);
+  });
+}
+
 for (const phase of ['startup', 'restart']) {
   test(`Go ${phase} waits for the visible shell before recording its PID and opening the project once`, async () => {
     const order = [];
