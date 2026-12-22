@@ -1,17 +1,14 @@
 {
   "$schema": "https://turbo.build/schema.json",
-  "globalPassThroughEnv": [
-    "NEXT_PRIVATE_LOCAL_WEBPACK",
-    "PLAYWRIGHT_BROWSERS_PATH"
-  ],
+  "globalPassThroughEnv": ["PLAYWRIGHT_BROWSERS_PATH"],
   "tasks": {
     "build": {
       "dependsOn": ["^build"],
-      "outputs": ["dist/**", "build/**", ".next/**", "out/**", "lib/**"]
+      "outputs": ["dist/**", "build/**", "out/**", "lib/**"]
     },
     "@module-federation/treeshake-server#build": {
       "dependsOn": ["^build", "@module-federation/treeshake-frontend#build"],
-      "outputs": ["dist/**", "build/**", ".next/**", "out/**", "lib/**"]
+      "outputs": ["dist/**", "build/**", "out/**", "lib/**"]
     },
     "@module-federation/treeshake-frontend#build": {
       "dependsOn": [],
@@ -35,11 +32,11 @@
     },
     "build:development": {
       "dependsOn": ["^build"],
-      "outputs": ["dist/**", "build/**", ".next/**", "out/**", "lib/**"]
+      "outputs": ["dist/**", "build/**", "out/**", "lib/**"]
     },
     "build:production": {
       "dependsOn": ["^build"],
-      "outputs": ["dist/**", "build/**", ".next/**", "out/**", "lib/**"]
+      "outputs": ["dist/**", "build/**", "out/**", "lib/**"]
     },
     "lint": {
       "outputs": []

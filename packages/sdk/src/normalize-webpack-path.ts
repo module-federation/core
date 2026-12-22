@@ -88,10 +88,7 @@ const getWebpackRequire = (): {
   }
 };
 
-export function getWebpackPath(
-  compiler: webpack.Compiler,
-  options: { framework: 'nextjs' | 'other' } = { framework: 'other' },
-): string {
+export function getWebpackPath(compiler: webpack.Compiler): string {
   try {
     // @ts-ignore just throw err
     compiler.webpack();
@@ -107,12 +104,6 @@ export function getWebpackPath(
       .split(':')
       .slice(0, -2)
       .join(':');
-    if (options?.framework === 'nextjs') {
-      if (webpackPath.endsWith('webpack.js')) {
-        return webpackPath.replace('webpack.js', 'index.js');
-      }
-      return '';
-    }
     if (!webpackPath) {
       return '';
     }
