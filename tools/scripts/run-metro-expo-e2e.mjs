@@ -8,11 +8,7 @@ import { dirname, join, relative, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { Script } from 'node:vm';
-import {
-  runGuardedCommand,
-  shutdownServe,
-  spawnWithPromise,
-} from './e2e-process-utils.mjs';
+import { runGuardedCommand, spawnWithPromise } from './e2e-process-utils.mjs';
 import {
   buildNativeApp,
   collectExpoRequestDiagnostics,
@@ -20,6 +16,7 @@ import {
   prepareExpoHome,
   selectAndroidEmulator,
   selectIosSimulator,
+  stopProcessGroup,
 } from './metro-expo-native.mjs';
 import {
   EXPO_GO_APP_ID,
@@ -52,8 +49,10 @@ let packageManager;
 let originalCard;
 let originalHostManifest;
 
-process.once('SIGINT', () => abort.abort(new Error('Interrupted by SIGINT')));
-process.once('SIGTERM', () => abort.abort(new Error('Interrupted by SIGTERM')));
+// Keep both handlers installed: Node's default action for a second signal would
+// end this process before it stops the servers and restores the source files.
+process.on('SIGINT', () => abort.abort(new Error('Interrupted by SIGINT')));
+process.on('SIGTERM', () => abort.abort(new Error('Interrupted by SIGTERM')));
 
 main().catch(async (error) => {
   console.error('[metro-expo-e2e]', error);
@@ -259,7 +258,7 @@ async function main() {
           },
           stop: async (process) => {
             servers.splice(servers.indexOf(process), 1);
-            await shutdownServe(process.child, process.exited);
+            await stopProcessGroup(process);
           },
           until,
           run,
@@ -512,9 +511,7 @@ async function main() {
     }
     throw error;
   } finally {
-    await Promise.allSettled(
-      children.map(({ child, exited }) => shutdownServe(child, exited)),
-    );
+    await Promise.allSettled(children.map((item) => stopProcessGroup(item)));
     if (originalCard !== undefined) await writeFile(CARD, originalCard);
     if (originalHostManifest !== undefined)
       await writeFile(join(HOST, 'package.json'), originalHostManifest);
@@ -850,12 +847,14 @@ function start(command, args, options = {}) {
 }
 
 async function run(command, args, options) {
-  abort.signal.throwIfAborted();
+  // Cleanup commands bring their own signal so they still run after an interrupt.
+  const signal = options?.signal ?? abort.signal;
+  signal.throwIfAborted();
   const item = start(command, args, options);
   // Native failure evidence must remain collectible if a Metro server has
   // already exited. The original failing operation still determines success.
   if (options?.guardServers === false) {
-    await withAbort(item.promise);
+    await withAbort(item.promise, signal);
     return item.output();
   }
   await withAbort(
@@ -865,6 +864,7 @@ async function run(command, args, options) {
       () => item,
       () => abort.signal.aborted,
     ),
+    signal,
   );
   return item.output();
 }
@@ -873,17 +873,17 @@ function pnpm(args, options) {
   return packageManager.run(args, options);
 }
 
-async function withAbort(promise) {
-  abort.signal.throwIfAborted();
+async function withAbort(promise, signal = abort.signal) {
+  signal.throwIfAborted();
   let onAbort;
   const interrupted = new Promise((_, reject) => {
-    onAbort = () => reject(abort.signal.reason);
-    abort.signal.addEventListener('abort', onAbort, { once: true });
+    onAbort = () => reject(signal.reason);
+    signal.addEventListener('abort', onAbort, { once: true });
   });
   try {
     return await Promise.race([promise, interrupted]);
   } finally {
-    abort.signal.removeEventListener('abort', onAbort);
+    signal.removeEventListener('abort', onAbort);
   }
 }
 

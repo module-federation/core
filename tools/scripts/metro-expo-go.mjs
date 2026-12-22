@@ -197,7 +197,10 @@ export async function provisionExpoGo({
     }
     if (opened) {
       try {
-        await run('xcrun', ['simctl', 'terminate', device, EXPO_GO_APP_ID]);
+        // An interrupt rejects every command that uses the run's own signal.
+        await run('xcrun', ['simctl', 'terminate', device, EXPO_GO_APP_ID], {
+          signal: AbortSignal.timeout(30_000),
+        });
       } catch (error) {
         failures.push(error);
       }

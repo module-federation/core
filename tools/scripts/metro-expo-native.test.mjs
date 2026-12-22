@@ -20,7 +20,9 @@ import {
   prepareExpoHome,
   selectAndroidEmulator,
   selectIosSimulator,
+  stopProcessGroup,
 } from './metro-expo-native.mjs';
+import { spawnWithPromise } from './e2e-process-utils.mjs';
 const runtime = (version) =>
   `com.apple.CoreSimulator.SimRuntime.iOS-${version}`;
 const phone = (udid, overrides = {}) => ({
@@ -713,3 +715,37 @@ test('a successful Android build runs one Debug build on the selected device', a
     },
   ]);
 });
+
+for (const [name, onInterrupt] of [
+  [
+    'waits for a server that outlives its launcher',
+    'setTimeout(() => process.exit(), 500)',
+  ],
+  ['kills a server that ignores the interrupt', ''],
+]) {
+  test(`stopping a process group ${name}`, { timeout: 30_000 }, async (t) => {
+    // Like pnpm, the launcher exits on SIGINT without waiting for its child.
+    const server = `process.on('SIGINT', () => { ${onInterrupt} }); setInterval(() => {}, 1000); console.log(process.pid);`;
+    const { child, promise } = spawnWithPromise(
+      process.execPath,
+      [
+        '-e',
+        `require('node:child_process').spawn(process.execPath, ['-e', ${JSON.stringify(server)}], { stdio: 'inherit' }); setInterval(() => {}, 1000);`,
+      ],
+      { detached: true, stdio: ['ignore', 'pipe', 'inherit'] },
+    );
+    const exited = promise.catch(() => {});
+    t.after(() => {
+      try {
+        process.kill(-child.pid, 'SIGKILL');
+      } catch {
+        // The group is already gone.
+      }
+    });
+    const pid = await new Promise((resolve) =>
+      child.stdout.once('data', (data) => resolve(Number(data))),
+    );
+    await stopProcessGroup({ child, exited }, { graceMs: 2_000 });
+    assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' });
+  });
+}

@@ -1,6 +1,8 @@
 import { mkdir, mkdtemp, readdir, rm } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
+import { shutdownServe } from './e2e-process-utils.mjs';
 
 export async function collectExpoRequestDiagnostics({
   hostOrigin = 'http://127.0.0.1:8081',
@@ -35,6 +37,41 @@ export async function collectExpoRequestDiagnostics({
     }),
   );
   return { capturedAt, endpoints: Object.fromEntries(entries) };
+}
+
+// pnpm exits on SIGINT without waiting for the server it started, so wait for
+// the whole detached process group before reusing its port or source files.
+export async function stopProcessGroup(
+  { child, exited },
+  { graceMs = 5_000 } = {},
+) {
+  // The group ID can belong to another process once the group is gone, so
+  // only signal the group of a child that was still running here.
+  if (!child.pid || child.exitCode !== null || child.signalCode !== null)
+    return;
+  await shutdownServe(child, exited);
+  const signalGroup = (signal) => {
+    try {
+      process.kill(-child.pid, signal);
+    } catch (error) {
+      if (error.code === 'ESRCH') return false;
+      // macOS reports EPERM while the last members exit. They can hold their
+      // ports for a few more seconds, so the group is not gone yet.
+      if (error.code !== 'EPERM') throw error;
+    }
+    return true;
+  };
+  const groupEnds = async () => {
+    const deadline = Date.now() + graceMs;
+    while (signalGroup(0)) {
+      if (Date.now() >= deadline) return false;
+      await delay(50);
+    }
+    return true;
+  };
+  if (await groupEnds()) return;
+  signalGroup('SIGKILL');
+  await groupEnds();
 }
 
 export async function createPnpmCommands({

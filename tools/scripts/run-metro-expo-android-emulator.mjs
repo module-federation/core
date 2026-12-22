@@ -9,6 +9,7 @@ import {
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, join, resolve } from 'node:path';
 import { finished } from 'node:stream/promises';
+import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
   runGuardedCommand,
@@ -22,6 +23,8 @@ const AVD_NAME = 'metro-expo';
 const IMAGE = 'system-images;android-35;default;x86_64';
 const PROFILE = 'pixel_6';
 const CLEANUP_TIMEOUT_MS = 20_000;
+// The harness can spend over 20 seconds stopping its own servers.
+const HARNESS_CLEANUP_MS = 30_000;
 const RESOURCES = {
   'hw.cpu.ncore': 4,
   'hw.ramSize': '2048M',
@@ -110,9 +113,18 @@ export async function runAndroidEmulator({
     return item;
   }
 
-  async function stop(item, requireLive = false) {
+  async function stop(item, { requireLive = false, graceMs = 0 } = {}) {
     if (!item?.child.pid) return;
     try {
+      if (graceMs && !item.settled) {
+        // Interrupt once and wait before shutdownServe escalates to SIGKILL.
+        item.child.kill('SIGINT');
+        const timer = new AbortController();
+        await Promise.race([
+          item.exited,
+          delay(graceMs, undefined, { signal: timer.signal }),
+        ]).finally(() => timer.abort());
+      }
       await within(
         shutdownServe(item.child, item.exited, {
           onSignal: (name) => {
@@ -211,7 +223,9 @@ export async function runAndroidEmulator({
       commandFailure = error;
     } finally {
       try {
-        await stop(item);
+        await stop(item, {
+          graceMs: phase === 'harness' ? HARNESS_CLEANUP_MS : 0,
+        });
       } catch (error) {
         if (!commandFailure) commandFailure = error;
         else cleanupFailures.push(error);
@@ -329,7 +343,7 @@ export async function runAndroidEmulator({
   } finally {
     stopping = true;
     try {
-      await stop(emulator, !failure);
+      await stop(emulator, { requireLive: !failure });
     } catch (error) {
       cleanupFailures.push(error);
     }
@@ -419,7 +433,8 @@ if (
     ['SIGINT', 130],
     ['SIGTERM', 143],
   ]) {
-    process.once(name, () =>
+    // A second signal must not end this process before it stops the emulator.
+    process.on(name, () =>
       controller.abort(
         Object.assign(new Error(`Received ${name}.`), { exitCode }),
       ),

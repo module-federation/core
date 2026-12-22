@@ -103,6 +103,12 @@ async function fixture(t, scenario = 'success') {
     `
     record('harness');
     if (scenario === 'harness-fails') process.exit(6);
+    if (scenario === 'slow-cleanup') {
+      process.on('SIGINT', () => setTimeout(() => { record('harness-cleaned'); process.exit(0); }, 9_000));
+      record('harness-ready');
+      setInterval(() => {}, 1000);
+      await new Promise(() => {});
+    }
     if (scenario === 'actual-readiness') {
       const { spawnSync } = await import('node:child_process');
       for (const [command, args, expected] of [
@@ -448,6 +454,37 @@ test(
     assert.equal(
       events.some(({ event }) => event === 'harness'),
       false,
+    );
+  },
+);
+
+test(
+  'lets an interrupted harness finish its cleanup',
+  { timeout: 40_000 },
+  async (t) => {
+    const f = await fixture(t, 'slow-cleanup');
+    const controller = new AbortController();
+    const reason = new Error('test cancellation');
+    const running = runAndroidEmulator({
+      ...f.options,
+      signal: controller.signal,
+    });
+    const result = assert.rejects(running, (error) => error === reason);
+    const deadline = Date.now() + 10_000;
+    while (
+      !(await f.events().catch(() => [])).some(
+        ({ event }) => event === 'harness-ready',
+      )
+    ) {
+      assert.ok(Date.now() < deadline, 'harness did not start');
+      await new Promise((done) => setTimeout(done, 20));
+    }
+    controller.abort(reason);
+    await result;
+    const events = (await f.assertClean()).map(({ event }) => event);
+    assert.ok(events.includes('harness-cleaned'));
+    assert.ok(
+      events.indexOf('harness-cleaned') < events.indexOf('emulator-stop'),
     );
   },
 );

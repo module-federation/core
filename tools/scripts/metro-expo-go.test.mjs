@@ -251,6 +251,28 @@ test('provisioning installs pinned Go and sees Home before the CLI URL, then sto
   await assert.rejects(stat(state.directory), { code: 'ENOENT' });
 });
 
+test('an interrupted provisioning run still stops the CLI and Go', async () => {
+  const { options, events } = provisioningFixture();
+  const abort = new AbortController();
+  const reason = new Error('interrupted');
+  const run = options.run;
+  // The harness rejects every command after an interrupt, unless the command
+  // brings its own signal.
+  options.run = async (command, args, commandOptions) => {
+    (commandOptions?.signal ?? abort.signal).throwIfAborted();
+    return run(command, args, commandOptions);
+  };
+  options.until = async () => {
+    abort.abort(reason);
+    abort.signal.throwIfAborted();
+  };
+  await assert.rejects(provisionExpoGo(options), (error) => error === reason);
+  assert.deepEqual(
+    events.filter((event) => event.endsWith('-stop')),
+    ['cli-stop', 'go-stop'],
+  );
+});
+
 for (const phase of ['startup', 'restart']) {
   test(`Go ${phase} waits for the visible shell before recording its PID and opening the project once`, async () => {
     const order = [];
