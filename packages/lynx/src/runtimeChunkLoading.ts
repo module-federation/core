@@ -162,27 +162,8 @@ const installChunkAfterConsumes = (
     install();
     return;
   }
-  const participatingLoads = new Map(
-    chunk.ids.map((id) => [id, installedChunks[id]]),
-  );
 
-  return Promise.all(promises).then(
-    () => {
-      install();
-    },
-    (error) => {
-      if (!isActive()) {
-        throw error;
-      }
-      for (const id of chunk.ids) {
-        const installed = installedChunks[id];
-        if (installed && installed === participatingLoads.get(id)) {
-          installed[1]?.(error);
-        }
-      }
-      throw error;
-    },
-  );
+  return Promise.all(promises).then(install);
 };
 
 interface QueryResolver {

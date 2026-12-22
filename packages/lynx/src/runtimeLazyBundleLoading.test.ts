@@ -260,6 +260,45 @@ describe('patchLynxChunkLoading lazy bundle loading', () => {
     expect(webpackRequire.m.factory).toBe(factory);
   });
 
+  it('keeps an overlapping load pending when the shares of another bundle fail', async () => {
+    const webpackRequire = createWebpackRequire();
+    webpackRequire.lynx_aci = {
+      first: 'async/first.bundle',
+      second: 'async/second.bundle',
+    };
+    webpackRequire.f.consumes = (chunkId, promises) => {
+      if (chunkId === 'first') {
+        promises.push(Promise.reject(new Error('first share failed')));
+      }
+    };
+    const resolvers = new Map<string, (value: unknown) => void>();
+    const globalObject = createGlobalObject(
+      (request) =>
+        new Promise((resolve) => {
+          resolvers.set(request, resolve);
+        }),
+    );
+
+    patchLynxChunkLoading(webpackRequire, 'remote', globalObject);
+    const first: PromiseLike<unknown>[] = [];
+    const second: PromiseLike<unknown>[] = [];
+    webpackRequire.f.j!('first', first);
+    webpackRequire.f.j!('second', second);
+    resolvers.get('https://cdn.example/remotes/async/first.bundle')!({
+      ids: ['first', 'second'],
+      modules: { first: rs.fn() },
+    });
+    await expect(first[0]).rejects.toThrow('first share failed');
+
+    const factory = rs.fn();
+    resolvers.get('https://cdn.example/remotes/async/second.bundle')!({
+      ids: ['second'],
+      modules: { second: factory },
+    });
+    await second[0];
+    expect(webpackRequire.m.second).toBe(factory);
+  });
+
   it('does not let a stale consume rejection cancel a retry', async () => {
     const webpackRequire = createWebpackRequire();
     webpackRequire.lynx_aci = { feature: 'async/Card.bundle' };
