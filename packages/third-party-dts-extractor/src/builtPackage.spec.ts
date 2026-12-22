@@ -1,8 +1,8 @@
 import { execFileSync } from 'child_process';
 import {
-  existsSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   realpathSync,
   rmSync,
   symlinkSync,
@@ -15,7 +15,6 @@ import { afterAll, beforeAll, describe, expect, it } from '@rstest/core';
 const packageRoot = join(__dirname, '..');
 const packageName = '@module-federation/third-party-dts-extractor';
 
-// Runs in plain Node so the test runner cannot supply a `require` to the ESM build.
 const consumer = `
 const [context, destDir] = process.argv.slice(-2);
 const extractor = new ThirdPartyExtractor({ context, destDir });
@@ -60,15 +59,13 @@ describe.each([
       types: './types/index.d.ts',
     });
     write('app/node_modules/typed-pkg/lib/index.js', '');
-    write('app/node_modules/typed-pkg/types/index.d.ts', 'export {};');
+    write('app/node_modules/typed-pkg/types/index.d.ts', 'export type A = 1;');
     write('app/node_modules/untyped-pkg/package.json', { name: 'untyped-pkg' });
     write('app/node_modules/untyped-pkg/index.js', '');
-    // Linked like pnpm: Node resolution returns the real path, whereas the
-    // node_modules walk in resolvePackageJson would return the link.
     write('store/untyped-pkg-types/package.json', {
       name: '@types/untyped-pkg',
     });
-    write('store/untyped-pkg-types/index.d.ts', 'export {};');
+    write('store/untyped-pkg-types/index.d.ts', 'export type B = 2;');
     mkdirSync(join(root, 'app/node_modules/@types'));
     symlinkSync(
       join(root, 'store/untyped-pkg-types'),
@@ -83,8 +80,6 @@ describe.each([
 
   it('resolves installed types from the context and copies them', () => {
     const destDir = join(root, 'dest');
-    // The working directory is this package, so the bare specifier goes through
-    // its published exports and the fixtures are reachable only via `context`.
     const output = execFileSync(
       process.execPath,
       [
@@ -110,9 +105,11 @@ describe.each([
       },
       pkgs: { 'typed-pkg': typedDir, '@types/untyped-pkg': untypedDir },
     });
-    expect(existsSync(join(destDir, 'typed-pkg/index.d.ts'))).toBe(true);
-    expect(existsSync(join(destDir, '@types/untyped-pkg/index.d.ts'))).toBe(
-      true,
+    expect(readFileSync(join(destDir, 'typed-pkg/index.d.ts'), 'utf8')).toBe(
+      'export type A = 1;',
     );
+    expect(
+      readFileSync(join(destDir, '@types/untyped-pkg/index.d.ts'), 'utf8'),
+    ).toBe('export type B = 2;');
   });
 });
