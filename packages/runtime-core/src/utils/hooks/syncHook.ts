@@ -22,8 +22,6 @@ export class SyncHook<T, K> {
     const self = this;
     let called = false;
     this.on(function wrapper(...args) {
-      // An overlapping async emission may still hold this wrapper in its
-      // listener snapshot after another emission has removed it.
       if (called) {
         return undefined as K;
       }

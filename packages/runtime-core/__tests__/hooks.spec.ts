@@ -977,7 +977,10 @@ describe('hooks', () => {
   describe.each([
     {
       type: 'AsyncHook',
-      createHook: () => new AsyncHook<[OncePayload], any>('async-once'),
+      createHook: () =>
+        new AsyncHook<[OncePayload], OncePayload | void | Promise<void>>(
+          'async-once',
+        ),
     },
     {
       type: 'AsyncWaterfallHook',
@@ -997,7 +1000,9 @@ describe('hooks', () => {
       const onceCalls: string[] = [];
       const lastCalls: string[] = [];
 
-      hook.on(({ id }) => gates[id as keyof typeof gates].promise);
+      hook.on(({ id }) =>
+        id === 'first' ? gates.first.promise : gates.second.promise,
+      );
       hook.once((args) => {
         onceCalls.push(args.id);
         return { ...args, handled: true };
@@ -1012,7 +1017,6 @@ describe('hooks', () => {
       gates.second.resolve();
       await expect(second).resolves.toEqual({ id: 'second', handled: true });
       gates.first.resolve();
-      // The skipped listener must behave as if it returned nothing.
       await expect(first).resolves.toEqual(
         type === 'AsyncHook' ? undefined : { id: 'first' },
       );
@@ -1053,7 +1057,6 @@ describe('hooks', () => {
       const results = await Promise.allSettled(emissions);
 
       expect(calls).toBe(1);
-      // AsyncHook propagates listener errors; AsyncWaterfallHook reports them.
       expect(results.map(({ status }) => status)).toEqual([
         type === 'AsyncHook' ? 'rejected' : 'fulfilled',
         'fulfilled',
