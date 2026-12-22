@@ -45,8 +45,12 @@ export default function App() {
   const [retryStatus, setRetryStatus] = useState('Retry import idle');
   const [Retry, setRetry] = useState(null);
   const retryAttempt = useRef(0);
+  const retryPending = useRef(false);
 
   async function loadRetry() {
+    // Maestro can deliver two taps before React renders the pending state.
+    if (retryPending.current) return;
+    retryPending.current = true;
     const attempt = ++retryAttempt.current;
     setRetryStatus(`Retry import ${attempt} pending`);
     console.info(
@@ -72,6 +76,8 @@ export default function App() {
         }),
       );
       setRetryStatus(`Retry import ${attempt} failed`);
+    } finally {
+      retryPending.current = false;
     }
   }
 
