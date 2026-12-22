@@ -26,7 +26,7 @@ The bundle transport uses
 therefore defaults to `3.7`.
 
 Native builds must use the same `@lynx-js/tasm` version as the Lynx template
-plugin. This repository uses `0.0.49`; loading different native encoder versions
+plugin. This repository uses `0.0.58`; loading different native encoder versions
 in one process can crash on macOS.
 
 Split federation also requires `@lynx-js/web-core >= 0.22.3` and

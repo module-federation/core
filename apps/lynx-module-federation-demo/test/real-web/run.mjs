@@ -537,7 +537,7 @@ try {
           label === 'Orbit' &&
           args.length === 2 &&
           args[0]?.text === `Error decoding bundle ${failedEntryUrl}:` &&
-          args[1]?.error === 'Failed to fetch template: Service Unavailable';
+          args[1]?.text === 'Failed to fetch template: Service Unavailable';
         const expectedResourceError =
           label === 'Orbit' &&
           location.url === failedEntryUrl &&

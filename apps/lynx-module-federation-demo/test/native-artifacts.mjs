@@ -18,6 +18,24 @@ const nativeHostAssetPrefix = nativeHostOrigin
   ? `${nativeHostOrigin}/host-native/`
   : '/host-native/';
 const { decode_napi: decodeTemplate } = requireFromAdapter('@lynx-js/tasm');
+
+// Lazy bundles name the background section by content hash and publish that name
+// in `__sectionMap`, which the decoder omits. Read the map from the bytes.
+const readLazyBackground = (source, template, name) => {
+  const map = source.indexOf('__sectionMap');
+  assert.ok(map >= 0, `${name} has no section map`);
+  const sectionName = source
+    .subarray(map)
+    .toString('latin1')
+    .match(/background\.[0-9a-f]{8}/)?.[0];
+  const background = template['custom-sections']?.[sectionName];
+  assert.equal(
+    typeof background,
+    'string',
+    `${name} has no background section named ${sectionName}`,
+  );
+  return background;
+};
 const hostBundlePath = path.join(appRoot, 'dist/host-native/main.lynx.bundle');
 const standaloneBundlePath = path.join(
   appRoot,
@@ -155,17 +173,13 @@ assert.ok(
 );
 
 for (const name of hostLazyBundles) {
-  const lazyTemplate = decodeTemplate(
-    await readFile(path.join(appRoot, 'dist/host-native/lazy-bundle', name)),
+  const lazySource = await readFile(
+    path.join(appRoot, 'dist/host-native/lazy-bundle', name),
   );
+  const lazyTemplate = decodeTemplate(lazySource);
   assert.equal(lazyTemplate['app-type'], 'DynamicComponent', name);
-  assert.equal(
-    typeof lazyTemplate['custom-sections']?.background,
-    'string',
-    name,
-  );
   assert.ok(
-    !lazyTemplate['custom-sections'].background.includes(
+    !readLazyBackground(lazySource, lazyTemplate, name).includes(
       "tt.define('/app-service.js'",
     ),
     `${name} contains the app-service dispatcher instead of its executable chunk`,
@@ -218,15 +232,11 @@ for (const [directory, providerManifest, files] of [
     );
     const lazyStat = await stat(lazyPath);
     assert.ok(lazyStat.isFile() && lazyStat.size > 1_000, lazyPath);
-    const lazyTemplate = decodeTemplate(await readFile(lazyPath));
+    const lazySource = await readFile(lazyPath);
+    const lazyTemplate = decodeTemplate(lazySource);
     assert.equal(lazyTemplate['app-type'], 'DynamicComponent', lazyName);
-    assert.equal(
-      typeof lazyTemplate['custom-sections']?.background,
-      'string',
-      `${lazyName} has no background section`,
-    );
     assert.ok(
-      !lazyTemplate['custom-sections'].background.includes(
+      !readLazyBackground(lazySource, lazyTemplate, lazyName).includes(
         "tt.define('/app-service.js'",
       ),
       `${lazyName} contains the app-service dispatcher instead of its executable chunk`,
@@ -247,12 +257,16 @@ for (const [directory, providerManifest, files] of [
     );
   }
 
-const nestedTemplate = decodeTemplate(
-  await readFile(path.join(activityRoot, 'lazy-bundle', nestedLazyBundle)),
+const nestedSource = await readFile(
+  path.join(activityRoot, 'lazy-bundle', nestedLazyBundle),
 );
+const nestedTemplate = decodeTemplate(nestedSource);
 assert.equal(nestedTemplate['app-type'], 'DynamicComponent');
-const nestedBackgroundSource =
-  nestedTemplate['custom-sections']?.background ?? '';
+const nestedBackgroundSource = readLazyBackground(
+  nestedSource,
+  nestedTemplate,
+  nestedLazyBundle,
+);
 assert.ok(
   nestedBackgroundSource.includes('Nested federated module ready'),
   `${nestedLazyBundle} does not contain the nested module`,
