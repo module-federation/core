@@ -51,7 +51,6 @@ describe('data fetch cache write ownership', () => {
   const params = { _id: 'id', isDowngrade: false };
   let now: number;
 
-  // Every loader call stays pending until the test settles it by call order.
   function createLoader() {
     const calls: Array<{
       resolve: (value: string) => void;
@@ -66,9 +65,7 @@ describe('data fetch cache write ownership', () => {
     return { loader, calls };
   }
 
-  // Background refreshes are not awaitable by callers; a macrotask turn runs
-  // every microtask that their settled loader queued.
-  const flush = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+  const flush = () => new Promise<void>((resolve) => setImmediate(resolve));
 
   async function startStaleRefresh(tag: string) {
     const { loader, calls } = createLoader();
@@ -91,6 +88,7 @@ describe('data fetch cache write ownership', () => {
 
   afterEach(() => {
     rs.restoreAllMocks();
+    globalThis.__MF_DATA_FETCH_CACHE__ = undefined;
   });
 
   it('keeps a post-invalidation value when an earlier miss settles', async () => {
@@ -107,6 +105,22 @@ describe('data fetch cache write ownership', () => {
     await expect(old).resolves.toBe('old');
     await expect(read(params)).resolves.toBe('fresh');
     expect(loader).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps a replacement pending when an invalidated miss settles first', async () => {
+    const { loader, calls } = createLoader();
+    const read = cache(loader, { tag: 'a' });
+    const old = read(params);
+    revalidateTag('a');
+    const replacement = read(params);
+    calls[0].resolve('old');
+    await expect(old).resolves.toBe('old');
+    calls[1].resolve('replacement');
+    await expect(replacement).resolves.toBe('replacement');
+
+    const hit = read(params);
+    expect(loader).toHaveBeenCalledTimes(2);
+    await expect(hit).resolves.toBe('replacement');
   });
 
   it.each([

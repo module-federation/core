@@ -75,7 +75,6 @@ export interface CacheConfig {
 export type MF_DATA_FETCH_CACHE = {
   cacheStore?: SizeLimitedCache<string, Map<string, CacheItem<any>>>;
   tagKeyMap?: Map<string, Set<string>>;
-  // Fetches in flight per cache key, oldest first, that may still write.
   pendingWrites?: Map<string, Set<PendingCacheWrite>>;
   cacheConfig?: CacheConfig;
 };

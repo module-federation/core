@@ -112,29 +112,16 @@ function getSizeLimitedCache() {
   return dataFetchCache.cacheStore;
 }
 
-function getPendingWrites() {
-  const dataFetchCache = getDataFetchCache();
-  if (!dataFetchCache || !dataFetchCache.pendingWrites) {
-    const pendingWrites = new Map<string, Set<PendingCacheWrite>>();
-    globalThis.__MF_DATA_FETCH_CACHE__ ||= {};
-    globalThis.__MF_DATA_FETCH_CACHE__.pendingWrites = pendingWrites;
-    return pendingWrites;
-  }
-  return dataFetchCache.pendingWrites;
-}
-
-/**
- * Runs `load` and caches its result, unless the key was invalidated or a
- * later-started fetch was cached for the same entry in the meantime. Both
- * revoke the fetch's pending write, so state is only kept while fetches run.
- */
 async function fetchAndStore<T>(
   cacheKey: string,
   storeKey: string,
   load: () => Promise<T>,
 ): Promise<T> {
   const store = getSizeLimitedCache();
-  const pendingWrites = getPendingWrites();
+  const pendingWrites = (getDataFetchCache().pendingWrites ??= new Map<
+    string,
+    Set<PendingCacheWrite>
+  >());
   const write: PendingCacheWrite = { storeKey };
   const writes = pendingWrites.get(cacheKey) ?? new Set<PendingCacheWrite>();
   writes.add(write);
@@ -153,8 +140,7 @@ async function fetchAndStore<T>(
         }
       }
 
-      // Read the entry now: other ids may have been cached during the fetch.
-      const items = store.get(cacheKey) ?? new Map<string, CacheItem<any>>();
+      const items = store.get(cacheKey) ?? new Map<string, CacheItem<T>>();
       items.set(storeKey, {
         data,
         timestamp: Date.now(),
@@ -317,11 +303,11 @@ export function revalidateTag(tag: string): void {
   const tagKeyMap = getTagKeyMap();
   const keys = tagKeyMap.get(tag);
   const cacheStore = getSizeLimitedCache();
-  const pendingWrites = getPendingWrites();
+  const pendingWrites = getDataFetchCache().pendingWrites;
   if (keys) {
     keys.forEach((key) => {
       cacheStore?.delete(key);
-      pendingWrites.delete(key);
+      pendingWrites?.delete(key);
     });
   }
 }
@@ -333,5 +319,5 @@ export function clearStore(): void {
   cacheStore?.clear();
   delete globalThis.__MF_DATA_FETCH_CACHE__?.cacheStore;
   tagKeyMap.clear();
-  getPendingWrites().clear();
+  getDataFetchCache().pendingWrites?.clear();
 }
