@@ -20,8 +20,6 @@ interface CachedFile extends FileResult {
   stats: Stats;
 }
 
-// A replacement can keep or lower the mtime, so any difference invalidates.
-// ctime and the inode still change when the mtime and size are preserved.
 const isUnchanged = (cached: Stats, current: Stats): boolean =>
   cached.mtimeMs === current.mtimeMs &&
   cached.ctimeMs === current.ctimeMs &&
@@ -48,8 +46,6 @@ export class FileCache {
     }
 
     try {
-      // Follow symlinks, as readFile does. Taken before the read so that a
-      // write during the read invalidates the entry on the next request.
       const stats = await stat(filepath);
 
       // Check if file is in cache and if the cached version is still valid
@@ -68,7 +64,6 @@ export class FileCache {
       this.cache.set(
         filepath,
         { content, lastModified, stats },
-        // The cache requires a positive size, so an empty file counts as 1.
         { size: stats.size || content.length || 1 },
       );
 

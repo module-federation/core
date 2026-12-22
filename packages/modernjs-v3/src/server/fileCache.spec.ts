@@ -1,6 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, rs } from '@rstest/core';
 
-// Keep the real filesystem and only count reads.
 rs.mock('fs/promises', () => {
   const actual = rs.requireActual<typeof import('fs/promises')>('fs/promises');
   return { ...actual, readFile: rs.fn(actual.readFile) };
@@ -44,15 +43,13 @@ describe('modern serve static file cache', () => {
     return filepath;
   };
 
-  // Filesystem timestamps can be coarser than two consecutive writes, so repeat
-  // the write until the change time has moved.
   const overwrite = async (name: string, content: string, mtime = MODIFIED) => {
     const before = await stat(path.join(dir, name));
-    let after = before;
-    while (after.ctimeMs === before.ctimeMs) {
-      after = await stat(await write(name, content, mtime));
-    }
-    expect(after.ino).toBe(before.ino);
+    await rs.waitFor(async () => {
+      const after = await stat(await write(name, content, mtime));
+      expect(after.ino).toBe(before.ino);
+      expect(after.ctimeMs).not.toBe(before.ctimeMs);
+    });
   };
 
   it('should cache file', async () => {
@@ -103,8 +100,11 @@ describe('modern serve static file cache', () => {
     const body = rs.fn();
     const header = rs.fn();
 
-    await createStaticMiddleware({ assetPrefix: '', pwd: dir })(
-      { req: { path: '/bundles/empty.js' }, header, body } as any,
+    const middleware = createStaticMiddleware({ assetPrefix: '', pwd: dir });
+    await middleware(
+      { req: { path: '/bundles/empty.js' }, header, body } as Parameters<
+        typeof middleware
+      >[0],
       next,
     );
 
