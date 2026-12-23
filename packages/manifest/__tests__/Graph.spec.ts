@@ -31,6 +31,7 @@ const EnhancedPlugin = process
 it.each([
   'exposes',
   'native-shared',
+  'native-shared-eager',
   'enhanced-shared',
   'enhanced-prefix',
   'enhanced-exact',
@@ -42,7 +43,7 @@ it.each([
     const prefix = mode === 'enhanced-prefix';
     const exact = mode === 'enhanced-exact';
     const shared = mode.includes('shared') || prefix || exact;
-    const native = mode === 'native-shared';
+    const native = mode.startsWith('native-shared');
     const withCss = mode === 'enhanced-shared';
     try {
       if (mode === 'remotes') {
@@ -116,6 +117,7 @@ it.each([
                     './shared.js': {
                       version: '1.0.0',
                       requiredVersion: '^1.0.0',
+                      eager: mode === 'native-shared-eager',
                     },
                   }
                 : {},
@@ -217,6 +219,15 @@ it.each([
         expect(stats.exposes).toHaveLength(1);
         expect(stats.exposes[0].assets.js.sync.length).toBeGreaterThan(0);
         expect(stats.shared).toHaveLength(shared ? 1 : 0);
+        if (native) {
+          expect(stats.shared[0]).not.toHaveProperty('layer');
+          expect(stats.shared[0].assets.js.sync).not.toHaveLength(0);
+          expect(manifest.shared).toHaveLength(1);
+          expect(manifest.shared[0]).not.toHaveProperty('layer');
+          expect(manifest.shared[0].assets.js.sync).toEqual(
+            stats.shared[0].assets.js.sync,
+          );
+        }
         if (mode === 'remotes')
           expect(stats.remotes).toContainEqual(
             expect.objectContaining({ usedIn: ['src/consumer.js'] }),
