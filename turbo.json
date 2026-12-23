@@ -39,6 +39,7 @@
       "outputs": ["dist/**", "build/**", "out/**", "lib/**"]
     },
     "lint": {
+      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/.eslintrc.json"],
       "outputs": []
     },
     "@module-federation/manifest#test": {
