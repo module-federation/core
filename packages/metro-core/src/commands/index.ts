@@ -2,6 +2,7 @@ import bundleFederatedHost, { bundleFederatedHostOptions } from './bundle-host';
 import bundleFederatedRemote, {
   bundleFederatedRemoteOptions,
 } from './bundle-remote';
+import { loadExpoEnv } from './utils/expo';
 import loadMetroConfig from './utils/load-metro-config';
 
 export {
@@ -9,6 +10,7 @@ export {
   bundleFederatedHostOptions,
   bundleFederatedRemote,
   bundleFederatedRemoteOptions,
+  loadExpoEnv,
   loadMetroConfig,
 };
 
@@ -17,6 +19,7 @@ export default {
   bundleFederatedHostOptions,
   bundleFederatedRemote,
   bundleFederatedRemoteOptions,
+  loadExpoEnv,
   loadMetroConfig,
 };
 

@@ -1,0 +1,10 @@
+appId: ${APP_ID}
+---
+# A PID alone does not mean UIKit can handle a deep link. Wait for Go's native
+# SDK 58 home UI without clearing its data or opening the tested project.
+# https://github.com/expo/expo/blob/7899c7dee6175b335fe6cb0238651442c1cfddf9/apps/expo-go/ios/Client/SwiftUI/Views/DevServersSection.swift
+- launchApp:
+    clearState: false
+- extendedWaitUntil:
+    visible: 'DEVELOPMENT SERVERS'
+    timeout: 120000

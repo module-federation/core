@@ -97,7 +97,8 @@ it.each([
       }
       await writeFile(
         path.join(directory, 'host.js'),
-        `Promise.all([${variants.map(([name]) => `import("./bootstrap-${name}.js").then(m => m.default)`).join(',')}]).then(window.complete, window.fail);`,
+        `window.declaredShareScopes = __webpack_require__.federation.declaredShareScopes;
+        Promise.all([${variants.map(([name]) => `import("./bootstrap-${name}.js").then(m => m.default)`).join(',')}]).then(window.complete, window.fail);`,
       );
       for (const [role, bundler] of [
         ['remote', remoteBundler],
@@ -386,6 +387,16 @@ it.each([
         });
         window = browser.window;
       }).finally(() => clearTimeout(timeout));
+      expect(
+        (window as Window & { declaredShareScopes?: string[] })
+          .declaredShareScopes,
+      ).toEqual(
+        layered
+          ? separateScopes
+            ? ['client', 'default', 'server']
+            : ['default']
+          : undefined,
+      );
       expect(result).toEqual(
         variants.map(([, layer]) => ({
           remote: { source: 'host', layer: layer ?? 'default' },

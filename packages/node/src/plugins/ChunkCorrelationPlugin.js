@@ -405,7 +405,6 @@ class FederationStatsPlugin {
     const federationPlugins = compiler.options.plugins?.filter(
       (plugin) =>
         [
-          'NextFederationPlugin',
           'UniversalFederationPlugin',
           'NodeFederationPlugin',
           'ModuleFederationPlugin',

@@ -101,11 +101,8 @@ class FederationRuntimeModule extends RuntimeModule {
         this.initOptionsWithoutShared,
       ),
       ...(scopes
-        ? [`${federationGlobal}.shareScopeDispatch = 'declared';`]
-        : []),
-      ...(scopes?.length
         ? [
-            `${federationGlobal}.additionalShareScopeKeys = ${JSON.stringify(scopes)};`,
+            `${federationGlobal}.declaredShareScopes = ${JSON.stringify(scopes)};`,
           ]
         : []),
     ]);
