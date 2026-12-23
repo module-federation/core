@@ -12,7 +12,7 @@ import {
   RUNTIME_013,
   runtimeDescMap,
 } from '@module-federation/error-codes';
-import { Options, Remote, ResourceLoadInitiator } from '../../type';
+import { Options, Remote, RemoteInfo, ResourceLoadInitiator } from '../../type';
 import {
   isRemoteInfoWithEntry,
   error,
@@ -29,6 +29,7 @@ import {
 } from '../../global';
 import { PluginSystem, AsyncHook, AsyncWaterfallHook } from '../../utils/hooks';
 import { ModuleFederation } from '../../core';
+import { RemoteRegistration } from '../../remote/registration';
 
 export function getGlobalRemoteInfo(
   moduleInfo: Remote,
@@ -70,6 +71,10 @@ export function getGlobalRemoteInfo(
     }),
   };
 }
+
+const loadsInErrorHook = new WeakSet<Promise<ModuleInfo>>();
+// Loads whose manifest is an errorLoadRemote fallback.
+const recoveredLoads = new WeakSet<Promise<ModuleInfo>>();
 
 export class SnapshotHandler {
   loadingHostSnapshot: Promise<GlobalModuleInfo | void> | null = null;
@@ -154,10 +159,12 @@ export class SnapshotHandler {
   // eslint-disable-next-line max-lines-per-function
   async loadRemoteSnapshotInfo({
     moduleInfo,
+    remoteInfo,
     id,
     initiator = 'loadRemote',
   }: {
     moduleInfo: Remote;
+    remoteInfo?: RemoteInfo;
     id?: string;
     initiator?: ResourceLoadInitiator;
   }):
@@ -263,11 +270,19 @@ export class SnapshotHandler {
         id: id || moduleInfo.name,
       });
       mSnapshot = await loading;
-      // The host may have registered this URL again while the request was pending.
-      gSnapshot =
-        this.manifestLoading[manifestUrl] === loading
-          ? setGlobalSnapshotInfoByModuleInfo(snapshotKey, mSnapshot)
-          : getGlobalSnapshot();
+      if (this.manifestLoading[manifestUrl] === loading) {
+        gSnapshot = setGlobalSnapshotInfoByModuleInfo(snapshotKey, mSnapshot);
+      } else {
+        // A late fallback must not become the module that a retry uses. A fetched
+        // manifest only loses its slot when a remote with this URL is registered
+        // again, possibly by another host, so this registration keeps its module.
+        if (remoteInfo && recoveredLoads.has(loading))
+          RemoteRegistration.of(remoteInfo)?.isolateAttempt(
+            remoteInfo,
+            loading,
+          );
+        gSnapshot = getGlobalSnapshot();
+      }
     }
 
     await this.hooks.lifecycle.afterLoadSnapshot.emit({
@@ -296,6 +311,8 @@ export class SnapshotHandler {
     manifestUrl: string,
     moduleInfo: Remote,
     clearLoading: () => void,
+    setInErrorHook: (inErrorHook: boolean) => void,
+    setRecovered: () => void,
     resourceOptions?: {
       initiator: ResourceLoadInitiator;
       id: string;
@@ -348,20 +365,24 @@ export class SnapshotHandler {
         manifestJson = (await res.json()) as Manifest;
       } catch (err) {
         loadError = err;
-        manifestJson =
-          (await this.HostInstance.remoteHandler.hooks.lifecycle.errorLoadRemote.emit(
-            {
-              id: manifestUrl,
-              error: err,
-              from: 'runtime',
-              lifecycle: 'afterResolve',
-              remote: remoteInfo,
-              origin: this.HostInstance,
-            },
-          )) as Manifest | undefined;
+        setInErrorHook(true);
+        try {
+          manifestJson =
+            (await this.HostInstance.remoteHandler.hooks.lifecycle.errorLoadRemote.emit(
+              {
+                id: manifestUrl,
+                error: err,
+                from: 'runtime',
+                lifecycle: 'afterResolve',
+                remote: remoteInfo,
+                origin: this.HostInstance,
+              },
+            )) as Manifest | undefined;
+        } finally {
+          setInErrorHook(false);
+        }
 
         if (!manifestJson) {
-          // Error observers may retry before this attempt has settled.
           clearLoading();
           await this.hooks.lifecycle.afterLoadManifest.emit({
             manifestUrl,
@@ -384,6 +405,7 @@ export class SnapshotHandler {
           );
         }
         recovered = true;
+        setRecovered();
       }
 
       const missingRequiredFields = [
@@ -452,7 +474,7 @@ export class SnapshotHandler {
     },
   ): Promise<ModuleInfo> {
     const cached = this.manifestLoading[manifestUrl];
-    if (cached) {
+    if (cached && !loadsInErrorHook.has(cached)) {
       return cached;
     }
 
@@ -462,12 +484,19 @@ export class SnapshotHandler {
         delete this.manifestLoading[manifestUrl];
       }
     };
+    const setInErrorHook = (inErrorHook: boolean) => {
+      if (inErrorHook) loadsInErrorHook.add(loading);
+      else loadsInErrorHook.delete(loading);
+    };
+    const setRecovered = () => recoveredLoads.add(loading);
 
     const asyncLoadProcess = async () => {
       const manifestJson = await this.getManifestJson(
         manifestUrl,
         moduleInfo,
         clearLoading,
+        setInErrorHook,
+        setRecovered,
         resourceOptions,
       );
       let remoteSnapshot: ModuleInfo;
