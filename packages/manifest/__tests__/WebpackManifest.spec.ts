@@ -4,19 +4,6 @@ import path from 'node:path';
 import type { Configuration, Stats } from 'webpack';
 import { StatsPlugin } from '../src/StatsPlugin';
 
-// The graph collector has no public switch. Wrap it so a build can run the
-// stats reader instead, and so a test can check which reader produced a row.
-jest.mock('../src/collectGraph', () => {
-  const actual = jest.requireActual('../src/collectGraph');
-  return { ...actual, collectGraph: jest.fn(actual.collectGraph) };
-});
-const { collectGraph: actualCollectGraph } = jest.requireActual(
-  '../src/collectGraph',
-);
-const collectGraph: jest.Mock = jest.requireMock(
-  '../src/collectGraph',
-).collectGraph;
-
 const nodeRequire = process
   .getBuiltinModule('module')
   .createRequire(__filename);
@@ -37,9 +24,6 @@ type Fixture = {
   federation: Options;
   // What the manifest must contain, taken from the Rspack fixture's assertions.
   check: (manifest: Manifest) => void;
-  // Turns the graph manifest into the one the stats reader emits, for the
-  // cases the stats reader gets wrong.
-  statsReader?: (manifest: Manifest) => void;
   webpack?: (directory: string) => Configuration;
   plugins?: (directory: string) => unknown[];
 };
@@ -48,11 +32,6 @@ const noAssets = () => ({
   js: { sync: [], async: [] },
   css: { sync: [], async: [] },
 });
-// The stats reader finds expose chunks by chunk name, so an expose without a
-// `name` gets no assets.
-const unnamedExpose = (manifest: Manifest) => {
-  manifest.exposes[0].assets = noAssets();
-};
 const row = (rows: Row[], name: string) =>
   rows.find((item) => item.name === name)!;
 const names = (rows: Row[]) => rows.map((item) => item.name).sort();
@@ -191,7 +170,6 @@ const provideSharedFixtures: Fixture[] = [
     expect(assets.css.sync).toEqual([`${chunk}.css`]);
     expect(names(manifest.shared)).toEqual(request ? [request] : []);
   },
-  statsReader: index < 3 ? undefined : unnamedExpose,
   plugins: (directory) =>
     request
       ? [
@@ -258,8 +236,8 @@ const prefixSingletonFixtures: Fixture[] = [
     },
     check: (manifest) => {
       expect(manifest.exposes[0].assets.js.sync).toEqual(['module_js.js']);
-      // Neither reader knows the version of a share that has no fallback
-      // and no exact `requiredVersion`, so neither emits a row for it.
+      // The version of a share that has no fallback and no exact
+      // `requiredVersion` is unknown, so it has no row.
       expect(names(manifest.shared)).toEqual(
         consumeOnly
           ? []
@@ -288,20 +266,14 @@ const prefixSingletonFixtures: Fixture[] = [
           '@default/lib/Child': true,
         });
     },
-    statsReader: unnamedExpose,
   };
 });
 
 const requiredVersionFixtures: Fixture[] = [
-  {
-    shareKey: 'shared (custom)',
-    shareScope: 'default',
-    version: '1.2.3',
-    statsReaderDropsShare: true,
-  },
+  { shareKey: 'shared (custom)', shareScope: 'default', version: '1.2.3' },
   { shareKey: '@scope/shared', shareScope: 'team = beta', version: '1.2.3' },
   { shareKey: 'shared', shareScope: 'default', version: false as const },
-].map(({ shareKey, shareScope, version, statsReaderDropsShare }, index) => ({
+].map(({ shareKey, shareScope, version }, index) => ({
   name: `manifest-required-version-range ${index}`,
   files: {
     'package.json': pkg('manifest-required-version-range', '1.0.0', {
@@ -348,12 +320,6 @@ const requiredVersionFixtures: Fixture[] = [
     });
     for (const shared of manifest.shared)
       expect(shared.id).toBe(`container${index}:${shared.name}`);
-  },
-  statsReader: (manifest) => {
-    unnamedExpose(manifest);
-    if (statsReaderDropsShare)
-      manifest.shared = manifest.shared.filter(({ name }) => name !== shareKey);
-    if (version === false) row(manifest.shared, shareKey).version = 'false';
   },
 }));
 
@@ -613,22 +579,8 @@ const fixtures: Fixture[] = [
   },
 ];
 
-// The two readers visit modules in a different order, so compare rows by id.
-const sorted = (manifest: Manifest): Manifest => {
-  const by = (key: (item: Row) => string) => (a: Row, b: Row) =>
-    key(a).localeCompare(key(b));
-  return {
-    ...manifest,
-    exposes: [...manifest.exposes].sort(by((item) => item.id)),
-    shared: [...manifest.shared].sort(by((item) => item.id)),
-    remotes: [...manifest.remotes].sort(
-      by((item) => `${item.alias} ${item.moduleName}`),
-    ),
-  };
-};
-
 async function writeFixture(files: Files): Promise<string> {
-  const directory = await mkdtemp(path.join(__dirname, 'mf-parity-'));
+  const directory = await mkdtemp(path.join(__dirname, 'mf-webpack-'));
   for (const [file, source] of Object.entries(files)) {
     const target = path.join(directory, file);
     await mkdir(path.dirname(target), { recursive: true });
@@ -640,10 +592,9 @@ async function writeFixture(files: Files): Promise<string> {
 async function emit(
   fixture: Fixture,
   directory: string,
-  reader: 'graph' | 'stats',
   manifest: Options = {},
 ) {
-  const output = path.join(directory, `dist-${reader}`);
+  const output = path.join(directory, 'dist');
   const options = {
     library: { type: 'commonjs-module' },
     dts: false as const,
@@ -676,10 +627,6 @@ async function emit(
   new StatsPlugin(options, { pluginVersion: 'test', bundler: 'webpack' }).apply(
     compiler,
   );
-  collectGraph.mockClear();
-  collectGraph.mockImplementation(
-    reader === 'graph' ? actualCollectGraph : () => undefined,
-  );
   await new Promise<Stats>((resolve, reject) => {
     compiler.run((error: Error | null, stats: Stats) =>
       compiler.close((closeError: Error | null) => {
@@ -689,11 +636,6 @@ async function emit(
       }),
     );
   });
-  const analyzed = !options.manifest.disableAssetsAnalyze;
-  expect(collectGraph).toHaveBeenCalledTimes(analyzed ? 1 : 0);
-  // A graph build must not fall back to the stats reader without saying so.
-  if (analyzed && reader === 'graph')
-    expect(collectGraph.mock.results[0].value).toBeDefined();
   const read = async (file: string) =>
     JSON.parse(await readFile(path.join(output, file), 'utf8'));
   return {
@@ -702,8 +644,6 @@ async function emit(
   };
 }
 
-afterAll(() => collectGraph.mockImplementation(actualCollectGraph));
-
 describe.each(fixtures)('$name', (fixture) => {
   let directory: string;
   beforeAll(async () => {
@@ -711,13 +651,9 @@ describe.each(fixtures)('$name', (fixture) => {
   });
   afterAll(() => rm(directory, { recursive: true, force: true }));
 
-  it('emits the expected manifest from the graph and from the stats reader', async () => {
-    const graph = await emit(fixture, directory, 'graph');
-    const stats = await emit(fixture, directory, 'stats');
-    fixture.check(graph.manifest);
-    const expected = structuredClone(graph.manifest);
-    fixture.statsReader?.(expected);
-    expect(sorted(stats.manifest)).toEqual(sorted(expected));
+  it('emits the expected manifest', async () => {
+    const { manifest } = await emit(fixture, directory);
+    fixture.check(manifest);
   }, 60000);
 
   it('emits what `additionalData` changes', async () => {
@@ -726,7 +662,7 @@ describe.each(fixtures)('$name', (fixture) => {
       stats.exposes[0].assets.js.sync.push('added-by-additional-data.js');
       return stats;
     });
-    const { stats, manifest } = await emit(fixture, directory, 'graph', {
+    const { stats, manifest } = await emit(fixture, directory, {
       additionalData,
     });
     expect(additionalData).toHaveBeenCalledTimes(1);

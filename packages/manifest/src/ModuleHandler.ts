@@ -267,9 +267,12 @@ export const getShareItem = ({
   };
 };
 
+/**
+ * Collect manifest rows from Rspack stats. Rspack does not expose shared module
+ * fields to JavaScript, so read its identifiers. Webpack uses `collectGraph`.
+ */
 class ModuleHandler {
   private _options: moduleFederationPlugin.ModuleFederationPluginOptions;
-  private _bundler: 'webpack' | 'rspack' = 'webpack';
   private _modules: StatsModule[];
   private _moduleLayers = new Map<string, string | undefined>();
   private _exposedModuleLayers = new Map<string, Set<string | undefined>>();
@@ -282,7 +285,6 @@ class ModuleHandler {
   constructor(
     options: moduleFederationPlugin.ModuleFederationPluginOptions,
     modules: StatsModule[],
-    { bundler }: { bundler: 'webpack' | 'rspack' },
   ) {
     this._options = options;
     this._modules = modules;
@@ -299,7 +301,6 @@ class ModuleHandler {
         }
       }
     }
-    this._bundler = bundler;
 
     this._containerManager = new ContainerManager();
     this._containerManager.init(options);
@@ -312,41 +313,17 @@ class ModuleHandler {
     );
   }
 
-  get isRspack(): boolean {
-    return this._bundler === 'rspack';
-  }
-
   private _handleSharedModule(
     mod: StatsModule,
     sharedMap: ShareMap,
     exposesMap: ExposeMap,
   ) {
-    const { identifier, moduleType } = mod;
+    const { identifier } = mod;
     if (!identifier) {
       return;
     }
 
-    // Webpack's readable name separates the version from the request, while
-    // the opaque provider identifier may join them with `|`.
-    const sharedIdentifier =
-      moduleType === 'provide-module' &&
-      !this.isRspack &&
-      !identifier.includes(' [identity:') &&
-      mod.name?.startsWith('provide shared module ')
-        ? mod.name
-        : identifier;
-    const scopeTokenIndex = sharedIdentifier.startsWith('provide module ')
-      ? 2
-      : 3;
-
-    const sharedManagerNormalizedOptions =
-      this._sharedManager.normalizedOptions;
-
-    const identity = getSharedIdentity(
-      sharedIdentifier,
-      scopeTokenIndex,
-      mod.layer,
-    );
+    const identity = getSharedIdentity(identifier);
     const layered =
       identity.layer !== undefined || Array.isArray(identity.shareScope);
     const sharedKey = (name: string) =>
@@ -379,19 +356,10 @@ class ModuleHandler {
 
       const importers = [
         { name: issuerName, identifier: mod.issuer },
-        ...(reasons || []).map(
-          ({
-            resolvedModule,
-            moduleName,
-            resolvedModuleIdentifier,
-            moduleIdentifier,
-          }) => ({
-            name: this.isRspack ? moduleName : resolvedModule,
-            identifier: this.isRspack
-              ? moduleIdentifier
-              : resolvedModuleIdentifier,
-          }),
-        ),
+        ...(reasons || []).map(({ moduleName, moduleIdentifier }) => ({
+          name: moduleName,
+          identifier: moduleIdentifier,
+        })),
       ];
       for (const [exposeKey, expose] of Object.entries(exposesMap)) {
         const imports = this._exposeImports.get(exposeKey) || [];
@@ -456,69 +424,14 @@ class ModuleHandler {
       };
     };
 
-    if (moduleType === 'provide-module') {
-      // identifier(rspack)  = provide shared module (default) react@18.2.0 = /temp/node_modules/react/index.js
-      // identifier(webpack) = provide module (default) react@18.2.0 = /temp/node_modules/react/index.js
-      // A layered share inserts ` (layer)` after the scope in both bundlers.
-      const { tokens } = splitSharedIdentifier(
-        sharedIdentifier,
-        scopeTokenIndex,
-      );
-      const nameAndVersion = tokens[scopeTokenIndex + 1];
-
-      const { name, version } = parseResolvedIdentifier(nameAndVersion);
-
-      if (name && version) {
-        initShared(name, version);
-        collectRelationshipMap(mod, name);
-      }
-    }
-
-    if (moduleType === 'consume-shared-module') {
-      // identifier(rspack)  = consume shared module (default) lodash/get@^4.17.21 (strict) (fallback: /temp/node_modules/lodash/get.js)
-      // identifier(webpack) = consume-shared-module|default|react-dom|!=1.8...2...0|false|/temp/node_modules/react-dom/index.js|true|false|<layer>
-      // A layered rspack share inserts ` (layer)` after the scope.
-      const data = this.isRspack
-        ? splitSharedIdentifier(identifier, 3).tokens
-        : identifier.split('|');
-
-      let pkgName = '';
-      let pkgVersion = '';
-
-      if (this.isRspack) {
-        const nameAndVersion = data[4];
-        const res = parseResolvedIdentifier(nameAndVersion);
-        pkgName = res.name;
-        pkgVersion = res.version;
-      } else {
-        pkgName = data[2];
-        const pkgVersionRange = data[3];
-        pkgVersion = '';
-        if (pkgVersionRange.startsWith('=')) {
-          pkgVersion = data[3].replace('=', '');
-        } else {
-          if (sharedManagerNormalizedOptions[pkgName]) {
-            pkgVersion = sharedManagerNormalizedOptions[pkgName].version;
-          } else {
-            const fullPkgName = pkgName.split('/').slice(0, -1).join('/');
-            // pkgName: react-dom/
-            if (sharedManagerNormalizedOptions[`${fullPkgName}/`]) {
-              if (sharedManagerNormalizedOptions[fullPkgName]) {
-                pkgVersion =
-                  sharedManagerNormalizedOptions[fullPkgName].version;
-              } else {
-                pkgVersion =
-                  sharedManagerNormalizedOptions[`${fullPkgName}/`].version;
-              }
-            }
-          }
-        }
-      }
-
-      if (pkgName && pkgVersion) {
-        initShared(pkgName, pkgVersion);
-        collectRelationshipMap(mod, pkgName);
-      }
+    // provide shared module (default) react@18.2.0 = /temp/node_modules/react/index.js
+    // consume shared module (default) lodash/get@^4.17.21 (strict) (fallback: /temp/node_modules/lodash/get.js)
+    // A layered share inserts ` (layer)` after the scope.
+    const { tokens } = splitSharedIdentifier(identifier);
+    const { name, version } = parseResolvedIdentifier(tokens[4]);
+    if (name && version) {
+      initShared(name, version);
+      collectRelationshipMap(mod, name);
     }
   }
 
@@ -569,13 +482,11 @@ class ModuleHandler {
       remotesConsumerMap[nameForCondition] = remote;
     }
     if (reasons) {
-      reasons.forEach(({ userRequest, resolvedModule, moduleName }) => {
-        let exposeModName = this.isRspack ? moduleName : resolvedModule;
-
-        if (userRequest && exposeModName && remotesConsumerMap[userRequest]) {
+      reasons.forEach(({ userRequest, moduleName }) => {
+        if (userRequest && moduleName && remotesConsumerMap[userRequest]) {
           // @ts-ignore to deduplicate
           remotesConsumerMap[userRequest].usedIn.add(
-            exposeModName.replace('./', ''),
+            moduleName.replace('./', ''),
           );
         }
       });

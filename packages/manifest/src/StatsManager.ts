@@ -394,18 +394,16 @@ class StatsManager {
         return stats;
       }
 
-      const graph =
-        this._bundler === 'webpack'
-          ? collectGraph(compilation, {
-              name: name!,
-              exposes: this._containerManager.containerPluginExposesOptions,
-              shared: this._sharedManager.normalizedOptions,
-              remotes: this._remoteManager.normalizedOptions,
-            })
-          : undefined;
-
-      if (graph) {
-        Object.assign(stats, graph);
+      if (this._bundler === 'webpack') {
+        Object.assign(
+          stats,
+          collectGraph(compilation, {
+            name: name!,
+            exposes: this._containerManager.containerPluginExposesOptions,
+            shared: this._sharedManager.normalizedOptions,
+            remotes: this._remoteManager.normalizedOptions,
+          }),
+        );
       } else {
         const webpackStats = compilation.getStats().toJson({
           all: false,
@@ -418,13 +416,11 @@ class StatsManager {
           assets: false,
           chunks: false,
           reasons: true,
-          ...(this._bundler === 'webpack' ? { cached: true } : {}),
           cachedModules: true,
         });
         const moduleHandler = new ModuleHandler(
           this._options,
           webpackStats.modules || [],
-          { bundler: this._bundler },
         );
         const { remotes, exposesMap, sharedMap } = moduleHandler.collect();
         const entryPointNames = [...compilation.entrypoints.keys()];

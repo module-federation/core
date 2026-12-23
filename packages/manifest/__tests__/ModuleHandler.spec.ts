@@ -121,7 +121,6 @@ describe('splitSharedIdentifier', () => {
     expect(
       splitSharedIdentifier(
         'provide shared module (default) (server) react@19.0.0 = /react.js',
-        3,
       ),
     ).toEqual({
       tokens: [
@@ -135,28 +134,12 @@ describe('splitSharedIdentifier', () => {
       ],
       layer: 'server',
     });
-    expect(
-      splitSharedIdentifier(
-        'provide module (default) (client) react@19.0.0 = /react.js',
-        2,
-      ),
-    ).toEqual({
-      tokens: [
-        'provide',
-        'module',
-        '(default)',
-        'react@19.0.0',
-        '=',
-        '/react.js',
-      ],
-      layer: 'client',
-    });
   });
 
   it('leaves unlayered identifiers untouched', () => {
     const identifier =
       'consume shared module (default) lodash/get@^4.17.21 (strict) (fallback: /get.js)';
-    expect(splitSharedIdentifier(identifier, 3)).toEqual({
+    expect(splitSharedIdentifier(identifier)).toEqual({
       tokens: identifier.split(' '),
     });
   });
@@ -165,7 +148,6 @@ describe('splitSharedIdentifier', () => {
     expect(
       splitSharedIdentifier(
         'provide shared module (custom scope) pkg@2.0.0 = ./shared.js',
-        3,
       ),
     ).toEqual({
       tokens: [
@@ -180,12 +162,12 @@ describe('splitSharedIdentifier', () => {
     });
     expect(
       splitSharedIdentifier(
-        'provide module (custom scope) (server) pkg@2.0.0 = /shared.js',
-        2,
+        'provide shared module (custom scope) (server) pkg@2.0.0 = /shared.js',
       ),
     ).toEqual({
       tokens: [
         'provide',
+        'shared',
         'module',
         '(custom scope)',
         'pkg@2.0.0',
@@ -199,20 +181,16 @@ describe('splitSharedIdentifier', () => {
 
 describe('ModuleHandler', () => {
   describe('shared identifiers', () => {
-    const collectShared = (
-      bundler: 'webpack' | 'rspack',
-      modules: StatsModule[],
-    ) => {
+    const collectShared = (modules: StatsModule[]) => {
       const moduleHandler = new ModuleHandler(
         { name: 'host', exposes: { './Button': './src/Button.tsx' } },
         modules,
-        { bundler },
       );
       return moduleHandler.collect().sharedMap;
     };
 
     it('reads rspack identifiers with and without a layer segment', () => {
-      const sharedMap = collectShared('rspack', [
+      const sharedMap = collectShared([
         {
           moduleType: 'provide-module',
           identifier:
@@ -240,114 +218,13 @@ describe('ModuleHandler', () => {
         Object.values(sharedMap).find((shared) => shared.name === 'lodash/get'),
       ).toMatchObject({ version: '4.17.21' });
     });
-
-    it('reads webpack provide identifiers with a layer segment', () => {
-      const sharedMap = collectShared('webpack', [
-        {
-          moduleType: 'provide-module',
-          identifier:
-            'provide module (default) (server) react@19.0.0 = /node_modules/react/index.js',
-          layer: 'server',
-        },
-        {
-          moduleType: 'consume-shared-module',
-          identifier:
-            'consume-shared-module|default|react-dom|=19.0.0|false|/node_modules/react-dom/index.js|true|false|server',
-          layer: 'server',
-        },
-      ]);
-
-      expect(
-        Object.values(sharedMap).find((shared) => shared.name === 'react'),
-      ).toMatchObject({ version: '19.0.0', layer: 'server' });
-      expect(
-        Object.values(sharedMap).find((shared) => shared.name === 'react-dom'),
-      ).toMatchObject({ version: '19.0.0', layer: 'server' });
-    });
-
-    describe.each([false, true])('native webpack eager=%s', (eager) => {
-      it.each([null, undefined])('keeps layer %s unlayered', (layer) => {
-        const consume: StatsModule = {
-          moduleType: 'consume-shared-module',
-          identifier: `consume-shared-module|default|shared|=1.0.0|false|/app/shared.js|false|${eager}`,
-          name: `consume shared module (default) shared@=1.0.0 (fallback: /app/shared.js)${eager ? ' (eager)' : ''}`,
-          layer,
-        };
-        const sharedMap = collectShared('webpack', [
-          {
-            moduleType: 'provide-module',
-            identifier:
-              'provide module (default) shared@1.0.0 = /app/shared.js',
-            layer,
-          },
-          consume,
-        ]);
-
-        expect(Object.keys(sharedMap)).toEqual(['shared']);
-        expect(sharedMap.shared).toMatchObject({
-          id: 'host:shared',
-          name: 'shared',
-          version: '1.0.0',
-        });
-        expect(sharedMap.shared).not.toHaveProperty('layer');
-
-        // Direct and re-exported fallbacks must use the same asset-map key.
-        const fallbacks: StatsModule[] = [
-          { issuerName: consume.name, chunks: [1] },
-          { reasons: [{ moduleName: consume.name }], chunks: [2] },
-        ];
-        for (const fallback of fallbacks) {
-          expect(
-            getSharedModules({ modules: [consume, fallback] }, [consume]),
-          ).toEqual([['shared', fallback]]);
-        }
-      });
-    });
-
-    it.each([
-      'server',
-      '',
-      'false',
-      'true',
-      'null',
-      'undefined',
-      'server|browser',
-    ])('preserves the enhanced stats layer %j exactly', (layer) => {
-      const sharedMap = collectShared('webpack', [
-        {
-          moduleType: 'consume-shared-module',
-          identifier: `consume-shared-module|default|react|=19.0.0|false|/node_modules/react/index.js|true|false|${layer}`,
-          layer,
-        },
-      ]);
-
-      expect(Object.values(sharedMap)).toEqual([
-        expect.objectContaining({ name: 'react', layer }),
-      ]);
-    });
-
-    it('keeps enhanced shares without a stats layer unlayered', () => {
-      const sharedMap = collectShared('webpack', [
-        {
-          moduleType: 'consume-shared-module',
-          identifier:
-            'consume-shared-module|default|react|=19.0.0|false|/node_modules/react/index.js|true|false|undefined',
-          layer: null,
-        },
-      ]);
-
-      expect(Object.keys(sharedMap)).toEqual(['react']);
-      expect(sharedMap.react).not.toHaveProperty('layer');
-    });
   });
 
   describe('container identifiers', () => {
     const collectExposes = (identifier: string) => {
-      const moduleHandler = new ModuleHandler(
-        { name: 'test-app' },
-        [{ identifier } as StatsModule],
-        { bundler: 'rspack' },
-      );
+      const moduleHandler = new ModuleHandler({ name: 'test-app' }, [
+        { identifier } as StatsModule,
+      ]);
       return moduleHandler.collect().exposesMap;
     };
 
@@ -372,7 +249,6 @@ describe('ModuleHandler', () => {
             identifier: 'container entry (default) [[1,2],[3]]',
           } as StatsModule,
         ],
-        { bundler: 'rspack' },
       );
 
       const { exposesMap } = moduleHandler.collect();
@@ -389,9 +265,7 @@ describe('ModuleHandler', () => {
       },
     } as const;
 
-    const moduleHandler = new ModuleHandler(options, [], {
-      bundler: 'webpack',
-    });
+    const moduleHandler = new ModuleHandler(options, []);
 
     const { exposesMap } = moduleHandler.collect();
 
@@ -414,9 +288,7 @@ describe('ModuleHandler', () => {
       } as StatsModule,
     ];
 
-    const moduleHandler = new ModuleHandler(options, modules, {
-      bundler: 'webpack',
-    });
+    const moduleHandler = new ModuleHandler(options, modules);
 
     const { exposesMap } = moduleHandler.collect();
 
@@ -446,9 +318,6 @@ describe('ModuleHandler', () => {
     const moduleHandler = new ModuleHandler(
       options as unknown as moduleFederationPlugin.ModuleFederationPluginOptions,
       modules,
-      {
-        bundler: 'webpack',
-      },
     );
 
     const { exposesMap } = moduleHandler.collect();
@@ -477,7 +346,6 @@ describe('ModuleHandler', () => {
           },
         },
         modules,
-        { bundler },
       );
 
       const { remotes } = moduleHandler.collect();
@@ -504,9 +372,7 @@ describe('layered manifest regressions', () => {
         identifier: name,
         moduleType: 'consume-shared-module',
       } as StatsModule;
-      const handler = new ModuleHandler({ name: 'host' }, [shared], {
-        bundler: 'rspack',
-      });
+      const handler = new ModuleHandler({ name: 'host' }, [shared]);
       expect(Object.values(handler.collect().sharedMap)[0].version).toBe(
         '19.0.0',
       );
@@ -542,9 +408,7 @@ describe('layered manifest regressions', () => {
         },
       ];
       if (reverse) modules.reverse();
-      const handler = new ModuleHandler({ name: 'host', exposes }, modules, {
-        bundler: 'rspack',
-      });
+      const handler = new ModuleHandler({ name: 'host', exposes }, modules);
       const { exposesMap, sharedMap } = handler.collect();
       expect(Object.keys(exposesMap)).toEqual(['./Server', './Client']);
       expect(exposesMap['./Server'].requires).toEqual(['react']);
@@ -558,17 +422,15 @@ it('decodes native ordered scope identities with UTF-8 lengths', () => {
   const component = (value: string) => `${Buffer.byteLength(value)}:${value}`;
   const key = `${component(`m2:${component('server scope')}${component('default')}`)}l${component('服务端')}${component('react')}`;
   const identifier = `provide shared module (server scope|default) (服务端) react@19.0.0 = /react.js [identity:${key}]`;
-  expect(getSharedIdentity(identifier, 3)).toEqual({
+  expect(getSharedIdentity(identifier)).toEqual({
     key,
     name: 'react',
     layer: '服务端',
     shareScope: ['server scope', 'default'],
   });
-  const { sharedMap } = new ModuleHandler(
-    { name: 'host' },
-    [{ identifier, moduleType: 'provide-module' }],
-    { bundler: 'rspack' },
-  ).collect();
+  const { sharedMap } = new ModuleHandler({ name: 'host' }, [
+    { identifier, moduleType: 'provide-module' },
+  ]).collect();
   expect(sharedMap[key]).toMatchObject({
     id: `host:shared:${key}`,
     name: 'react',
@@ -581,11 +443,9 @@ it('decodes native ordered scope identities with UTF-8 lengths', () => {
 it('reads space-containing share keys from the structural identity suffix', () => {
   const key = '10:s7:defaultl9:服务端4:b) c';
   const identifier = `provide shared module (default) (服务端) b) c@19.0.0 = /first.js [identity:${key}]`;
-  const { sharedMap } = new ModuleHandler(
-    { name: 'host' },
-    [{ identifier, moduleType: 'provide-module' }],
-    { bundler: 'rspack' },
-  ).collect();
+  const { sharedMap } = new ModuleHandler({ name: 'host' }, [
+    { identifier, moduleType: 'provide-module' },
+  ]).collect();
   expect(sharedMap[key]).toMatchObject({
     name: 'b) c',
     version: '19.0.0',
@@ -626,7 +486,6 @@ it('attributes same-source aliases to the resolved importer layer', () => {
   const { exposesMap, sharedMap } = new ModuleHandler(
     { name: 'host' },
     modules,
-    { bundler: 'rspack' },
   ).collect();
   expect(exposesMap['./Server'].requires).toEqual(['react']);
   expect(exposesMap['./Client'].requires).toEqual([]);
@@ -655,7 +514,6 @@ it('uses the built expose layer when a rule overrides its configured layer', () 
   const { exposesMap, sharedMap } = new ModuleHandler(
     { name: 'host' },
     modules,
-    { bundler: 'rspack' },
   ).collect();
   expect(exposesMap['./Button'].requires).toEqual(['react']);
   expect([...sharedMap.react.usedIn]).toEqual(['./Button']);

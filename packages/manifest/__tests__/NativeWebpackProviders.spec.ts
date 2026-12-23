@@ -87,25 +87,6 @@ describe.each(compilers)(
           expect(artifact.shared).toEqual([expect.objectContaining(expected)]);
           expect(artifact.shared[0]).not.toHaveProperty('layer');
         }
-
-        // A provider's metadata must remain correct when a consumer for the
-        // same share is collected before or after it.
-        const consumer: StatsModule = {
-          moduleType: 'consume-shared-module',
-          identifier: `consume-shared-module|${shareScope}|${shareKey}|=1.0.0|false|undefined|false|false`,
-          layer: null,
-        };
-        for (const modules of [
-          [...providers, consumer],
-          [consumer, ...providers],
-        ]) {
-          const { sharedMap } = new ModuleHandler({ name: 'host' }, modules, {
-            bundler: 'webpack',
-          }).collect();
-          expect(Object.values(sharedMap)).toEqual([
-            expect.objectContaining(expected),
-          ]);
-        }
       } finally {
         await rm(directory, { recursive: true, force: true });
       }
@@ -113,61 +94,183 @@ describe.each(compilers)(
   },
 );
 
-it('keeps legacy webpack provider identifiers without readable stats names', () => {
-  const { sharedMap } = new ModuleHandler(
-    { name: 'host' },
+// Identifiers cannot represent these shares without ambiguity.
+it.each(
+  compilers.flatMap(([version, webpack]) =>
     [
-      {
-        moduleType: 'provide-module',
-        identifier:
-          'provide module (default) @scope/shared-value@1.0.0 = /node_modules/.pnpm/shared-value@1.0.0/node_modules/@scope/shared-value/index.js',
-      },
-    ],
-    { bundler: 'webpack' },
-  ).collect();
-  expect(sharedMap['@scope/shared-value']).toMatchObject({
-    id: 'host:@scope/shared-value',
-    name: '@scope/shared-value',
-    version: '1.0.0',
-  });
-});
+      ['shared (custom)', 'default'],
+      ['a) b@c', 'team | = (beta)'],
+      ['pkg [identity:7:s1:an3:pkg]', 'my scope'],
+    ].map(([shareKey, shareScope]) => ({
+      version,
+      webpack,
+      shareKey,
+      shareScope,
+    })),
+  ),
+)(
+  'native webpack $version emits share $shareKey in scope $shareScope',
+  async ({ webpack, shareKey, shareScope }) => {
+    const directory = await mkdtemp(path.join(__dirname, 'mf-provider-'));
+    try {
+      const request = path.join(directory, '(x) y@9.9.9', 'index.js');
+      await mkdir(path.dirname(request), { recursive: true });
+      await writeFile(request, 'module.exports = "shared";');
+      await writeFile(
+        path.join(directory, 'entry.js'),
+        `require(${JSON.stringify(request)});`,
+      );
+      const share = { shareKey, shareScope, version: '2.0.0' };
+      // The provided version wins over the version the consumer asks for.
+      const shared = { [request]: { ...share, requiredVersion: '=1.0.0' } };
+      const compiler = webpack({
+        context: directory,
+        mode: 'development',
+        entry: './entry.js',
+        output: { path: path.join(directory, 'dist'), publicPath: '/' },
+        plugins: [new webpack.sharing.SharePlugin({ shareScope, shared })],
+      });
+      new StatsPlugin(
+        { name: 'host', dts: false, shared },
+        { pluginVersion: 'test', bundler: 'webpack' },
+      ).apply(compiler);
+      await new Promise<void>((resolve, reject) => {
+        compiler.run((error, stats) => {
+          compiler.close((closeError) => {
+            if (error || closeError || !stats || stats.hasErrors())
+              reject(error ?? closeError ?? new Error(stats?.toString()));
+            else resolve();
+          });
+        });
+      });
+      for (const filename of ['mf-stats.json', 'mf-manifest.json']) {
+        const artifact = JSON.parse(
+          await readFile(path.join(directory, 'dist', filename), 'utf8'),
+        );
+        expect(artifact.shared).toEqual([
+          expect.objectContaining({
+            id: `host:${shareKey}`,
+            name: shareKey,
+            version: '2.0.0',
+            requiredVersion: '=1.0.0',
+            ...(shareScope !== 'default' ? { shareScope } : {}),
+          }),
+        ]);
+        expect(artifact.shared[0].assets.js.sync).not.toHaveLength(0);
+      }
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
+  },
+);
+
+// Webpack reads the range from package.json, so the plugin options do not have
+// it. Without a fallback, an exact range is the only source of a version.
+it.each(
+  compilers.flatMap(([version, webpack]) =>
+    [
+      ['1.2.3', ['1.2.3']],
+      ['=1.2.3', ['1.2.3']],
+      ['^1.2.3', []],
+    ].map(([range, versions]) => ({ version, webpack, range, versions })),
+  ),
+)(
+  'native webpack $version emits a share without a fallback for $range',
+  async ({ webpack, range, versions }) => {
+    const directory = await mkdtemp(path.join(__dirname, 'mf-consumer-'));
+    try {
+      await writeFile(
+        path.join(directory, 'package.json'),
+        JSON.stringify({ name: 'app', dependencies: { missing: range } }),
+      );
+      await writeFile(path.join(directory, 'entry.js'), 'require("missing");');
+      const shared = { missing: { import: false as const } };
+      const compiler = webpack({
+        context: directory,
+        mode: 'development',
+        entry: './entry.js',
+        output: { path: path.join(directory, 'dist'), publicPath: '/' },
+        plugins: [new webpack.sharing.SharePlugin({ shared })],
+      });
+      new StatsPlugin(
+        { name: 'host', dts: false, shared },
+        { pluginVersion: 'test', bundler: 'webpack' },
+      ).apply(compiler);
+      await new Promise<void>((resolve, reject) => {
+        compiler.run((error, stats) => {
+          compiler.close((closeError) => {
+            if (error || closeError || !stats || stats.hasErrors())
+              reject(error ?? closeError ?? new Error(stats?.toString()));
+            else resolve();
+          });
+        });
+      });
+      const { shared: rows } = JSON.parse(
+        await readFile(path.join(directory, 'dist/mf-stats.json'), 'utf8'),
+      );
+      expect(rows.map((row: { version: string }) => row.version)).toEqual(
+        versions,
+      );
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
+  },
+);
+
+it.each(compilers)(
+  'fails when native webpack %s changes its shared module fields',
+  async (version, webpack) => {
+    const directory = await mkdtemp(path.join(__dirname, 'mf-provider-'));
+    try {
+      const request = path.join(directory, 'index.js');
+      await writeFile(request, 'module.exports = "shared";');
+      const compiler = webpack({
+        context: directory,
+        mode: 'development',
+        entry: request,
+        output: { path: path.join(directory, 'dist'), publicPath: '/' },
+        plugins: [
+          new webpack.sharing.ProvideSharedPlugin({
+            provides: { [request]: { shareKey: 'pkg', version: '1.0.0' } },
+          }),
+        ],
+      });
+      compiler.hooks.compilation.tap('test', (compilation) => {
+        compilation.hooks.afterCodeGeneration.tap('test', () => {
+          for (const module of compilation.modules)
+            if (module.type === 'provide-module')
+              Reflect.deleteProperty(module, '_name');
+        });
+      });
+      new StatsPlugin(
+        { name: 'host', dts: false },
+        { pluginVersion: 'test', bundler: 'webpack' },
+      ).apply(compiler);
+      await expect(
+        new Promise<void>((resolve, reject) => {
+          compiler.run((error) => {
+            compiler.close(() => (error ? reject(error) : resolve()));
+          });
+        }),
+      ).rejects.toThrow(
+        `Cannot read shared module metadata from webpack ${version}: provide module (default)`,
+      );
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
+  },
+);
 
 it.each([
   {
-    name: 'a readable 5.112-style provider name',
-    module: {
-      moduleType: 'provide-module',
-      identifier:
-        'provide shared module (custom scope) pkg@2.0.0 = /abs/shared.js',
-      name: 'provide shared module (custom scope) pkg@2.0.0 = ./shared.js',
-    },
-    expected: {
-      name: 'pkg',
-      version: '2.0.0',
-      shareScope: 'custom scope',
-    },
+    name: 'a provider',
+    identifier: 'provide shared module (custom scope) pkg@2.0.0 = /shared.js',
+    expected: { name: 'pkg', version: '2.0.0', shareScope: 'custom scope' },
   },
   {
-    name: 'a legacy provider identifier',
-    module: {
-      moduleType: 'provide-module',
-      identifier: 'provide module (custom scope) pkg@2.0.0 = /abs/shared.js',
-    },
-    expected: {
-      name: 'pkg',
-      version: '2.0.0',
-      shareScope: 'custom scope',
-    },
-  },
-  {
-    name: 'a custom scope with a layer',
-    module: {
-      moduleType: 'provide-module',
-      identifier:
-        'provide shared module (custom scope) (server) pkg@2.0.0 = /abs/shared.js',
-      name: 'provide shared module (custom scope) (server) pkg@2.0.0 = ./shared.js',
-      layer: 'server',
-    },
+    name: 'a provider with a layer',
+    identifier:
+      'provide shared module (custom scope) (server) pkg@2.0.0 = /shared.js',
     expected: {
       name: 'pkg',
       version: '2.0.0',
@@ -176,53 +279,26 @@ it.each([
     },
   },
 ])(
-  'parses $name when the share scope contains spaces',
-  ({ module, expected }) => {
-    const { sharedMap } = new ModuleHandler({ name: 'host' }, [module], {
-      bundler: 'webpack',
-    }).collect();
-
-    expect(Object.values(sharedMap)).toHaveLength(1);
-    expect(Object.values(sharedMap)[0]).toMatchObject(expected);
+  'parses $name when the Rspack share scope contains spaces',
+  ({ identifier, expected }) => {
+    const { sharedMap } = new ModuleHandler({ name: 'host' }, [
+      { moduleType: 'provide-module', identifier },
+    ]).collect();
+    expect(Object.values(sharedMap)).toEqual([
+      expect.objectContaining(expected),
+    ]);
   },
 );
 
-it('keeps enhanced provider layers from readable stats names', () => {
-  const { sharedMap } = new ModuleHandler(
-    { name: 'host' },
-    [
-      {
-        moduleType: 'provide-module',
-        identifier:
-          'provide module (default) (server) shared-value@1.0.0 = /shared.js',
-        name: 'provide shared module (default) (server) shared-value@1.0.0 = ./shared.js',
-        layer: 'server',
-      },
-    ],
-    { bundler: 'webpack' },
-  ).collect();
-  expect(Object.values(sharedMap)).toEqual([
-    expect.objectContaining({
-      name: 'shared-value',
-      version: '1.0.0',
-      layer: 'server',
-    }),
-  ]);
-});
-
 it('keeps Rspack structural identities when readable stats names are present', () => {
   const key = '10:s7:defaultl9:服务端4:b) c';
-  const { sharedMap } = new ModuleHandler(
-    { name: 'host' },
-    [
-      {
-        moduleType: 'provide-module',
-        identifier: `provide shared module (default) (服务端) b) c@1.0.0 = /shared.js [identity:${key}]`,
-        name: 'provide shared module (default) (服务端) b) c@1.0.0 = ./shared.js',
-      },
-    ],
-    { bundler: 'rspack' },
-  ).collect();
+  const { sharedMap } = new ModuleHandler({ name: 'host' }, [
+    {
+      moduleType: 'provide-module',
+      identifier: `provide shared module (default) (服务端) b) c@1.0.0 = /shared.js [identity:${key}]`,
+      name: 'provide shared module (default) (服务端) b) c@1.0.0 = ./shared.js',
+    },
+  ]).collect();
   expect(sharedMap[key]).toMatchObject({
     id: `host:shared:${key}`,
     name: 'b) c',
@@ -231,27 +307,24 @@ it('keeps Rspack structural identities when readable stats names are present', (
   });
 });
 
-it('records the provided version when a consumer requires a different one', () => {
+it('records the Rspack provider version when a consumer requires a different one', () => {
   const provider = {
     moduleType: 'provide-module',
-    identifier: 'provide module (default) pkg@2.0.0|./shared.js',
-    name: 'provide shared module (default) pkg@2.0.0 = ./shared.js',
-    layer: null,
+    identifier: 'provide shared module (default) pkg@2.0.0 = ./shared.js',
   };
   const consumer = {
     moduleType: 'consume-shared-module',
     identifier:
-      'consume-shared-module|default|pkg|=1.0.0|true|/virtual/shared.js|false|false',
-    name: 'consume shared module (default) pkg@=1.0.0 (strict) (fallback: ./shared.js)',
-    layer: null,
+      'consume shared module (default) pkg@=1.0.0 (strict) (fallback: ./shared.js)',
   };
   for (const modules of [
     [provider, consumer],
     [consumer, provider],
   ]) {
-    const { sharedMap } = new ModuleHandler({ name: 'host' }, modules, {
-      bundler: 'webpack',
-    }).collect();
+    const { sharedMap } = new ModuleHandler(
+      { name: 'host' },
+      modules,
+    ).collect();
     expect(Object.values(sharedMap)).toEqual([
       expect.objectContaining({ name: 'pkg', version: '2.0.0' }),
     ]);
@@ -260,16 +333,12 @@ it('records the provided version when a consumer requires a different one', () =
 
 it('keeps the Rspack structural name when the scope contains an equals sign', () => {
   const key = '15:s11:team = betal6:server4:b) c';
-  const { sharedMap } = new ModuleHandler(
-    { name: 'host' },
-    [
-      {
-        moduleType: 'provide-module',
-        identifier: `provide shared module (team = beta) (server) b) c@2.0.0 = /pkg.js [identity:${key}]`,
-      },
-    ],
-    { bundler: 'rspack' },
-  ).collect();
+  const { sharedMap } = new ModuleHandler({ name: 'host' }, [
+    {
+      moduleType: 'provide-module',
+      identifier: `provide shared module (team = beta) (server) b) c@2.0.0 = /pkg.js [identity:${key}]`,
+    },
+  ]).collect();
   expect(sharedMap[key]).toMatchObject({
     name: 'b) c',
     version: '2.0.0',
