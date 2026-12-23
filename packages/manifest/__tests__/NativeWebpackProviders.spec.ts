@@ -217,6 +217,63 @@ it.each(
   },
 );
 
+// `pkg/` cannot be resolved, so only the `pkg` options know the version.
+it.each(compilers)(
+  'native webpack %s versions a prefix share without a fallback from its package',
+  async (_version, webpack) => {
+    const directory = await mkdtemp(path.join(__dirname, 'mf-prefix-'));
+    try {
+      await writeFile(
+        path.join(directory, 'entry.js'),
+        'require("@scope/pkg/a"); require("@scope/pkg/nested/b"); require("other/c");',
+      );
+      const packageEntry = path.join(directory, 'pkg/index.js');
+      await mkdir(path.dirname(packageEntry));
+      await writeFile(packageEntry, '');
+      await writeFile(
+        path.join(directory, 'pkg/package.json'),
+        JSON.stringify({ name: '@scope/pkg', version: '1.4.0' }),
+      );
+      const range = { import: false as const, requiredVersion: '^1.0.0' };
+      const shared = {
+        '@scope/pkg': { ...range, packageName: packageEntry },
+        '@scope/pkg/': { ...range, singleton: true },
+        'other/': range,
+      };
+      const compiler = webpack({
+        context: directory,
+        mode: 'development',
+        entry: './entry.js',
+        output: { path: path.join(directory, 'dist'), publicPath: '/' },
+        plugins: [new webpack.sharing.SharePlugin({ shared })],
+      });
+      new StatsPlugin(
+        { name: 'host', dts: false, shared },
+        { pluginVersion: 'test', bundler: 'webpack' },
+      ).apply(compiler);
+      await new Promise<void>((resolve, reject) => {
+        compiler.run((error, stats) => {
+          compiler.close((closeError) => {
+            if (error || closeError || !stats || stats.hasErrors())
+              reject(error ?? closeError ?? new Error(stats?.toString()));
+            else resolve();
+          });
+        });
+      });
+      const { shared: rows } = JSON.parse(
+        await readFile(path.join(directory, 'dist/mf-stats.json'), 'utf8'),
+      );
+      expect(rows).toEqual(
+        ['@scope/pkg/a', '@scope/pkg/nested/b'].map((name) =>
+          expect.objectContaining({ name, version: '1.4.0', singleton: true }),
+        ),
+      );
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
+  },
+);
+
 it.each(compilers)(
   'fails when native webpack %s changes its shared module fields',
   async (version, webpack) => {

@@ -106,10 +106,17 @@ export function collectGraph(
       typeof required === 'string' && required.startsWith('=')
         ? required.slice(1)
         : undefined;
+    // A prefix such as `react/` cannot be resolved to a version. Use the version
+    // of the package it belongs to when that is shared as well.
+    const packageName = name
+      .split('/')
+      .slice(0, name.startsWith('@') ? 2 : 1)
+      .join('/');
     const version =
       info.version ??
       exactVersion ??
       normalized?.version ??
+      (normalized && findSharedOptions(packageName, scope, layer)?.version) ??
       sharedMap[key]?.version;
     if (!version) continue;
     sharedKeys.set(module, key);
