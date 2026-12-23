@@ -111,11 +111,7 @@ export function getSharedIdentity(identifier: string) {
   return { key, name, layer, shareScope };
 }
 
-function getSharedModuleName(
-  name: string,
-  identifier?: string,
-  moduleLayer?: string | null,
-): string {
+function getSharedModuleName(name: string, identifier?: string): string {
   const identity = getSharedIdentity(
     identifier?.startsWith('consume shared module ') ? identifier : name,
   );
@@ -182,11 +178,7 @@ export function getSharedModules(
           if (sharedModule.name === module.issuerName) {
             entryContentModuleNames.push(sharedModule.name!);
             sum.push([
-              getSharedModuleName(
-                module.issuerName!,
-                sharedModule.identifier,
-                sharedModule.layer,
-              ),
+              getSharedModuleName(module.issuerName!, sharedModule.identifier),
               module,
             ]);
             return sum;
@@ -218,7 +210,6 @@ export function getSharedModules(
                     getSharedModuleName(
                       entryReExportModule.name!,
                       entryReExportModule.identifier,
-                      entryReExportModule.layer,
                     ),
                     module,
                   ]);
