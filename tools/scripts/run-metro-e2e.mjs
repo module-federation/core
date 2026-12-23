@@ -68,6 +68,7 @@ async function main() {
   serve[DETACHED_PROCESS_GROUP] = true;
 
   let serveExitInfo;
+  let serveShutdownSignal;
   let shutdownRequested = false;
   const serveExitPromise = new Promise((resolve, reject) => {
     serve.on('exit', (code, signal) => {
@@ -118,7 +119,11 @@ async function main() {
 
     let serveExitError = null;
     try {
-      await shutdownServe(serve, serveExitPromise);
+      await shutdownServe(serve, serveExitPromise, {
+        onSignal: (signal) => {
+          serveShutdownSignal = signal;
+        },
+      });
     } catch (error) {
       console.error('[metro-e2e] Serve command emitted error:', error);
       serveExitError = error;
@@ -129,7 +134,11 @@ async function main() {
     }
   }
 
-  if (!isExpectedServeExit(serveExitInfo)) {
+  if (
+    !isExpectedServeExit(serveExitInfo, {
+      shutdownSignal: serveShutdownSignal,
+    })
+  ) {
     throw new Error(
       `Metro serve command exited unexpectedly with ${formatExit(serveExitInfo)}`,
     );

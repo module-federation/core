@@ -30,17 +30,34 @@ export async function loadAndGetRemote(id) {
 }
 
 export async function loadRemoteToRegistry(id) {
-  const promise = loading[id];
-  if (promise) {
-    await promise;
-  } else {
-    registry[id] = {};
-    loading[id] = (async () => {
-      const remoteModule = await loadRemote(id);
-      cloneModule(remoteModule, registry[id]);
-    })();
-    await loading[id];
+  if (!loading[id]) {
+    // importers of a failed load hold this placeholder, so a retry fills it
+    const placeholder = (registry[id] ??= {});
+    let resolveLoad;
+    let rejectLoad;
+    const remoteLoad = new Promise((resolve, reject) => {
+      resolveLoad = resolve;
+      rejectLoad = reject;
+    });
+    // Publish the promise before calling loadRemote so reentrant hooks join it.
+    loading[id] = remoteLoad.then(
+      (remoteModule) => cloneModule(remoteModule, placeholder),
+      (error) => {
+        // Retry load failures, but keep namespace-copy failures cached: copying
+        // may already have published non-configurable exports.
+        delete loading[id];
+        throw error;
+      },
+    );
+    try {
+      // Select the runtime now; another container can initialize before the
+      // next microtask and change the instance used by the public API.
+      resolveLoad(loadRemote(id));
+    } catch (error) {
+      rejectLoad(error);
+    }
   }
+  await loading[id];
 }
 
 export function loadSharedToRegistry(id) {
