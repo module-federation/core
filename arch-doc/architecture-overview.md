@@ -55,7 +55,6 @@ graph TB
     end
 
     subgraph "Platform Adapters"
-        Next["@module-federation/nextjs-mf"]
         Node["@module-federation/node"]
         Modern["@module-federation/modern-js and modern-js-v3"]
         Bridge["@module-federation/bridge-react, bridge-react-webpack-plugin, bridge-vue3"]
@@ -97,7 +96,6 @@ graph TB
     Runtime --> Esbuild
     Runtime --> Metro
     Metro --> MetroAdapters
-    Enhanced --> Next
     Enhanced --> Node
     Enhanced --> Modern
     Bridge --> Modern
@@ -117,7 +115,6 @@ graph TB
     Rspress --> Website
     Esbuild --> Apps
     Metro --> Apps
-    Next --> Apps
     Node --> Apps
     Modern --> Apps
     Storybook --> Apps
@@ -134,7 +131,7 @@ The architecture docs use this package taxonomy as their shared map:
 - Foundation and legacy utilities: `sdk`, `error-codes`, `utilities`, `core`
 - Runtime contract: `runtime-core`, `runtime`, `webpack-bundler-runtime`, `runtime-tools`
 - Build integrations: `enhanced`, `rspack`, `rsbuild-plugin`, `rspress-plugin`, `esbuild`, `metro`, Metro adapter packages
-- Platform adapters: `nextjs-mf`, `node`, `modern-js`, bridge packages, `storybook-addon`, native federation packages
+- Platform adapters: `node`, `modern-js`, bridge packages, `storybook-addon`, native federation packages
 - Metadata and type tooling: `manifest`, `managers`, `dts-plugin`, `third-party-dts-extractor`, `typescript`, `cli`, `create-module-federation`
 - Observability and validation surfaces: runtime plugins, devtools, `apps/*`, `playground`, `website-new`, `treeshake-*`, release tooling, and `webpack/`
 
@@ -155,7 +152,7 @@ graph TB
 
     subgraph "Bundler Runtime Adapters"
         WebpackRuntime["@module-federation/webpack-bundler-runtime<br/>Webpack Runtime Bridge"]
-        OtherRuntimes["Platform Bridges<br/>Node, Next.js, Modern.js, Esbuild"]
+        OtherRuntimes["Platform Bridges<br/>Node, Modern.js, Esbuild"]
     end
 
     subgraph "Convenience APIs"
@@ -288,8 +285,7 @@ graph TB
 
 ### 7. Platform and Framework Layer
 
-#### **Next.js and Node**
-- `@module-federation/nextjs-mf` composes enhanced, node, runtime, runtime-core, sdk, and webpack-bundler-runtime to patch Next-specific webpack/runtime behavior.
+#### **Node**
 - `@module-federation/node` adapts federation to server execution with filesystem chunk loading, streaming target support, automatic public path handling, and universal federation plugins.
 
 #### **Modern.js, Rsbuild, Rspress, Esbuild, and Metro**
@@ -307,10 +303,10 @@ graph TB
 
 ## Tooling, Examples, and CI
 
-- **Workspace layout**: `pnpm-workspace.yaml` includes `packages/*`, `packages/bridge/*`, `packages/runtime-plugins/*`, `webpack`, `assemble-release-plan`, and nested app fixture groups under `apps/runtime-demo`, `apps/next-app-router`, `apps/modern-component-data-fetch`, `apps/modernjs-ssr`, `apps/shared-tree-shaking`, `apps/router-demo`, and `apps/manifest-demo`.
+- **Workspace layout**: `pnpm-workspace.yaml` includes `packages/*`, `packages/bridge/*`, `packages/runtime-plugins/*`, `webpack`, `assemble-release-plan`, and nested app fixture groups under `apps/runtime-demo`, `apps/modern-component-data-fetch`, `apps/modernjs-ssr`, `apps/shared-tree-shaking`, `apps/router-demo`, and `apps/manifest-demo`.
 - **Task graph**: `turbo.json` defines `build`, `test`, `lint`, e2e tasks, persistent serve/dev tasks, and package-specific overrides such as treeshake and website builds.
-- **CI parity**: `tools/scripts/ci-local.mjs` is the local entry point for workflow-shaped jobs such as package build/test, Metro, modern, runtime, manifest, Next, router, shared tree-shaking, devtools, bundle-size, and treeshake.
-- **Example coverage**: `apps/*` fixtures exercise Next pages/app router, runtime API, manifest providers, router demos, Modern SSR/data-fetch, Node remotes, Metro/React Native, Esbuild, Rsbuild/Rslib, shared tree shaking, Storybook, and the docs website.
+- **CI parity**: `tools/scripts/ci-local.mjs` is the local entry point for workflow-shaped jobs such as package build/test, Metro, modern, runtime, manifest, router, shared tree-shaking, devtools, bundle-size, and treeshake.
+- **Example coverage**: `apps/*` fixtures exercise runtime API, manifest providers, router demos, Modern SSR/data-fetch, Node remotes, Metro/React Native, Esbuild, Rsbuild/Rslib, shared tree shaking, Storybook, and the docs website.
 - **Release flow**: `.changeset/*`, `@changesets/assemble-release-plan`, `release.yml`, and `release-pull-request.yml` drive publish planning. Release tooling is architecture-relevant because package dependency edges decide dependent bumps.
 
 ## Dependency Structure and Risk Areas
@@ -320,7 +316,7 @@ Use TraceDecay or the package scripts to refresh coupling evidence before changi
 - `packages/runtime-core/src/remote/index.ts`, `packages/runtime-core/src/core.ts`, and `packages/runtime-core/src/plugins/snapshot/SnapshotHandler.ts` sit on the runtime loading path.
 - `packages/enhanced/src/lib/container/*`, `packages/enhanced/src/lib/sharing/*`, and `packages/webpack-bundler-runtime/src/*` are the webpack container/share integration core.
 - `packages/dts-plugin/src/core/lib/DTSManager.ts`, `packages/dts-plugin/src/server/broker/Broker.ts`, `packages/manifest/src/StatsManager.ts`, and `packages/manifest/src/utils.ts` form the metadata/type artifact path.
-- `packages/nextjs-mf/src/plugins/NextFederationPlugin/index.ts`, `packages/node/src/plugins/*`, `packages/metro-core/src/commands/bundle-remote/index.ts`, and `packages/metro-core/src/plugin/*` are platform integration hot paths.
+- `packages/node/src/plugins/*`, `packages/metro-core/src/commands/bundle-remote/index.ts`, and `packages/metro-core/src/plugin/*` are platform integration hot paths.
 
 When refreshed graph evidence reports cycles around runtime-core loading utilities, enhanced runtime/sharing utilities, bridge lazy data-fetch, manifest/observability snapshot generation, or treeshake services, treat those as coordination boundaries, not invitation points: new behavior should prefer existing handlers, managers, or plugins rather than adding another cross-layer import.
 
