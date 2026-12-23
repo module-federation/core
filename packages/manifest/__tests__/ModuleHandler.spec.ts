@@ -136,6 +136,28 @@ describe('splitSharedIdentifier', () => {
     });
   });
 
+  it.each(['a(b)', 'custom (b)', 'a)b'])(
+    'keeps the layer after the scope %s',
+    (scope) => {
+      expect(
+        splitSharedIdentifier(
+          `provide shared module (${scope}) (server) pkg@2.0.0 = /shared.js`,
+        ),
+      ).toEqual({
+        tokens: [
+          'provide',
+          'shared',
+          'module',
+          `(${scope})`,
+          'pkg@2.0.0',
+          '=',
+          '/shared.js',
+        ],
+        layer: 'server',
+      });
+    },
+  );
+
   it('leaves unlayered identifiers untouched', () => {
     const identifier =
       'consume shared module (default) lodash/get@^4.17.21 (strict) (fallback: /get.js)';
@@ -217,6 +239,25 @@ describe('ModuleHandler', () => {
       expect(
         Object.values(sharedMap).find((shared) => shared.name === 'lodash/get'),
       ).toMatchObject({ version: '4.17.21' });
+    });
+
+    it('keeps a layered share whose scope contains parentheses', () => {
+      const sharedMap = collectShared([
+        {
+          moduleType: 'provide-module',
+          identifier:
+            'provide shared module (a(b)) (server) pkg@2.0.0 = /shared.js',
+        },
+      ]);
+
+      expect(Object.values(sharedMap)).toEqual([
+        expect.objectContaining({
+          name: 'pkg',
+          version: '2.0.0',
+          shareScope: 'a(b)',
+          layer: 'server',
+        }),
+      ]);
     });
   });
 

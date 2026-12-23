@@ -54,7 +54,8 @@ export function splitSharedIdentifier(identifier: string): {
 } {
   const tokens = identifier.split(' ');
   const scopeAndRest = tokens.slice(3).join(' ');
-  const scope = scopeAndRest.match(/^\([^)]*\)(?= |$)/)?.[0];
+  // The scope may contain parentheses, so it ends at the first `)` before a space.
+  const scope = scopeAndRest.match(/^\([\s\S]*?\)(?= |$)/)?.[0];
   if (!scope) return { tokens };
   const rest = scopeAndRest.slice(scope.length + 1);
   const layered = rest.match(/^\((.*)\) (\S+@[\s\S]*)$/);
