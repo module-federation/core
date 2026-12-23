@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { ModuleFederationConfigNormalized } from '../types';
@@ -30,14 +31,27 @@ export function createBabelTransformer({
     remotes: federationConfig.remotes,
     shared: federationConfig.shared,
   };
-  const patches = [
-    enableInitializeCorePatching
-      ? '@module-federation/metro/babel-plugin/patch-initialize-core'
-      : undefined,
-    enableRuntimeRequirePatching
-      ? '@module-federation/metro/babel-plugin/patch-require'
-      : undefined,
-  ].filter(Boolean);
+  const enabledPatches = [
+    enableInitializeCorePatching && {
+      name: '@module-federation/metro/babel-plugin/patch-initialize-core',
+      path: require.resolve('../../babel-plugin/patch-initialize-core.js'),
+    },
+    enableRuntimeRequirePatching && {
+      name: '@module-federation/metro/babel-plugin/patch-require',
+      path: require.resolve('../../babel-plugin/patch-require.js'),
+    },
+  ].filter((patch) => !!patch);
+  const patches = enabledPatches.map((patch) => patch.name);
+
+  // Metro hashes the generated transformer, not the Babel plugins it applies.
+  // Include their sources so an upgrade invalidates modules they transformed.
+  const pluginsCacheKey = createHash('sha256');
+  for (const pluginPath of [
+    require.resolve('../../babel-plugin/index.js'),
+    ...enabledPatches.map((patch) => patch.path),
+  ]) {
+    pluginsCacheKey.update(fs.readFileSync(pluginPath));
+  }
 
   const babelTransformer = transformerTemplate
     .replaceAll('__BABEL_TRANSFORMER_PATH__', () =>
@@ -45,6 +59,9 @@ export function createBabelTransformer({
     )
     .replaceAll('__FEDERATION_OPTIONS__', () => JSON.stringify(pluginOptions))
     .replaceAll('__BABEL_PATCHES__', () => JSON.stringify(patches))
+    .replaceAll('__BABEL_PLUGINS_CACHE_KEY__', () =>
+      JSON.stringify(pluginsCacheKey.digest('hex')),
+    )
     .replaceAll('__SCRIPT_RUNTIME_PATCH_PATH__', () =>
       JSON.stringify(scriptRuntimePatchPath),
     );

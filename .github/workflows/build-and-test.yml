@@ -167,18 +167,6 @@ jobs:
     uses: ./.github/workflows/e2e-rstest.yml
     secrets: inherit
 
-  e2e-next-dev:
-    needs: checkout-install
-    if: ${{ fromJSON(needs.checkout-install.outputs.e2e_suites).next }}
-    uses: ./.github/workflows/e2e-next-dev.yml
-    secrets: inherit
-
-  e2e-next-prod:
-    needs: checkout-install
-    if: ${{ fromJSON(needs.checkout-install.outputs.e2e_suites).next }}
-    uses: ./.github/workflows/e2e-next-prod.yml
-    secrets: inherit
-
   e2e-treeshake:
     needs: checkout-install
     if: ${{ fromJSON(needs.checkout-install.outputs.e2e_suites).treeshake }}

@@ -1,7 +1,7 @@
 import { flushChunks, usedChunks } from '../utils/flush-chunks';
 
 const remoteEntry =
-  'https://cdn.example.com/_next/static/ssr/remoteEntry.js?token=test';
+  'https://cdn.example.com/assets/static/ssr/remoteEntry.js?token=test';
 
 const setKnownRemote = (
   remoteInfo: Record<string, string> = {},
@@ -90,14 +90,14 @@ describe('flushChunks', () => {
     usedChunks.add('shop/Card');
 
     await expect(flushChunks()).resolves.toEqual([
-      'https://cdn.example.com/_next/static/chunks/shared.js',
-      'https://cdn.example.com/_next/static/chunks/button.js',
-      'https://cdn.example.com/_next/static/css/button.css',
-      'https://cdn.example.com/_next/static/chunks/card.js',
+      'https://cdn.example.com/assets/static/chunks/shared.js',
+      'https://cdn.example.com/assets/static/chunks/button.js',
+      'https://cdn.example.com/assets/static/css/button.css',
+      'https://cdn.example.com/assets/static/chunks/card.js',
     ]);
     expect(global.fetch).toHaveBeenCalledTimes(1);
     expect(global.fetch).toHaveBeenCalledWith(
-      'https://cdn.example.com/_next/static/chunks/mf-manifest.json?token=test',
+      'https://cdn.example.com/assets/static/chunks/mf-manifest.json?token=test',
     );
     expect(usedChunks.size).toBe(0);
   });
@@ -209,8 +209,8 @@ describe('flushChunks', () => {
     usedChunks.add('shop/Card');
 
     await expect(flushChunks()).resolves.toEqual([
-      'https://cdn.example.com/_next/static/chunks/button.js',
-      'https://cdn.example.com/_next/static/chunks/card.js',
+      'https://cdn.example.com/assets/static/chunks/button.js',
+      'https://cdn.example.com/assets/static/chunks/card.js',
     ]);
     expect(global.fetch).toHaveBeenCalledTimes(1);
   });
@@ -247,8 +247,8 @@ describe('flushChunks', () => {
     usedChunks.add('shop/Card');
 
     await expect(flushChunks()).resolves.toEqual([
-      'https://cdn.example.com/_next/static/chunks/button.js',
-      'https://cdn.example.com/_next/static/chunks/card.js',
+      'https://cdn.example.com/assets/static/chunks/button.js',
+      'https://cdn.example.com/assets/static/chunks/card.js',
     ]);
     expect(global.fetch).toHaveBeenCalledTimes(2);
   });
@@ -284,7 +284,7 @@ describe('flushChunks', () => {
     usedChunks.add('shop/Button');
 
     await expect(flushChunks()).resolves.toEqual([
-      'https://cdn.example.com/_next/static/chunks/button.js',
+      'https://cdn.example.com/assets/static/chunks/button.js',
     ]);
     expect(global.fetch).toHaveBeenCalledTimes(2);
   });
@@ -306,11 +306,11 @@ describe('flushChunks', () => {
     usedChunks.add('shop/Button');
 
     await expect(flushChunks()).resolves.toEqual([
-      'https://cdn.example.com/_next/static/chunks/button.js',
+      'https://cdn.example.com/assets/static/chunks/button.js',
     ]);
     expect(global.fetch).toHaveBeenNthCalledWith(
       2,
-      'https://cdn.example.com/_next/static/chunks/federated-stats.json?token=test',
+      'https://cdn.example.com/assets/static/chunks/federated-stats.json?token=test',
     );
   });
 

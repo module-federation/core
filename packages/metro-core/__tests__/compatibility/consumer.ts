@@ -32,6 +32,7 @@ function readManifest(directory: string): Manifest {
 export const metroVersions = [
   { alias: 'metro-082', version: '0.82.5' },
   { alias: 'metro-087', version: '0.87.1' },
+  { alias: 'metro-088', version: '0.88.0' },
 ] as const;
 
 export function createMetroConsumer(

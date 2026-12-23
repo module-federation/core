@@ -181,8 +181,6 @@ pnpm run ci:local --only=<job>
   - `e2e-runtime`
   - `e2e-manifest`
   - `e2e-node`
-  - `e2e-next-dev`
-  - `e2e-next-prod`
   - `e2e-treeshake`
   - `e2e-modern-ssr`
   - `e2e-router`
