@@ -56,7 +56,10 @@ export function getRemoteModuleRegistryModule() {
 
 export function getRemoteHMRSetupModule() {
   const template = getModuleTemplate('remote-hmr.js');
-  return template;
+  return template.replaceAll(
+    '__HMR_URL_PARSER_PATH__',
+    JSON.stringify(toPosixPath(require.resolve('../modules/parseHmrUrl.ts'))),
+  );
 }
 
 function generateExposes(
@@ -139,6 +142,7 @@ function getSharedModuleEntry(name: string, options: ShareObject[string]) {
       singleton: options.singleton,
       eager: options.eager,
       requiredVersion: options.requiredVersion,
+      strictVersion: options.strictVersion,
     },
     get: options.eager
       ? '__GET_SYNC_PLACEHOLDER__'

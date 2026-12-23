@@ -4,7 +4,7 @@ Por lo general, los módulos remotos quieren encargarse por sí mismos de obtene
 
 En escenarios CSR, un remote puede simplemente llamar a `useEffect` dentro del componente para lanzar la petición. En escenarios SSR, en cambio, `useEffect` no se ejecuta en el servidor, así que el remote no puede obtener los datos en el servidor antes de renderizar.
 
-Los principales frameworks de SSR (Next.js, Remix, Modern.js, etc.) suelen ofrecer precarga de datos a nivel de ruta: cuando una ruta coincide, primero se ejecuta una función de carga de datos y esos datos se inyectan en el componente de la ruta correspondiente. Pero este mecanismo depende del router de cada framework, y los módulos expuestos por {props.name || 'Module Federation'} no forman parte del árbol de rutas del host, así que no se puede reutilizar directamente.
+Los principales frameworks de SSR (Remix, Modern.js, etc.) suelen ofrecer precarga de datos a nivel de ruta: cuando una ruta coincide, primero se ejecuta una función de carga de datos y esos datos se inyectan en el componente de la ruta correspondiente. Pero este mecanismo depende del router de cada framework, y los módulos expuestos por {props.name || 'Module Federation'} no forman parte del árbol de rutas del host, así que no se puede reutilizar directamente.
 
 Para resolverlo, {props.name || 'Module Federation'} ofrece capacidades de obtención de datos **a nivel de componente**, de modo que los desarrolladores puedan obtener datos y renderizar componentes en escenarios SSR.
 

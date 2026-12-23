@@ -1,0 +1,10 @@
+{
+  "package": "expo",
+  "version": "58.1.0",
+  "upstream": "https://github.com/expo/expo/pull/54315",
+  "upstreamCommit": "cbccce666e5afaa76ffdc516b78d395100881b30",
+  "sha256": {
+    "src/async-require/hmr.ts": "a33907792cd6cff5a4d8f63f8bcf0ea49172a632e32a106379589441d761ce49",
+    "build/async-require/hmr.js": "34b7d3e362bbe52aca0e9c68141759db4569935972824054d6aa14b79a89a26c"
+  }
+}

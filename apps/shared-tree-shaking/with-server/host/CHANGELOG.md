@@ -1,5 +1,23 @@
 # modernjs-ssr-nested-remote
 
+## 1.0.26
+
+### Patch Changes
+
+- @module-federation/modern-js-v3@2.9.7
+
+## 1.0.25
+
+### Patch Changes
+
+- @module-federation/modern-js-v3@2.9.6
+
+## 1.0.24
+
+### Patch Changes
+
+- @module-federation/modern-js-v3@2.9.5
+
 ## 1.0.23
 
 ### Patch Changes
