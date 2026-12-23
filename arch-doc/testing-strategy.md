@@ -14,7 +14,6 @@ Use `architecture-overview.md` for the canonical repo-wide package taxonomy. Thi
 | Runtime examples | `@module-federation/runtime` APIs and remote loading behavior. | `pnpm run ci:local --only=e2e-runtime`. |
 | Manifest examples | Webpack/Rspack manifest generation and consumption. | `pnpm run ci:local --only=e2e-manifest`. |
 | Metro examples | Metro resolver/serializer/manifest/React Native adapter behavior. | Metro package Turbo filters or the Metro local CI job. |
-| Next.js examples | `nextjs-mf` pages/app-router development and production paths. | `pnpm run ci:local --only=e2e-next-dev` and `--only=e2e-next-prod`. |
 | Modern/Rsbuild examples | Modern.js, Rsbuild, SSR, data-fetch, and router fixtures. | `e2e-modern`, `e2e-modern-ssr`, `e2e-router`, or matching app scripts. |
 | Shared tree shaking | Federated tree-shaking server/frontend behavior and runtime inference/server calculation modes. | `pnpm run ci:local --only=e2e-shared-tree-shaking` and `--only=e2e-treeshake`. |
 | Devtools and observability | Browser extension/devtools UI, runtime graph and safe post-message behavior. | `pnpm run ci:local --only=devtools` plus package tests. |

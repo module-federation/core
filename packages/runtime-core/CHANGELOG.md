@@ -1,5 +1,42 @@
 # @module-federation/runtime
 
+## 2.9.7
+
+### Patch Changes
+
+- @module-federation/sdk@2.9.7
+- @module-federation/error-codes@2.9.7
+
+## 2.9.6
+
+### Patch Changes
+
+- ba09a8c: Return the existing `false` miss result when an asynchronous shared-module load has no provider getter. A miss does not publish a loading promise or mark a provider loaded. Existing factories, pending acquisitions, and rejected getter promises retain their current behavior.
+- d9bff6d: Keep completion of a local shared-module fallback from replacing a newer compatible provider's factory or metadata while that provider is loading or already in use.
+  - @module-federation/sdk@2.9.6
+  - @module-federation/error-codes@2.9.6
+
+## 2.9.5
+
+### Patch Changes
+
+- d6cd24b: Initialize remotes in their declared share scopes when a build uses layered sharing and a scope list is involved. Layered containers can register providers in additional scopes supplied by the host. Unlayered builds keep the existing initialization behavior.
+- 394619a: Preserve resolveShare version-map replacement and provider layers during registration. Match full shared fallbacks by scope, layer and version, and keep Webpack fallback bundles and manifest entries distinct across these identities, including filesystem cache restores.
+
+  Prefer the exact scalar or ordered scope for full fallbacks. Disambiguate default snapshot rows from other scopes when choosing secondary entries and preload assets, without changing legacy snapshots that omit scope metadata. Bundlers can detect these capabilities through `bundlerRuntime.supportsSharedIdentity`.
+
+- 394619a: Preserve same-scope, same-version shared layer variants during runtime registration, selection, remote replacement, and snapshot asset matching. Keep unlayered share-scope entries compatible with older runtimes; layered requests prefer an exact layer and use an unlayered provider only when the requested layer is absent.
+
+  Keep shared-scope initialization compatible with the native Lynx bytecode parser.
+
+  Register packages and versions as own entries without reusing inherited properties on share scopes.
+
+- Updated dependencies [394619a]
+- Updated dependencies [5c54699]
+- Updated dependencies [394619a]
+  - @module-federation/sdk@2.9.5
+  - @module-federation/error-codes@2.9.5
+
 ## 2.9.4
 
 ### Patch Changes
