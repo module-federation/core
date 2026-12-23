@@ -73,6 +73,8 @@ export function getGlobalRemoteInfo(
 }
 
 const loadsInErrorHook = new WeakSet<Promise<ModuleInfo>>();
+// Loads whose manifest is an errorLoadRemote fallback.
+const recoveredLoads = new WeakSet<Promise<ModuleInfo>>();
 
 export class SnapshotHandler {
   loadingHostSnapshot: Promise<GlobalModuleInfo | void> | null = null;
@@ -271,7 +273,10 @@ export class SnapshotHandler {
       if (this.manifestLoading[manifestUrl] === loading) {
         gSnapshot = setGlobalSnapshotInfoByModuleInfo(snapshotKey, mSnapshot);
       } else {
-        if (remoteInfo)
+        // A late fallback must not become the module that a retry uses. A fetched
+        // manifest only loses its slot when a remote with this URL is registered
+        // again, possibly by another host, so this registration keeps its module.
+        if (remoteInfo && recoveredLoads.has(loading))
           RemoteRegistration.of(remoteInfo)?.isolateAttempt(
             remoteInfo,
             loading,
@@ -307,6 +312,7 @@ export class SnapshotHandler {
     moduleInfo: Remote,
     clearLoading: () => void,
     setInErrorHook: (inErrorHook: boolean) => void,
+    setRecovered: () => void,
     resourceOptions?: {
       initiator: ResourceLoadInitiator;
       id: string;
@@ -399,6 +405,7 @@ export class SnapshotHandler {
           );
         }
         recovered = true;
+        setRecovered();
       }
 
       const missingRequiredFields = [
@@ -481,6 +488,7 @@ export class SnapshotHandler {
       if (inErrorHook) loadsInErrorHook.add(loading);
       else loadsInErrorHook.delete(loading);
     };
+    const setRecovered = () => recoveredLoads.add(loading);
 
     const asyncLoadProcess = async () => {
       const manifestJson = await this.getManifestJson(
@@ -488,6 +496,7 @@ export class SnapshotHandler {
         moduleInfo,
         clearLoading,
         setInErrorHook,
+        setRecovered,
         resourceOptions,
       );
       let remoteSnapshot: ModuleInfo;

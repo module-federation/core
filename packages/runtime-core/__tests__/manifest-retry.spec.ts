@@ -521,6 +521,113 @@ describe('manifest loading retry', () => {
     }
   }, 3000);
 
+  it.each(['settles', 'is still pending'] as const)(
+    'initializes a remote once when another host registers its manifest again and the next load starts after the first %s',
+    async (firstLoad) => {
+      const remote = await serveManifest({
+        status: 200,
+        body: JSON.stringify(manifest()),
+      });
+      const blocked = deferred();
+      const release = deferred();
+      let manifests = 0;
+      let containers = 0;
+      const host = new ModuleFederation({
+        name: 'sharedManifestHost',
+        remotes: [{ name: remoteName, entry: remote.url }],
+        plugins: [
+          {
+            name: 'stateful-container',
+            async afterLoadManifest() {
+              if (!manifests++) {
+                blocked.resolve();
+                await release.promise;
+              }
+            },
+            loadEntry() {
+              const container = ++containers;
+              return { init() {}, get: () => () => ({ container }) };
+            },
+          },
+        ],
+      });
+      const otherHost = createHost(remote.url, [], 'otherManifest');
+      const first = host.loadRemote(remoteId);
+      try {
+        await Promise.race([blocked.promise, first]);
+        otherHost.registerRemotes(
+          [{ name: 'otherManifest', entry: remote.url }],
+          { force: true },
+        );
+        let next: Promise<unknown> | undefined;
+        if (firstLoad === 'is still pending') next = host.loadRemote(remoteId);
+        release.resolve();
+        const firstValue = await first;
+        next ??= host.loadRemote(remoteId);
+        expect([firstValue, await next]).toEqual([
+          { container: 1 },
+          { container: 1 },
+        ]);
+      } finally {
+        release.resolve();
+        await Promise.allSettled([first]);
+      }
+    },
+    3000,
+  );
+
+  it('keeps a retry cached instead of a late error fallback after another host registers the manifest again', async () => {
+    const remote = await serveManifest('disconnect');
+    const blocked = deferred();
+    const release = deferred();
+    const retryBlocked = deferred();
+    const releaseRetry = deferred();
+    const fallback = manifest();
+    fallback.metaData.remoteEntry.name = 'fallback-entry.js';
+    const host = createHost(remote.url, [
+      {
+        name: 'delayed-error-fallback',
+        async errorLoadRemote({ lifecycle, id }) {
+          if (lifecycle === 'afterResolve' && id === remote.url) {
+            blocked.resolve();
+            await release.promise;
+            return fallback;
+          }
+        },
+        async afterLoadManifest({ manifestJson }) {
+          if (manifestJson?.metaData.remoteEntry.name === 'remote-entry.js') {
+            retryBlocked.resolve();
+            await releaseRetry.promise;
+          }
+        },
+      },
+    ]);
+    const otherHost = createHost(remote.url, [], 'otherManifest');
+    const first = host.loadRemote(remoteId);
+    let retry: Promise<unknown> | undefined;
+    try {
+      await Promise.race([blocked.promise, first]);
+      otherHost.registerRemotes(
+        [{ name: 'otherManifest', entry: remote.url }],
+        { force: true },
+      );
+      retry = host.loadRemote(remoteId);
+      await Promise.race([retryBlocked.promise, retry]);
+      release.resolve();
+      await expect(first).resolves.toEqual({
+        ...loaded,
+        entry: '/fallback-entry.js',
+      });
+      releaseRetry.resolve();
+      await expect(retry).resolves.toEqual(loaded);
+      await expect(host.loadRemote(remoteId)).resolves.toEqual(loaded);
+    } finally {
+      release.resolve();
+      releaseRetry.resolve();
+      await Promise.allSettled([first, retry]);
+    }
+  }, 3000);
+
   it.each(['invalid JSON', '{}'])(
     'allows a manifest error observer to await a retry after receiving %s',
     async (body) => {
