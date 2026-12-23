@@ -318,6 +318,35 @@ it.each(compilers)(
   },
 );
 
+it.each([
+  {
+    name: 'a provider',
+    identifier: 'provide shared module (custom scope) pkg@2.0.0 = /shared.js',
+    expected: { name: 'pkg', version: '2.0.0', shareScope: 'custom scope' },
+  },
+  {
+    name: 'a provider with a layer',
+    identifier:
+      'provide shared module (custom scope) (server) pkg@2.0.0 = /shared.js',
+    expected: {
+      name: 'pkg',
+      version: '2.0.0',
+      shareScope: 'custom scope',
+      layer: 'server',
+    },
+  },
+])(
+  'parses $name when the Rspack share scope contains spaces',
+  ({ identifier, expected }) => {
+    const { sharedMap } = new ModuleHandler({ name: 'host' }, [
+      { moduleType: 'provide-module', identifier },
+    ]).collect();
+    expect(Object.values(sharedMap)).toEqual([
+      expect.objectContaining(expected),
+    ]);
+  },
+);
+
 it('keeps Rspack structural identities when readable stats names are present', () => {
   const key = '10:s7:defaultl9:服务端4:b) c';
   const { sharedMap } = new ModuleHandler({ name: 'host' }, [
@@ -357,4 +386,20 @@ it('records the Rspack provider version when a consumer requires a different one
       expect.objectContaining({ name: 'pkg', version: '2.0.0' }),
     ]);
   }
+});
+
+it('keeps the Rspack structural name when the scope contains an equals sign', () => {
+  const key = '15:s11:team = betal6:server4:b) c';
+  const { sharedMap } = new ModuleHandler({ name: 'host' }, [
+    {
+      moduleType: 'provide-module',
+      identifier: `provide shared module (team = beta) (server) b) c@2.0.0 = /pkg.js [identity:${key}]`,
+    },
+  ]).collect();
+  expect(sharedMap[key]).toMatchObject({
+    name: 'b) c',
+    version: '2.0.0',
+    shareScope: 'team = beta',
+    layer: 'server',
+  });
 });
