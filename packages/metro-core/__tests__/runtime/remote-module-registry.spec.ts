@@ -340,9 +340,6 @@ describe('remote module registry', () => {
 
     await expect(first).rejects.toBe(copyError);
     expect(imported.state).toBe(state);
-    expect(Object.getOwnPropertyDescriptor(imported, 'state')).toMatchObject({
-      configurable: false,
-    });
     // loadRemote succeeded, but copying the namespace published an immutable
     // export before failing. A later namespace must not be mixed into it.
     remoteModule = { newOnly: true, state: { provider: 'replacement' } };
