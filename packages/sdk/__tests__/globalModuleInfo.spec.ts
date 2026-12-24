@@ -1,0 +1,743 @@
+import {
+  parseModuleInfoKey,
+  isVersionedModuleKey,
+  getLoadedGlobalModuleInfo,
+  mergeGlobalModuleInfo,
+  type FederationGlobalLike,
+} from '../src';
+
+function createVmokLikeGlobalModuleInfo(): Record<string, unknown> {
+  return {
+    extendInfos: {
+      region: 'cn',
+      overrides: {},
+      grayscale: 3,
+      dynamicModulesInfo: {
+        '@goofy-deploy-vmok-explore/app1': {
+          version: '1.0.66',
+          alias: 'goofy-app1',
+        },
+        '@vmok-e2e/ssr-remote': {
+          version: 'deploy_channel',
+          alias: 'ssr-remote-demo',
+        },
+      },
+    },
+    'app:@vmok-e2e/edenx-demo-app1': {
+      consumerList: [],
+      buildVersion: '1.0.0.7344',
+      version: '0.0.7005',
+      globalName: '__VMOK_@vmok-e2e/edenx-demo-app1:1.0.0.7344__',
+      remoteEntry: 'vmok-remote-entry.0494d678.js',
+      remoteEntryType: 'global',
+      publicPath: '//cdn.example.com/edenx-demo-app1/',
+      netType: 'INTRANET',
+      remotesInfo: {
+        'app:@vmok-e2e/edenx-demo-app2': {
+          moduleSource: 'static-module',
+          matchedVersion: '0.0.6635',
+        },
+        'app:@goofy-deploy-vmok-explore/app2': {
+          moduleSource: 'dynamic-module',
+          name: '@goofy-deploy-vmok-explore/app2',
+          matchedVersion: 'deploy_channel',
+          alias: 'goofy-app2',
+        },
+        'app:@goofy-deploy-vmok-explore/app3': {
+          moduleSource: 'dynamic-module',
+          name: '@goofy-deploy-vmok-explore/app3',
+          matchedVersion: 'deploy_channel',
+          alias: 'goofy-app3',
+        },
+        'app:@goofy-deploy-vmok-explore/app1': {
+          moduleSource: 'dynamic-module',
+          name: '@goofy-deploy-vmok-explore/app1',
+          matchedVersion: '1.0.66',
+          alias: 'goofy-app1',
+        },
+        'app:@vmok-e2e/ssr-remote': {
+          moduleSource: 'dynamic-module',
+          name: '@vmok-e2e/ssr-remote',
+          matchedVersion: 'deploy_channel',
+          alias: 'ssr-remote-demo',
+        },
+      },
+      shared: [{ sharedName: 'react', version: '18.3.1' }],
+      modules: [{ moduleName: '.', modulePath: '.' }],
+    },
+    'app:@vmok-e2e/ssr-remote:deploy_channel': {
+      buildVersion: '1.0.0.2255',
+      version: 'deploy_channel',
+      globalName: '__VMOK_@vmok-e2e/ssr-remote:1.0.0.2255__',
+      remoteEntry: 'vmok-remote-entry.8269250c.js',
+      ssrRemoteEntry: 'vmok-remote-entry.8c2af51d.js',
+      remoteEntryType: 'global',
+      publicPath: '//cdn.example.com/ssr-remote/',
+      remotesInfo: {},
+      shared: [{ sharedName: 'react', version: '18.3.1' }],
+      modules: [{ moduleName: 'Image', modulePath: './Image' }],
+      netType: 'INTRANET',
+      projectId: 54275,
+      realVersion: '0.0.3049',
+    },
+    'app:@goofy-deploy-vmok-explore/app3:deploy_channel': {
+      buildVersion: '1.0.0.137',
+      version: 'deploy_channel',
+      globalName: '__VMOK_@goofy-deploy-vmok-explore/app3:1.0.0.137__',
+      remoteEntry: 'vmok-remote-entry.98e36406.js',
+      remoteEntryType: 'global',
+      publicPath: '//cdn.example.com/app3/',
+      remotesInfo: {
+        'app:@goofy-deploy-vmok-explore/app2': {
+          moduleSource: 'static-module',
+          matchedVersion: '0.0.179',
+        },
+        'app:@goofy-deploy-vmok-explore/app1': {
+          moduleSource: 'static-module',
+          matchedVersion: '1.0.31',
+        },
+        'app:@vmok-e2e/edenx-demo-app2': {
+          moduleSource: 'dynamic-module',
+          name: '@vmok-e2e/edenx-demo-app2',
+          matchedVersion: '0.0.7534',
+          alias: 'edenx-demo-app2',
+        },
+      },
+      shared: [],
+      modules: [{ moduleName: 'card', modulePath: './card' }],
+      projectId: 60573,
+      realVersion: '0.1.3198',
+    },
+    'app:@goofy-deploy-vmok-explore/app2:deploy_channel': {
+      buildVersion: '1.0.0.85',
+      version: 'deploy_channel',
+      remoteEntry: 'vmok-remote-entry.bd8c426c.js',
+      remotesInfo: {},
+      modules: [{ moduleName: 'button', modulePath: './button' }],
+      realVersion: '0.4.178',
+    },
+    'app:@goofy-deploy-vmok-explore/app2:0.0.179': {
+      buildVersion: '1.0.0.68',
+      version: '0.0.179',
+      remoteEntry: 'vmok-remote-entry.8f5a0780.js',
+      remotesInfo: {},
+      modules: [{ moduleName: 'button', modulePath: './button' }],
+    },
+    'app:@goofy-deploy-vmok-explore/app1:1.0.31': {
+      buildVersion: '1.0.0.88',
+      version: '1.0.31',
+      remoteEntry: 'vmok-remote-entry.d25f0d1b.js',
+      remotesInfo: {},
+      modules: [{ moduleName: 'button', modulePath: './button' }],
+    },
+    'app:@goofy-deploy-vmok-explore/app1:1.0.66': {
+      buildVersion: '1.0.0.121',
+      version: '1.0.66',
+      remoteEntry: 'vmok-remote-entry.2fdb4ca7.js',
+      remotesInfo: {},
+      modules: [{ moduleName: 'button', modulePath: './button' }],
+    },
+    'app:@goofy-deploy-vmok-explore/app1:https://vmok-app1.example.com/vmok-manifest.json':
+      {
+        remoteEntry: 'https://vmok-app1.example.com/vmok-manifest.json',
+      },
+    'app:@vmok-e2e/edenx-demo-app2:0.0.6635': {
+      buildVersion: '1.0.0.7302',
+      version: '0.0.6635',
+      remoteEntry: 'vmok-remote-entry.624e1dd4.js',
+      remotesInfo: {},
+      modules: [{ moduleName: 'Button', modulePath: './Button' }],
+    },
+    'app:@vmok-e2e/edenx-demo-app2:0.0.7534': {
+      buildVersion: '1.0.0.8437',
+      version: '0.0.7534',
+      remoteEntry: 'vmok-remote-entry.c6e31405.js',
+      remotesInfo: {},
+      modules: [{ moduleName: 'Button', modulePath: './Button' }],
+    },
+  };
+}
+
+describe('parseModuleInfoKey / isVersionedModuleKey', () => {
+  it('identifies unversioned top-level consumer keys with or without type prefix', () => {
+    expect(parseModuleInfoKey('app:@vmok-e2e/edenx-demo-app1')).toEqual({
+      rawKey: 'app:@vmok-e2e/edenx-demo-app1',
+      typePrefix: 'app',
+      name: '@vmok-e2e/edenx-demo-app1',
+      hasVersion: false,
+    });
+    expect(isVersionedModuleKey('app:@vmok-e2e/edenx-demo-app1')).toBe(false);
+
+    expect(parseModuleInfoKey('@vmok-e2e/edenx-demo-app1')).toEqual({
+      rawKey: '@vmok-e2e/edenx-demo-app1',
+      name: '@vmok-e2e/edenx-demo-app1',
+      hasVersion: false,
+    });
+    expect(isVersionedModuleKey('@vmok-e2e/edenx-demo-app1')).toBe(false);
+
+    expect(parseModuleInfoKey('npm:@scope/shared-lib')).toEqual({
+      rawKey: 'npm:@scope/shared-lib',
+      typePrefix: 'npm',
+      name: '@scope/shared-lib',
+      hasVersion: false,
+    });
+    expect(isVersionedModuleKey('npm:@scope/shared-lib')).toBe(false);
+  });
+
+  it('parses versioned semver, channel, and manifest URL keys', () => {
+    expect(
+      parseModuleInfoKey('app:@goofy-deploy-vmok-explore/app1:1.0.66'),
+    ).toEqual({
+      rawKey: 'app:@goofy-deploy-vmok-explore/app1:1.0.66',
+      typePrefix: 'app',
+      name: '@goofy-deploy-vmok-explore/app1',
+      version: '1.0.66',
+      hasVersion: true,
+    });
+    expect(
+      parseModuleInfoKey('app:@goofy-deploy-vmok-explore/app2:deploy_channel'),
+    ).toEqual({
+      rawKey: 'app:@goofy-deploy-vmok-explore/app2:deploy_channel',
+      typePrefix: 'app',
+      name: '@goofy-deploy-vmok-explore/app2',
+      version: 'deploy_channel',
+      hasVersion: true,
+    });
+    expect(
+      parseModuleInfoKey(
+        'app:@goofy-deploy-vmok-explore/app1:https://vmok-app1.example.com:8443/vmok-manifest.json',
+      ),
+    ).toEqual({
+      rawKey:
+        'app:@goofy-deploy-vmok-explore/app1:https://vmok-app1.example.com:8443/vmok-manifest.json',
+      typePrefix: 'app',
+      name: '@goofy-deploy-vmok-explore/app1',
+      version: 'https://vmok-app1.example.com:8443/vmok-manifest.json',
+      hasVersion: true,
+    });
+    expect(
+      parseModuleInfoKey('@scope/app1:http://localhost:3001/mf-manifest.json'),
+    ).toEqual({
+      rawKey: '@scope/app1:http://localhost:3001/mf-manifest.json',
+      name: '@scope/app1',
+      version: 'http://localhost:3001/mf-manifest.json',
+      hasVersion: true,
+    });
+    expect(
+      isVersionedModuleKey(
+        'app:@goofy-deploy-vmok-explore/app2:deploy_channel',
+      ),
+    ).toBe(true);
+  });
+
+  it('handles edge cases where the module itself is named "app" or uses custom typePrefixes', () => {
+    expect(parseModuleInfoKey('app:1.0.0')).toEqual({
+      rawKey: 'app:1.0.0',
+      name: 'app',
+      version: '1.0.0',
+      hasVersion: true,
+    });
+    expect(
+      parseModuleInfoKey('app:https://example.com/mf-manifest.json'),
+    ).toEqual({
+      rawKey: 'app:https://example.com/mf-manifest.json',
+      name: 'app',
+      version: 'https://example.com/mf-manifest.json',
+      hasVersion: true,
+    });
+    expect(
+      parseModuleInfoKey('widget:my-card', { typePrefixes: ['widget'] }),
+    ).toEqual({
+      rawKey: 'widget:my-card',
+      typePrefix: 'widget',
+      name: 'my-card',
+      hasVersion: false,
+    });
+  });
+});
+
+describe('getLoadedGlobalModuleInfo', () => {
+  afterEach(() => {
+    delete (globalThis as Record<string, unknown>)['__FEDERATION__'];
+    delete (globalThis as Record<string, unknown>)['__VMOK__'];
+  });
+
+  it('extracts only the loaded remote and pruned consumer entry from __FEDERATION__.__INSTANCES__', () => {
+    const fullModuleInfo = createVmokLikeGlobalModuleInfo();
+    const fed: FederationGlobalLike = {
+      moduleInfo: fullModuleInfo,
+      __INSTANCES__: [
+        {
+          name: '@vmok-e2e/edenx-demo-app1',
+          options: {
+            name: '@vmok-e2e/edenx-demo-app1',
+            remotes: [
+              {
+                name: '@vmok-e2e/ssr-remote',
+                alias: 'ssr-remote-demo',
+                version: 'deploy_channel',
+              },
+            ],
+          },
+          moduleCache: new Map([
+            [
+              '@vmok-e2e/ssr-remote',
+              {
+                remoteInfo: {
+                  name: '@vmok-e2e/ssr-remote',
+                  version: 'deploy_channel',
+                },
+              },
+            ],
+          ]),
+        },
+      ],
+    };
+
+    const extracted = getLoadedGlobalModuleInfo({ federationGlobal: fed });
+
+    expect(Object.keys(extracted)).toEqual([
+      'app:@vmok-e2e/edenx-demo-app1',
+      'app:@vmok-e2e/ssr-remote:deploy_channel',
+    ]);
+    // Custom top-level keys like extendInfos are not force-included
+    expect(extracted['extendInfos']).toBeUndefined();
+    // Custom per-entry fields are preserved verbatim
+    expect(extracted['app:@vmok-e2e/ssr-remote:deploy_channel']).toMatchObject({
+      projectId: 54275,
+      realVersion: '0.0.3049',
+      netType: 'INTRANET',
+    });
+    // Consumer remotesInfo is pruned down to only the loaded remote
+    const consumer = extracted['app:@vmok-e2e/edenx-demo-app1'] as Record<
+      string,
+      unknown
+    >;
+    expect(
+      Object.keys(consumer['remotesInfo'] as Record<string, unknown>),
+    ).toEqual(['app:@vmok-e2e/ssr-remote']);
+  });
+
+  it('disambiguates multi-version transitive dependencies accurately', () => {
+    const fullModuleInfo = createVmokLikeGlobalModuleInfo();
+    const fed: FederationGlobalLike = {
+      moduleInfo: fullModuleInfo,
+      __INSTANCES__: [
+        {
+          name: '@vmok-e2e/edenx-demo-app1',
+          moduleCache: new Map([
+            [
+              '@goofy-deploy-vmok-explore/app3',
+              {
+                remoteInfo: {
+                  name: '@goofy-deploy-vmok-explore/app3',
+                  version: 'deploy_channel',
+                },
+              },
+            ],
+          ]),
+        },
+      ],
+    };
+
+    const extracted = getLoadedGlobalModuleInfo({ federationGlobal: fed });
+
+    // Must select the exact versions referenced by app3:deploy_channel, NOT host's other versions
+    expect(Object.keys(extracted)).toEqual([
+      'app:@vmok-e2e/edenx-demo-app1',
+      'app:@goofy-deploy-vmok-explore/app3:deploy_channel',
+      'app:@goofy-deploy-vmok-explore/app2:0.0.179',
+      'app:@goofy-deploy-vmok-explore/app1:1.0.31',
+      'app:@vmok-e2e/edenx-demo-app2:0.0.7534',
+    ]);
+    expect(
+      extracted['app:@goofy-deploy-vmok-explore/app2:deploy_channel'],
+    ).toBeUndefined();
+    expect(
+      extracted['app:@goofy-deploy-vmok-explore/app1:1.0.66'],
+    ).toBeUndefined();
+    expect(extracted['app:@vmok-e2e/edenx-demo-app2:0.0.6635']).toBeUndefined();
+  });
+
+  it('supports includeTransitive: false and pruneConsumerRemotesInfo: false', () => {
+    const fullModuleInfo = createVmokLikeGlobalModuleInfo();
+    const fed: FederationGlobalLike = {
+      moduleInfo: fullModuleInfo,
+      __INSTANCES__: [
+        {
+          name: '@vmok-e2e/edenx-demo-app1',
+          moduleCache: new Map([
+            [
+              '@goofy-deploy-vmok-explore/app3',
+              {
+                remoteInfo: {
+                  name: '@goofy-deploy-vmok-explore/app3',
+                  version: 'deploy_channel',
+                },
+              },
+            ],
+          ]),
+        },
+      ],
+    };
+
+    const extracted = getLoadedGlobalModuleInfo({
+      federationGlobal: fed,
+      includeTransitive: false,
+      pruneConsumerRemotesInfo: false,
+    });
+
+    expect(Object.keys(extracted)).toEqual([
+      'app:@vmok-e2e/edenx-demo-app1',
+      'app:@goofy-deploy-vmok-explore/app3:deploy_channel',
+    ]);
+    const consumer = extracted['app:@vmok-e2e/edenx-demo-app1'] as Record<
+      string,
+      unknown
+    >;
+    expect(
+      Object.keys(consumer['remotesInfo'] as Record<string, unknown>),
+    ).toHaveLength(5);
+  });
+
+  it('supports request-scoped remoteNames (by name or alias) without leaking unrelated cached producer instances', () => {
+    const fullModuleInfo = createVmokLikeGlobalModuleInfo();
+    const fed: FederationGlobalLike = {
+      moduleInfo: fullModuleInfo,
+      __INSTANCES__: [
+        {
+          name: '@vmok-e2e/edenx-demo-app1',
+          moduleCache: new Map([
+            [
+              '@vmok-e2e/ssr-remote',
+              { remoteInfo: { name: '@vmok-e2e/ssr-remote' } },
+            ],
+            [
+              '@goofy-deploy-vmok-explore/app2',
+              { remoteInfo: { name: '@goofy-deploy-vmok-explore/app2' } },
+            ],
+          ]),
+        },
+        // Producer container instance cached from an earlier request
+        {
+          name: '@goofy-deploy-vmok-explore/app2',
+          options: {
+            name: '@goofy-deploy-vmok-explore/app2',
+            id: '@goofy-deploy-vmok-explore/app2:1.0.0.85',
+          },
+          moduleCache: new Map(),
+        },
+      ],
+    };
+
+    const extractedByAlias = getLoadedGlobalModuleInfo({
+      federationGlobal: fed,
+      remoteNames: ['ssr-remote-demo'],
+    });
+
+    expect(Object.keys(extractedByAlias)).toEqual([
+      'app:@vmok-e2e/edenx-demo-app1',
+      'app:@vmok-e2e/ssr-remote:deploy_channel',
+    ]);
+  });
+
+  it('follows nested remote container instances matched via buildVersion id', () => {
+    const fullModuleInfo = createVmokLikeGlobalModuleInfo();
+    const fed: FederationGlobalLike = {
+      moduleInfo: fullModuleInfo,
+      __INSTANCES__: [
+        {
+          name: '@vmok-e2e/edenx-demo-app1',
+          moduleCache: new Map([
+            [
+              '@goofy-deploy-vmok-explore/app2',
+              {
+                remoteInfo: {
+                  name: '@goofy-deploy-vmok-explore/app2',
+                  version: 'deploy_channel',
+                },
+              },
+            ],
+          ]),
+        },
+        {
+          name: '@goofy-deploy-vmok-explore/app2',
+          options: {
+            name: '@goofy-deploy-vmok-explore/app2',
+            id: '@goofy-deploy-vmok-explore/app2:1.0.0.85',
+          },
+          // Dynamically loaded a manifest URL remote not listed in static remotesInfo
+          moduleCache: new Map([
+            [
+              '@goofy-deploy-vmok-explore/app1',
+              {
+                remoteInfo: {
+                  name: '@goofy-deploy-vmok-explore/app1',
+                  entry: 'https://vmok-app1.example.com/vmok-manifest.json',
+                },
+              },
+            ],
+          ]),
+        },
+      ],
+    };
+
+    const extracted = getLoadedGlobalModuleInfo({
+      federationGlobal: fed,
+      instanceNames: ['@vmok-e2e/edenx-demo-app1'],
+    });
+
+    expect(Object.keys(extracted)).toEqual([
+      'app:@vmok-e2e/edenx-demo-app1',
+      'app:@goofy-deploy-vmok-explore/app2:deploy_channel',
+      'app:@goofy-deploy-vmok-explore/app1:https://vmok-app1.example.com/vmok-manifest.json',
+    ]);
+  });
+
+  it('reads globalThis.__FEDERATION__ by default and falls back to __VMOK__', () => {
+    const globalObj = globalThis as Record<string, unknown>;
+    globalObj['__VMOK__'] = {
+      moduleInfo: {
+        host: {
+          remoteEntry: '',
+          remotesInfo: { remoteA: { matchedVersion: '1.0.0' } },
+        },
+        'remoteA:1.0.0': {
+          version: '1.0.0',
+          remoteEntry: 'remoteA.js',
+          remotesInfo: {},
+        },
+      },
+      __INSTANCES__: [
+        {
+          name: 'host',
+          moduleCache: new Map([
+            ['remoteA', { remoteInfo: { name: 'remoteA', version: '1.0.0' } }],
+          ]),
+        },
+      ],
+    };
+
+    expect(Object.keys(getLoadedGlobalModuleInfo())).toEqual([
+      'host',
+      'remoteA:1.0.0',
+    ]);
+
+    delete globalObj['__VMOK__'];
+    expect(getLoadedGlobalModuleInfo()).toEqual({});
+  });
+});
+
+describe('mergeGlobalModuleInfo', () => {
+  it('keeps consumer non-remotesInfo fields from base and merges remotesInfo by priority', () => {
+    const base = {
+      'app:@vmok-e2e/edenx-demo-app1': {
+        buildVersion: '1.0.0.100',
+        remoteEntry: 'client-host-entry.js',
+        publicPath: '//client-cdn/',
+        shared: [{ sharedName: 'react', version: '18.3.1' }],
+        remotesInfo: {
+          'app:@vmok-e2e/ssr-remote': { matchedVersion: 'old_channel' },
+          'app:@goofy-deploy-vmok-explore/app1': { matchedVersion: '1.0.66' },
+        },
+      },
+    };
+    const incoming = {
+      'app:@vmok-e2e/edenx-demo-app1': {
+        buildVersion: '1.0.0.999',
+        remoteEntry: 'server-host-entry.js',
+        publicPath: '//server-cdn/',
+        remotesInfo: {
+          'app:@vmok-e2e/ssr-remote': { matchedVersion: 'deploy_channel' },
+          'app:@goofy-deploy-vmok-explore/app2': { matchedVersion: '0.4.178' },
+        },
+      },
+    };
+
+    const incomingWins = mergeGlobalModuleInfo(base, incoming, {
+      priority: 'incoming',
+    });
+    expect(incomingWins['app:@vmok-e2e/edenx-demo-app1']).toEqual({
+      buildVersion: '1.0.0.100',
+      remoteEntry: 'client-host-entry.js',
+      publicPath: '//client-cdn/',
+      shared: [{ sharedName: 'react', version: '18.3.1' }],
+      remotesInfo: {
+        'app:@vmok-e2e/ssr-remote': { matchedVersion: 'deploy_channel' },
+        'app:@goofy-deploy-vmok-explore/app1': { matchedVersion: '1.0.66' },
+        'app:@goofy-deploy-vmok-explore/app2': { matchedVersion: '0.4.178' },
+      },
+    });
+
+    const baseWins = mergeGlobalModuleInfo(base, incoming, {
+      priority: 'base',
+    });
+    expect(baseWins['app:@vmok-e2e/edenx-demo-app1']).toEqual({
+      buildVersion: '1.0.0.100',
+      remoteEntry: 'client-host-entry.js',
+      publicPath: '//client-cdn/',
+      shared: [{ sharedName: 'react', version: '18.3.1' }],
+      remotesInfo: {
+        'app:@vmok-e2e/ssr-remote': { matchedVersion: 'old_channel' },
+        'app:@goofy-deploy-vmok-explore/app1': { matchedVersion: '1.0.66' },
+        'app:@goofy-deploy-vmok-explore/app2': { matchedVersion: '0.4.178' },
+      },
+    });
+
+    // Inputs are not mutated
+    expect(
+      base['app:@vmok-e2e/edenx-demo-app1'].remotesInfo[
+        'app:@vmok-e2e/ssr-remote'
+      ].matchedVersion,
+    ).toBe('old_channel');
+    expect(
+      (
+        base['app:@vmok-e2e/edenx-demo-app1'].remotesInfo as Record<
+          string,
+          unknown
+        >
+      )['app:@goofy-deploy-vmok-explore/app2'],
+    ).toBeUndefined();
+  });
+
+  it('atomically replaces versioned producer fields and merges remotesInfo when producer is also a consumer', () => {
+    const base = {
+      'app:@goofy-deploy-vmok-explore/app3:deploy_channel': {
+        buildVersion: '1.0.0.100',
+        remoteEntry: 'old-entry.js',
+        modules: [{ moduleName: 'card', assets: { js: { sync: ['old.js'] } } }],
+        remotesInfo: {
+          'app:@goofy-deploy-vmok-explore/app1': { matchedVersion: '1.0.31' },
+          'app:@goofy-deploy-vmok-explore/app2': { matchedVersion: '0.0.179' },
+        },
+      },
+    };
+    const incoming = {
+      'app:@goofy-deploy-vmok-explore/app3:deploy_channel': {
+        buildVersion: '1.0.0.200',
+        remoteEntry: 'new-entry.js',
+        modules: [{ moduleName: 'card', assets: { js: { sync: ['new.js'] } } }],
+        remotesInfo: {
+          'app:@goofy-deploy-vmok-explore/app2': { matchedVersion: '0.0.200' },
+          'app:@vmok-e2e/edenx-demo-app2': { matchedVersion: '0.0.7534' },
+        },
+      },
+    };
+
+    const incomingWins = mergeGlobalModuleInfo(base, incoming, {
+      priority: 'incoming',
+    });
+    expect(
+      incomingWins['app:@goofy-deploy-vmok-explore/app3:deploy_channel'],
+    ).toEqual({
+      buildVersion: '1.0.0.200',
+      remoteEntry: 'new-entry.js',
+      modules: [{ moduleName: 'card', assets: { js: { sync: ['new.js'] } } }],
+      remotesInfo: {
+        'app:@goofy-deploy-vmok-explore/app1': { matchedVersion: '1.0.31' },
+        'app:@goofy-deploy-vmok-explore/app2': { matchedVersion: '0.0.200' },
+        'app:@vmok-e2e/edenx-demo-app2': { matchedVersion: '0.0.7534' },
+      },
+    });
+
+    const baseWins = mergeGlobalModuleInfo(base, incoming, {
+      priority: 'base',
+    });
+    expect(
+      baseWins['app:@goofy-deploy-vmok-explore/app3:deploy_channel'],
+    ).toEqual({
+      buildVersion: '1.0.0.100',
+      remoteEntry: 'old-entry.js',
+      modules: [{ moduleName: 'card', assets: { js: { sync: ['old.js'] } } }],
+      remotesInfo: {
+        'app:@goofy-deploy-vmok-explore/app1': { matchedVersion: '1.0.31' },
+        'app:@goofy-deploy-vmok-explore/app2': { matchedVersion: '0.0.179' },
+        'app:@vmok-e2e/edenx-demo-app2': { matchedVersion: '0.0.7534' },
+      },
+    });
+  });
+
+  it('handles custom non-module entries via priority or optional mergeCustomEntry hook', () => {
+    const base = {
+      extendInfos: { region: 'cn', grayscale: 1 },
+      'remoteA:1.0.0': { remoteEntry: 'a.js' },
+    };
+    const incoming = {
+      extendInfos: { region: 'us', grayscale: 3 },
+      'remoteB:1.0.0': { remoteEntry: 'b.js' },
+    };
+
+    const defaultMerged = mergeGlobalModuleInfo(base, incoming);
+    expect(defaultMerged).toEqual({
+      extendInfos: { region: 'us', grayscale: 3 },
+      'remoteA:1.0.0': { remoteEntry: 'a.js' },
+      'remoteB:1.0.0': { remoteEntry: 'b.js' },
+    });
+
+    const customMerged = mergeGlobalModuleInfo(base, incoming, {
+      priority: 'incoming',
+      mergeCustomEntry: (key, low, high) => ({
+        ...(low as Record<string, unknown>),
+        ...(high as Record<string, unknown>),
+        mergedKey: key,
+      }),
+    });
+    expect(customMerged['extendInfos']).toEqual({
+      region: 'us',
+      grayscale: 3,
+      mergedKey: 'extendInfos',
+    });
+  });
+
+  it('supports end-to-end SSR extraction and client merge without losing client metadata', () => {
+    const clientModuleInfo = createVmokLikeGlobalModuleInfo();
+    const serverModuleInfo = createVmokLikeGlobalModuleInfo();
+    // Server refreshed ssr-remote:deploy_channel to a newer build
+    serverModuleInfo['app:@vmok-e2e/ssr-remote:deploy_channel'] = {
+      ...(serverModuleInfo['app:@vmok-e2e/ssr-remote:deploy_channel'] as Record<
+        string,
+        unknown
+      >),
+      buildVersion: '1.0.0.2299',
+      remoteEntry: 'vmok-remote-entry.new99999.js',
+      realVersion: '0.0.3100',
+    };
+
+    const serverPatch = getLoadedGlobalModuleInfo({
+      federationGlobal: {
+        moduleInfo: serverModuleInfo,
+        __INSTANCES__: [
+          {
+            name: '@vmok-e2e/edenx-demo-app1',
+            moduleCache: new Map([
+              [
+                '@vmok-e2e/ssr-remote',
+                { remoteInfo: { name: '@vmok-e2e/ssr-remote' } },
+              ],
+            ]),
+          },
+        ],
+      },
+    });
+
+    const merged = mergeGlobalModuleInfo(clientModuleInfo, serverPatch, {
+      priority: 'incoming',
+    });
+
+    // Client custom extendInfos and unrelated entries stay intact
+    expect(merged['extendInfos']).toEqual(clientModuleInfo['extendInfos']);
+    expect(
+      Object.keys(
+        (merged['app:@vmok-e2e/edenx-demo-app1'] as Record<string, unknown>)[
+          'remotesInfo'
+        ] as Record<string, unknown>,
+      ),
+    ).toHaveLength(5);
+    // Loaded SSR remote is atomically updated to server's exact build
+    expect(merged['app:@vmok-e2e/ssr-remote:deploy_channel']).toMatchObject({
+      buildVersion: '1.0.0.2299',
+      remoteEntry: 'vmok-remote-entry.new99999.js',
+      realVersion: '0.0.3100',
+    });
+  });
+});

@@ -1,0 +1,986 @@
+import { MFModuleType, SEPARATOR } from './constant';
+import { GlobalModuleInfo, SlimGlobalModuleInfo } from './types';
+import { isRequiredVersion } from './utils';
+
+const DEFAULT_TYPE_PREFIXES: readonly string[] = [
+  MFModuleType.APP,
+  MFModuleType.NPM,
+];
+
+const URL_LIKE_PATTERN = /^(?:https?:)?\/\//i;
+
+const MODULE_INFO_ENTRY_KEYS: readonly string[] = [
+  'remoteEntry',
+  'ssrRemoteEntry',
+  'remotesInfo',
+  'modules',
+  'shared',
+  'publicPath',
+  'getPublicPath',
+  'globalName',
+  'consumerList',
+  'buildVersion',
+];
+
+export type GlobalModuleInfoLike =
+  | GlobalModuleInfo
+  | SlimGlobalModuleInfo
+  | Record<string, unknown>;
+
+export interface ParsedModuleInfoKey {
+  rawKey: string;
+  typePrefix?: string;
+  name: string;
+  version?: string;
+  hasVersion: boolean;
+}
+
+export interface ParseModuleInfoKeyOptions {
+  /**
+   * Leading type prefixes recognized before `<name>[:<version>]`.
+   * Defaults to `['app', 'npm']`.
+   */
+  typePrefixes?: readonly string[];
+}
+
+export interface FederationModuleCacheEntryLike {
+  remoteInfo?: {
+    name?: string;
+    version?: string;
+    entry?: string;
+    buildVersion?: string;
+  };
+}
+
+export interface FederationInstanceLike {
+  name: string;
+  options?: {
+    name?: string;
+    id?: string;
+    version?: string;
+    remotes?: ReadonlyArray<{
+      name?: string;
+      alias?: string;
+      version?: string;
+      entry?: string;
+    }>;
+  };
+  moduleCache?: Map<string, FederationModuleCacheEntryLike>;
+}
+
+export interface FederationGlobalLike<
+  T extends GlobalModuleInfoLike = GlobalModuleInfoLike,
+> {
+  moduleInfo?: T;
+  __INSTANCES__?: readonly FederationInstanceLike[];
+}
+
+export interface LoadedGlobalModuleInfoOptions<
+  T extends GlobalModuleInfoLike = GlobalModuleInfoLike,
+> {
+  /**
+   * Optional federation global object to read `moduleInfo` and `__INSTANCES__` from.
+   * Defaults to `globalThis.__FEDERATION__ ?? globalThis.__VMOK__`.
+   */
+  federationGlobal?: FederationGlobalLike<T>;
+  /**
+   * Optional instance name filter. When omitted, inspects all instances in `__INSTANCES__`.
+   */
+  instanceNames?: readonly string[];
+  /**
+   * Optional remote name/alias filter for request-scoped extraction when a long-lived
+   * runtime instance caches remotes across multiple requests.
+   */
+  remoteNames?: readonly string[];
+  /**
+   * Whether to recursively include transitive dependencies referenced by loaded remotes'
+   * `remotesInfo`. Defaults to `true`.
+   */
+  includeTransitive?: boolean;
+  /**
+   * Whether to prune top-level consumer entries' `remotesInfo` down to only entries
+   * referenced by the extracted loaded set. Defaults to `true`.
+   */
+  pruneConsumerRemotesInfo?: boolean;
+  /**
+   * Leading type prefixes recognized before `<name>[:<version>]`.
+   * Defaults to `['app', 'npm']`.
+   */
+  typePrefixes?: readonly string[];
+}
+
+export type GlobalModuleInfoMergePriority = 'incoming' | 'base';
+
+export interface MergeGlobalModuleInfoOptions {
+  /**
+   * Which source wins on conflicting keys.
+   * - `'incoming'` (default): `incoming` overrides `base` on conflicts.
+   * - `'base'`: `base` wins on conflicts while `incoming` only adds incremental keys.
+   */
+  priority?: GlobalModuleInfoMergePriority;
+  /**
+   * Leading type prefixes recognized before `<name>[:<version>]`.
+   * Defaults to `['app', 'npm']`.
+   */
+  typePrefixes?: readonly string[];
+  /**
+   * Optional merger for non-module custom top-level entries (e.g. custom metadata keys)
+   * present in both `base` and `incoming`. Defaults to taking the higher-priority value.
+   */
+  mergeCustomEntry?: (
+    key: string,
+    lowValue: unknown,
+    highValue: unknown,
+  ) => unknown;
+}
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function isModuleInfoEntry(value: unknown): value is Record<string, unknown> {
+  if (!isPlainRecord(value)) {
+    return false;
+  }
+  for (const field of MODULE_INFO_ENTRY_KEYS) {
+    if (field in value) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function getDefaultFederationGlobal(): FederationGlobalLike | undefined {
+  const g = globalThis as Record<string, unknown>;
+  const fed = g['__FEDERATION__'] ?? g['__VMOK__'];
+  return isPlainRecord(fed) ? (fed as FederationGlobalLike) : undefined;
+}
+
+function isLikelyVersionToken(value: string): boolean {
+  if (!value) {
+    return false;
+  }
+  if (URL_LIKE_PATTERN.test(value)) {
+    return true;
+  }
+  return !value.includes(SEPARATOR) && isRequiredVersion(value);
+}
+
+export function parseModuleInfoKey(
+  key: string,
+  options?: ParseModuleInfoKeyOptions,
+): ParsedModuleInfoKey {
+  const typePrefixes = options?.typePrefixes ?? DEFAULT_TYPE_PREFIXES;
+  const firstColon = key.indexOf(SEPARATOR);
+
+  if (firstColon === -1) {
+    return {
+      rawKey: key,
+      name: key,
+      hasVersion: false,
+    };
+  }
+
+  let typePrefix: string | undefined;
+  let remainder = key;
+
+  const candidatePrefix = key.slice(0, firstColon);
+  const afterCandidatePrefix = key.slice(firstColon + 1);
+  if (
+    typePrefixes.includes(candidatePrefix) &&
+    afterCandidatePrefix.length > 0 &&
+    !isLikelyVersionToken(afterCandidatePrefix)
+  ) {
+    typePrefix = candidatePrefix;
+    remainder = afterCandidatePrefix;
+  }
+
+  const versionColon = remainder.indexOf(SEPARATOR);
+  if (versionColon === -1) {
+    return {
+      rawKey: key,
+      ...(typePrefix !== undefined ? { typePrefix } : {}),
+      name: remainder,
+      hasVersion: false,
+    };
+  }
+
+  const name = remainder.slice(0, versionColon);
+  const version = remainder.slice(versionColon + 1);
+  const hasVersion = version.length > 0;
+
+  return {
+    rawKey: key,
+    ...(typePrefix !== undefined ? { typePrefix } : {}),
+    name,
+    ...(hasVersion ? { version } : {}),
+    hasVersion,
+  };
+}
+
+export function isVersionedModuleKey(
+  key: string,
+  options?: ParseModuleInfoKeyOptions,
+): boolean {
+  return parseModuleInfoKey(key, options).hasVersion;
+}
+
+interface ParsedEntryIndex {
+  keys: string[];
+  parsedByKey: Map<string, ParsedModuleInfoKey>;
+}
+
+function buildEntryIndex(
+  moduleInfo: Record<string, unknown>,
+  typePrefixes?: readonly string[],
+): ParsedEntryIndex {
+  const keys: string[] = [];
+  const parsedByKey = new Map<string, ParsedModuleInfoKey>();
+  for (const key of Object.keys(moduleInfo)) {
+    const value = moduleInfo[key];
+    if (!isModuleInfoEntry(value)) {
+      continue;
+    }
+    keys.push(key);
+    parsedByKey.set(key, parseModuleInfoKey(key, { typePrefixes }));
+  }
+  return { keys, parsedByKey };
+}
+
+function normalizeModuleName(
+  rawName: string,
+  typePrefixes?: readonly string[],
+): string {
+  const parsed = parseModuleInfoKey(rawName, { typePrefixes });
+  return parsed.name;
+}
+
+function resolveSnapshotKey(
+  moduleInfo: Record<string, unknown>,
+  index: ParsedEntryIndex,
+  moduleName: string,
+  version?: string,
+  typePrefixes?: readonly string[],
+): string | undefined {
+  const normalizedName = normalizeModuleName(moduleName, typePrefixes);
+
+  if (version) {
+    const directWithRawName = `${moduleName}${SEPARATOR}${version}`;
+    if (isModuleInfoEntry(moduleInfo[directWithRawName])) {
+      return directWithRawName;
+    }
+
+    const directWithNormalizedName = `${normalizedName}${SEPARATOR}${version}`;
+    if (isModuleInfoEntry(moduleInfo[directWithNormalizedName])) {
+      return directWithNormalizedName;
+    }
+
+    for (const key of index.keys) {
+      const parsed = index.parsedByKey.get(key)!;
+      if (parsed.name === normalizedName && parsed.version === version) {
+        return key;
+      }
+    }
+  }
+
+  if (isModuleInfoEntry(moduleInfo[moduleName])) {
+    const entry = moduleInfo[moduleName];
+    if (
+      !version ||
+      !isPlainRecord(entry) ||
+      !entry['version'] ||
+      entry['version'] === version
+    ) {
+      return moduleName;
+    }
+  }
+
+  for (const key of index.keys) {
+    const parsed = index.parsedByKey.get(key)!;
+    if (parsed.name === normalizedName && !parsed.hasVersion) {
+      const entry = moduleInfo[key];
+      if (
+        !version ||
+        !isPlainRecord(entry) ||
+        !entry['version'] ||
+        entry['version'] === version
+      ) {
+        return key;
+      }
+    }
+  }
+
+  return undefined;
+}
+
+function resolveKeyByBuildVersion(
+  moduleInfo: Record<string, unknown>,
+  index: ParsedEntryIndex,
+  moduleName: string,
+  buildVersion: string,
+  typePrefixes?: readonly string[],
+): string | undefined {
+  const normalizedName = normalizeModuleName(moduleName, typePrefixes);
+  for (const key of index.keys) {
+    const parsed = index.parsedByKey.get(key)!;
+    if (parsed.name !== normalizedName) {
+      continue;
+    }
+    const entry = moduleInfo[key];
+    if (isPlainRecord(entry) && entry['buildVersion'] === buildVersion) {
+      return key;
+    }
+  }
+  return undefined;
+}
+
+function resolveInstanceKey(
+  moduleInfo: Record<string, unknown>,
+  index: ParsedEntryIndex,
+  instance: FederationInstanceLike,
+  typePrefixes?: readonly string[],
+): string | undefined {
+  const name = instance.options?.name || instance.name;
+  if (!name) {
+    return undefined;
+  }
+
+  if (instance.options?.version) {
+    const byVersion = resolveSnapshotKey(
+      moduleInfo,
+      index,
+      name,
+      instance.options.version,
+      typePrefixes,
+    );
+    if (byVersion) {
+      return byVersion;
+    }
+  }
+
+  if (instance.options?.id) {
+    const idPrefix = `${name}${SEPARATOR}`;
+    if (instance.options.id.startsWith(idPrefix)) {
+      const buildOrVersion = instance.options.id.slice(idPrefix.length);
+      if (buildOrVersion) {
+        const byIdAsVersion = resolveSnapshotKey(
+          moduleInfo,
+          index,
+          name,
+          buildOrVersion,
+          typePrefixes,
+        );
+        if (byIdAsVersion) {
+          return byIdAsVersion;
+        }
+        const byBuildVersion = resolveKeyByBuildVersion(
+          moduleInfo,
+          index,
+          name,
+          buildOrVersion,
+          typePrefixes,
+        );
+        if (byBuildVersion) {
+          return byBuildVersion;
+        }
+      }
+    }
+  }
+
+  return resolveSnapshotKey(moduleInfo, index, name, undefined, typePrefixes);
+}
+
+function findMatchedVersionInRemotesInfo(
+  entry: unknown,
+  remoteName: string,
+  typePrefixes?: readonly string[],
+): string | undefined {
+  if (!isPlainRecord(entry) || !isPlainRecord(entry['remotesInfo'])) {
+    return undefined;
+  }
+  const remotesInfo = entry['remotesInfo'];
+  const normalizedTarget = normalizeModuleName(remoteName, typePrefixes);
+
+  const direct = remotesInfo[remoteName];
+  if (isPlainRecord(direct) && typeof direct['matchedVersion'] === 'string') {
+    return direct['matchedVersion'];
+  }
+
+  for (const [depKey, depMeta] of Object.entries(remotesInfo)) {
+    if (!isPlainRecord(depMeta)) {
+      continue;
+    }
+    const depNormalized = normalizeModuleName(depKey, typePrefixes);
+    const metaName =
+      typeof depMeta['name'] === 'string'
+        ? normalizeModuleName(depMeta['name'], typePrefixes)
+        : undefined;
+    if (depNormalized === normalizedTarget || metaName === normalizedTarget) {
+      if (typeof depMeta['matchedVersion'] === 'string') {
+        return depMeta['matchedVersion'];
+      }
+    }
+  }
+
+  return undefined;
+}
+
+function resolveRemoteKeyForInstance(
+  moduleInfo: Record<string, unknown>,
+  index: ParsedEntryIndex,
+  instance: FederationInstanceLike,
+  hostEntry: unknown,
+  cachedName: string,
+  cacheEntry: FederationModuleCacheEntryLike | undefined,
+  typePrefixes?: readonly string[],
+): string | undefined {
+  const remoteName = cacheEntry?.remoteInfo?.name || cachedName;
+
+  const matchedVersion =
+    findMatchedVersionInRemotesInfo(hostEntry, remoteName, typePrefixes) ??
+    (cachedName !== remoteName
+      ? findMatchedVersionInRemotesInfo(hostEntry, cachedName, typePrefixes)
+      : undefined);
+
+  if (matchedVersion) {
+    const byMatched = resolveSnapshotKey(
+      moduleInfo,
+      index,
+      remoteName,
+      matchedVersion,
+      typePrefixes,
+    );
+    if (byMatched) {
+      return byMatched;
+    }
+  }
+
+  const remoteVersion = cacheEntry?.remoteInfo?.version;
+  if (remoteVersion) {
+    const byVersion = resolveSnapshotKey(
+      moduleInfo,
+      index,
+      remoteName,
+      remoteVersion,
+      typePrefixes,
+    );
+    if (byVersion) {
+      return byVersion;
+    }
+  }
+
+  const remoteEntry = cacheEntry?.remoteInfo?.entry;
+  if (remoteEntry) {
+    const byEntry = resolveSnapshotKey(
+      moduleInfo,
+      index,
+      remoteName,
+      remoteEntry,
+      typePrefixes,
+    );
+    if (byEntry) {
+      return byEntry;
+    }
+  }
+
+  const buildVersion = cacheEntry?.remoteInfo?.buildVersion;
+  if (buildVersion) {
+    const byBuildVersion = resolveKeyByBuildVersion(
+      moduleInfo,
+      index,
+      remoteName,
+      buildVersion,
+      typePrefixes,
+    );
+    if (byBuildVersion) {
+      return byBuildVersion;
+    }
+  }
+
+  const configuredRemote = instance.options?.remotes?.find(
+    (r) => r.name === remoteName || r.alias === cachedName,
+  );
+  if (configuredRemote) {
+    const configuredVersion =
+      configuredRemote.version || configuredRemote.entry;
+    if (configuredVersion) {
+      const byConfig = resolveSnapshotKey(
+        moduleInfo,
+        index,
+        remoteName,
+        configuredVersion,
+        typePrefixes,
+      );
+      if (byConfig) {
+        return byConfig;
+      }
+    }
+  }
+
+  return resolveSnapshotKey(
+    moduleInfo,
+    index,
+    remoteName,
+    undefined,
+    typePrefixes,
+  );
+}
+
+function matchesRemoteFilter(
+  remoteFilter: Set<string>,
+  instance: FederationInstanceLike,
+  hostEntry: unknown,
+  cachedName: string,
+  cacheEntry: FederationModuleCacheEntryLike | undefined,
+  typePrefixes?: readonly string[],
+): boolean {
+  const candidates = new Set<string>([
+    cachedName,
+    normalizeModuleName(cachedName, typePrefixes),
+  ]);
+  const infoName = cacheEntry?.remoteInfo?.name;
+  if (infoName) {
+    candidates.add(infoName);
+    candidates.add(normalizeModuleName(infoName, typePrefixes));
+  }
+
+  const configuredRemote = instance.options?.remotes?.find(
+    (r) =>
+      r.name === infoName || r.name === cachedName || r.alias === cachedName,
+  );
+  if (configuredRemote?.alias) {
+    candidates.add(configuredRemote.alias);
+  }
+  if (configuredRemote?.name) {
+    candidates.add(configuredRemote.name);
+    candidates.add(normalizeModuleName(configuredRemote.name, typePrefixes));
+  }
+
+  if (isPlainRecord(hostEntry) && isPlainRecord(hostEntry['remotesInfo'])) {
+    for (const [depKey, depMeta] of Object.entries(hostEntry['remotesInfo'])) {
+      if (!isPlainRecord(depMeta)) {
+        continue;
+      }
+      const depNormalized = normalizeModuleName(depKey, typePrefixes);
+      if (candidates.has(depKey) || candidates.has(depNormalized)) {
+        if (typeof depMeta['alias'] === 'string') {
+          candidates.add(depMeta['alias']);
+        }
+        if (typeof depMeta['name'] === 'string') {
+          candidates.add(depMeta['name']);
+        }
+      }
+    }
+  }
+
+  for (const candidate of candidates) {
+    if (remoteFilter.has(candidate)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function pruneRemotesInfoToSelected(
+  moduleInfo: Record<string, unknown>,
+  index: ParsedEntryIndex,
+  entry: Record<string, unknown>,
+  selectedKeys: Set<string>,
+  typePrefixes?: readonly string[],
+): Record<string, unknown> {
+  if (!isPlainRecord(entry['remotesInfo'])) {
+    return entry;
+  }
+
+  const prunedRemotesInfo: Record<string, unknown> = {};
+  for (const [depKey, depMeta] of Object.entries(entry['remotesInfo'])) {
+    const matchedVersion =
+      isPlainRecord(depMeta) && typeof depMeta['matchedVersion'] === 'string'
+        ? depMeta['matchedVersion']
+        : undefined;
+    const resolvedTarget = resolveSnapshotKey(
+      moduleInfo,
+      index,
+      depKey,
+      matchedVersion,
+      typePrefixes,
+    );
+    if (resolvedTarget && selectedKeys.has(resolvedTarget)) {
+      prunedRemotesInfo[depKey] = depMeta;
+    }
+  }
+
+  return {
+    ...entry,
+    remotesInfo: prunedRemotesInfo,
+  };
+}
+
+/**
+ * Extracts the minimal `GlobalModuleInfo` subset currently used by loaded instances
+ * in `globalThis.__FEDERATION__.__INSTANCES__` (with fallback to `__VMOK__`),
+ * without requiring changes to `@module-federation/runtime-core`.
+ */
+export function getLoadedGlobalModuleInfo<
+  T extends GlobalModuleInfoLike = GlobalModuleInfo,
+>(options?: LoadedGlobalModuleInfoOptions<T>): Partial<T> {
+  const fed = options?.federationGlobal ?? getDefaultFederationGlobal();
+  if (!fed || !isPlainRecord(fed.moduleInfo)) {
+    return {} as Partial<T>;
+  }
+
+  const fullModuleInfo = fed.moduleInfo as Record<string, unknown>;
+  const instances = Array.isArray(fed.__INSTANCES__) ? fed.__INSTANCES__ : [];
+  if (instances.length === 0) {
+    return {} as Partial<T>;
+  }
+
+  const typePrefixes = options?.typePrefixes ?? DEFAULT_TYPE_PREFIXES;
+  const includeTransitive = options?.includeTransitive ?? true;
+  const pruneConsumerRemotesInfo = options?.pruneConsumerRemotesInfo ?? true;
+  const index = buildEntryIndex(fullModuleInfo, typePrefixes);
+
+  const instanceFilter = options?.instanceNames
+    ? new Set(
+        options.instanceNames.flatMap((n) => [
+          n,
+          normalizeModuleName(n, typePrefixes),
+        ]),
+      )
+    : undefined;
+  const remoteFilter = options?.remoteNames
+    ? new Set(
+        options.remoteNames.flatMap((n) => [
+          n,
+          normalizeModuleName(n, typePrefixes),
+        ]),
+      )
+    : undefined;
+
+  const instanceKeyMap = new Map<FederationInstanceLike, string>();
+  const instancesByKey = new Map<string, FederationInstanceLike[]>();
+  for (const instance of instances) {
+    const resolvedKey = resolveInstanceKey(
+      fullModuleInfo,
+      index,
+      instance,
+      typePrefixes,
+    );
+    if (resolvedKey) {
+      instanceKeyMap.set(instance, resolvedKey);
+      const list = instancesByKey.get(resolvedKey) ?? [];
+      list.push(instance);
+      instancesByKey.set(resolvedKey, list);
+    }
+  }
+
+  const selectedKeys = new Set<string>();
+  const consumerKeys = new Set<string>();
+  const queue: string[] = [];
+
+  const enqueueRemoteKey = (key: string | undefined) => {
+    if (
+      !key ||
+      selectedKeys.has(key) ||
+      !isModuleInfoEntry(fullModuleInfo[key])
+    ) {
+      return;
+    }
+    selectedKeys.add(key);
+    queue.push(key);
+  };
+
+  for (const instance of instances) {
+    const instName = instance.options?.name || instance.name;
+    const normalizedInstName = normalizeModuleName(instName, typePrefixes);
+
+    if (
+      instanceFilter &&
+      !instanceFilter.has(instName) &&
+      !instanceFilter.has(normalizedInstName)
+    ) {
+      continue;
+    }
+
+    const hostKey = instanceKeyMap.get(instance);
+    const hostParsed = hostKey ? index.parsedByKey.get(hostKey) : undefined;
+    const isTopLevelConsumer = Boolean(
+      hostKey && hostParsed && !hostParsed.hasVersion,
+    );
+    const hostEntry = hostKey ? fullModuleInfo[hostKey] : undefined;
+
+    if (remoteFilter) {
+      // When filtering to specific remotes, avoid pulling in unrelated cached producer
+      // container instances unless explicitly selected by instanceNames or matched by remoteNames.
+      const isProducerInstance = Boolean(
+        hostKey && hostParsed && hostParsed.hasVersion,
+      );
+      if (isProducerInstance && !instanceFilter) {
+        if (
+          remoteFilter.has(instName) ||
+          remoteFilter.has(normalizedInstName)
+        ) {
+          enqueueRemoteKey(hostKey);
+        }
+        continue;
+      }
+
+      if (hostKey) {
+        selectedKeys.add(hostKey);
+        if (isTopLevelConsumer) {
+          consumerKeys.add(hostKey);
+        } else {
+          queue.push(hostKey);
+        }
+      }
+
+      if (instance.moduleCache instanceof Map) {
+        for (const [cachedName, cacheEntry] of instance.moduleCache.entries()) {
+          if (
+            !matchesRemoteFilter(
+              remoteFilter,
+              instance,
+              hostEntry,
+              cachedName,
+              cacheEntry,
+              typePrefixes,
+            )
+          ) {
+            continue;
+          }
+          const remoteKey = resolveRemoteKeyForInstance(
+            fullModuleInfo,
+            index,
+            instance,
+            hostEntry,
+            cachedName,
+            cacheEntry,
+            typePrefixes,
+          );
+          enqueueRemoteKey(remoteKey);
+        }
+      }
+      continue;
+    }
+
+    if (hostKey) {
+      selectedKeys.add(hostKey);
+      if (isTopLevelConsumer) {
+        consumerKeys.add(hostKey);
+      } else {
+        queue.push(hostKey);
+      }
+    }
+
+    if (instance.moduleCache instanceof Map) {
+      for (const [cachedName, cacheEntry] of instance.moduleCache.entries()) {
+        const remoteKey = resolveRemoteKeyForInstance(
+          fullModuleInfo,
+          index,
+          instance,
+          hostEntry,
+          cachedName,
+          cacheEntry,
+          typePrefixes,
+        );
+        enqueueRemoteKey(remoteKey);
+      }
+    }
+  }
+
+  if (includeTransitive) {
+    while (queue.length > 0) {
+      const currentKey = queue.shift()!;
+      const currentEntry = fullModuleInfo[currentKey];
+
+      if (
+        isPlainRecord(currentEntry) &&
+        isPlainRecord(currentEntry['remotesInfo'])
+      ) {
+        for (const [depKey, depMeta] of Object.entries(
+          currentEntry['remotesInfo'],
+        )) {
+          const matchedVersion =
+            isPlainRecord(depMeta) &&
+            typeof depMeta['matchedVersion'] === 'string'
+              ? depMeta['matchedVersion']
+              : undefined;
+          const resolvedDep = resolveSnapshotKey(
+            fullModuleInfo,
+            index,
+            depKey,
+            matchedVersion,
+            typePrefixes,
+          );
+          enqueueRemoteKey(resolvedDep);
+        }
+      }
+
+      const nestedInstances = instancesByKey.get(currentKey);
+      if (nestedInstances) {
+        for (const nested of nestedInstances) {
+          if (!(nested.moduleCache instanceof Map)) {
+            continue;
+          }
+          for (const [cachedName, cacheEntry] of nested.moduleCache.entries()) {
+            const resolvedDep = resolveRemoteKeyForInstance(
+              fullModuleInfo,
+              index,
+              nested,
+              currentEntry,
+              cachedName,
+              cacheEntry,
+              typePrefixes,
+            );
+            enqueueRemoteKey(resolvedDep);
+          }
+        }
+      }
+    }
+  }
+
+  const result: Record<string, unknown> = {};
+  for (const key of Object.keys(fullModuleInfo)) {
+    if (!selectedKeys.has(key)) {
+      continue;
+    }
+    const entry = fullModuleInfo[key];
+    if (
+      pruneConsumerRemotesInfo &&
+      consumerKeys.has(key) &&
+      isPlainRecord(entry)
+    ) {
+      result[key] = pruneRemotesInfoToSelected(
+        fullModuleInfo,
+        index,
+        entry,
+        selectedKeys,
+        typePrefixes,
+      );
+    } else {
+      result[key] = entry;
+    }
+  }
+
+  return result as Partial<T>;
+}
+
+/**
+ * Deterministically merges two `GlobalModuleInfo` snapshots without mutating either input:
+ * - Keys present on only one side are preserved / added incrementally.
+ * - Top-level consumer entries (no version in key) keep non-`remotesInfo` fields from `base`
+ *   unchanged and merge `remotesInfo` by priority (higher-priority keys override lower-priority
+ *   keys; non-overlapping keys are preserved).
+ * - Versioned producer entries atomically take producer fields from the higher-priority source
+ *   and, when either side carries `remotesInfo` (a producer that also acts as a consumer),
+ *   merge `remotesInfo` by priority.
+ * - Custom non-module top-level entries use `mergeCustomEntry` when provided, or otherwise
+ *   take the higher-priority value.
+ */
+export function mergeGlobalModuleInfo<
+  T extends GlobalModuleInfoLike = GlobalModuleInfo,
+>(
+  base: T | undefined,
+  incoming: Partial<T> | GlobalModuleInfoLike | undefined,
+  options?: MergeGlobalModuleInfoOptions,
+): T {
+  const baseRecord = isPlainRecord(base)
+    ? (base as Record<string, unknown>)
+    : {};
+  const incomingRecord = isPlainRecord(incoming)
+    ? (incoming as Record<string, unknown>)
+    : {};
+
+  const priority = options?.priority ?? 'incoming';
+  const typePrefixes = options?.typePrefixes ?? DEFAULT_TYPE_PREFIXES;
+  const mergeCustomEntry = options?.mergeCustomEntry;
+
+  const result: Record<string, unknown> = {};
+  const allKeys = new Set<string>([
+    ...Object.keys(baseRecord),
+    ...Object.keys(incomingRecord),
+  ]);
+
+  for (const key of allKeys) {
+    const hasBase =
+      Object.prototype.hasOwnProperty.call(baseRecord, key) &&
+      baseRecord[key] !== undefined;
+    const hasIncoming =
+      Object.prototype.hasOwnProperty.call(incomingRecord, key) &&
+      incomingRecord[key] !== undefined;
+
+    if (hasBase && !hasIncoming) {
+      result[key] = baseRecord[key];
+      continue;
+    }
+    if (!hasBase && hasIncoming) {
+      result[key] = incomingRecord[key];
+      continue;
+    }
+    if (!hasBase && !hasIncoming) {
+      continue;
+    }
+
+    const baseVal = baseRecord[key];
+    const incomingVal = incomingRecord[key];
+    const lowVal = priority === 'incoming' ? baseVal : incomingVal;
+    const highVal = priority === 'incoming' ? incomingVal : baseVal;
+
+    const isModuleEntry =
+      isModuleInfoEntry(baseVal) || isModuleInfoEntry(incomingVal);
+    if (!isModuleEntry) {
+      result[key] = mergeCustomEntry
+        ? mergeCustomEntry(key, lowVal, highVal)
+        : highVal;
+      continue;
+    }
+
+    const parsed = parseModuleInfoKey(key, { typePrefixes });
+    const lowRemotesInfo =
+      isPlainRecord(lowVal) && isPlainRecord(lowVal['remotesInfo'])
+        ? lowVal['remotesInfo']
+        : undefined;
+    const highRemotesInfo =
+      isPlainRecord(highVal) && isPlainRecord(highVal['remotesInfo'])
+        ? highVal['remotesInfo']
+        : undefined;
+    const mergedRemotesInfo =
+      lowRemotesInfo || highRemotesInfo
+        ? {
+            ...(lowRemotesInfo ?? {}),
+            ...(highRemotesInfo ?? {}),
+          }
+        : undefined;
+
+    if (!parsed.hasVersion) {
+      // Top-level consumer: keep base non-remotesInfo fields unchanged, only merge remotesInfo by priority.
+      const consumerBase = isPlainRecord(baseVal)
+        ? baseVal
+        : isPlainRecord(highVal)
+          ? highVal
+          : {};
+      result[key] = mergedRemotesInfo
+        ? {
+            ...consumerBase,
+            remotesInfo: mergedRemotesInfo,
+          }
+        : { ...consumerBase };
+      continue;
+    }
+
+    // Versioned producer (which may also act as a consumer if it has remotesInfo):
+    // atomically take producer fields from the higher-priority source and merge remotesInfo by priority.
+    if (isPlainRecord(highVal)) {
+      result[key] = mergedRemotesInfo
+        ? {
+            ...highVal,
+            remotesInfo: mergedRemotesInfo,
+          }
+        : { ...highVal };
+    } else {
+      result[key] = highVal;
+    }
+  }
+
+  return result as T;
+}

@@ -24,4 +24,21 @@ export * from './normalizeOptions';
 export { disambiguateSharedScopes } from './disambiguateSharedScopes';
 export { getServiceUrl } from './getServiceUrl';
 export { createModuleFederationConfig } from './createModuleFederationConfig';
+export {
+  parseModuleInfoKey,
+  isVersionedModuleKey,
+  getLoadedGlobalModuleInfo,
+  mergeGlobalModuleInfo,
+} from './globalModuleInfo';
+export type {
+  GlobalModuleInfoLike,
+  ParsedModuleInfoKey,
+  ParseModuleInfoKeyOptions,
+  FederationModuleCacheEntryLike,
+  FederationInstanceLike,
+  FederationGlobalLike,
+  LoadedGlobalModuleInfoOptions,
+  GlobalModuleInfoMergePriority,
+  MergeGlobalModuleInfoOptions,
+} from './globalModuleInfo';
 export * from './deployment';
