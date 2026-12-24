@@ -19,6 +19,14 @@ export const E2E_SUITE_DEFINITIONS = {
       'tools/scripts/run-metro-e2e.mjs',
     ],
   },
+  metroExpo: {
+    appNames: ['metro-expo-host', 'metro-expo-remote'],
+    inputs: [
+      '.github/workflows/e2e-metro-expo*.yml',
+      'tools/scripts/*metro-expo*',
+    ],
+    parentWorkflow: false,
+  },
   modern: {
     appNames: [
       '@module-federation/modern-js',
@@ -44,18 +52,6 @@ export const E2E_SUITE_DEFINITIONS = {
     inputs: [
       '.github/workflows/e2e-modern-ssr.yml',
       'tools/scripts/run-modern-e2e.mjs',
-    ],
-  },
-  next: {
-    appNames: [
-      '@module-federation/3000-home',
-      '@module-federation/3001-shop',
-      '@module-federation/3002-checkout',
-    ],
-    inputs: [
-      '.github/workflows/e2e-next-dev.yml',
-      '.github/workflows/e2e-next-prod.yml',
-      'tools/scripts/run-next-e2e.mjs',
     ],
   },
   node: {

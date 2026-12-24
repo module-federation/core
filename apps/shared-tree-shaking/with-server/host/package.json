@@ -1,7 +1,7 @@
 {
   "name": "shared-tree-shaking-with-server-host",
   "private": true,
-  "version": "1.0.23",
+  "version": "1.0.26",
   "scripts": {
     "reset": "npx rimraf ./**/node_modules",
     "dev": "TS_NODE_COMPILER=typescript-compiler modern dev",
@@ -11,7 +11,7 @@
     "serve": "TS_NODE_COMPILER=typescript-compiler modern serve",
     "serve:re-shake": "serve dist-test -C -p 3003",
     "new": "TS_NODE_COMPILER=typescript-compiler modern new",
-    "lint": "TS_NODE_COMPILER=typescript-compiler modern lint",
+    "lint": "ESLINT_USE_FLAT_CONFIG=false pnpm exec eslint --no-error-on-unmatched-pattern --ignore-pattern node_modules '**/*.{ts,tsx,js,jsx}'",
     "upgrade": "TS_NODE_COMPILER=typescript-compiler modern upgrade",
     "inspect": "TS_NODE_COMPILER=typescript-compiler modern inspect",
     "serve:all": "pnpm exec turbo run build --filter=shared-tree-shaking-with-server-host --filter=shared-tree-shaking-with-server-provider && pnpm --filter shared-tree-shaking-with-server-host run build:re-shake && pnpm --filter shared-tree-shaking-with-server-host run serve & pnpm --filter shared-tree-shaking-with-server-provider run serve & pnpm --filter shared-tree-shaking-with-server-host run serve:re-shake",

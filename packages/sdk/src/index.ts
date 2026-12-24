@@ -1,6 +1,7 @@
 export * from './constant';
 export * from './types';
 export * from './utils';
+export * from './requiredVersion';
 export {
   generateSnapshotFromManifest,
   isManifestProvider,
