@@ -19,20 +19,8 @@ import {
   getSharedIdentityKey,
   createSharedOptionsLookup,
 } from './utils';
+import { readSharedModule, type SharedModuleInfo } from './sharedModule';
 
-type ProvideData = {
-  name: string;
-  version: string;
-  shareScope: string | string[];
-  shareConfig: { layer?: string };
-};
-type SharedData =
-  | ProvideData
-  | {
-      shareKey: string;
-      shareScope: string | string[];
-      shareConfig: { layer?: string };
-    };
 type RemoteModule = Module & { request: string; internalRequest: string };
 
 export function collectGraph(
@@ -48,22 +36,28 @@ export function collectGraph(
     shared: SharedManager['normalizedOptions'];
     remotes: RemoteManager['normalizedOptions'];
   },
-): Pick<Stats, 'exposes' | 'shared' | 'remotes'> | undefined {
+): Pick<Stats, 'exposes' | 'shared' | 'remotes'> {
   const { moduleGraph, chunkGraph, codeGenerationResults } = compilation;
-  if (!codeGenerationResults) return undefined;
-  const sharedData = new Map<Module, SharedData>();
+  const sharedData = new Map<Module, SharedModuleInfo>();
   for (const module of compilation.modules) {
     if (!['provide-module', 'consume-shared-module'].includes(module.type))
       continue;
     for (const runtime of chunkGraph.getModuleRuntimes(module)) {
-      if (!codeGenerationResults.has(module, runtime)) continue;
+      // Assets are processed after code generation.
+      if (!codeGenerationResults!.has(module, runtime)) continue;
       const key =
         module.type === 'provide-module'
           ? 'share-init-option'
           : 'consume-shared';
-      const data = codeGenerationResults.getData(module, runtime, key);
-      if (!data) return undefined;
-      sharedData.set(module, data);
+      const info = readSharedModule(
+        module,
+        codeGenerationResults!.getData(module, runtime, key),
+      );
+      if (!info)
+        throw new Error(
+          `Cannot read shared module metadata from webpack ${compilation.compiler.webpack.version}: ${module.identifier()}`,
+        );
+      sharedData.set(module, info);
       break;
     }
   }
@@ -96,11 +90,9 @@ export function collectGraph(
       Number(a.type === 'consume-shared-module') -
       Number(b.type === 'consume-shared-module'),
   );
-  for (const [module, data] of providersFirst) {
+  for (const [module, info] of providersFirst) {
     const consume = module.type === 'consume-shared-module';
-    const name = 'shareKey' in data ? data.shareKey : data.name;
-    const scope = data.shareScope;
-    const layer = data.shareConfig.layer ?? undefined;
+    const { name, shareScope: scope, layer } = info;
     const layered = layer !== undefined || Array.isArray(scope);
     const key =
       layered || scope !== 'default'
@@ -114,11 +106,19 @@ export function collectGraph(
       typeof required === 'string' && required.startsWith('=')
         ? required.slice(1)
         : undefined;
+    // A prefix such as `react/` cannot be resolved to a version. Use the version
+    // of the package it belongs to when that is shared as well.
+    const packageName = name
+      .split('/')
+      .slice(0, name.startsWith('@') ? 2 : 1)
+      .join('/');
     const version =
-      'version' in data
-        ? JSON.parse(data.version)
-        : (exactVersion ?? normalized?.version ?? sharedMap[key]?.version);
-    if (!name || !version) continue;
+      info.version ??
+      exactVersion ??
+      normalized?.version ??
+      (normalized && findSharedOptions(packageName, scope, layer)?.version) ??
+      sharedMap[key]?.version;
+    if (!version) continue;
     sharedKeys.set(module, key);
     if (!sharedMap[key]) {
       const row = getShareItem({
