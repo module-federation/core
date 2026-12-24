@@ -1,4 +1,5 @@
-import { access, lstat, readFile } from 'fs/promises';
+import type { Stats } from 'fs';
+import { access, readFile, stat } from 'fs/promises';
 import { SizeLimitedCache } from '@module-federation/bridge-react/size-limited-cache';
 
 const pathExists = async (filepath: string): Promise<boolean> => {
@@ -15,8 +16,19 @@ export interface FileResult {
   lastModified: number;
 }
 
+interface CachedFile extends FileResult {
+  stats: Stats;
+}
+
+const isUnchanged = (cached: Stats, current: Stats): boolean =>
+  cached.mtimeMs === current.mtimeMs &&
+  cached.ctimeMs === current.ctimeMs &&
+  cached.size === current.size &&
+  cached.ino === current.ino &&
+  cached.dev === current.dev;
+
 export class FileCache {
-  private cache: SizeLimitedCache<string, FileResult>;
+  private cache: SizeLimitedCache<string, CachedFile>;
 
   constructor(maxSize = 200 * 1024 * 1024) {
     this.cache = new SizeLimitedCache({ maxSize });
@@ -34,12 +46,11 @@ export class FileCache {
     }
 
     try {
-      const stat = await lstat(filepath);
-      const currentModified = stat.mtimeMs;
+      const stats = await stat(filepath);
 
       // Check if file is in cache and if the cached version is still valid
       const cachedEntry = this.cache.get(filepath);
-      if (cachedEntry && currentModified <= cachedEntry.lastModified) {
+      if (cachedEntry && isUnchanged(cachedEntry.stats, stats)) {
         return {
           content: cachedEntry.content,
           lastModified: cachedEntry.lastModified,
@@ -48,19 +59,15 @@ export class FileCache {
 
       // Read file and update cache
       const content = await readFile(filepath, 'utf-8');
-      const newEntry: FileResult = {
-        content,
-        lastModified: currentModified,
-      };
+      const lastModified = stats.mtimeMs;
 
-      this.cache.set(filepath, newEntry, {
-        size: stat.size || content.length,
-      });
+      this.cache.set(
+        filepath,
+        { content, lastModified, stats },
+        { size: stats.size || content.length || 1 },
+      );
 
-      return {
-        content,
-        lastModified: currentModified,
-      };
+      return { content, lastModified };
     } catch (err) {
       return null;
     }
