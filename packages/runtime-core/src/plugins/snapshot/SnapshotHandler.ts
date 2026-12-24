@@ -1,18 +1,18 @@
+import { createSnapshotHooks } from '../../utils/hooks/handlerHooks';
 import {
   GlobalModuleInfo,
   Manifest,
   ModuleInfo,
   generateSnapshotFromManifest,
   isManifestProvider,
-  isBrowserEnvValue,
-} from '@module-federation/sdk';
+} from '@module-federation/sdk/core';
 import {
   RUNTIME_003,
   RUNTIME_007,
   RUNTIME_013,
   runtimeDescMap,
 } from '@module-federation/error-codes';
-import { Options, Remote, ResourceLoadInitiator } from '../../type';
+import { Remote, ResourceLoadInitiator } from '../../type';
 import {
   isRemoteInfoWithEntry,
   error,
@@ -27,8 +27,7 @@ import {
   getGlobalSnapshotInfoByModuleInfo,
   getInfoWithoutType,
 } from '../../global';
-import { PluginSystem, AsyncHook, AsyncWaterfallHook } from '../../utils/hooks';
-import { ModuleFederation } from '../../core';
+import type { ModuleFederation } from '../../index';
 
 export function getGlobalRemoteInfo(
   moduleInfo: Remote,
@@ -75,73 +74,7 @@ export class SnapshotHandler {
   loadingHostSnapshot: Promise<GlobalModuleInfo | void> | null = null;
   HostInstance: ModuleFederation;
   manifestCache: Map<string, Manifest> = new Map();
-  hooks = new PluginSystem({
-    beforeLoadRemoteSnapshot: new AsyncHook<
-      [
-        {
-          options: Options;
-          moduleInfo: Remote;
-          origin: ModuleFederation;
-        },
-      ],
-      void
-    >('beforeLoadRemoteSnapshot'),
-    loadSnapshot: new AsyncWaterfallHook<{
-      options: Options;
-      moduleInfo: Remote;
-      hostGlobalSnapshot: GlobalModuleInfo[string] | undefined;
-      globalSnapshot: ReturnType<typeof getGlobalSnapshot>;
-      remoteSnapshot?: GlobalModuleInfo[string] | undefined;
-    }>('loadGlobalSnapshot'),
-    loadRemoteSnapshot: new AsyncWaterfallHook<{
-      options: Options;
-      moduleInfo: Remote;
-      manifestJson?: Manifest;
-      manifestUrl?: string;
-      remoteSnapshot: ModuleInfo;
-      from: 'global' | 'manifest';
-    }>('loadRemoteSnapshot'),
-    afterLoadSnapshot: new AsyncWaterfallHook<{
-      id?: string;
-      host: ModuleFederation;
-      options: Options;
-      moduleInfo: Remote;
-      remoteSnapshot: ModuleInfo;
-    }>('afterLoadSnapshot'),
-    beforeLoadManifest: new AsyncHook<
-      [
-        {
-          manifestUrl: string;
-          moduleInfo: Remote;
-          resourceOptions?: {
-            initiator: ResourceLoadInitiator;
-            id: string;
-          };
-          origin: ModuleFederation;
-        },
-      ],
-      void
-    >('beforeLoadManifest'),
-    afterLoadManifest: new AsyncHook<
-      [
-        {
-          manifestUrl: string;
-          moduleInfo: Remote;
-          resourceOptions?: {
-            initiator: ResourceLoadInitiator;
-            id: string;
-          };
-          manifestJson?: Manifest;
-          response?: Response;
-          error?: unknown;
-          cached?: boolean;
-          recovered?: boolean;
-          origin: ModuleFederation;
-        },
-      ],
-      void
-    >('afterLoadManifest'),
-  });
+  hooks = createSnapshotHooks();
   loaderHook: ModuleFederation['loaderHook'];
   manifestLoading: Record<string, Promise<ModuleInfo>> =
     Global.__FEDERATION__.__MANIFEST_LOADING__;
@@ -226,7 +159,7 @@ export class SnapshotHandler {
     // global snapshot includes manifest or module info includes manifest
     if (globalRemoteSnapshot) {
       if (isManifestProvider(globalRemoteSnapshot)) {
-        const remoteEntry = isBrowserEnvValue
+        const remoteEntry = this.HostInstance.platform.isBrowser()
           ? globalRemoteSnapshot.remoteEntry
           : globalRemoteSnapshot.ssrRemoteEntry ||
             globalRemoteSnapshot.remoteEntry ||
@@ -331,30 +264,36 @@ export class SnapshotHandler {
   ): Promise<Manifest> {
     const getManifest = async (): Promise<Manifest> => {
       const remoteInfo = getRemoteInfo(moduleInfo);
-      let manifestJson: Manifest | undefined =
-        this.manifestCache.get(manifestUrl);
-      if (manifestJson) {
-        await this.hooks.lifecycle.afterLoadManifest.emit({
-          manifestUrl,
-          moduleInfo,
-          resourceOptions,
-          manifestJson,
-          cached: true,
-          origin: this.HostInstance,
-        });
-        return manifestJson;
-      }
-
-      await this.hooks.lifecycle.beforeLoadManifest.emit({
+      const context = <T extends object>(details: T) => ({
         manifestUrl,
         moduleInfo,
         resourceOptions,
+        ...details,
         origin: this.HostInstance,
       });
+      let manifestJson: Manifest | undefined =
+        this.manifestCache.get(manifestUrl);
+      if (manifestJson) {
+        await this.hooks.lifecycle.afterLoadManifest.emit(
+          context({ manifestJson, cached: true }),
+        );
+        return manifestJson;
+      }
+
+      await this.hooks.lifecycle.beforeLoadManifest.emit(context({}));
 
       let response: Response | undefined;
       let loadError: unknown;
       let recovered = false;
+      const onError = (err: unknown) =>
+        this.HostInstance.remoteHandler.hooks.lifecycle.errorLoadRemote.emit({
+          id: manifestUrl,
+          error: err,
+          from: 'runtime',
+          lifecycle: 'afterResolve',
+          remote: remoteInfo,
+          origin: this.HostInstance,
+        });
 
       try {
         let res = await this.loaderHook.lifecycle.fetch.emit(
@@ -376,28 +315,13 @@ export class SnapshotHandler {
         manifestJson = (await res.json()) as Manifest;
       } catch (err) {
         loadError = err;
-        manifestJson =
-          (await this.HostInstance.remoteHandler.hooks.lifecycle.errorLoadRemote.emit(
-            {
-              id: manifestUrl,
-              error: err,
-              from: 'runtime',
-              lifecycle: 'afterResolve',
-              remote: remoteInfo,
-              origin: this.HostInstance,
-            },
-          )) as Manifest | undefined;
+        manifestJson = (await onError(err)) as Manifest | undefined;
 
         if (!manifestJson) {
           delete this.manifestLoading[manifestUrl];
-          await this.hooks.lifecycle.afterLoadManifest.emit({
-            manifestUrl,
-            moduleInfo,
-            resourceOptions,
-            response,
-            error: err,
-            origin: this.HostInstance,
-          });
+          await this.hooks.lifecycle.afterLoadManifest.emit(
+            context({ response, error: err }),
+          );
           error(
             RUNTIME_003,
             runtimeDescMap,
@@ -425,28 +349,17 @@ export class SnapshotHandler {
             )
           : undefined;
       if (validationError) {
-        await this.HostInstance.remoteHandler.hooks.lifecycle.errorLoadRemote.emit(
-          {
-            id: manifestUrl,
-            error: validationError,
-            from: 'runtime',
-            lifecycle: 'afterResolve',
-            remote: remoteInfo,
-            origin: this.HostInstance,
-          },
-        );
+        await onError(validationError);
       }
 
-      await this.hooks.lifecycle.afterLoadManifest.emit({
-        manifestUrl,
-        moduleInfo,
-        resourceOptions,
-        manifestJson,
-        response,
-        error: validationError || loadError,
-        recovered: validationError ? undefined : recovered || undefined,
-        origin: this.HostInstance,
-      });
+      await this.hooks.lifecycle.afterLoadManifest.emit(
+        context({
+          manifestJson,
+          response,
+          error: validationError || loadError,
+          recovered: validationError ? undefined : recovered || undefined,
+        }),
+      );
 
       if (validationError) {
         error(

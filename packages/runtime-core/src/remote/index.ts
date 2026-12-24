@@ -1,21 +1,21 @@
+import { needsSnapshot, missingSnapshot } from '../utils/load';
+import { createRemoteHooks } from '../utils/hooks/handlerHooks';
 import {
-  isBrowserEnvValue,
   warn,
   composeKeyWithSeparator,
   ModuleInfo,
-  GlobalModuleInfo,
-} from '@module-federation/sdk';
+} from '@module-federation/sdk/core';
 import { RUNTIME_004, runtimeDescMap } from '@module-federation/error-codes';
 import {
   Global,
   getInfoWithoutType,
-  globalLoading,
   CurrentGlobal,
+  getGlobalHostPlugins,
+  getGlobalShareScope,
 } from '../global';
 import {
   Options,
   UserOptions,
-  PreloadAssets,
   PreloadOptions,
   PreloadRemoteArgs,
   PreloadRemoteResult,
@@ -23,22 +23,15 @@ import {
   RemoteInfo,
   RemoteEntryExports,
   CallFrom,
+  RemoteCapability,
   ShareScopeMap,
-  ResourceLoadContext,
 } from '../type';
-import { ModuleFederation } from '../core';
-import {
-  PluginSystem,
-  AsyncHook,
-  AsyncWaterfallHook,
-  SyncHook,
-  SyncWaterfallHook,
-} from '../utils/hooks';
+import type { ModuleFederation } from '../index';
 import {
   assert,
   error,
   getRemoteInfo,
-  getRemoteEntryUniqueKey,
+  removeRemoteEntry,
   getFMId,
   composeRemoteRequestId,
   matchRemoteWithNameAndExpose,
@@ -49,11 +42,13 @@ import { DEFAULT_REMOTE_TYPE, DEFAULT_SCOPE } from '../constant';
 import { Module, ModuleOptions } from '../module';
 import { formatPreloadArgs, preloadAssets } from '../utils/preload';
 import {
+  getGlobalRemoteInfo,
+  SnapshotHandler,
+} from '../plugins/snapshot/SnapshotHandler';
+import {
   getAllSharedVersions,
-  getGlobalShareScope,
   removeSharedVersion,
-} from '../utils/share';
-import { getGlobalRemoteInfo } from '../plugins/snapshot/SnapshotHandler';
+} from '../utils/shareRegistry';
 
 export interface LoadRemoteMatch {
   id: string;
@@ -70,159 +65,51 @@ export class RemoteHandler {
   host: ModuleFederation;
   idToRemoteMap: Record<string, { name: string; expose: string }>;
 
-  hooks = new PluginSystem({
-    beforeRegisterRemote: new SyncWaterfallHook<{
-      remote: Remote;
-      origin: ModuleFederation;
-    }>('beforeRegisterRemote'),
-    registerRemote: new SyncWaterfallHook<{
-      remote: Remote;
-      origin: ModuleFederation;
-    }>('registerRemote'),
-    beforeRequest: new AsyncWaterfallHook<{
-      id: string;
-      options: Options;
-      origin: ModuleFederation;
-    }>('beforeRequest'),
-    afterMatchRemote: new AsyncHook<
-      [
-        {
-          id: string;
-          options: Options;
-          remote?: Remote;
-          expose?: string;
-          remoteInfo?: RemoteInfo;
-          error?: unknown;
-          origin: ModuleFederation;
-        },
-      ],
-      void
-    >('afterMatchRemote'),
-    onLoad: new AsyncHook<
-      [
-        {
-          id: string;
-          expose: string;
-          pkgNameOrAlias: string;
-          remote: Remote;
-          options: ModuleOptions;
-          origin: ModuleFederation;
-          exposeModule: any;
-          exposeModuleFactory: any;
-          moduleInstance: Module;
-        },
-      ],
-      unknown
-    >('onLoad'),
-    afterLoadRemote: new AsyncHook<
-      [
-        {
-          id: string;
-          expose?: string;
-          remote?: RemoteInfo;
-          options?: {
-            loadFactory?: boolean;
-            from?: CallFrom;
-          };
-          error?: unknown;
-          recovered?: boolean;
-          origin: ModuleFederation;
-        },
-      ],
-      void
-    >('afterLoadRemote'),
-    handlePreloadModule: new SyncHook<
-      [
-        {
-          id: string;
-          name: string;
-          remote: Remote;
-          remoteSnapshot: ModuleInfo;
-          preloadConfig: PreloadRemoteArgs;
-          origin: ModuleFederation;
-        },
-      ],
-      void
-    >('handlePreloadModule'),
-    errorLoadRemote: new AsyncHook<
-      [
-        {
-          id: string;
-          error: unknown;
-          options?: any;
-          from: CallFrom;
-          lifecycle:
-            | 'beforeRequest'
-            | 'beforeLoadShare'
-            | 'afterResolve'
-            | 'onLoad';
-          remote?: RemoteInfo;
-          expose?: string;
-          origin: ModuleFederation;
-        },
-      ],
-      void | unknown
-    >('errorLoadRemote'),
-    beforePreloadRemote: new AsyncHook<
-      [
-        {
-          preloadOps: Array<PreloadRemoteArgs>;
-          options: Options;
-          origin: ModuleFederation;
-        },
-      ]
-    >('beforePreloadRemote'),
-    generatePreloadAssets: new AsyncHook<
-      [
-        {
-          origin: ModuleFederation;
-          preloadOptions: PreloadOptions[number];
-          remote: Remote;
-          remoteInfo: RemoteInfo;
-          remoteSnapshot: ModuleInfo;
-          globalSnapshot: GlobalModuleInfo;
-        },
-      ],
-      Promise<PreloadAssets>
-    >('generatePreloadAssets'),
-    afterPreloadRemote: new AsyncHook<
-      [
-        {
-          preloadOps: Array<PreloadRemoteArgs>;
-          options: Options;
-          origin: ModuleFederation;
-          results: PreloadRemoteResult[];
-          error?: unknown;
-        },
-      ]
-    >('afterPreloadRemote'),
-    // TODO: Move to loaderHook
-    loadEntry: new AsyncHook<
-      [
-        {
-          origin: ModuleFederation;
-          loaderHook: ModuleFederation['loaderHook'];
-          remoteInfo: RemoteInfo;
-          remoteEntryExports?: RemoteEntryExports;
-          resourceContext?: ResourceLoadContext;
-        },
-      ],
-      Promise<RemoteEntryExports | void> | RemoteEntryExports | void
-    >(),
-  });
+  hooks = createRemoteHooks();
 
   constructor(host: ModuleFederation) {
     this.host = host;
     this.idToRemoteMap = {};
   }
 
-  formatAndRegisterRemote(globalOptions: Options, userOptions: UserOptions) {
-    const userRemotes = userOptions.remotes || [];
+  validateRemotes(
+    remotes: UserOptions['remotes'],
+    plugins?: UserOptions['plugins'],
+  ): void {
+    // Before plugin installation we can only reject inputs that no hook
+    // could rewrite. The final check runs on the transformed batch.
+    if (!remotes?.length || this.host.capabilities?.snapshot) return;
+    if (
+      this.host.hooks.lifecycle.beforeInit.listeners.size ||
+      this.hooks.lifecycle.beforeRegisterRemote.listeners.size ||
+      [...(plugins || []), ...getGlobalHostPlugins()].some(
+        (plugin) =>
+          plugin?.beforeInit ||
+          plugin?.beforeRegisterRemote ||
+          plugin?.afterResolve ||
+          plugin?.loadEntry,
+      )
+    )
+      return;
+    this.validateResolvedRemotes(remotes);
+  }
 
-    return userRemotes.reduce((res, remote) => {
-      this.registerRemote(remote, res, { force: false });
-      return res;
-    }, globalOptions.remotes);
+  private validateResolvedRemotes(remotes: Remote[]) {
+    const { host } = this;
+    if (
+      !host.capabilities ||
+      host.capabilities.snapshot ||
+      host.sharedHandler?.hooks.lifecycle.afterResolve.listeners.size ||
+      this.hooks.lifecycle.loadEntry.listeners.size
+    )
+      return;
+    const unresolved = remotes.find(needsSnapshot);
+    if (unresolved) missingSnapshot(unresolved);
+  }
+
+  formatAndRegisterRemote(globalOptions: Options, userOptions: UserOptions) {
+    this.registerBatch(userOptions.remotes || [], globalOptions.remotes);
+    return globalOptions.remotes;
   }
 
   setIdToRemoteMap(id: string, remoteMatchInfo: LoadRemoteMatch) {
@@ -257,10 +144,8 @@ export class RemoteHandler {
     let completeRemote = startMatchInfo
       ? getRemoteInfo(startMatchInfo.remote)
       : undefined;
-    let afterLoadRemoteArgs:
-      | Parameters<
-          RemoteHandler['hooks']['lifecycle']['afterLoadRemote']['emit']
-        >[0]
+    let afterLoadRemoteResult:
+      | { error?: unknown; origin: ModuleFederation; recovered?: boolean }
       | undefined;
 
     try {
@@ -309,13 +194,7 @@ export class RemoteHandler {
       });
 
       this.setIdToRemoteMap(id, remoteMatchInfo);
-      afterLoadRemoteArgs = {
-        id: completeRequestId,
-        expose: completeExpose,
-        remote: completeRemote,
-        options,
-        origin: host,
-      };
+      afterLoadRemoteResult = { origin: host };
 
       if (typeof moduleWrapper === 'function') {
         return moduleWrapper as T;
@@ -337,43 +216,27 @@ export class RemoteHandler {
           origin: host,
         });
       } catch (hookError) {
-        afterLoadRemoteArgs = {
-          id: completeRequestId,
-          expose: completeExpose,
-          remote: completeRemote,
-          options,
-          error: hookError,
-          origin: host,
-        };
+        afterLoadRemoteResult = { error: hookError, origin: host };
         throw hookError;
       }
 
       if (!failOver) {
-        afterLoadRemoteArgs = {
+        afterLoadRemoteResult = { error, origin: host };
+        throw error;
+      }
+
+      afterLoadRemoteResult = { error, origin: host, recovered: true };
+
+      return failOver as T;
+    } finally {
+      if (afterLoadRemoteResult) {
+        await this.hooks.lifecycle.afterLoadRemote.emit({
           id: completeRequestId,
           expose: completeExpose,
           remote: completeRemote,
           options,
-          error,
-          origin: host,
-        };
-        throw error;
-      }
-
-      afterLoadRemoteArgs = {
-        id: completeRequestId,
-        expose: completeExpose,
-        remote: completeRemote,
-        options,
-        error,
-        origin: host,
-        recovered: true,
-      };
-
-      return failOver as T;
-    } finally {
-      if (afterLoadRemoteArgs) {
-        await this.hooks.lifecycle.afterLoadRemote.emit(afterLoadRemoteArgs);
+          ...afterLoadRemoteResult,
+        });
       }
     }
   }
@@ -515,12 +378,7 @@ export class RemoteHandler {
   }
 
   registerRemotes(remotes: Remote[], options?: { force?: boolean }): void {
-    const { host } = this;
-    remotes.forEach((remote) => {
-      this.registerRemote(remote, host.options.remotes, {
-        force: options?.force,
-      });
-    });
+    this.registerBatch(remotes, this.host.options.remotes, options?.force);
   }
 
   initRawContainer(
@@ -647,64 +505,60 @@ export class RemoteHandler {
     targetRemotes: Remote[],
     options?: { force?: boolean },
   ): void {
-    const { host } = this;
-    const normalizeRemote = () => {
-      if (remote.alias) {
-        // Validate if alias equals the prefix of remote.name and remote.alias, if so, throw an error
-        // As multi-level path references cannot guarantee unique names, alias being a prefix of remote.name is not supported
-        const findEqual = targetRemotes.find(
+    this.registerBatch([remote], targetRemotes, options?.force);
+  }
+
+  private registerBatch(remotes: Remote[], target: Remote[], force = false) {
+    if (!remotes.length) return;
+    const origin = this.host;
+    const { beforeRegisterRemote, registerRemote } = this.hooks.lifecycle;
+    const prepared = remotes.map(
+      (remote) =>
+        beforeRegisterRemote.emit({ remote: { ...remote }, origin }).remote,
+    );
+    this.validateResolvedRemotes(prepared);
+
+    // Validate aliases against the projected list, including earlier members
+    // of this batch, without evicting any live modules until all are valid.
+    const projected = target.slice();
+    const changes: { remote: Remote; previous?: Remote }[] = [];
+    for (const remote of prepared) {
+      const index = projected.findIndex((item) => item.name === remote.name);
+      if (index !== -1 && !force) continue;
+      const previous = index === -1 ? undefined : projected.splice(index, 1)[0];
+      const { alias } = remote;
+      if (alias) {
+        const conflict = projected.find(
           (item) =>
-            remote.alias &&
-            (item.name.startsWith(remote.alias) ||
-              item.alias?.startsWith(remote.alias)),
+            item.name.startsWith(alias) || item.alias?.startsWith(alias),
         );
         assert(
-          !findEqual,
-          `The alias ${remote.alias} of remote ${
-            remote.name
-          } is not allowed to be the prefix of ${
-            findEqual && findEqual.name
-          } name or alias`,
+          !conflict,
+          `The alias ${alias} of remote ${remote.name} is not allowed to be the prefix of ${conflict?.name} name or alias`,
         );
       }
-      // Set the remote entry to a complete path
-      if ('entry' in remote) {
-        if (
-          isBrowserEnvValue &&
-          typeof window !== 'undefined' &&
-          !remote.entry.startsWith('http')
-        ) {
-          remote.entry = new URL(remote.entry, window.location.origin).href;
-        }
+      if (
+        'entry' in remote &&
+        origin.platform.isBrowser() &&
+        typeof window !== 'undefined' &&
+        !remote.entry.startsWith('http')
+      ) {
+        remote.entry = new URL(remote.entry, window.location.origin).href;
       }
-      if (!remote.shareScope) {
-        remote.shareScope = DEFAULT_SCOPE;
-      }
-      if (!remote.type) {
-        remote.type = DEFAULT_REMOTE_TYPE;
-      }
-    };
-    this.hooks.lifecycle.beforeRegisterRemote.emit({ remote, origin: host });
-    const registeredRemote = targetRemotes.find(
-      (item) => item.name === remote.name,
-    );
-    if (!registeredRemote) {
-      normalizeRemote();
-      targetRemotes.push(remote);
-      this.hooks.lifecycle.registerRemote.emit({ remote, origin: host });
-    } else {
-      const messages = [
-        `The remote "${remote.name}" is already registered.`,
-        'Please note that overriding it may cause unexpected errors.',
-      ];
-      if (options?.force) {
-        // remove registered remote
-        this.removeRemote(registeredRemote);
-        normalizeRemote();
-        targetRemotes.push(remote);
-        this.hooks.lifecycle.registerRemote.emit({ remote, origin: host });
-        warn(messages.join(' '));
-      }
+      remote.shareScope ||= DEFAULT_SCOPE;
+      remote.type ||= DEFAULT_REMOTE_TYPE;
+      projected.push(remote);
+      changes.push({ remote, previous });
+    }
+
+    for (const { remote, previous } of changes) {
+      if (previous) this.removeRemote(previous);
+      target.push(remote);
+      registerRemote.emit({ remote, origin });
+      if (previous)
+        warn(
+          `The remote "${remote.name}" is already registered. Please note that overriding it may cause unexpected errors.`,
+        );
     }
   }
 
@@ -746,7 +600,10 @@ export class RemoteHandler {
         const remoteInfo = loadedModule.remoteInfo;
         const key = remoteInfo.entryGlobalName as keyof typeof CurrentGlobal;
 
-        if (CurrentGlobal[key]) {
+        if (
+          loadedModule.remoteEntryExports &&
+          Reflect.get(CurrentGlobal, key) === loadedModule.remoteEntryExports
+        ) {
           if (
             Object.getOwnPropertyDescriptor(CurrentGlobal, key)?.configurable
           ) {
@@ -756,13 +613,7 @@ export class RemoteHandler {
             CurrentGlobal[key] = undefined;
           }
         }
-        const remoteEntryUniqueKey = getRemoteEntryUniqueKey(
-          loadedModule.remoteInfo,
-        );
-
-        if (globalLoading[remoteEntryUniqueKey]) {
-          delete globalLoading[remoteEntryUniqueKey];
-        }
+        removeRemoteEntry(host, loadedModule.remoteInfo);
 
         // delete unloaded shared and instance
         let remoteInsId = remoteInfo.buildVersion
@@ -851,3 +702,11 @@ export class RemoteHandler {
     }
   }
 }
+
+export const remote: RemoteCapability = {
+  id: '@module-federation/remote/1',
+  create: (host) => ({
+    snapshot: new SnapshotHandler(host),
+    remote: new RemoteHandler(host),
+  }),
+};

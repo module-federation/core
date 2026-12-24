@@ -1,8 +1,9 @@
-import type { RemoteHandler } from './index';
-import { AsyncHook, PluginSystem } from '../utils/hooks';
+import { createRemoteHooks } from '../utils/hooks/handlerHooks';
+import type { RemoteCapability, RemoteHandlerContract } from '../type';
+import { DisabledSnapshotHandler } from '../plugins/snapshot/disabled';
 
 const REMOTE_DISABLED_MESSAGE =
-  'Remote loading is disabled by experiments.optimization.disableRemote.';
+  'Remote loading is disabled: provide the remote capability or set experiments.optimization.disableRemote to false.';
 
 export class UnavailableRemoteModule {
   constructor() {
@@ -10,13 +11,8 @@ export class UnavailableRemoteModule {
   }
 }
 
-export class DisabledRemoteHandler {
-  // getRemoteEntry emits loadEntry for shared fallback entries, which load without remotes.
-  hooks = new PluginSystem<
-    Pick<RemoteHandler['hooks']['lifecycle'], 'loadEntry'>
-  >({
-    loadEntry: new AsyncHook(),
-  });
+export class DisabledRemoteHandler implements RemoteHandlerContract {
+  hooks = createRemoteHooks();
 
   formatAndRegisterRemote() {
     return [];
@@ -42,3 +38,10 @@ export class DisabledRemoteHandler {
     throw new Error(REMOTE_DISABLED_MESSAGE);
   }
 }
+
+export const disabledRemote: RemoteCapability = {
+  create: () => ({
+    remote: new DisabledRemoteHandler(),
+    snapshot: new DisabledSnapshotHandler(),
+  }),
+};
