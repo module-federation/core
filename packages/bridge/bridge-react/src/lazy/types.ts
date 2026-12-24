@@ -23,6 +23,10 @@ export interface CacheItem<T> {
   isRevalidating?: boolean;
 }
 
+export interface PendingCacheWrite {
+  storeKey: string;
+}
+
 export type DataFetchParams = {
   isDowngrade: boolean;
   _id?: string;
@@ -71,5 +75,6 @@ export interface CacheConfig {
 export type MF_DATA_FETCH_CACHE = {
   cacheStore?: SizeLimitedCache<string, Map<string, CacheItem<any>>>;
   tagKeyMap?: Map<string, Set<string>>;
+  pendingWrites?: Map<string, Set<PendingCacheWrite>>;
   cacheConfig?: CacheConfig;
 };
