@@ -24,7 +24,10 @@ function generate(
         buildInfo: { buildVersion: 'build-1', buildName: 'weather' },
         remoteEntry: { name: 'remoteEntry.js', path: '', type: 'global' },
         publicPath: 'https://cdn.example.test/',
-        ...(serviceBaseUrl !== undefined && { serviceBaseUrl }),
+        ...(serviceBaseUrl !== undefined && {
+          serviceBaseUrl,
+          serviceForwardHeaders: ['accept-language', 'x-tt-env'],
+        }),
       },
       exposes: [
         {
@@ -54,6 +57,9 @@ describe('Service manifest publication', () => {
     expect(manifest.metaData.serviceBaseUrl).toBe(
       'https://render.example.test/base/',
     );
+    expect(
+      JSON.parse(JSON.stringify(manifest)).metaData.serviceForwardHeaders,
+    ).toEqual(['accept-language', 'x-tt-env']);
     expect(manifest.exposes[0]).toMatchObject({
       render: 'bridge',
       servicePath: 'render/App',

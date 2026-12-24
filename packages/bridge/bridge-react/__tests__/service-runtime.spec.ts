@@ -19,6 +19,7 @@ it('loads only a reusable Service description, preserves deferred factories and 
     version: '1',
     buildVersion: 'build-1',
     serviceBaseUrl: 'https://service.test/',
+    serviceForwardHeaders: ['accept-language', 'cookie'],
     modules: [
       {
         moduleName: 'App',
@@ -41,7 +42,6 @@ it('loads only a reusable Service description, preserves deferred factories and 
     plugins: [
       bridgeServicePlugin({
         'forecast/App': {
-          forwardHeaders: ['accept-language'],
           serviceHeaders: { authorization: 'service-key' },
         },
       }),
@@ -266,6 +266,7 @@ it.each(['weather/App', 'forecast/App'])(
     const resolveServices = jest.fn(() => ({
       [policyId]: {
         forwardHeaders: ['cookie'],
+        allowForwardHeaders: ['cookie'],
         serviceHeaders: { authorization: 'private-service-key' },
         timeoutMs: 15000,
       },
@@ -627,6 +628,7 @@ it.each([
           bridgeServicePlugin({
             [policyId]: {
               forwardHeaders: ['cookie'],
+              allowForwardHeaders: ['cookie'],
               serviceHeaders: { authorization: 'root-service-key' },
               timeoutMs: 15000,
             },

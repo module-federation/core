@@ -430,3 +430,106 @@ describe('request-scoped Bridge composition', () => {
     expect(inputCancelled).toBe(true);
   });
 });
+
+describe('standard Bridge SSR TransformStream', () => {
+  it.each([1, 2, 3, 512])(
+    'holds the document tail across %i-byte slices',
+    async (chunkSize) => {
+      const controller = createWebBridgeSSRController({
+        identifierPrefix: 'host-',
+      });
+      const remote = producer();
+      controller.context.register('a', () => remote.provider, { props: {} });
+      controller.context.registerStyles('a', ['/remote.css']);
+      const bytes = new TextEncoder().encode(
+        '<HTML><HEAD><script>const test = "</head></body>";</script></HEAD><BODY><div id="a">🌿</div></BODY></HTML>',
+      );
+      const stream = new ReadableStream<Uint8Array>({
+        start(output) {
+          for (let i = 0; i < bytes.length; i += chunkSize)
+            output.enqueue(bytes.slice(i, i + chunkSize));
+          output.close();
+        },
+      });
+      const transform = controller.createTransformStream();
+      expect(transform).toBeInstanceOf(TransformStream);
+      const result = new Response(stream.pipeThrough(transform)).text();
+      await tick();
+      remote.html('<p>remote-frame</p>');
+      remote.end();
+      const html = await result;
+      expect(html).toContain('const test = "</head></body>";');
+      expect(html.indexOf('/remote.css')).toBeLessThan(html.indexOf('</HEAD>'));
+      expect(html).toContain('<div id="a">🌿</div>');
+      expect(html.indexOf('"type":"done"')).toBeLessThan(
+        html.indexOf('</BODY>'),
+      );
+      expect(html).toMatch(/<\/BODY><\/HTML>$/);
+    },
+  );
+
+  it('injects the bootstrap before frames when there is no head', async () => {
+    const controller = createWebBridgeSSRController({
+      identifierPrefix: 'host-',
+    });
+    const remote = producer();
+    controller.context.register('a', () => remote.provider, { props: {} });
+    remote.end();
+    const html = await new Response(
+      new Response('<html><body></body></html>').body!.pipeThrough(
+        controller.createTransformStream(),
+      ),
+    ).text();
+    expect(html).toContain(controller.getBootstrap());
+    expect(html.indexOf(controller.getBootstrap())).toBeLessThan(
+      html.indexOf('"type":"done"'),
+    );
+  });
+
+  it('supports the external bootstrap in marker mode', async () => {
+    const controller = createWebBridgeSSRController({
+      identifierPrefix: 'host-',
+      shellEndMarker: marker,
+    });
+    const remote = producer();
+    controller.context.register('a', () => remote.provider, { props: {} });
+    remote.end();
+    const html = await new Response(
+      new Response(`<main></main>${marker}`).body!.pipeThrough(
+        controller.createTransformStream(),
+      ),
+    ).text();
+    expect(html).toMatch(/^<main><\/main>/);
+    expect(html).toContain(marker);
+    expect(html).not.toContain(controller.getBootstrap());
+    expect(html).toContain('"type":"done"');
+  });
+
+  it('propagates Request abort to every running provider and the host stream', async () => {
+    const controller = new AbortController();
+    const ssr = createWebBridgeSSRController({
+      identifierPrefix: 'host-',
+      request: new Request('https://host.test/', { signal: controller.signal }),
+    });
+    const remotes = [producer(), producer()];
+    remotes.forEach((remote, index) =>
+      ssr.context.register(String(index), () => remote.provider, { props: {} }),
+    );
+    const cancel = rstest.fn();
+    const result = new Response(
+      new ReadableStream<Uint8Array>({ cancel }).pipeThrough(
+        ssr.createTransformStream(),
+      ),
+    ).text();
+    const failure = expect(result).rejects.toThrow('gone');
+    await tick();
+    controller.abort(Error('gone'));
+    await failure;
+    await tick();
+    for (const remote of remotes) {
+      expect(remote.aborts).toBe(1);
+      expect(remote.request?.signal.aborted).toBe(true);
+    }
+    expect(cancel).toHaveBeenCalledTimes(1);
+  });
+});

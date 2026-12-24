@@ -133,6 +133,7 @@ export function generateSnapshotFromManifest(
     globalName,
     ssrRemoteEntry,
     serviceBaseUrl,
+    serviceForwardHeaders,
   } = manifest.metaData;
   const { exposes } = manifest;
 
@@ -141,6 +142,11 @@ export function generateSnapshotFromManifest(
     buildVersion,
     globalName,
     ...(serviceBaseUrl !== undefined && { serviceBaseUrl }),
+    ...(Array.isArray(serviceForwardHeaders) && {
+      serviceForwardHeaders: serviceForwardHeaders.filter(
+        (value): value is string => typeof value === 'string',
+      ),
+    }),
     remoteEntry: simpleJoinRemoteEntry(remoteEntryPath, remoteEntryName),
     remoteEntryType,
     remoteTypes: simpleJoinRemoteEntry(remoteTypes.path, remoteTypes.name),

@@ -5,6 +5,7 @@ import {
   withAbort,
   type BridgeSSRControllerOptions,
 } from './compositor-core';
+import { createDocumentPieceWriter } from './document-stream';
 import type { BridgeServerPlatform } from './platform';
 import { edgePlatform } from './platform.edge';
 
@@ -94,13 +95,19 @@ export function attachReadableStreamTransport(
     onAbort: destroyOutput,
   });
 
-  const host = createHostPieceWriter(
-    session,
-    options.shellEndMarker,
-    platform.utf8ByteLength,
-    write,
-    releaseShell,
-  );
+  const document =
+    options.shellEndMarker === undefined
+      ? createDocumentPieceWriter(session, write, releaseShell)
+      : undefined;
+  const host =
+    document ??
+    createHostPieceWriter(
+      session,
+      options.shellEndMarker!,
+      platform.utf8ByteLength,
+      write,
+      releaseShell,
+    );
   inputReader = input.getReader();
 
   const pump = (async () => {
@@ -108,10 +115,15 @@ export function attachReadableStreamTransport(
       while (true) {
         const next = await withAbort(inputReader.read(), closed.signal);
         if (next.done) break;
-        await host.write(decoder.decode(next.value, { stream: true }));
+        await host.write(
+          typeof next.value === 'string'
+            ? next.value
+            : decoder.decode(next.value, { stream: true }),
+        );
       }
       await host.end(decoder.decode());
       await session.drainJobs();
+      await document?.closeDocument();
       if (!outputClosed) {
         outputClosed = true;
         session.finish();
@@ -128,6 +140,39 @@ export function attachReadableStreamTransport(
   return output;
 }
 
+/** Compose a native Web transform with a backpressure-aware output pump.
+ * Remote jobs can emit while the host is idle, and output cancellation travels
+ * through the pump to the native input stream and the Service jobs. */
+class BridgeSSRTransform extends TransformStream<Uint8Array, Uint8Array> {
+  private readonly output: ReadableStream<Uint8Array>;
+
+  constructor(
+    session: ReturnType<typeof createBridgeSSRSession>,
+    options: BridgeSSRControllerOptions,
+  ) {
+    super();
+    try {
+      this.output = attachReadableStreamTransport(
+        session,
+        options,
+        edgePlatform,
+        super.readable,
+      );
+    } catch (reason) {
+      void super.readable.cancel(reason).catch(() => {});
+      this.output = new ReadableStream({
+        start(controller) {
+          controller.error(reason);
+        },
+      });
+    }
+  }
+
+  override get readable() {
+    return this.output;
+  }
+}
+
 /** Pure WinterTC Web Stream Bridge SSR compositor (zero node:*, zero Buffer). */
 export function createBridgeSSRController(options: BridgeSSRControllerOptions) {
   const session = createBridgeSSRSession(options, edgePlatform);
@@ -135,9 +180,21 @@ export function createBridgeSSRController(options: BridgeSSRControllerOptions) {
     context: session.context,
     abort: session.abort,
     getBootstrap: session.getBootstrap,
+    createTransformStream(): TransformStream<Uint8Array, Uint8Array> {
+      return new BridgeSSRTransform(session, options);
+    },
     processReadableStream(
       input: ReadableStream<Uint8Array>,
     ): ReadableStream<Uint8Array> {
+      if (options.request?.signal.aborted || options.signal?.aborted) {
+        const reason = options.request?.signal.reason ?? options.signal?.reason;
+        void input.cancel(reason).catch(() => {});
+        return new ReadableStream({
+          start(controller) {
+            controller.error(reason);
+          },
+        });
+      }
       return attachReadableStreamTransport(
         session,
         options,

@@ -56,6 +56,7 @@ describe('generateSnapshotFromManifest', () => {
       metaData: {
         ...manifest.devAppManifest.metaData,
         serviceBaseUrl: 'https://service.example.test/weather/',
+        serviceForwardHeaders: ['accept-language', 'x-tt-env', 'cookie'],
       },
       exposes: manifest.devAppManifest.exposes.map((item, index) =>
         index === 0
@@ -76,6 +77,14 @@ describe('generateSnapshotFromManifest', () => {
     });
     expect(result.modules[0]).not.toHaveProperty('isService');
     expect(result.serviceBaseUrl).toBe('https://service.example.test/weather/');
+    expect(result.serviceForwardHeaders).toEqual([
+      'accept-language',
+      'x-tt-env',
+      'cookie',
+    ]);
+    expect(result.serviceForwardHeaders).not.toBe(
+      input.metaData.serviceForwardHeaders,
+    );
     expect(result.modules.slice(1)).toEqual(
       snapshot.devAppSnapshot.modules.slice(1),
     );

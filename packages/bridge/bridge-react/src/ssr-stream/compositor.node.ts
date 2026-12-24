@@ -1,5 +1,5 @@
 import { once } from 'node:events';
-import { PassThrough, type Readable } from 'node:stream';
+import { PassThrough, Readable } from 'node:stream';
 import { StringDecoder } from 'node:string_decoder';
 import {
   createBridgeSSRSession,
@@ -7,13 +7,35 @@ import {
   formatBridgeFrameScript,
   type BridgeSSRControllerOptions,
 } from './compositor-core';
-import { attachReadableStreamTransport } from './compositor.server';
+import {
+  attachReadableStreamTransport,
+  createBridgeSSRController as createWebController,
+} from './compositor.server';
 import { nodePlatform } from './platform.node';
 
 export type { BridgeSSRControllerOptions } from './compositor-core';
 
 /** Native Node.js Bridge SSR compositor using PassThrough directly (zero Web Stream bridging). */
 export function createBridgeSSRController(options: BridgeSSRControllerOptions) {
+  // Preserve the legacy Node stream cancellation behavior for anchored callers.
+  const marker = options.shellEndMarker;
+  if (marker === undefined) {
+    const web = createWebController(options);
+    return {
+      ...web,
+      processStream(input: Readable) {
+        const output = new PassThrough();
+        const readable = Readable.fromWeb(
+          web.processReadableStream(
+            Readable.toWeb(input) as ReadableStream<Uint8Array>,
+          ) as Parameters<typeof Readable.fromWeb>[0],
+        );
+        readable.on('error', (error) => output.destroy(error));
+        output.on('close', () => readable.destroy());
+        return readable.pipe(output);
+      },
+    };
+  }
   const session = createBridgeSSRSession(options, nodePlatform);
 
   return {
@@ -69,7 +91,7 @@ export function createBridgeSSRController(options: BridgeSSRControllerOptions) {
 
       const host = createHostPieceWriter(
         session,
-        options.shellEndMarker,
+        marker,
         nodePlatform.utf8ByteLength,
         write,
         releaseShell,

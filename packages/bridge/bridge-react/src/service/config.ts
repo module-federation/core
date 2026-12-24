@@ -38,6 +38,10 @@ export interface BridgeServicePolicy {
   headers?: Record<string, string>;
   /** Business request headers allowed to reach application loaders. */
   forwardHeaders?: string[];
+  /** Exact credential headers explicitly approved by the consumer server. */
+  allowForwardHeaders?: string[];
+  /** Override the Service deployment origin on the consumer server. */
+  serviceOrigin?: string;
   /** Service-to-service authentication, separate from business request headers. */
   serviceHeaders?: Record<string, string>;
   /** Custom Fetch implementation (for example Cloudflare Workers Service Binding fetch). */
@@ -208,6 +212,15 @@ export function getBridgeService(instance: ModuleFederation, id: string) {
       (remote.alias &&
         (id === remote.alias || id.startsWith(`${remote.alias}/`))),
   );
+  return resolveBridgeServiceBinding(services, id, remote, fallbackDefaults);
+}
+
+export function resolveBridgeServiceBinding(
+  services: BridgeServices | undefined,
+  id: string,
+  remote?: { name: string; alias?: string },
+  fallbackDefaults?: BridgeServicePolicy,
+) {
   if (!remote) {
     const mergedHeaders = mergeHeaderRecords(
       fallbackDefaults?.headers,

@@ -8,12 +8,16 @@ import {
   type BridgeServicePluginOptions,
   type BridgeServices,
 } from './config';
+import { overrideBridgeServiceOrigin } from './service-origin';
+import { selectBridgeServiceForwardHeaders } from './forward-headers';
 import { fetchBridgeService } from './fetch';
 
 const POLICY_KEYS = new Set([
   'timeoutMs',
   'direct',
   'forwardHeaders',
+  'allowForwardHeaders',
+  'serviceOrigin',
   'serviceHeaders',
   'fetch',
   'resolveFetch',
@@ -28,7 +32,9 @@ function isPolicyObject(value: unknown): boolean {
     if (!POLICY_KEYS.has(key)) return false;
     if (key === 'timeoutMs') return typeof item === 'number';
     if (key === 'direct') return typeof item === 'boolean';
-    if (key === 'forwardHeaders') return Array.isArray(item);
+    if (key === 'forwardHeaders' || key === 'allowForwardHeaders')
+      return Array.isArray(item);
+    if (key === 'serviceOrigin') return typeof item === 'string';
     if (key === 'serviceHeaders')
       return Boolean(item && typeof item === 'object' && !Array.isArray(item));
     if (key === 'fetch' || key === 'resolveFetch')
@@ -146,14 +152,33 @@ export default function bridgeServicePlugin(
           `Service '${id}' must declare the Bridge rendering protocol.`,
         );
       const binding = getBridgeService(origin, id);
-      const url = getServiceUrl(
+      const declaredUrl = getServiceUrl(
         snapshot && 'serviceBaseUrl' in snapshot
           ? snapshot.serviceBaseUrl
           : undefined,
         metadata.servicePath!,
       );
+      const url = overrideBridgeServiceOrigin(
+        declaredUrl,
+        binding.serviceOrigin,
+      );
+      const requestedHeaders = [
+        ...(snapshot &&
+        'serviceForwardHeaders' in snapshot &&
+        Array.isArray(snapshot.serviceForwardHeaders)
+          ? snapshot.serviceForwardHeaders
+          : []),
+        ...(binding.forwardHeaders ?? []),
+      ];
       const key = JSON.stringify(
-        [match.remote.name, expose, match.remoteInfo.entry, url, binding],
+        [
+          match.remote.name,
+          expose,
+          match.remoteInfo.entry,
+          url,
+          binding,
+          requestedHeaders,
+        ],
         (_k, value) =>
           typeof value === 'function' ? `__fn_${getFnId(value)}` : value,
       );
@@ -166,11 +191,11 @@ export default function bridgeServicePlugin(
             },
             destroy() {},
             async renderStream(info) {
-              const headers: Record<string, string> = {};
-              for (const name of binding.forwardHeaders || []) {
-                const value = new Headers(info.headers).get(name);
-                if (value !== null) headers[name.toLowerCase()] = value;
-              }
+              const headers = selectBridgeServiceForwardHeaders(
+                new Headers(info.headers),
+                requestedHeaders,
+                binding.allowForwardHeaders,
+              );
               const requestInfo = {
                 ...info,
                 moduleName: binding.moduleName,
@@ -186,6 +211,7 @@ export default function bridgeServicePlugin(
                 })) ?? binding.fetch;
               return fetchBridgeService(requestInfo, {
                 ...binding,
+                headers,
                 url,
                 ...(resolvedFetch ? { fetch: resolvedFetch } : {}),
               });

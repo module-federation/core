@@ -118,7 +118,8 @@ function projectAssets(
  * `assets.*.async`, default `"remoteEntryType": "global"`), prefers static
  * `publicPath` over `getPublicPath`, and preserves transitive `remotesInfo` plus
  * Service App / SSR protocol fields (`render`, `servicePath`, `serviceBaseUrl`,
- * `buildVersion`, `ssrRemoteEntry`, `ssrRemoteEntryType`, `ssrPublicPath`).
+ * `serviceForwardHeaders`, `buildVersion`, `ssrRemoteEntry`,
+ * `ssrRemoteEntryType`, `ssrPublicPath`).
  */
 export function projectModuleInfoEntry(
   entry: SlimGlobalModuleInfo[string],
@@ -151,6 +152,11 @@ export function projectModuleInfoEntry(
   }
   if (typeof raw['globalName'] === 'string' && raw['globalName'].length > 0) {
     projected['globalName'] = raw['globalName'];
+  }
+  if (Array.isArray(raw['serviceForwardHeaders'])) {
+    projected['serviceForwardHeaders'] = raw['serviceForwardHeaders'].filter(
+      (value): value is string => typeof value === 'string',
+    );
   }
   if (
     typeof raw['serviceBaseUrl'] === 'string' &&
