@@ -104,6 +104,24 @@ describe('consumes', () => {
     expect(mockPromises[0]).toBe(mockModulePromise);
   });
 
+  test('only waits for pending shares when chunks reuse installed consumes', () => {
+    const pending = Promise.resolve();
+    const promises: Promise<unknown>[] = [];
+    consumes({
+      chunkId: 'reused',
+      promises,
+      chunkMapping: { reused: ['ready', 'pending'] },
+      installedModules: { ready: 0, pending },
+      moduleToHandlerMapping: {},
+      webpackRequire: {
+        federation: {},
+        o: (object: object, key: string) =>
+          Object.prototype.hasOwnProperty.call(object, key),
+      } as ConsumesOptions['webpackRequire'],
+    });
+    expect(promises).toEqual([pending]);
+  });
+
   test('should handle module loading when federation instance is available with promise', async () => {
     // Setup
     const mockModuleId = 'moduleId1';

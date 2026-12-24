@@ -56,7 +56,8 @@ it.each(metroVersions)(
             '--pretty',
             'false',
           ],
-          { cwd: consumer.root, encoding: 'utf8', timeout: 45_000 },
+          // Strict dependency graph checks share hosted CPU with other suites.
+          { cwd: consumer.root, encoding: 'utf8', timeout: 90_000 },
         );
         expect(
           result.status,
@@ -75,5 +76,5 @@ it.each(metroVersions)(
       consumer.cleanup();
     }
   },
-  120_000,
+  240_000,
 );
