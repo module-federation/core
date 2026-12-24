@@ -84,9 +84,9 @@
 
 - 类型：`'web' | 'node'`
 - 是否必填：否
-- 默认值：从 Webpack 的 `target` 选项推断（通常为 `'web'`）
+- 默认值：未设置
 
-该选项会在构建期间定义全局常量 `ENV_TARGET`，用于指定目标运行环境。
+只有显式设置 `experiments.optimization.target` 时，Webpack 和 Rspack 才会定义 `ENV_TARGET`。它们不会根据构建工具的 `target` 选项推断此值。
 
 **影响：**
 

@@ -84,9 +84,9 @@ The options can be combined. Calling an API for a disabled capability throws an 
 
 - Type: `'web' | 'node'`
 - Required: No
-- Default: Inferred from Webpack's `target` option (usually `'web'`)
+- Default: Unset
 
-This option defines the `ENV_TARGET` global constant during the build, specifying the intended execution environment.
+Webpack and Rspack define `ENV_TARGET` only when `experiments.optimization.target` is explicitly set. They do not infer it from the bundler's `target` option.
 
 **Impact:**
 
