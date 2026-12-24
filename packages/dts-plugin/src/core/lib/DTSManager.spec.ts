@@ -1,10 +1,29 @@
 import AdmZip from 'adm-zip';
 import dirTree from 'directory-tree';
-import { rmSync, existsSync } from 'fs';
+import {
+  rmSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  writeFileSync,
+} from 'fs';
+import { tmpdir } from 'os';
 import { join } from 'path';
-import { describe, expect, it, rs, beforeAll } from '@rstest/core';
+import { pathToFileURL } from 'url';
+import {
+  describe,
+  expect,
+  it,
+  rs,
+  beforeAll,
+  beforeEach,
+  afterEach,
+} from '@rstest/core';
 import { DTSManager } from './DTSManager';
 import { UpdateMode } from '../../server/constant';
+import { REMOTE_ALIAS_IDENTIFIER } from '../constant';
+import { HostOptions } from '../interfaces/HostOptions';
 import * as utils from './utils';
 
 const TEST_DIT_DIR = 'dist-test';
@@ -421,6 +440,293 @@ describe('DTSManager', () => {
           exclude: [/node_modules/, /dev-worker/, /plugins/, /server/],
         }),
       ).toMatchObject(expectedStructure);
+    });
+
+    describe('local type sources', () => {
+      const declaration = 'export declare const local: string;';
+      const previousDeclaration = 'export declare const previous: number;';
+      const manifestUrl = 'https://foo.it/mf-manifest.json';
+      const httpZip = 'https://foo.it/types.zip';
+      const httpApi = 'https://foo.it/types.d.ts';
+      const archive = new AdmZip();
+      archive.addFile('index.d.ts', Buffer.from(declaration));
+      let context: string;
+      let output: string;
+      let zipPath: string;
+      let apiPath: string;
+
+      beforeEach(() => {
+        context = mkdtempSync(join(tmpdir(), 'dts-manager-local-'));
+        output = join(context, 'types', 'remote');
+        zipPath = join(context, '@mf-types.zip');
+        apiPath = join(context, '@mf-types.d.ts');
+        archive.writeZip(zipPath);
+        writeFileSync(
+          apiPath,
+          `export type RemoteKeys = '${REMOTE_ALIAS_IDENTIFIER}/index';`,
+        );
+      });
+
+      afterEach(() => {
+        rs.restoreAllMocks();
+        rmSync(context, { recursive: true, force: true });
+      });
+
+      const createManager = (entry: string, host: Partial<HostOptions> = {}) =>
+        new DTSManager({
+          host: {
+            context,
+            typesFolder: 'types',
+            maxRetries: 1,
+            consumeAPITypes: true,
+            moduleFederationConfig: { remotes: { remote: entry } },
+            ...host,
+          },
+        });
+
+      const mockDownloads = (zip: string, api: string) => {
+        const networkArchive = new AdmZip();
+        networkArchive.addFile(
+          'index.d.ts',
+          Buffer.from('export type Network = true;'),
+        );
+        const downloads = new Map<string, unknown>([
+          [
+            manifestUrl,
+            { metaData: { publicPath: 'auto', types: { zip, api } } },
+          ],
+          [httpZip, networkArchive.toBuffer()],
+          [
+            httpApi,
+            `export type RemoteKeys = '${REMOTE_ALIAS_IDENTIFIER}/http';`,
+          ],
+        ]);
+        return rs
+          .spyOn(utils, 'nativeFetch')
+          .mockImplementation(async (url) => {
+            if (!downloads.has(url)) throw new Error(`Unexpected URL: ${url}`);
+            return { data: downloads.get(url), headers: {}, status: 200 };
+          });
+      };
+
+      it('uses HTTPS for protocol-relative archive and API URLs', async () => {
+        mockDownloads(httpZip, httpApi);
+
+        await createManager(`remote@${manifestUrl}`, {
+          remoteTypeUrls: {
+            remote: {
+              alias: 'remote',
+              zip: '//foo.it/types.zip',
+              api: '//foo.it/types.d.ts',
+            },
+          },
+        }).consumeTypes();
+
+        expect(readFileSync(join(output, 'index.d.ts'), 'utf-8')).toBe(
+          'export type Network = true;',
+        );
+        expect(readFileSync(join(output, 'apis.d.ts'), 'utf-8')).toBe(
+          "export type RemoteKeys = 'remote/http';",
+        );
+      });
+
+      it('does not read an archive inferred from a bare absolute remote entry', async () => {
+        mockDownloads(httpZip, httpApi);
+
+        await createManager(join(context, 'remoteEntry.js')).consumeTypes();
+
+        expect(existsSync(join(output, 'index.d.ts'))).toBe(false);
+      });
+
+      it('does not read a file URL for an archive named by a network manifest', async () => {
+        mockDownloads(pathToFileURL(zipPath).href, httpApi);
+
+        await createManager(`remote@${manifestUrl}`).consumeTypes();
+
+        expect(existsSync(join(output, 'index.d.ts'))).toBe(false);
+      });
+
+      it('does not read a file URL for API types after downloading a network manifest and archive', async () => {
+        mockDownloads(httpZip, pathToFileURL(apiPath).href);
+
+        await createManager(`remote@${manifestUrl}`).consumeTypes();
+
+        expect(readFileSync(join(output, 'index.d.ts'), 'utf-8')).toBe(
+          'export type Network = true;',
+        );
+        expect(existsSync(join(output, 'apis.d.ts'))).toBe(false);
+        expect(existsSync(join(context, 'types', 'index.d.ts'))).toBe(false);
+      });
+
+      it('only reads the explicitly configured field when API types are inferred', async () => {
+        mockDownloads(httpZip, httpApi);
+
+        await createManager('remote@https://foo.it/remoteEntry.js', {
+          remoteTypeUrls: {
+            remote: { alias: 'remote', zip: zipPath, api: '' },
+          },
+        }).consumeTypes();
+
+        expect(readFileSync(join(output, 'index.d.ts'), 'utf-8')).toBe(
+          declaration,
+        );
+        expect(existsSync(join(output, 'apis.d.ts'))).toBe(false);
+      });
+
+      it.each([true, false])(
+        'consumes a mixed pair with local archive=%s',
+        async (localArchive) => {
+          mockDownloads(httpZip, httpApi);
+
+          await createManager(`remote@${manifestUrl}`, {
+            remoteTypeUrls: {
+              remote: {
+                alias: 'remote',
+                zip: localArchive ? './@mf-types.zip' : httpZip,
+                api: localArchive ? httpApi : pathToFileURL(apiPath).href,
+              },
+            },
+          }).consumeTypes();
+
+          const key = localArchive ? 'http' : 'index';
+          expect(readFileSync(join(output, 'index.d.ts'), 'utf-8')).toBe(
+            localArchive ? declaration : 'export type Network = true;',
+          );
+          expect(readFileSync(join(output, 'apis.d.ts'), 'utf-8')).toBe(
+            `export type RemoteKeys = 'remote/${key}';`,
+          );
+        },
+      );
+
+      it('keeps remoteTarPath overrides network-only even when they match the configured local ZIP', async () => {
+        mockDownloads(httpZip, httpApi);
+        const manager = createManager(`remote@${manifestUrl}`, {
+          remoteTypeUrls: {
+            remote: { alias: 'remote', zip: zipPath, api: httpApi },
+          },
+        });
+        await manager.consumeTypes();
+        const newArchive = new AdmZip();
+        newArchive.addFile('index.d.ts', Buffer.from(previousDeclaration));
+        newArchive.writeZip(zipPath);
+
+        await manager.updateTypes({
+          remoteName: 'remote',
+          remoteTarPath: zipPath,
+          updateMode: UpdateMode.PASSIVE,
+        });
+
+        expect(readFileSync(join(output, 'index.d.ts'), 'utf-8')).toBe(
+          declaration,
+        );
+      });
+
+      it.each([true, false])(
+        'preserves the previous types when a local ZIP is invalid with abortOnError=%s',
+        async (abortOnError) => {
+          mkdirSync(output, { recursive: true });
+          const existing = join(output, 'index.d.ts');
+          writeFileSync(existing, previousDeclaration);
+          writeFileSync(zipPath, 'not a zip');
+          const manager = createManager(`remote@${manifestUrl}`, {
+            abortOnError,
+            remoteTypeUrls: {
+              remote: { alias: 'remote', zip: zipPath, api: '' },
+            },
+          });
+
+          const result = manager.consumeTypes();
+          if (abortOnError) {
+            await expect(result).rejects.toThrow(
+              /Invalid or unsupported zip format/,
+            );
+          } else {
+            await expect(result).resolves.toBeUndefined();
+          }
+          expect(readFileSync(existing, 'utf-8')).toBe(previousDeclaration);
+        },
+      );
+
+      it('preserves previous types when a local ZIP has corrupt entry data', async () => {
+        mkdirSync(output, { recursive: true });
+        const existing = join(output, 'index.d.ts');
+        writeFileSync(existing, previousDeclaration);
+        const corruptZip = archive.toBuffer();
+        const localHeaderCrcOffset = 14;
+        corruptZip.writeUInt32LE(0, localHeaderCrcOffset);
+        writeFileSync(zipPath, corruptZip);
+
+        await createManager(`remote@${manifestUrl}`, {
+          abortOnError: false,
+          remoteTypeUrls: {
+            remote: { alias: 'remote', zip: zipPath, api: '' },
+          },
+        }).consumeTypes();
+
+        expect(readFileSync(existing, 'utf-8')).toBe(previousDeclaration);
+      });
+    });
+
+    it('consumes the archive and API types from local files without network requests', async () => {
+      const localSourceFolder = `${TEST_DIT_DIR}/local-remote-types`;
+      const localTypesFolder = `${TEST_DIT_DIR}/@mf-types-dts-test-consume-local-types`;
+      const localSourcePath = join(projectRoot, localSourceFolder);
+      const localTypesPath = join(projectRoot, localTypesFolder);
+      const declaration = 'export declare const local: string;';
+      mkdirSync(localSourcePath, { recursive: true });
+      const zip = new AdmZip();
+      zip.addFile('compiled-types/index.d.ts', Buffer.from(declaration));
+      zip.writeZip(join(localSourcePath, '@mf-types.zip'));
+      writeFileSync(
+        join(localSourcePath, '@mf-types.d.ts'),
+        `export type RemoteKeys = '${REMOTE_ALIAS_IDENTIFIER}/index';`,
+      );
+
+      const nativeFetchSpy = rs
+        .spyOn(utils, 'nativeFetch')
+        .mockRejectedValue(new Error('local source must not use network'));
+      nativeFetchSpy.mockClear();
+
+      try {
+        const localDtsManager = new DTSManager({
+          host: {
+            ...hostOptions,
+            typesFolder: localTypesFolder,
+            consumeAPITypes: true,
+            moduleFederationConfig: {
+              ...hostOptions.moduleFederationConfig,
+              remotes: {
+                'local-alias': 'localRemote@https://foo.it/mf-manifest.json',
+              },
+            },
+            remoteTypeUrls: {
+              localRemote: {
+                alias: 'local-alias',
+                zip: pathToFileURL(join(localSourcePath, '@mf-types.zip')).href,
+                api: `${localSourceFolder}/@mf-types.d.ts`,
+              },
+            },
+          },
+        });
+
+        await localDtsManager.consumeTypes();
+
+        expect(nativeFetchSpy).not.toHaveBeenCalled();
+        expect(
+          readFileSync(
+            join(localTypesPath, 'local-alias/compiled-types/index.d.ts'),
+            'utf-8',
+          ),
+        ).toBe(declaration);
+        expect(
+          readFileSync(join(localTypesPath, 'local-alias/apis.d.ts'), 'utf-8'),
+        ).toBe("export type RemoteKeys = 'local-alias/index';");
+        expect(
+          readFileSync(join(localTypesPath, 'index.d.ts'), 'utf-8'),
+        ).toContain("from './local-alias/apis.d.ts'");
+      } finally {
+        nativeFetchSpy.mockRestore();
+      }
     });
   });
 
