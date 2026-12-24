@@ -33,9 +33,27 @@ interface InstanceProvenance {
 }
 
 const BRIDGE_PROVENANCE_PLUGIN_NAME = 'bridge-provenance';
-const provenanceStore = new WeakMap<ModuleFederation, InstanceProvenance>();
+// ESM and CJS entries (or multiple peer-resolved copies of bridge-react) can
+// coexist in one compilation. Share the WeakMap across all module instances so
+// provenance recorded by service-runtime-plugin is visible to ReactRemote.
+const PROVENANCE_STORE_KEY = Symbol.for(
+  'module-federation/bridge-provenance-store',
+);
+
+function getProvenanceStore(): WeakMap<ModuleFederation, InstanceProvenance> {
+  const globalStore = globalThis as Record<PropertyKey, unknown>;
+  let store = globalStore[PROVENANCE_STORE_KEY] as
+    | WeakMap<ModuleFederation, InstanceProvenance>
+    | undefined;
+  if (!store) {
+    store = new WeakMap<ModuleFederation, InstanceProvenance>();
+    globalStore[PROVENANCE_STORE_KEY] = store;
+  }
+  return store;
+}
 
 function getOrCreateProvenance(instance: ModuleFederation): InstanceProvenance {
+  const provenanceStore = getProvenanceStore();
   let state = provenanceStore.get(instance);
   if (!state) {
     state = {
@@ -302,7 +320,7 @@ export function hasBridgeProvenance(
     }
   )?.getLoadedRemoteInfo;
   if (typeof mockGetter === 'function') return true;
-  const state = provenanceStore.get(instance);
+  const state = getProvenanceStore().get(instance);
   return Boolean(state && !state.legacy);
 }
 
@@ -328,7 +346,7 @@ export function getBridgeLoadedRemoteInfo(
     const mocked = mockGetter.call(instance.remoteHandler, value);
     if (mocked) return mocked;
   }
-  const state = provenanceStore.get(instance);
+  const state = getProvenanceStore().get(instance);
   if (!state || state.disposed) return undefined;
   const matches = state.records.get(value);
   if (!matches?.size) return undefined;

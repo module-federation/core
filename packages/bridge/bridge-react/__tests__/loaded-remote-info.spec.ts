@@ -342,4 +342,24 @@ describe('loaded remote provenance', () => {
       ).toBe('./Card');
     },
   );
+
+  it('shares provenance state across dual-package module copies via Symbol.for store', async () => {
+    const Component = () => null;
+    const raw = Object.freeze({ default: Component });
+    const { instance } = fixture({ './Card': raw });
+    await instance.loadRemote('shop/Card');
+    const store = (globalThis as Record<PropertyKey, unknown>)[
+      Symbol.for('module-federation/bridge-provenance-store')
+    ] as
+      | WeakMap<
+          ModuleFederation,
+          { records: WeakMap<object, Map<string, unknown>> }
+        >
+      | undefined;
+    expect(store).toBeInstanceOf(WeakMap);
+    expect(store?.get(instance)?.records.get(Component)?.size).toBe(1);
+    expect(
+      getBridgeLoadedRemoteInfo(instance, Component)?.remoteMatchInfo?.expose,
+    ).toBe('./Card');
+  });
 });
