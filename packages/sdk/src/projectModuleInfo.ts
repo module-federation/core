@@ -1,23 +1,53 @@
-import { inferAutoPublicPath } from '../generateSnapshotFromManifest';
+import { inferAutoPublicPath } from './generateSnapshotFromManifest';
 import type {
   GlobalModuleInfo,
   SlimGlobalModuleInfo,
   SlimModuleInfo,
   SlimStatsAssets,
   SnapshotModuleAssets,
-} from '../types';
-import { normalizeExpose } from './computeSnapshot';
-import type {
-  DeploymentClientEagerResult,
-  DeploymentClientResult,
-  DeploymentDiscoveredRoute,
-  DeploymentRouteSkeleton,
-  DeploymentSnapshot,
-  DiscoveryPhase,
-  ProjectGlobalModuleInfoOptions,
-  ProjectModuleInfoOptions,
-  SnapshotAssetsMode,
 } from './types';
+
+export type SnapshotAssetsMode = 'sync' | 'all' | 'none';
+
+export interface ProjectModuleInfoOptions {
+  /**
+   * Controls which expose assets are preserved in projected `moduleInfo`.
+   * - `'sync'` (default): keep only `assets.js.sync` and `assets.css.sync` (omits `async`).
+   * - `'all'`: keep both `sync` and `async` assets.
+   * - `'none'`: omit `assets` completely while keeping protocol fields (`render`, `servicePath`).
+   * @default 'sync'
+   */
+  assetsMode?: SnapshotAssetsMode;
+  /**
+   * Whether to keep non-empty `shared` entries for shared-preload deduplication.
+   * Empty `shared: []` arrays are always stripped.
+   * @default false
+   */
+  includeShared?: boolean;
+  /**
+   * Optional allowlist of expose names or paths to retain inside `modules`.
+   */
+  exposes?: readonly string[];
+  /**
+   * Omit `"remoteEntryType": "global"` because runtime-core defaults missing `remoteEntryType` to `'global'`.
+   * @default true
+   */
+  omitDefaultRemoteEntryType?: boolean;
+  /**
+   * Prefer static string `publicPath` over `getPublicPath` expressions that require `new Function`.
+   * @default true
+   */
+  preferStaticPublicPath?: boolean;
+}
+
+export interface ProjectGlobalModuleInfoOptions extends ProjectModuleInfoOptions {
+  /** Optional allowlist of top-level keys to keep (along with their transitive `remotesInfo` closure). */
+  keys?: readonly string[];
+  /** Include transitive dependencies referenced by `remotesInfo` when `keys` is specified. @default true */
+  includeTransitiveRemotes?: boolean;
+  /** Optional consumer entry key whose `remotesInfo` should be scoped to retained modules. */
+  consumerKey?: string;
+}
 
 const STATIC_RETURN_RE =
   /^(?:function\s*\(\s*\)\s*\{\s*|\(\s*\)\s*=>\s*\{\s*)?return\s+(['"])([^'"\\]*)\1\s*;?\s*\}?$/;
@@ -28,7 +58,11 @@ function isAbsoluteUrl(value: string): boolean {
 }
 
 function normalizeExposeKey(expose: string): string {
-  const normalized = normalizeExpose(expose);
+  const trimmed = expose.trim();
+  if (!trimmed || trimmed === '.') return '.';
+  const normalized = trimmed.startsWith('./')
+    ? trimmed
+    : `./${trimmed.replace(/^\/+/, '')}`;
   return normalized === '.' ? '.' : normalized.slice(2);
 }
 
@@ -106,164 +140,177 @@ export function projectModuleInfoEntry(
   const raw = entry as Record<string, unknown>;
   const projected: Record<string, unknown> = {};
 
-  if (typeof raw.version === 'string' && raw.version.length > 0) {
-    projected.version = raw.version;
-  }
-  if (typeof raw.buildVersion === 'string' && raw.buildVersion.length > 0) {
-    projected.buildVersion = raw.buildVersion;
-  }
-  if (typeof raw.globalName === 'string' && raw.globalName.length > 0) {
-    projected.globalName = raw.globalName;
-  }
-  if (typeof raw.serviceBaseUrl === 'string' && raw.serviceBaseUrl.length > 0) {
-    projected.serviceBaseUrl = raw.serviceBaseUrl;
-  }
-  if (typeof raw.remoteEntry === 'string' && raw.remoteEntry.length > 0) {
-    projected.remoteEntry = raw.remoteEntry;
+  if (typeof raw['version'] === 'string' && raw['version'].length > 0) {
+    projected['version'] = raw['version'];
   }
   if (
-    typeof raw.remoteEntryType === 'string' &&
-    raw.remoteEntryType.length > 0
+    typeof raw['buildVersion'] === 'string' &&
+    raw['buildVersion'].length > 0
   ) {
-    if (!omitDefaultRemoteEntryType || raw.remoteEntryType !== 'global') {
-      projected.remoteEntryType = raw.remoteEntryType;
+    projected['buildVersion'] = raw['buildVersion'];
+  }
+  if (typeof raw['globalName'] === 'string' && raw['globalName'].length > 0) {
+    projected['globalName'] = raw['globalName'];
+  }
+  if (
+    typeof raw['serviceBaseUrl'] === 'string' &&
+    raw['serviceBaseUrl'].length > 0
+  ) {
+    projected['serviceBaseUrl'] = raw['serviceBaseUrl'];
+  }
+  if (typeof raw['remoteEntry'] === 'string' && raw['remoteEntry'].length > 0) {
+    projected['remoteEntry'] = raw['remoteEntry'];
+  }
+  if (
+    typeof raw['remoteEntryType'] === 'string' &&
+    raw['remoteEntryType'].length > 0
+  ) {
+    if (!omitDefaultRemoteEntryType || raw['remoteEntryType'] !== 'global') {
+      projected['remoteEntryType'] = raw['remoteEntryType'];
     }
   }
-  if (typeof raw.ssrRemoteEntry === 'string' && raw.ssrRemoteEntry.length > 0) {
-    projected.ssrRemoteEntry = raw.ssrRemoteEntry;
+  if (
+    typeof raw['ssrRemoteEntry'] === 'string' &&
+    raw['ssrRemoteEntry'].length > 0
+  ) {
+    projected['ssrRemoteEntry'] = raw['ssrRemoteEntry'];
     if (
-      typeof raw.ssrRemoteEntryType === 'string' &&
-      raw.ssrRemoteEntryType.length > 0
+      typeof raw['ssrRemoteEntryType'] === 'string' &&
+      raw['ssrRemoteEntryType'].length > 0
     ) {
-      projected.ssrRemoteEntryType = raw.ssrRemoteEntryType;
+      projected['ssrRemoteEntryType'] = raw['ssrRemoteEntryType'];
     }
   }
-  if (raw.dev && typeof raw.dev === 'object') {
-    projected.dev = raw.dev;
+  if (raw['dev'] && typeof raw['dev'] === 'object') {
+    projected['dev'] = raw['dev'];
   }
 
   const fallbackAbsoluteBase =
-    typeof raw.remoteEntry === 'string' && isAbsoluteUrl(raw.remoteEntry)
-      ? raw.remoteEntry
-      : typeof raw.version === 'string' && isAbsoluteUrl(raw.version)
-        ? raw.version
+    typeof raw['remoteEntry'] === 'string' && isAbsoluteUrl(raw['remoteEntry'])
+      ? raw['remoteEntry']
+      : typeof raw['version'] === 'string' && isAbsoluteUrl(raw['version'])
+        ? raw['version']
         : undefined;
 
   // Prefer static string publicPath over dynamic getPublicPath and normalize
   // 'auto' / '' / omitted publicPath when an absolute remoteEntry or version exists.
-  if (typeof raw.publicPath === 'string') {
+  if (typeof raw['publicPath'] === 'string') {
     if (
       preferStaticPublicPath &&
-      (raw.publicPath === 'auto' || raw.publicPath === '')
+      (raw['publicPath'] === 'auto' || raw['publicPath'] === '')
     ) {
       if (fallbackAbsoluteBase) {
-        projected.publicPath = inferAutoPublicPath(fallbackAbsoluteBase);
-      } else if (raw.publicPath === '') {
-        projected.publicPath = '';
+        projected['publicPath'] = inferAutoPublicPath(fallbackAbsoluteBase);
+      } else if (raw['publicPath'] === '') {
+        projected['publicPath'] = '';
       }
       // If raw.publicPath === 'auto' and no absolute base exists, omit publicPath
       // so runtime never concatenates literal 'auto' + chunk path.
     } else {
-      projected.publicPath = raw.publicPath;
+      projected['publicPath'] = raw['publicPath'];
     }
-    if (typeof raw.ssrPublicPath === 'string') {
-      projected.ssrPublicPath = raw.ssrPublicPath;
+    if (typeof raw['ssrPublicPath'] === 'string') {
+      projected['ssrPublicPath'] = raw['ssrPublicPath'];
     }
-  } else if (typeof raw.getPublicPath === 'string' && raw.getPublicPath) {
+  } else if (typeof raw['getPublicPath'] === 'string' && raw['getPublicPath']) {
     const staticPath = preferStaticPublicPath
-      ? extractStaticPublicPath(raw.getPublicPath)
+      ? extractStaticPublicPath(raw['getPublicPath'])
       : undefined;
     if (staticPath !== undefined) {
       if (staticPath === 'auto' || staticPath === '') {
         if (fallbackAbsoluteBase) {
-          projected.publicPath = inferAutoPublicPath(fallbackAbsoluteBase);
+          projected['publicPath'] = inferAutoPublicPath(fallbackAbsoluteBase);
         } else if (staticPath === '') {
-          projected.publicPath = '';
+          projected['publicPath'] = '';
         }
       } else {
-        projected.publicPath = staticPath;
+        projected['publicPath'] = staticPath;
       }
     } else {
-      projected.getPublicPath = raw.getPublicPath;
+      projected['getPublicPath'] = raw['getPublicPath'];
     }
   } else if (preferStaticPublicPath && fallbackAbsoluteBase) {
-    projected.publicPath = inferAutoPublicPath(fallbackAbsoluteBase);
+    projected['publicPath'] = inferAutoPublicPath(fallbackAbsoluteBase);
   }
 
   // Preserve non-empty remotesInfo (critical for transitive / second-layer deps).
   if (
-    raw.remotesInfo &&
-    typeof raw.remotesInfo === 'object' &&
-    !Array.isArray(raw.remotesInfo)
+    raw['remotesInfo'] &&
+    typeof raw['remotesInfo'] === 'object' &&
+    !Array.isArray(raw['remotesInfo'])
   ) {
     const entries = Object.entries(
-      raw.remotesInfo as Record<string, { matchedVersion: string }>,
+      raw['remotesInfo'] as Record<string, { matchedVersion: string }>,
     );
     if (entries.length > 0) {
-      projected.remotesInfo = Object.fromEntries(entries);
+      projected['remotesInfo'] = Object.fromEntries(entries);
     }
   }
 
   // Strip empty shared arrays always; keep non-empty shared only when includeShared is true.
-  if (includeShared && Array.isArray(raw.shared) && raw.shared.length > 0) {
-    projected.shared = raw.shared.map((item) => {
+  if (
+    includeShared &&
+    Array.isArray(raw['shared']) &&
+    raw['shared'].length > 0
+  ) {
+    projected['shared'] = raw['shared'].map((item) => {
       if (!item || typeof item !== 'object') return item;
       const sharedItem = item as Record<string, unknown>;
       const nextShared: Record<string, unknown> = { ...sharedItem };
       const projectedSharedAssets = projectAssets(
-        sharedItem.assets as SnapshotModuleAssets | undefined,
+        sharedItem['assets'] as SnapshotModuleAssets | undefined,
         assetsMode,
       );
       if (projectedSharedAssets) {
-        nextShared.assets = projectedSharedAssets;
+        nextShared['assets'] = projectedSharedAssets;
       } else {
-        delete nextShared.assets;
+        delete nextShared['assets'];
       }
       return nextShared;
     });
   }
 
   // Project modules while preserving Service App protocol metadata (render, servicePath).
-  if (Array.isArray(raw.modules)) {
+  if (Array.isArray(raw['modules'])) {
     const projectedModules = [];
-    for (const mod of raw.modules) {
+    for (const mod of raw['modules']) {
       if (!mod || typeof mod !== 'object') continue;
       const modRecord = mod as Record<string, unknown>;
       if (exposeAllowlist) {
         const nameKey =
-          typeof modRecord.moduleName === 'string'
-            ? normalizeExposeKey(modRecord.moduleName)
+          typeof modRecord['moduleName'] === 'string'
+            ? normalizeExposeKey(modRecord['moduleName'])
             : '';
         const pathKey =
-          typeof modRecord.modulePath === 'string'
-            ? normalizeExposeKey(modRecord.modulePath)
+          typeof modRecord['modulePath'] === 'string'
+            ? normalizeExposeKey(modRecord['modulePath'])
             : '';
         if (!exposeAllowlist.has(nameKey) && !exposeAllowlist.has(pathKey)) {
           continue;
         }
       }
       const nextMod: Record<string, unknown> = {
-        moduleName: modRecord.moduleName,
+        moduleName: modRecord['moduleName'],
       };
-      if (typeof modRecord.modulePath === 'string') {
-        nextMod.modulePath = modRecord.modulePath;
+      if (typeof modRecord['modulePath'] === 'string') {
+        nextMod['modulePath'] = modRecord['modulePath'];
       }
-      if (modRecord.render !== undefined) {
-        nextMod.render = modRecord.render;
+      if (modRecord['render'] !== undefined) {
+        nextMod['render'] = modRecord['render'];
       }
       if (Object.prototype.hasOwnProperty.call(modRecord, 'servicePath')) {
-        nextMod.servicePath = modRecord.servicePath;
+        nextMod['servicePath'] = modRecord['servicePath'];
       }
       const projectedModAssets = projectAssets(
-        modRecord.assets as SnapshotModuleAssets | undefined,
+        modRecord['assets'] as SnapshotModuleAssets | undefined,
         assetsMode,
       );
       if (projectedModAssets) {
-        nextMod.assets = projectedModAssets;
+        nextMod['assets'] = projectedModAssets;
       }
       projectedModules.push(nextMod);
     }
-    projected.modules = projectedModules;
+    projected['modules'] = projectedModules;
   }
 
   return projected as SlimModuleInfo;
@@ -476,250 +523,4 @@ export function projectGlobalModuleInfo(
   }
 
   return result;
-}
-
-function decodeSegment(segment: string): string {
-  try {
-    return decodeURIComponent(segment);
-  } catch {
-    return segment;
-  }
-}
-
-function normalizePathSegments(path: string): string[] {
-  const cleaned = path.split(/[?#]/, 1)[0].trim();
-  if (!cleaned || cleaned === '/') return [];
-  return cleaned
-    .replace(/^\/+|\/+$/g, '')
-    .split('/')
-    .filter(Boolean)
-    .map(decodeSegment);
-}
-
-function normalizePatternSegments(pattern: string): string[] {
-  const cleaned = pattern.trim();
-  if (!cleaned || cleaned === '/') return [];
-  return cleaned
-    .replace(/^\/+|\/+$/g, '')
-    .split('/')
-    .filter(Boolean)
-    .map(decodeSegment);
-}
-
-function stripBasename(
-  pathname: string,
-  basename: string,
-): string[] | undefined {
-  const pathSegs = normalizePathSegments(pathname);
-  const baseSegs = normalizePathSegments(basename);
-  if (baseSegs.length === 0) return pathSegs;
-  if (pathSegs.length < baseSegs.length) return undefined;
-  for (let i = 0; i < baseSegs.length; i += 1) {
-    if (pathSegs[i].toLowerCase() !== baseSegs[i].toLowerCase()) {
-      return undefined;
-    }
-  }
-  return pathSegs.slice(baseSegs.length);
-}
-
-function scoreRouteMatch(
-  pattern: string,
-  relSegments: string[],
-): number | undefined {
-  const patSegs = normalizePatternSegments(pattern);
-  if (patSegs.length === 0) {
-    return relSegments.length === 0 ? 2 : undefined;
-  }
-  const hasSplat = patSegs[patSegs.length - 1] === '*';
-  const coreSegs = hasSplat ? patSegs.slice(0, -1) : patSegs;
-
-  const matchFrom = (
-    pIndex: number,
-    rIndex: number,
-    score: number,
-  ): number | undefined => {
-    if (pIndex === coreSegs.length) {
-      if (hasSplat) {
-        return score + 1;
-      }
-      return rIndex === relSegments.length ? score + 2 : undefined;
-    }
-
-    const rawSeg = coreSegs[pIndex];
-    const isOptional = rawSeg.endsWith('?') && rawSeg.length > 1;
-    const seg = isOptional ? rawSeg.slice(0, -1) : rawSeg;
-    const isParam = seg.startsWith(':');
-
-    let best: number | undefined;
-    if (rIndex < relSegments.length) {
-      if (isParam) {
-        best = matchFrom(pIndex + 1, rIndex + 1, score + 3);
-      } else if (seg.toLowerCase() === relSegments[rIndex].toLowerCase()) {
-        best = matchFrom(pIndex + 1, rIndex + 1, score + 10);
-      }
-    }
-
-    if (isOptional) {
-      const skipped = matchFrom(pIndex + 1, rIndex, score);
-      if (skipped !== undefined && (best === undefined || skipped > best)) {
-        best = skipped;
-      }
-    }
-
-    return best;
-  };
-
-  return matchFrom(0, 0, 0);
-}
-
-/**
- * Match a pathname against deployment routes using case-insensitive segment,
- * `:param`, optional `seg?` / `:param?`, and `*` splat precedence aligned with
- * React Router defaults.
- */
-export function matchDeploymentRoute<T extends { route: string }>(
-  routes: readonly T[],
-  pathname: string,
-  basename = '/',
-): T | undefined {
-  const relSegments = stripBasename(pathname, basename);
-  if (!relSegments) return undefined;
-  let bestRoute: T | undefined;
-  let bestScore = -1;
-  for (const route of routes) {
-    const score = scoreRouteMatch(route.route, relSegments);
-    if (score !== undefined && score > bestScore) {
-      bestScore = score;
-      bestRoute = route;
-    }
-  }
-  return bestRoute;
-}
-
-/**
- * Project a discovered route down to a pure navigation skeleton containing
- * only route matching and optional display metadata.
- */
-export function toRouteSkeleton(
-  route: DeploymentDiscoveredRoute,
-): DeploymentRouteSkeleton {
-  return {
-    route: route.route,
-    ...(route.title !== undefined ? { title: route.title } : {}),
-    ...(route.meta !== undefined ? { meta: { ...route.meta } } : {}),
-    ...(route.props !== undefined ? { props: { ...route.props } } : {}),
-  };
-}
-
-export interface ProjectDeploymentSnapshotOptions extends ProjectModuleInfoOptions {
-  phase?: DiscoveryPhase;
-  pathname?: string;
-  basename?: string;
-  /** Disable moduleInfo projection while still applying phase route/module slicing. */
-  projectModuleInfo?: boolean;
-}
-
-/**
- * Slice and project a `DeploymentSnapshot` for a given progressive discovery phase:
- * - `'initial'`: full route list (matched route full + unmatched siblings as skeletons)
- *   + slim `moduleInfo` scoped ONLY to the matched route and its transitive deps.
- * - `'completion'`: all routes fully addressed + all `moduleInfo` slim projected.
- * - `'route'`: only the matched route (if any) + its scoped slim `moduleInfo`.
- * - `'eager'`: all routes fully addressed + all `moduleInfo` (optionally projected).
- */
-export function projectDeploymentSnapshot(
-  snapshot: DeploymentSnapshot,
-  options?: ProjectDeploymentSnapshotOptions & {
-    phase?: 'eager' | 'completion';
-  },
-): DeploymentClientEagerResult;
-export function projectDeploymentSnapshot(
-  snapshot: DeploymentSnapshot,
-  options?: ProjectDeploymentSnapshotOptions,
-): DeploymentClientResult;
-export function projectDeploymentSnapshot(
-  snapshot: DeploymentSnapshot,
-  options: ProjectDeploymentSnapshotOptions = {},
-): DeploymentClientResult {
-  const phase = options.phase ?? 'eager';
-  const pathname = options.pathname ?? '/';
-  const basename = options.basename ?? '/';
-  const shouldProject = options.projectModuleInfo ?? phase !== 'eager';
-
-  const applyModuleProjection = (
-    keys?: readonly string[],
-    exposes?: readonly string[],
-  ): SlimGlobalModuleInfo => {
-    if (!shouldProject) {
-      return keys
-        ? sliceGlobalModuleInfo(snapshot.moduleInfo, {
-            keys,
-            consumerKey: snapshot.consumer,
-          })
-        : snapshot.moduleInfo;
-    }
-    return projectGlobalModuleInfo(snapshot.moduleInfo, {
-      ...options,
-      keys,
-      exposes: exposes ?? options.exposes,
-      consumerKey: snapshot.consumer,
-    });
-  };
-
-  if (phase === 'eager' || phase === 'completion') {
-    return {
-      routes: snapshot.routes.map((route) => ({ ...route })),
-      moduleInfo: applyModuleProjection(),
-      ...(snapshot.sid !== undefined ? { sid: snapshot.sid } : {}),
-      phase,
-      hasCompletion: false,
-    };
-  }
-
-  const matched = matchDeploymentRoute(snapshot.routes, pathname, basename);
-  const matchedModuleKey = matched
-    ? findModuleInfoKey(
-        snapshot.moduleInfo,
-        matched.moduleName,
-        matched.versionOrUrl,
-      )
-    : undefined;
-  const scopedKeys: string[] = [];
-  if (matchedModuleKey) {
-    scopedKeys.push(matchedModuleKey);
-    if (snapshot.moduleInfo[snapshot.consumer]) {
-      scopedKeys.push(snapshot.consumer);
-    }
-  }
-
-  const scopedModuleInfo =
-    scopedKeys.length > 0 ? applyModuleProjection(scopedKeys) : {};
-
-  if (phase === 'route') {
-    return {
-      routes: matched ? [{ ...matched }] : [],
-      moduleInfo: scopedModuleInfo,
-      ...(snapshot.sid !== undefined ? { sid: snapshot.sid } : {}),
-      phase,
-      hasCompletion: false,
-    };
-  }
-
-  // phase === 'initial'
-  let hasUnmatchedSiblings = false;
-  const routes: DeploymentDiscoveredRoute[] = snapshot.routes.map((route) => {
-    if (matched && route === matched) {
-      return { ...route };
-    }
-    hasUnmatchedSiblings = true;
-    return toRouteSkeleton(route);
-  });
-
-  return {
-    routes,
-    moduleInfo: scopedModuleInfo,
-    ...(snapshot.sid !== undefined ? { sid: snapshot.sid } : {}),
-    phase,
-    hasCompletion: hasUnmatchedSiblings,
-  };
 }

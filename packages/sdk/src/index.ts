@@ -41,4 +41,15 @@ export type {
   GlobalModuleInfoMergePriority,
   MergeGlobalModuleInfoOptions,
 } from './globalModuleInfo';
-export * from './deployment';
+export {
+  extractStaticPublicPath,
+  findModuleInfoKey,
+  sliceGlobalModuleInfo,
+  projectModuleInfoEntry,
+  projectGlobalModuleInfo,
+} from './projectModuleInfo';
+export type {
+  SnapshotAssetsMode,
+  ProjectModuleInfoOptions,
+  ProjectGlobalModuleInfoOptions,
+} from './projectModuleInfo';

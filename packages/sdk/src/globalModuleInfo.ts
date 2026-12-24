@@ -616,6 +616,28 @@ function pruneRemotesInfoToSelected(
   };
 }
 
+function isConsumerHostEntry(
+  entry: unknown,
+  parsed: ParsedModuleInfoKey | undefined,
+): boolean {
+  if (!parsed) {
+    return false;
+  }
+  if (!parsed.hasVersion) {
+    return true;
+  }
+  if (!isPlainRecord(entry)) {
+    return false;
+  }
+  return (
+    isPlainRecord(entry['remotesInfo']) &&
+    !entry['remoteEntry'] &&
+    !entry['ssrRemoteEntry'] &&
+    !entry['serviceBaseUrl'] &&
+    !(Array.isArray(entry['modules']) && entry['modules'].length > 0)
+  );
+}
+
 /**
  * Extracts the minimal `GlobalModuleInfo` subset currently used by loaded instances
  * in `globalThis.__FEDERATION__.__INSTANCES__` (with fallback to `__VMOK__`),
@@ -704,17 +726,15 @@ export function getLoadedGlobalModuleInfo<
 
     const hostKey = instanceKeyMap.get(instance);
     const hostParsed = hostKey ? index.parsedByKey.get(hostKey) : undefined;
-    const isTopLevelConsumer = Boolean(
-      hostKey && hostParsed && !hostParsed.hasVersion,
-    );
     const hostEntry = hostKey ? fullModuleInfo[hostKey] : undefined;
+    const isTopLevelConsumer = Boolean(
+      hostKey && isConsumerHostEntry(hostEntry, hostParsed),
+    );
 
     if (remoteFilter) {
       // When filtering to specific remotes, avoid pulling in unrelated cached producer
       // container instances unless explicitly selected by instanceNames or matched by remoteNames.
-      const isProducerInstance = Boolean(
-        hostKey && hostParsed && hostParsed.hasVersion,
-      );
+      const isProducerInstance = Boolean(hostKey && !isTopLevelConsumer);
       if (isProducerInstance && !instanceFilter) {
         if (
           remoteFilter.has(instName) ||
@@ -952,23 +972,22 @@ export function mergeGlobalModuleInfo<
           }
         : undefined;
 
-    if (!parsed.hasVersion) {
+    if (!parsed.hasVersion && mergedRemotesInfo !== undefined) {
       // Top-level consumer: keep base non-remotesInfo fields unchanged, only merge remotesInfo by priority.
       const consumerBase = isPlainRecord(baseVal)
         ? baseVal
         : isPlainRecord(highVal)
           ? highVal
           : {};
-      result[key] = mergedRemotesInfo
-        ? {
-            ...consumerBase,
-            remotesInfo: mergedRemotesInfo,
-          }
-        : { ...consumerBase };
+      result[key] = {
+        ...consumerBase,
+        remotesInfo: mergedRemotesInfo,
+      };
       continue;
     }
 
-    // Versioned producer (which may also act as a consumer if it has remotesInfo):
+    // Versioned producer (which may also act as a consumer if it has remotesInfo),
+    // or an unversioned single-slot provider without remotesInfo:
     // atomically take producer fields from the higher-priority source and merge remotesInfo by priority.
     if (isPlainRecord(highVal)) {
       result[key] = mergedRemotesInfo

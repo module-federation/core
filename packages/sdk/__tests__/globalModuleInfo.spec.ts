@@ -740,4 +740,99 @@ describe('mergeGlobalModuleInfo', () => {
       realVersion: '0.0.3100',
     });
   });
+
+  it('replaces unversioned single-slot provider entries by priority when neither side carries remotesInfo', () => {
+    const base = {
+      '@ark/model-square': {
+        name: '@ark/model-square',
+        version: '4281',
+        remoteEntry: 'https://cdn.example.com/model-square/4281.js',
+      },
+    };
+    const incoming = {
+      '@ark/model-square': {
+        name: '@ark/model-square',
+        version: '4280',
+        remoteEntry: 'https://cdn.example.com/model-square/4280.js',
+      },
+    };
+
+    expect(
+      mergeGlobalModuleInfo(base, incoming, { priority: 'incoming' })[
+        '@ark/model-square'
+      ],
+    ).toEqual(incoming['@ark/model-square']);
+
+    expect(
+      mergeGlobalModuleInfo(base, incoming, { priority: 'base' })[
+        '@ark/model-square'
+      ],
+    ).toEqual(base['@ark/model-square']);
+  });
+
+  it('supports versioned consumer-only hosts and custom type prefixes such as bnpm in getLoadedGlobalModuleInfo', () => {
+    const fed: FederationGlobalLike = {
+      moduleInfo: {
+        'app:host:1.0.0': {
+          version: '1.0.0',
+          remotesInfo: {
+            'app:@ark/model-square': { matchedVersion: '4280' },
+            'app:@ark/unused-billing': { matchedVersion: '9001' },
+          },
+        },
+        'app:@ark/model-square:4280': {
+          name: '@ark/model-square',
+          version: '4280',
+          remoteEntry: 'https://cdn.example.com/model-square/remoteEntry.js',
+          remotesInfo: {
+            'bnpm:@ark/shared-card': { matchedVersion: '2.1.0' },
+          },
+        },
+        'bnpm:@ark/shared-card:2.1.0': {
+          name: '@ark/shared-card',
+          version: '2.1.0',
+          remoteEntry: 'https://cdn.example.com/shared-card/remoteEntry.js',
+        },
+        'app:@ark/unused-billing:9001': {
+          name: '@ark/unused-billing',
+          version: '9001',
+          remoteEntry: 'https://cdn.example.com/billing/remoteEntry.js',
+        },
+      },
+      __INSTANCES__: [
+        {
+          name: 'host',
+          options: { name: 'host', version: '1.0.0' },
+          moduleCache: new Map([
+            [
+              '@ark/model-square',
+              { remoteInfo: { name: '@ark/model-square', version: '4280' } },
+            ],
+            [
+              '@ark/unused-billing',
+              { remoteInfo: { name: '@ark/unused-billing', version: '9001' } },
+            ],
+          ]),
+        },
+      ],
+    };
+
+    const extracted = getLoadedGlobalModuleInfo({
+      federationGlobal: fed,
+      remoteNames: ['@ark/model-square'],
+      typePrefixes: ['app', 'npm', 'bnpm'],
+    });
+
+    expect(Object.keys(extracted).sort()).toEqual([
+      'app:@ark/model-square:4280',
+      'app:host:1.0.0',
+      'bnpm:@ark/shared-card:2.1.0',
+    ]);
+    expect(extracted['app:host:1.0.0']).toEqual({
+      version: '1.0.0',
+      remotesInfo: {
+        'app:@ark/model-square': { matchedVersion: '4280' },
+      },
+    });
+  });
 });
