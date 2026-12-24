@@ -143,10 +143,7 @@
       "msw",
       "sharp",
       "unrs-resolver"
-    ],
-    "patchedDependencies": {
-      "@rstest/browser@0.12.3": "patches/@rstest__browser@0.12.3.patch"
-    }
+    ]
   },
   "dependencies": {
     "adm-zip": "^0.6.1",
