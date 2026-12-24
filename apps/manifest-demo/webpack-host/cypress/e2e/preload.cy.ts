@@ -9,51 +9,37 @@ describe('3013-webpack-host/preload', () => {
     });
   });
 
-  describe('Manifest provider will load component more quickly than js entry provider', () => {
-    it('manifest provider will load component more quickly than js entry provider', () => {
-      // should load remote successfully
-      // load manifest provider component
-      cy.get('#loadManifestProvider').should('be.visible').click();
-      // Check for load error first — if the import failed, log it
-      cy.get('body').then(($body) => {
-        if ($body.find('#manifest-load-error').length) {
-          const errorText = $body.find('#manifest-load-error').text();
-          cy.log('MANIFEST LOAD ERROR: ' + errorText);
-        }
+  describe('Preloaded assets', () => {
+    // Load times on a shared machine vary too much to compare. Check which
+    // assets the browser requested before the user asked for either component.
+    const requestedFrom = (win: Window, port: number) =>
+      win.performance
+        .getEntriesByType('resource')
+        .map(({ name }) => new URL(name))
+        .filter((url) => url.port === String(port))
+        .map((url) => url.pathname);
+
+    it('preloads the manifest provider component before it is loaded', () => {
+      cy.get('#loadManifestProvider').should('be.visible');
+      cy.window().should((win) => {
+        expect(requestedFrom(win, 3011)).to.include(
+          '/__federation_expose_Component.js',
+        );
+        // Nothing preloads the js entry provider, so only its entry is loaded.
+        expect(requestedFrom(win, 3012)).to.deep.equal(['/remoteEntry.js']);
       });
+      cy.get('#3011-rspack-manifest-provider').should('not.exist');
+
+      cy.get('#loadManifestProvider').click();
       cy.get('#3011-rspack-manifest-provider', { timeout: 60000 }).should(
         'exist',
       );
+      cy.get('#manifest-load-error').should('not.exist');
 
-      // load js entry provider component
       cy.get('#loadJSEntryProvider').should('be.visible').click();
       cy.get('#3012-rspack-js-entry-provider', { timeout: 60000 }).should(
         'exist',
       );
-
-      // manifest provider will load component more quickly than js entry provider
-      let manifestTime = 0;
-      let jsEntryTime = 0;
-      cy.get('#manifest-time')
-        .invoke('text')
-        .then((text) => {
-          manifestTime = parseFloat(text);
-        });
-
-      cy.get('#js-entry-time')
-        .invoke('text')
-        .then((text) => {
-          jsEntryTime = parseFloat(text);
-        });
-
-      cy.then(() => {
-        assert(manifestTime > 0, 'manifest time should be recorded');
-        assert(jsEntryTime > 0, 'js entry time should be recorded');
-        assert(
-          manifestTime <= jsEntryTime + 200,
-          `manifest time should not be significantly slower than js entry time (manifest: ${manifestTime}, js entry: ${jsEntryTime})`,
-        );
-      });
     });
   });
 });
