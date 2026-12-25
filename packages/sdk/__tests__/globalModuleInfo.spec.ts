@@ -253,6 +253,24 @@ describe('parseModuleInfoKey / isVersionedModuleKey', () => {
       name: 'my-card',
       hasVersion: false,
     });
+    expect(parseModuleInfoKey('npm:vue')).toEqual({
+      rawKey: 'npm:vue',
+      typePrefix: 'npm',
+      name: 'vue',
+      hasVersion: false,
+    });
+    expect(parseModuleInfoKey('app:vendor')).toEqual({
+      rawKey: 'app:vendor',
+      typePrefix: 'app',
+      name: 'vendor',
+      hasVersion: false,
+    });
+    expect(parseModuleInfoKey('app:v1.2.3')).toEqual({
+      rawKey: 'app:v1.2.3',
+      name: 'app',
+      version: 'v1.2.3',
+      hasVersion: true,
+    });
   });
 });
 
@@ -832,6 +850,206 @@ describe('mergeGlobalModuleInfo', () => {
       version: '1.0.0',
       remotesInfo: {
         'app:@ark/model-square': { matchedVersion: '4280' },
+      },
+    });
+  });
+
+  it('prefers the actual cached remote version over a drifted host matchedVersion in getLoadedGlobalModuleInfo', () => {
+    const fed: FederationGlobalLike = {
+      moduleInfo: {
+        host: {
+          remotesInfo: {
+            shop: { matchedVersion: '2' },
+          },
+        },
+        'shop:1': {
+          name: 'shop',
+          version: '1',
+          remoteEntry: 'one.js',
+          remotesInfo: {},
+        },
+        'shop:2': {
+          name: 'shop',
+          version: '2',
+          remoteEntry: 'two.js',
+          remotesInfo: {},
+        },
+      },
+      __INSTANCES__: [
+        {
+          name: 'host',
+          moduleCache: new Map([
+            ['shop', { remoteInfo: { name: 'shop', version: '1' } }],
+          ]),
+        },
+      ],
+    };
+
+    const extracted = getLoadedGlobalModuleInfo({
+      federationGlobal: fed,
+      instanceNames: ['host'],
+      remoteNames: ['shop'],
+    });
+
+    expect(Object.keys(extracted).sort()).toEqual(['host', 'shop:1']);
+    expect(extracted['shop:1']).toMatchObject({ remoteEntry: 'one.js' });
+    expect(extracted['shop:2']).toBeUndefined();
+  });
+
+  it('does not leak unrelated cached remotes from a versioned producer-host when remoteNames is set', () => {
+    const fed: FederationGlobalLike = {
+      moduleInfo: {
+        'host:1.0.0': {
+          version: '1.0.0',
+          remoteEntry: 'host.js',
+          remotesInfo: {
+            billing: { matchedVersion: '1' },
+            shop: { matchedVersion: '1' },
+          },
+        },
+        'billing:1': {
+          version: '1',
+          remoteEntry: 'billing.js',
+          remotesInfo: {},
+        },
+        'shop:1': {
+          version: '1',
+          remoteEntry: 'shop.js',
+          remotesInfo: {
+            other: { matchedVersion: '1' },
+          },
+        },
+        'other:1': {
+          version: '1',
+          remoteEntry: 'other.js',
+          remotesInfo: {},
+        },
+      },
+      __INSTANCES__: [
+        {
+          name: 'host',
+          options: { name: 'host', version: '1.0.0' },
+          moduleCache: new Map([
+            ['billing', { remoteInfo: { name: 'billing', version: '1' } }],
+            ['shop', { remoteInfo: { name: 'shop', version: '1' } }],
+          ]),
+        },
+      ],
+    };
+
+    const extracted = getLoadedGlobalModuleInfo({
+      federationGlobal: fed,
+      instanceNames: ['host'],
+      remoteNames: ['billing'],
+    });
+
+    expect(Object.keys(extracted).sort()).toEqual(['billing:1', 'host:1.0.0']);
+    expect(extracted['shop:1']).toBeUndefined();
+    expect(extracted['other:1']).toBeUndefined();
+    expect(
+      (extracted['host:1.0.0'] as Record<string, unknown>)['remotesInfo'],
+    ).toEqual({
+      billing: { matchedVersion: '1' },
+    });
+  });
+
+  it('replaces unversioned single-slot provider with empty remotesInfo: {} and supports explicit consumerKeys', () => {
+    const base = {
+      shop: {
+        name: 'shop',
+        version: '2',
+        remoteEntry: 'two.js',
+        remotesInfo: {},
+      },
+    };
+    const incoming = {
+      shop: {
+        name: 'shop',
+        version: '1',
+        remoteEntry: 'one.js',
+        remotesInfo: {},
+      },
+    };
+
+    expect(
+      mergeGlobalModuleInfo(base, incoming, { priority: 'incoming' })['shop'],
+    ).toEqual(incoming['shop']);
+    expect(
+      mergeGlobalModuleInfo(base, incoming, { priority: 'base' })['shop'],
+    ).toEqual(base['shop']);
+
+    // When consumerKeys is explicitly provided, unversioned keys outside consumerKeys
+    // are replaced even if they carry non-empty remotesInfo, while listed keys keep base own fields.
+    const withDepsBase = {
+      host: {
+        remoteEntry: 'client-host.js',
+        remotesInfo: { billing: { matchedVersion: '2' } },
+      },
+      shop: {
+        remoteEntry: 'two.js',
+        remotesInfo: { cart: { matchedVersion: '2' } },
+      },
+    };
+    const withDepsIncoming = {
+      host: {
+        remoteEntry: 'server-host.js',
+        remotesInfo: { shop: { matchedVersion: '1' } },
+      },
+      shop: {
+        remoteEntry: 'one.js',
+        remotesInfo: { cart: { matchedVersion: '1' } },
+      },
+    };
+    const mergedWithRole = mergeGlobalModuleInfo(
+      withDepsBase,
+      withDepsIncoming,
+      { priority: 'incoming', consumerKeys: ['host'] },
+    );
+    expect(mergedWithRole['host']).toEqual({
+      remoteEntry: 'client-host.js',
+      remotesInfo: {
+        billing: { matchedVersion: '2' },
+        shop: { matchedVersion: '1' },
+      },
+    });
+    expect(mergedWithRole['shop']).toEqual({
+      remoteEntry: 'one.js',
+      remotesInfo: {
+        cart: { matchedVersion: '1' },
+      },
+    });
+  });
+
+  it('preserves versioned producer-host artifacts when incoming only carries a remotesInfo pointer patch', () => {
+    const base = {
+      'host:1.0.0': {
+        version: '1.0.0',
+        remoteEntry: 'host.js',
+        publicPath: 'https://cdn.example.com/host/',
+        remotesInfo: {
+          billing: { matchedVersion: '2' },
+        },
+      },
+    };
+    const incomingPointerPatch = {
+      'host:1.0.0': {
+        version: '1.0.0',
+        remotesInfo: {
+          shop: { matchedVersion: '1' },
+        },
+      },
+    };
+
+    const merged = mergeGlobalModuleInfo(base, incomingPointerPatch, {
+      priority: 'incoming',
+    });
+    expect(merged['host:1.0.0']).toEqual({
+      version: '1.0.0',
+      remoteEntry: 'host.js',
+      publicPath: 'https://cdn.example.com/host/',
+      remotesInfo: {
+        billing: { matchedVersion: '2' },
+        shop: { matchedVersion: '1' },
       },
     });
   });

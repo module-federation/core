@@ -49,7 +49,7 @@ That shortcut works in a toy SPA, and falls apart in production for three concre
   alt="Control plane snapshot compilation, zero-static-remote host, and nested Layer-1 and Layer-2 applications"
 />
 
-Whenever an agent or squad uploads a new build artifact to CDN/object storage, your deployment control plane runs `computeDeploymentSnapshot(config)`. On the server, the SDK fetches every referenced `mf-manifest.json`, verifies that every routed `expose` exists, flattens transitive static dependencies, infers `publicPath`, and writes a single normalized `DeploymentSnapshot` into KV, Redis, or your database:
+Whenever an agent or squad uploads a new build artifact to CDN/object storage, your deployment control plane fetches each referenced `mf-manifest.json`, converts it into a normalized module snapshot with `generateSnapshotFromManifest` + `projectGlobalModuleInfo` from `@module-federation/sdk`, verifies that every routed `expose` exists, flattens transitive static dependencies, and writes a single normalized snapshot into KV, Redis, or your database:
 
 ```json
 {
@@ -100,7 +100,7 @@ Because a three-app workspace and a forty-squad enterprise portal have very diff
 
 Layered Delivery addresses vertical nesting depth, while portals that mount many sibling applications at the same level face a separate horizontal payload problem: dehydrating full module snapshots for every unmatched sibling into initial SSR HTML and eagerly registering all remotes makes startup cost grow linearly with app count.
 
-To keep initial payloads lean across large sibling lists, `@module-federation/sdk` pairs snapshot projection helpers (`projectDeploymentSnapshot`) and phased discovery with the default `matched-then-idle` strategy:
+To keep initial payloads lean across large sibling lists, `@module-federation/sdk` pairs snapshot projection helpers (`projectGlobalModuleInfo`, `sliceGlobalModuleInfo`) with phased discovery and the default `matched-then-idle` strategy in framework integrations:
 
 <ThemeDiagram
   light="/blog/app-federation/b2-progressive-discovery-en-light.svg"
@@ -144,7 +144,7 @@ If you only need client-side dynamic loading or static JSON hosting, omit `sid` 
 2. **SSR-to-client version tearing**: At `12:00:00.100`, SSR renders `/weather` with `v1`; at `12:00:00.250`, an operator switches the console to `v2`; at `12:00:00.400`, a browser fetching `/api/discover` fresh would attempt to hydrate `v1` HTML with `v2` client bundles.
 3. **Mid-session drift in long-lived tabs**: A tab sitting on `v1` later enters a lazy child route after an incompatible `v2` release has already changed `sid`.
 
-For those scenarios, `createDeploymentClient` in `@module-federation/sdk` provides an optional transactional **`DiscoveryLifecycle`**:
+For those scenarios, your discovery resolver can implement an optional transactional **`DiscoveryLifecycle`**:
 
 <ThemeDiagram
   light="/blog/app-federation/b2-ssr-transaction-en-light.svg"
@@ -154,7 +154,7 @@ For those scenarios, `createDeploymentClient` in `@module-federation/sdk` provid
 
 - **Staged transactions & atomic commit/discard**: Each navigation allocates a `transactionId`. Discovered snapshots stay isolated until the entire path chain resolves and calls `onCommit(tx)`; cancellations or timeouts call `onDiscard(tx)` without mutating active routes.
 - **SSR dehydration lock**: During SSR, `lifecycle.dehydrate()` inlines accepted `sid` tokens and mounts into the HTML response (e.g., `__MODERN_DISCOVERY_DATA__`). Before first render, `lifecycle.hydrate(data)` locks browser hydration onto the exact server version with zero extra discovery fetches.
-- **Mid-session `HTTP 409` expiration**: When an older session sends an outdated `sid`, `createDiscoveryHandler` returns HTTP `409` (`MF_DEPLOYMENT_SNAPSHOT_EXPIRED`), letting the host reload cleanly or defer if the user has unsaved edits.
+- **Mid-session `HTTP 409` expiration**: When an older session sends an outdated `sid`, the discovery endpoint can return HTTP `409` (`MF_DEPLOYMENT_SNAPSHOT_EXPIRED`), letting the host reload cleanly or defer if the user has unsaved edits.
 
 ## Integration: Custom Control Planes and Built-In Framework Support
 
@@ -165,51 +165,71 @@ Just like our streaming SSR primitives in Part 1, Dynamic Application Discovery 
 
 You can stand up a control plane on Cloudflare Workers + KV, Node.js, Hono, or Express, and consume it from any React application (Vite, Rsbuild, Rspack, Webpack, Electron, or a custom AI canvas) in a few dozen lines:
 
-```ts title="1. Deployment Control Plane: Compile & Serve Snapshots (@module-federation/sdk)"
+```ts title="1. Deployment Control Plane: Compile & Project Snapshots (@module-federation/sdk)"
 import {
-  computeDeploymentSnapshot,
-  createDiscoveryHandler,
-  createMemoryDeploymentStore,
+  generateSnapshotFromManifest,
+  projectGlobalModuleInfo,
+  type GlobalModuleInfo,
+  type Manifest,
 } from '@module-federation/sdk';
 
-// Implement save / read / activate against KV, Redis, or Postgres in production
-const store = createMemoryDeploymentStore();
+// Store compiled snapshots in KV, Redis, or Postgres in production
+const snapshots = new Map<string, { sid: string; routes: any[]; moduleInfo: GlobalModuleInfo }>();
 
 // Trigger whenever an Agent or CI pipeline uploads a new remote mf-manifest.json:
-const snapshot = await computeDeploymentSnapshot({
-  consumer: 'agent_workspace',
-  sid: `rel-${Date.now()}`,
-  applications: [
-    {
-      route: 'weather/*',
-      manifestUrl: 'https://cdn.example.com/remotes/weather/v2/mf-manifest.json',
-      expose: './WeatherApplication',
-      children: false,
-    },
-    {
-      route: 'air-quality/*',
-      manifestUrl: 'https://cdn.example.com/remotes/aqi/v1/mf-manifest.json',
-      expose: './AirQualityApp',
-      children: false,
-    },
-  ],
-});
-const depId = await store.save('workspace', snapshot);
-await store.activate('workspace', depId);
+export async function publishWorkspace(
+  apps: Array<{ route: string; manifestUrl: string; expose: string }>,
+) {
+  const rawModuleInfo: GlobalModuleInfo = {};
+  const routes = [];
 
-// Standard Web Request -> Response handler (auto-enforces sid checks & HTTP 409)
-export const GET = createDiscoveryHandler({
-  rootSource: 'workspace',
-  readDeployment: (input) => store.read(input),
-});
+  for (const app of apps) {
+    const manifest = (await fetch(app.manifestUrl).then((r) => r.json())) as Manifest;
+    const { remoteSnapshot } = generateSnapshotFromManifest(manifest, {
+      version: app.manifestUrl,
+    });
+    rawModuleInfo[`${manifest.name}:${app.manifestUrl}`] = remoteSnapshot;
+    routes.push({
+      route: app.route,
+      moduleName: manifest.name,
+      expose: app.expose,
+      versionOrUrl: app.manifestUrl,
+    });
+  }
+
+  snapshots.set('workspace', {
+    sid: `rel-${Date.now()}`,
+    routes,
+    moduleInfo: projectGlobalModuleInfo(rawModuleInfo, {
+      assetsMode: 'sync',
+      includeShared: false,
+    }) as GlobalModuleInfo,
+  });
+}
+
+// Standard Web Request -> Response handler
+export async function GET(request: Request) {
+  const source = new URL(request.url).searchParams.get('source') || 'workspace';
+  const snapshot = snapshots.get(source);
+  return Response.json(snapshot ?? { routes: [], moduleInfo: {} });
+}
 ```
 
 ```tsx title="2. Route-Free Agentic Client: Read Platform Catalog & Mount via memoryRoute"
 import { useEffect, useState } from 'react';
 import { loadRemote, registerRemotes } from '@module-federation/enhanced/runtime';
-import { helpers } from '@module-federation/runtime';
+import { mergeGlobalModuleInfo, type GlobalModuleInfo } from '@module-federation/sdk';
 import { ReactRemote } from '@module-federation/bridge-react';
-import type { DeploymentClientEagerResult } from '@module-federation/sdk';
+
+interface CatalogResult {
+  routes: Array<{
+    route: string;
+    moduleName: string;
+    expose: string;
+    versionOrUrl: string;
+  }>;
+  moduleInfo?: GlobalModuleInfo;
+}
 
 const toRemoteId = (moduleName: string, expose: string) => {
   const clean = expose.replace(/^\.\//, '');
@@ -217,17 +237,16 @@ const toRemoteId = (moduleName: string, expose: string) => {
 };
 
 export function AgenticCanvas() {
-  const [catalog, setCatalog] = useState<DeploymentClientEagerResult | null>(
-    null,
-  );
+  const [catalog, setCatalog] = useState<CatalogResult | null>(null);
 
   useEffect(() => {
     fetch('/api/discover?source=workspace')
       .then((res) => res.json())
-      .then((result: DeploymentClientEagerResult) => {
-        // Inject pre-compiled module snapshots & register all discovered remotes at runtime
+      .then((result: CatalogResult) => {
+        // Merge pre-compiled module snapshots & register all discovered remotes at runtime
         if (result.moduleInfo) {
-          helpers.global.addGlobalSnapshot(result.moduleInfo);
+          const fed = ((globalThis as Record<string, any>).__FEDERATION__ ??= {});
+          fed.moduleInfo = mergeGlobalModuleInfo(fed.moduleInfo, result.moduleInfo);
         }
         registerRemotes(
           result.routes.map((r) =>
@@ -268,7 +287,7 @@ To wire URL-synced multi-layer routing and SSR dehydration into your own router 
 </Tab>
 <Tab label="Modern.js (Built-In)">
 
-If you build your host with Modern.js, 3-stage progressive discovery (`matched-then-idle` with slim snapshots), transactional recursive discovery, dynamic route patching, nested `mountId` propagation, and Streaming SSR `__MODERN_DISCOVERY_DATA__` hydration are built straight into `moduleFederation.discovery`. Paired with `createHttpDeploymentClient`, the host requires just two small files and **zero static `remotes`**:
+If you build your host with Modern.js, 3-stage progressive discovery (`matched-then-idle` with slim snapshots), transactional recursive discovery, dynamic route patching, nested `mountId` propagation, and Streaming SSR `__MODERN_DISCOVERY_DATA__` hydration are built straight into `moduleFederation.discovery`. The host requires just two small files and **zero static `remotes`**:
 
 ```ts title="modern.config.ts (Streaming SSR Host with Zero Static Remotes)"
 import { appTools, defineConfig } from '@modern-js/app-tools';
@@ -284,19 +303,30 @@ export default defineConfig({
 ```
 
 ```ts title="src/discovery.ts"
-import { createHttpDeploymentClient } from '@module-federation/sdk';
-import type { DiscoveryContext } from '@modern-js/runtime/mf';
+import type {
+  DiscoveryContext,
+  DiscoveryLoadResult,
+} from '@modern-js/runtime/mf';
 
-const client = createHttpDeploymentClient({
-  endpoint: 'https://control-plane.example.com/api/discover',
-  source: 'portal',
-});
+export default async function load(
+  ctx: DiscoveryContext,
+): Promise<DiscoveryLoadResult> {
+  const query = new URLSearchParams({
+    source: 'portal',
+    pathname: ctx.pathname,
+    phase: ctx.phase,
+  });
+  if (ctx.sid) query.set('sid', ctx.sid);
 
-export default function load(ctx: DiscoveryContext) {
-  return client.getApplications(ctx);
+  const res = await fetch(
+    `https://control-plane.example.com/api/discover?${query}`,
+    {
+      signal: ctx.signal,
+      ...(ctx.priority ? { priority: ctx.priority } : {}),
+    } as RequestInit,
+  );
+  return res.json();
 }
-
-export const lifecycle = client.lifecycle;
 ```
 
 For advanced setups—including `autoRoutes: false` with `useDiscovery()` to build `memoryRoute` canvases—see [Modern.js Dynamic Application Discovery & Multi-Layer Routing](https://modernjs.dev/guides/advanced-features/module-federation/discovery.html).
@@ -318,7 +348,7 @@ Five focused packages power the live deployment:
 
 | Package | Role in the Architecture | Live Hosting |
 | :--- | :--- | :--- |
-| `packages/control-plane` | Runs `computeDeploymentSnapshot` from `@module-federation/sdk`, stores state in KV, and serves `full` / `layered` discovery | Cloudflare Workers + KV |
+| `packages/control-plane` | Uses `generateSnapshotFromManifest` / `projectGlobalModuleInfo` from `@module-federation/sdk`, stores state in KV, and serves `full` / `layered` discovery | Cloudflare Workers + KV |
 | `packages/shell` | Interactive Deployment Console for toggling routes, flipping `v1` ↔ `v2`, registering custom `mf-manifest.json` URLs, and inspecting telemetry | Cloudflare Workers Static Assets |
 | `packages/consumer` | Streaming SSR host configured with **0 static remotes** (`discovery: './src/discovery.ts'`) | Vercel Node.js Streaming SSR |
 | `packages/remote` | Layer-1 remote exporting multi-page `WeatherApplication` and `AirQualityApp` (`v1` and `v2` builds) | Cloudflare Workers Static Assets |

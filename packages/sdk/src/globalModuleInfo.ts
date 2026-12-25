@@ -1,6 +1,5 @@
 import { MFModuleType, SEPARATOR } from './constant';
 import { GlobalModuleInfo, SlimGlobalModuleInfo } from './types';
-import { isRequiredVersion } from './utils';
 
 const DEFAULT_TYPE_PREFIXES: readonly string[] = [
   MFModuleType.APP,
@@ -8,6 +7,19 @@ const DEFAULT_TYPE_PREFIXES: readonly string[] = [
 ];
 
 const URL_LIKE_PATTERN = /^(?:https?:)?\/\//i;
+const STRICT_VERSION_TOKEN_PATTERN =
+  /^(?:[*xX]$|[=^~<>]=?\s*\d|\d+(?:\.\d+)*(?:[-+][0-9a-zA-Z.-]+)?$|v\d+(?:\.\d+)*(?:[-+][0-9a-zA-Z.-]+)?$)/;
+
+const PRODUCER_ARTIFACT_KEYS: readonly string[] = [
+  'remoteEntry',
+  'ssrRemoteEntry',
+  'publicPath',
+  'getPublicPath',
+  'serviceBaseUrl',
+  'servicePath',
+  'globalName',
+  'buildVersion',
+];
 
 const MODULE_INFO_ENTRY_KEYS: readonly string[] = [
   'remoteEntry',
@@ -124,6 +136,13 @@ export interface MergeGlobalModuleInfoOptions {
    */
   typePrefixes?: readonly string[];
   /**
+   * Optional list of snapshot keys that should be treated as consumer hosts on conflict:
+   * their non-`remotesInfo` fields are preserved from `base` and only `remotesInfo` is merged
+   * by priority. When specified, unversioned keys outside this list are treated as single-slot
+   * providers and atomically replaced by priority.
+   */
+  consumerKeys?: Iterable<string>;
+  /**
    * Optional merger for non-module custom top-level entries (e.g. custom metadata keys)
    * present in both `base` and `incoming`. Defaults to taking the higher-priority value.
    */
@@ -136,6 +155,32 @@ export interface MergeGlobalModuleInfoOptions {
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function hasProducerArtifactFields(entry: Record<string, unknown>): boolean {
+  for (const field of PRODUCER_ARTIFACT_KEYS) {
+    const val = entry[field];
+    if (val !== undefined && val !== '') {
+      return true;
+    }
+  }
+  if (Array.isArray(entry['modules']) && entry['modules'].length > 0) {
+    return true;
+  }
+  if (Array.isArray(entry['shared']) && entry['shared'].length > 0) {
+    return true;
+  }
+  return false;
+}
+
+function isRemotesPointerOnlyEntry(
+  entry: unknown,
+): entry is Record<string, unknown> {
+  return (
+    isPlainRecord(entry) &&
+    isPlainRecord(entry['remotesInfo']) &&
+    !hasProducerArtifactFields(entry)
+  );
 }
 
 function isModuleInfoEntry(value: unknown): value is Record<string, unknown> {
@@ -163,7 +208,7 @@ function isLikelyVersionToken(value: string): boolean {
   if (URL_LIKE_PATTERN.test(value)) {
     return true;
   }
-  return !value.includes(SEPARATOR) && isRequiredVersion(value);
+  return !value.includes(SEPARATOR) && STRICT_VERSION_TOKEN_PATTERN.test(value);
 }
 
 export function parseModuleInfoKey(
@@ -425,6 +470,34 @@ function findMatchedVersionInRemotesInfo(
   return undefined;
 }
 
+function isCompatibleWithCacheEntry(
+  entry: unknown,
+  cacheEntry: FederationModuleCacheEntryLike | undefined,
+): boolean {
+  if (!isPlainRecord(entry) || !cacheEntry?.remoteInfo) {
+    return true;
+  }
+  const { version, buildVersion } = cacheEntry.remoteInfo;
+  if (
+    buildVersion &&
+    typeof entry['buildVersion'] === 'string' &&
+    entry['buildVersion'] &&
+    entry['buildVersion'] !== buildVersion
+  ) {
+    return false;
+  }
+  if (
+    version &&
+    typeof entry['version'] === 'string' &&
+    entry['version'] &&
+    entry['version'] !== version &&
+    entry['realVersion'] !== version
+  ) {
+    return false;
+  }
+  return true;
+}
+
 function resolveRemoteKeyForInstance(
   moduleInfo: Record<string, unknown>,
   index: ParsedEntryIndex,
@@ -436,25 +509,8 @@ function resolveRemoteKeyForInstance(
 ): string | undefined {
   const remoteName = cacheEntry?.remoteInfo?.name || cachedName;
 
-  const matchedVersion =
-    findMatchedVersionInRemotesInfo(hostEntry, remoteName, typePrefixes) ??
-    (cachedName !== remoteName
-      ? findMatchedVersionInRemotesInfo(hostEntry, cachedName, typePrefixes)
-      : undefined);
-
-  if (matchedVersion) {
-    const byMatched = resolveSnapshotKey(
-      moduleInfo,
-      index,
-      remoteName,
-      matchedVersion,
-      typePrefixes,
-    );
-    if (byMatched) {
-      return byMatched;
-    }
-  }
-
+  // 1) Prefer the actual version / entry / buildVersion recorded on the loaded cache entry
+  //    before falling back to live host `remotesInfo` pointers (which may have drifted).
   const remoteVersion = cacheEntry?.remoteInfo?.version;
   if (remoteVersion) {
     const byVersion = resolveSnapshotKey(
@@ -464,7 +520,10 @@ function resolveRemoteKeyForInstance(
       remoteVersion,
       typePrefixes,
     );
-    if (byVersion) {
+    if (
+      byVersion &&
+      isCompatibleWithCacheEntry(moduleInfo[byVersion], cacheEntry)
+    ) {
       return byVersion;
     }
   }
@@ -478,7 +537,10 @@ function resolveRemoteKeyForInstance(
       remoteEntry,
       typePrefixes,
     );
-    if (byEntry) {
+    if (
+      byEntry &&
+      isCompatibleWithCacheEntry(moduleInfo[byEntry], cacheEntry)
+    ) {
       return byEntry;
     }
   }
@@ -497,6 +559,29 @@ function resolveRemoteKeyForInstance(
     }
   }
 
+  // 2) Fallback to host `remotesInfo.matchedVersion` when compatible with the cached entry.
+  const matchedVersion =
+    findMatchedVersionInRemotesInfo(hostEntry, remoteName, typePrefixes) ??
+    (cachedName !== remoteName
+      ? findMatchedVersionInRemotesInfo(hostEntry, cachedName, typePrefixes)
+      : undefined);
+
+  if (matchedVersion) {
+    const byMatched = resolveSnapshotKey(
+      moduleInfo,
+      index,
+      remoteName,
+      matchedVersion,
+      typePrefixes,
+    );
+    if (
+      byMatched &&
+      isCompatibleWithCacheEntry(moduleInfo[byMatched], cacheEntry)
+    ) {
+      return byMatched;
+    }
+  }
+
   const configuredRemote = instance.options?.remotes?.find(
     (r) => r.name === remoteName || r.alias === cachedName,
   );
@@ -511,19 +596,29 @@ function resolveRemoteKeyForInstance(
         configuredVersion,
         typePrefixes,
       );
-      if (byConfig) {
+      if (
+        byConfig &&
+        isCompatibleWithCacheEntry(moduleInfo[byConfig], cacheEntry)
+      ) {
         return byConfig;
       }
     }
   }
 
-  return resolveSnapshotKey(
+  const fallback = resolveSnapshotKey(
     moduleInfo,
     index,
     remoteName,
     undefined,
     typePrefixes,
   );
+  if (
+    fallback &&
+    isCompatibleWithCacheEntry(moduleInfo[fallback], cacheEntry)
+  ) {
+    return fallback;
+  }
+  return undefined;
 }
 
 function matchesRemoteFilter(
@@ -732,14 +827,13 @@ export function getLoadedGlobalModuleInfo<
     );
 
     if (remoteFilter) {
+      const isSelfMatchedByRemoteFilter =
+        remoteFilter.has(instName) || remoteFilter.has(normalizedInstName);
       // When filtering to specific remotes, avoid pulling in unrelated cached producer
       // container instances unless explicitly selected by instanceNames or matched by remoteNames.
       const isProducerInstance = Boolean(hostKey && !isTopLevelConsumer);
       if (isProducerInstance && !instanceFilter) {
-        if (
-          remoteFilter.has(instName) ||
-          remoteFilter.has(normalizedInstName)
-        ) {
+        if (isSelfMatchedByRemoteFilter) {
           enqueueRemoteKey(hostKey);
         }
         continue;
@@ -747,10 +841,12 @@ export function getLoadedGlobalModuleInfo<
 
       if (hostKey) {
         selectedKeys.add(hostKey);
-        if (isTopLevelConsumer) {
-          consumerKeys.add(hostKey);
-        } else {
+        if (isSelfMatchedByRemoteFilter) {
           queue.push(hostKey);
+        } else {
+          // Treat the root instance as a filtered consumer host so its remotesInfo is pruned
+          // to selectedKeys and unrelated cached remotes/remotesInfo are NOT expanded by BFS.
+          consumerKeys.add(hostKey);
         }
       }
 
@@ -914,6 +1010,25 @@ export function mergeGlobalModuleInfo<
   const priority = options?.priority ?? 'incoming';
   const typePrefixes = options?.typePrefixes ?? DEFAULT_TYPE_PREFIXES;
   const mergeCustomEntry = options?.mergeCustomEntry;
+  const hasExplicitConsumerKeys = options?.consumerKeys !== undefined;
+  const explicitConsumerKeySet = hasExplicitConsumerKeys
+    ? new Set<string>()
+    : undefined;
+  if (explicitConsumerKeySet && options?.consumerKeys) {
+    for (const rawConsumerKey of options.consumerKeys) {
+      if (!rawConsumerKey) {
+        continue;
+      }
+      explicitConsumerKeySet.add(rawConsumerKey);
+      const parsedConsumerKey = parseModuleInfoKey(rawConsumerKey, {
+        typePrefixes,
+      });
+      const unprefixed = parsedConsumerKey.hasVersion
+        ? `${parsedConsumerKey.name}${SEPARATOR}${parsedConsumerKey.version}`
+        : parsedConsumerKey.name;
+      explicitConsumerKeySet.add(unprefixed);
+    }
+  }
 
   const result: Record<string, unknown> = {};
   const allKeys = new Set<string>([
@@ -956,6 +1071,14 @@ export function mergeGlobalModuleInfo<
     }
 
     const parsed = parseModuleInfoKey(key, { typePrefixes });
+    const unprefixedKey = parsed.hasVersion
+      ? `${parsed.name}${SEPARATOR}${parsed.version}`
+      : parsed.name;
+    const isExplicitConsumer = Boolean(
+      explicitConsumerKeySet &&
+      (explicitConsumerKeySet.has(key) ||
+        explicitConsumerKeySet.has(unprefixedKey)),
+    );
     const lowRemotesInfo =
       isPlainRecord(lowVal) && isPlainRecord(lowVal['remotesInfo'])
         ? lowVal['remotesInfo']
@@ -971,23 +1094,50 @@ export function mergeGlobalModuleInfo<
             ...(highRemotesInfo ?? {}),
           }
         : undefined;
+    const hasNonEmptyRemotesInfo = Boolean(
+      mergedRemotesInfo && Object.keys(mergedRemotesInfo).length > 0,
+    );
 
-    if (!parsed.hasVersion && mergedRemotesInfo !== undefined) {
-      // Top-level consumer: keep base non-remotesInfo fields unchanged, only merge remotesInfo by priority.
+    if (
+      isExplicitConsumer ||
+      (!hasExplicitConsumerKeys && !parsed.hasVersion && hasNonEmptyRemotesInfo)
+    ) {
+      // Top-level / explicit consumer host: keep base non-remotesInfo fields unchanged,
+      // and merge remotesInfo by priority when present.
       const consumerBase = isPlainRecord(baseVal)
         ? baseVal
         : isPlainRecord(highVal)
           ? highVal
           : {};
+      result[key] =
+        mergedRemotesInfo !== undefined
+          ? {
+              ...consumerBase,
+              remotesInfo: mergedRemotesInfo,
+            }
+          : { ...consumerBase };
+      continue;
+    }
+
+    if (
+      isRemotesPointerOnlyEntry(highVal) &&
+      isPlainRecord(lowVal) &&
+      hasProducerArtifactFields(lowVal)
+    ) {
+      // Higher-priority side only carries consumer `remotesInfo` pointers (e.g. a slimmed
+      // host entry for a versioned host that also produces modules): preserve the producer
+      // artifact fields from `lowVal` while merging `remotesInfo` with `highVal` winning.
       result[key] = {
-        ...consumerBase,
-        remotesInfo: mergedRemotesInfo,
+        ...lowVal,
+        ...(mergedRemotesInfo !== undefined
+          ? { remotesInfo: mergedRemotesInfo }
+          : {}),
       };
       continue;
     }
 
     // Versioned producer (which may also act as a consumer if it has remotesInfo),
-    // or an unversioned single-slot provider without remotesInfo:
+    // or an unversioned single-slot provider:
     // atomically take producer fields from the higher-priority source and merge remotesInfo by priority.
     if (isPlainRecord(highVal)) {
       result[key] = mergedRemotesInfo
