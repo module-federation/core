@@ -146,7 +146,7 @@ test('a broken declared export fails instead of being mislabeled as an absent ba
 
 test('measures receiver HTML through the same Node ESM export without requiring a CommonJS entry', async () => {
   const live = await fixture();
-  live.manifest.exports['./ssr-node'] = { node: { import: './dist/host.mjs' } };
+  live.manifest.exports['./ssr'] = { node: { import: './dist/host.mjs' } };
   const html = '<script>window.receiver = true</script>';
   await writeFile(
     join(live.directory, 'dist/host.mjs'),

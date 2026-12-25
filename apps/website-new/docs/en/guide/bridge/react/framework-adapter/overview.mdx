@@ -33,9 +33,7 @@ Unlike application code that imports the root entry, a meta-framework adapter se
 | `@module-federation/bridge-react/v19`, `/v18` | Browser | Browser producer `createBridgeComponent` bound to `react-dom/client` |
 | `@module-federation/bridge-react/server` | Node / Edge (branches via `workerd`, `worker`, `edge-light`) | Server SSR producer `createBridgeComponent` and `normalizeBridgeMemoryRoute` (free of DOM and `react-dom/client`) |
 | `@module-federation/bridge-react/server-edge` | Edge (WinterTC) only | Explicit zero-`node:*` Edge producer `createBridgeComponent` |
-| `@module-federation/bridge-react/ssr` | Universal | `BridgeSSRContext` and shared SSR reservation/hydration types |
-| `@module-federation/bridge-react/ssr-node` | Node only | Node stream compositor `createBridgeSSRController` (`processStream` and `processReadableStream`) |
-| `@module-federation/bridge-react/ssr-edge` | Edge (WinterTC) only | Zero-`node:*` Web Streams compositor `createBridgeSSRController` (`processReadableStream`) |
+| `@module-federation/bridge-react/ssr` | Universal (Node / Edge) | `BridgeSSRContext`, Web Streams compositor `createBridgeSSRController` (`createTransformStream` and `processReadableStream`), `normalizeBridgeSSR`, and shared SSR/hydration types |
 | `@module-federation/bridge-react/service` | Browser | Browser Service App runtime plugin `bridgeServicePlugin` (same-origin `ingressPath`) |
 | `@module-federation/bridge-react/service-node` | Node only | Node Service App plugin `bridgeServicePlugin`, `createBridgeServiceHandler`, and `fetchBridgeService` |
 | `@module-federation/bridge-react/service-edge` | Edge (WinterTC) only | Zero-`node:*` Edge `bridgeServicePlugin`, `createBridgeServiceHandler`, and `fetchBridgeService` (with custom `fetch` / `resolveFetch`) |

@@ -160,7 +160,7 @@ bridgeServicePlugin({
 For pure WinterTC Edge runtimes such as Cloudflare Workers (zero `node:*`, `Buffer`, or `eval`/`vm`), use the dedicated Edge subpath entries together with `fetch` / `resolveFetch` for Service Bindings or Workers for Platforms:
 
 - **Build tree-shaking**: Set `experiments.optimization.target: 'webworker'` in your Rspack / Enhanced MF config to strip Node `eval` / `vm` entry loaders while preserving non-browser server semantics.
-- **Zero-Node subpaths**: Use `@module-federation/bridge-react/ssr-edge` (`controller.processReadableStream(readableStream)`), `@module-federation/bridge-react/service-edge`, and `@module-federation/bridge-react/server-edge` (or rely on `workerd` / `worker` / `edge-light` conditional exports).
+- **Zero-Node subpaths**: Use `@module-federation/bridge-react/ssr` (`controller.createTransformStream()` / `controller.processReadableStream(readableStream)`), `@module-federation/bridge-react/service-edge`, and `@module-federation/bridge-react/server-edge` (or rely on `workerd` / `worker` / `edge-light` conditional exports).
 - **Custom transport (`fetch` and `resolveFetch`)**: `bridgeServicePlugin` supports static `fetch` and per-request `resolveFetch` at the plugin level, `'*'` default policy, remote container level, or module ID level (on both Node and Edge):
 
 ```ts title="framework/runtime/service.edge.ts"

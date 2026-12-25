@@ -545,4 +545,80 @@ describe('WinterTC Service ingress', () => {
     clientAbort.abort(Error('client-cancelled'));
     await expect(pending).rejects.toThrow('client-cancelled');
   });
+
+  it('applies timeoutMs and client abort during async snapshot resolution and enforces default 30s timeout with zero config', async () => {
+    // 1. Hung resolveSnapshot times out at per-remote / options timeoutMs with 504.
+    const neverFetch = rstest.fn();
+    const hungResolveHandler = setup({
+      fetch: neverFetch,
+      timeoutMs: 25,
+      resolveSnapshot: () => new Promise<never>(() => {}),
+    });
+    const hungResolveRes = await hungResolveHandler(post('weather', 'weather'));
+    expect(hungResolveRes.status).toBe(504);
+    expect(neverFetch).not.toHaveBeenCalled();
+
+    // 2. Per-remote policy.timeoutMs also governs hung instance.remoteHandler.getRemoteModuleAndOptions.
+    const hungInstanceHandler = createBridgeServiceProxyHandler({
+      basePath: '/service',
+      instance: {
+        options: { remotes: [{ name: 'weather' }] },
+        remoteHandler: {
+          getRemoteModuleAndOptions: () => new Promise<never>(() => {}),
+        },
+      } as unknown as NonNullable<BridgeServiceProxyOptions['instance']>,
+      timeoutMs: 5000,
+      services: { weather: { timeoutMs: 25 } },
+      fetch: neverFetch,
+    });
+    const hungInstanceRes = await hungInstanceHandler(
+      post('weather', 'weather'),
+    );
+    expect(hungInstanceRes.status).toBe(504);
+    expect(neverFetch).not.toHaveBeenCalled();
+
+    // 3. Client abort during hung snapshot resolution exits immediately with client abort reason.
+    const clientAbort = new AbortController();
+    const abortResolveHandler = setup({
+      fetch: neverFetch,
+      timeoutMs: 5000,
+      resolveSnapshot: () => new Promise<never>(() => {}),
+    });
+    const pendingAbort = abortResolveHandler(
+      post(
+        'weather',
+        'weather',
+        { origin: 'https://host.test' },
+        clientAbort.signal,
+      ),
+    );
+    clientAbort.abort(Error('client-aborted-during-snapshot'));
+    await expect(pendingAbort).rejects.toThrow(
+      'client-aborted-during-snapshot',
+    );
+    expect(neverFetch).not.toHaveBeenCalled();
+
+    // 4. Zero-config (no timeoutMs passed) defaults to 30_000ms and aborts hung snapshot/fetch with 504.
+    rstest.useFakeTimers();
+    try {
+      let resolved = false;
+      const defaultTimeoutHandler = setup({
+        fetch: neverFetch,
+        resolveSnapshot: () => new Promise<never>(() => {}),
+      });
+      const req = post('weather', 'weather');
+      const resPromise = defaultTimeoutHandler(req).then((res) => {
+        resolved = true;
+        return res;
+      });
+      await rstest.advanceTimersByTimeAsync(29_999);
+      expect(resolved).toBe(false);
+      await rstest.advanceTimersByTimeAsync(1);
+      const res = await resPromise;
+      expect(res.status).toBe(504);
+      expect(neverFetch).not.toHaveBeenCalled();
+    } finally {
+      rstest.useRealTimers();
+    }
+  });
 });

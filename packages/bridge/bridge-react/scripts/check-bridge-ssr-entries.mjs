@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -38,18 +39,21 @@ if (!modes.length) {
 }
 
 for (const mode of modes) {
+  const manifest = JSON.parse(
+    readFileSync(new URL('../package.json', import.meta.url), 'utf8'),
+  );
+  assert.equal(manifest.exports['./ssr-node'], undefined);
+  assert.equal(manifest.exports['./ssr-edge'], undefined);
   const load = (name) => (mode === 'require' ? require(name) : import(name));
   const [
     { createReactRemote },
-    { BridgeSSRContext },
-    { createBridgeSSRController },
+    { BridgeSSRContext, createBridgeSSRController },
     { createBridgeComponent },
     legacyBase,
     legacyServer,
   ] = await Promise.all([
     load('@module-federation/bridge-react/base'),
     load('@module-federation/bridge-react/ssr'),
-    load('@module-federation/bridge-react/ssr-node'),
     load('@module-federation/bridge-react/server'),
     load(
       `@module-federation/bridge-react/dist/base.node.${mode === 'import' ? 'es' : 'cjs'}.js`,

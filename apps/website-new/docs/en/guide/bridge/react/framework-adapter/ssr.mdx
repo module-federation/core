@@ -26,7 +26,7 @@ To support Streaming SSR, your framework's bundler plugin compiles the same prod
 
 :::warning Preserve a Single BridgeSSRContext Instance
 
-In the host's Node build, ensure your host SSR controller and remote consumers resolve the **exact same** `@module-federation/bridge-react/ssr` module instance so React Context lookup succeeds, and keep `/server` and `/ssr-node` out of browser bundles.
+In the host's Node build, ensure your host SSR controller and remote consumers resolve the **exact same** `@module-federation/bridge-react/ssr` module instance so React Context lookup succeeds, and keep `/server` and `/ssr` out of browser bundles.
 
 :::
 
@@ -81,8 +81,10 @@ On the client, `hydrate(App, container, info)` restores router and loader state 
 Create one `createBridgeSSRController` per incoming SSR request and wrap the host React tree with `BridgeSSRContext.Provider`:
 
 ```tsx title="framework/server/ssr-handler.tsx"
-import { BridgeSSRContext } from '@module-federation/bridge-react/ssr';
-import { createBridgeSSRController } from '@module-federation/bridge-react/ssr-node';
+import {
+  BridgeSSRContext,
+  createBridgeSSRController,
+} from '@module-federation/bridge-react/ssr';
 
 const identifierPrefix = 'host-';
 const shellEndMarker = '<template id="bridge-host-shell"></template>';
@@ -107,20 +109,20 @@ const tree = (
 
 // 1. Render `tree` into `rawHostStream` with the same `identifierPrefix` used during host hydration
 // 2. Inject `bridge.getBootstrap()` into the HTML document before any Bridge output
-// 3. Pipe `rawHostStream` through `bridge.processStream(rawHostStream)` before applying your HTML template
+// 3. Pipe `rawHostStream` through `bridge.createTransformStream()` (or `bridge.processReadableStream(stream)`) before applying your HTML template
 // 4. Call `bridge.abort(reason)` if the request aborts or the response closes
 ```
 
 ### Core Methods & Fallback
 
 - **`getBootstrap()`**: Emits the inline browser receiver script and any stylesheets already known at that point; stylesheets discovered later travel alongside their remote metadata.
-- **`processStream` / `processReadableStream`**: Accepts the raw host React stream (containing the exact `shellEndMarker`) prior to document templating, flushes the host shell first, interleaves active remote streams, and keeps the HTTP response open until all registered tasks settle or time out. Use `processStream` (or `processReadableStream`) on Node, and `processReadableStream(readableStream)` from `@module-federation/bridge-react/ssr-edge` on Edge (WinterTC) runtimes.
+- **`createTransformStream` / `processReadableStream`**: Accepts the Host Web `ReadableStream` (either a full HTML document or a raw fragment with an explicit `shellEndMarker`) from `@module-federation/bridge-react/ssr`, flushes the host shell first, interleaves active remote streams, and keeps the HTTP response open until all registered tasks settle or time out on both Node.js and Edge (WinterTC) runtimes.
 - **Component-level in-place CSR fallback & `csr=1` backstop**: On remote stream failure, timeout, truncation, or hydration error, consumers default to component-level in-place CSR fallback (`ssrFallback: 'csr'`), cleaning up failed SSR state and mounting the remote on the client without reloading the host page (guarded to run once per mount, customizable via `ssrFallback: 'error' | 'document'` and `onSSRFallback`; HTTP `409` conflicts never retry via CSR). If host JS never hydrates before `claimTimeoutMs` or `ssrFallback: 'document'` is set explicitly, the receiver falls back to reloading with `csr=1` — **your host server should still recognize `csr=1` and serve its pure CSR shell** as a document-level backstop.
 
 ## Environment & Limits
 
 - **React / React DOM**: Requires **React 18 or 19**, a Suspense-capable host streaming renderer, and matching `identifierPrefix` values across server and client.
-- **Node.js & Edge (WinterTC)**: Requires **Node.js 20+** for Node adapters; on Edge Workers (such as Cloudflare Workers), import `/ssr-edge` and `/service-edge` and consume remotes via Service Apps (see [Service App Integration](/guide/bridge/react/framework-adapter/service-app.html)).
+- **Node.js & Edge (WinterTC)**: Requires **Node.js 20+** for Node adapters; on Edge Workers (such as Cloudflare Workers), import `/ssr` and `/service-edge` and consume remotes via Service Apps (see [Service App Integration](/guide/bridge/react/framework-adapter/service-app.html)).
 - **RSC applications**: React Server Components do not use in-process Bridge SSR — use [RSC Service App Integration](/guide/bridge/react/framework-adapter/rsc-service-app.html).
 - **React 18.3.1 upstream bug**: Unpatched React 18.3.1 `renderToPipeableStream` can emit NUL bytes and corrupt HTML attributes when multibyte UTF-8 characters cross buffer boundaries (see [React #26228](https://github.com/facebook/react/pull/26228) and [React #31134](https://github.com/facebook/react/issues/31134)). Prefer **React 19** as your primary validation baseline.
 

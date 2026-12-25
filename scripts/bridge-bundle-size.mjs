@@ -56,7 +56,7 @@ const fixtures = [
   },
   {
     id: 'host-controller',
-    entry: './ssr-node',
+    entry: './ssr',
     api: 'createBridgeSSRController',
     target: 'node',
   },
@@ -220,7 +220,7 @@ export async function measureBridge(packagesDirectory, options = {}) {
   }
 
   // This is per-response HTML, not a JavaScript bundle or a comparable CSR cost.
-  const controllerEntry = entryFile(directory, manifest, './ssr-node', 'node');
+  const controllerEntry = entryFile(directory, manifest, './ssr', 'node');
   if (controllerEntry) {
     const { createBridgeSSRController } = await import(
       pathToFileURL(controllerEntry).href

@@ -393,15 +393,14 @@ React Router aliases. This SSR path is enabled through `createReactRemote` and
 
 ### Package entries
 
-| Entry          | Purpose                                                                              |
-| -------------- | ------------------------------------------------------------------------------------ |
-| `/base`        | Router-free unified consumers and Bridge routing helpers                             |
-| `/v18`, `/v19` | Browser producer factories with the matching React Root and hydration implementation |
-| `/server`      | Producer factory for a Node artifact, without importing `react-dom/client`           |
-| `/ssr`         | `BridgeSSRContext` and shared request, result, and hydration types                   |
-| `/ssr-node`    | `createBridgeSSRController` and producer stream normalization for Node Host adapters |
+| Entry          | Purpose                                                                                                        |
+| -------------- | -------------------------------------------------------------------------------------------------------------- |
+| `/base`        | Router-free unified consumers and Bridge routing helpers                                                       |
+| `/v18`, `/v19` | Browser producer factories with the matching React Root and hydration implementation                           |
+| `/server`      | Producer factory for a Node artifact, without importing `react-dom/client`                                     |
+| `/ssr`         | `BridgeSSRContext`, `createBridgeSSRController`, producer stream normalization, and shared SSR/hydration types |
 
-Keep `/server` and `/ssr-node` out of browser bundles. The ordinary browser
+Keep `/server` and `/ssr` out of browser bundles. The ordinary browser
 entries do not import their Node stream, HTML parser, or JavaScript parser code.
 The Host adapter and its consumers must resolve the same `BridgeSSRContext`
 module instance. A framework that installs more than one physical copy of Bridge
@@ -491,8 +490,7 @@ React tree. A framework integration wires these operations into its existing
 SSR pipeline:
 
 ```tsx
-import { BridgeSSRContext } from '@module-federation/bridge-react/ssr';
-import { createBridgeSSRController } from '@module-federation/bridge-react/ssr-node';
+import { BridgeSSRContext, createBridgeSSRController } from '@module-federation/bridge-react/ssr';
 
 const identifierPrefix = 'host-';
 const shellEndMarker = '<template id="bridge-host-shell"></template>';
@@ -517,15 +515,14 @@ const tree = (
 
 // Render `tree` with the same identifierPrefix used by Host browser hydration.
 // Inject bridge.getBootstrap() into the document before any Bridge frames.
-// Pass the raw Host React Readable through bridge.processStream(rawHostStream).
+// Pipe the Host Web ReadableStream through bridge.createTransformStream() (or bridge.processReadableStream(stream)).
 // Apply the framework's document template to that composed output.
 // Call bridge.abort(reason) when the framework cancels the response.
 ```
 
 `getBootstrap()` returns HTML containing the receiver script and any stylesheets
 known at that point. Styles discovered later travel with their application's
-metadata. `processStream()` accepts the raw Host React stream before document
-templating, including the exact shell marker. It preserves the Host shell before
+metadata. `createTransformStream()` / `processReadableStream()` accept the Host Web stream (either a full HTML document or a raw fragment with an explicit `shellEndMarker`). It preserves the Host shell before
 emitting remote envelopes and keeps the response open until its registered jobs
 finish, even if the Host React stream has ended. Request cancellation and a closed
 response abort outstanding work. `timeoutMs` defaults to 30 seconds and bounds

@@ -98,6 +98,8 @@ async function readEnvelope(request: Request) {
   }
 }
 
+const DEFAULT_PROXY_TIMEOUT_MS = 30_000;
+
 const reply = (status: number, message: string) =>
   new Response(message, {
     status,
@@ -255,18 +257,58 @@ export function createBridgeServiceProxyHandler(
     };
 
     try {
+      const services =
+        typeof options.services === 'function'
+          ? options.services()
+          : options.services;
+      const policy = resolveBridgeServiceBinding(services, id, match.remote);
+      const timeoutMs =
+        policy.timeoutMs ?? options.timeoutMs ?? DEFAULT_PROXY_TIMEOUT_MS;
+      if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) {
+        throw Error('Service timeout must be positive');
+      }
+      const upstreamController = new AbortController();
+      let activeStreamError: ((reason: unknown) => void) | undefined;
+      onClientAbort = () => {
+        cleanup();
+        upstreamController.abort(request.signal.reason);
+        activeStreamError?.(request.signal.reason);
+      };
+      request.signal.addEventListener('abort', onClientAbort, { once: true });
+      if (request.signal.aborted) {
+        onClientAbort();
+        throw request.signal.reason;
+      }
+      timer = setTimeout(() => {
+        timer = undefined;
+        timedOut = true;
+        const timeoutError = Error('Service request timed out');
+        cleanup();
+        upstreamController.abort(timeoutError);
+        activeStreamError?.(timeoutError);
+      }, timeoutMs);
+      const upstreamSignal = upstreamController.signal;
+
       const expose =
         id === match.name ? '.' : `./${id.slice(match.name.length + 1)}`;
       const resolved = options.resolveSnapshot
-        ? await options.resolveSnapshot(id, match.remote)
+        ? await raceWithSignal(
+            Promise.resolve(options.resolveSnapshot(id, match.remote)),
+            upstreamSignal,
+          )
         : options.instance
           ? (
-              await options.instance.remoteHandler.getRemoteModuleAndOptions({
-                id,
-              })
+              await raceWithSignal(
+                Promise.resolve(
+                  options.instance.remoteHandler.getRemoteModuleAndOptions({
+                    id,
+                  }),
+                ),
+                upstreamSignal,
+              )
             ).remoteMatchInfo
           : undefined;
-      request.signal.throwIfAborted();
+      upstreamSignal.throwIfAborted();
       const snapshot =
         resolved?.remoteSnapshot ?? snapshotsByName.get(match.remote.name);
       const resolvedExpose = resolved?.expose ?? expose;
@@ -282,16 +324,13 @@ export function createBridgeServiceProxyHandler(
         !meta ||
         meta.render !== 'bridge' ||
         !meta.servicePath
-      )
+      ) {
+        cleanup();
         return reply(404, 'Service expose not found');
+      }
       const base = snapshot.serviceBaseUrl;
       // Validate the declared base/path even when overriding the deployment origin.
       const declared = getServiceUrl(base, meta.servicePath);
-      const services =
-        typeof options.services === 'function'
-          ? options.services()
-          : options.services;
-      const policy = resolveBridgeServiceBinding(services, id, match.remote);
       const allowedHeaders =
         policy.allowForwardHeaders !== undefined
           ? policy.allowForwardHeaders
@@ -306,37 +345,6 @@ export function createBridgeServiceProxyHandler(
         ],
         allowedHeaders,
       );
-      const timeoutMs = policy.timeoutMs ?? options.timeoutMs;
-      if (
-        timeoutMs !== undefined &&
-        (!Number.isFinite(timeoutMs) || timeoutMs <= 0)
-      ) {
-        throw Error('Service timeout must be positive');
-      }
-      const upstreamController =
-        timeoutMs !== undefined ? new AbortController() : undefined;
-      let activeStreamError: ((reason: unknown) => void) | undefined;
-      if (upstreamController && timeoutMs !== undefined) {
-        onClientAbort = () => {
-          cleanup();
-          upstreamController.abort(request.signal.reason);
-          activeStreamError?.(request.signal.reason);
-        };
-        request.signal.addEventListener('abort', onClientAbort, { once: true });
-        if (request.signal.aborted) {
-          onClientAbort();
-          throw request.signal.reason;
-        }
-        timer = setTimeout(() => {
-          timer = undefined;
-          timedOut = true;
-          const timeoutError = Error('Service request timed out');
-          cleanup();
-          upstreamController.abort(timeoutError);
-          activeStreamError?.(timeoutError);
-        }, timeoutMs);
-      }
-      const upstreamSignal = upstreamController?.signal ?? request.signal;
       const info = {
         ...input,
         moduleName: policy.moduleName,
@@ -391,11 +399,13 @@ export function createBridgeServiceProxyHandler(
           request: body,
         }),
       });
-      const upstream = upstreamController
-        ? await raceWithSignal(fetchPromise, upstreamSignal, (late) => {
-            void late.body?.cancel(upstreamSignal.reason).catch(() => {});
-          })
-        : await fetchPromise;
+      const upstream = await raceWithSignal(
+        fetchPromise,
+        upstreamSignal,
+        (late) => {
+          void late.body?.cancel(upstreamSignal.reason).catch(() => {});
+        },
+      );
       if (
         upstream.type === 'opaqueredirect' ||
         (upstream.status >= 300 && upstream.status < 400)
@@ -431,7 +441,7 @@ export function createBridgeServiceProxyHandler(
         if (value !== null && !hop?.includes(name))
           responseHeaders.set(name, value);
       }
-      if (!upstreamController || !upstream.body) {
+      if (!upstream.body) {
         cleanup();
         return new Response(upstream.body, {
           status: upstream.status,

@@ -1,4 +1,4 @@
-import { PassThrough } from 'node:stream';
+import { PassThrough, Readable } from 'node:stream';
 
 export function createMockBridgeInstance(factory) {
   return {
@@ -47,12 +47,23 @@ export async function runStreamingSSRProbe({
     },
   });
   const input = new PassThrough();
-  const output = controller.processStream(input);
+  const output = Readable.toWeb(input).pipeThrough(
+    controller.createTransformStream(),
+  );
+  const decoder = new TextDecoder();
   const result = (async () => {
     let html = '';
-    for await (const chunk of output) {
-      onFirstChunk?.();
-      html += chunk.toString();
+    const reader = output.getReader();
+    try {
+      while (true) {
+        const next = await reader.read();
+        if (next.done) break;
+        onFirstChunk?.();
+        html += decoder.decode(next.value, { stream: true });
+      }
+      html += decoder.decode();
+    } finally {
+      reader.releaseLock();
     }
     return html;
   })();

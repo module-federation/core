@@ -160,7 +160,7 @@ import ThemeDiagram from '@components/ThemeDiagram';
 />
 
 - **编译期双端自动拆分**：构建插件看到同一个 `./ProductList.tsx` 暴露声明时，会在服务端产物中包装真实的异步 Server Component（保留数据库驱动、内网 SDK 与密钥），而在浏览器构建中自动生成一层极薄的 `/rsc-client` 桥接壳——壳文件对目标模块**只执行 `import type`**，任何服务端实现代码在物理上都不会进入浏览器依赖图。
-- **纯 WinterTC 边缘原生与防御性配额**：为了让这套服务不仅能跑在 Node.js 容器里，也能直接部署到 Cloudflare Workers、Deno Deploy 等 128 MiB 内存上限的边缘 Isolate 中，我们提供了零 `node:*` 与零 `Buffer` 依赖的 `/ssr-edge`、`/service-edge`、`/server-edge` 与 `/rsc-server` 入口。宿主与子应用同处边缘网络时，可通过自定义 `fetch` / `resolveFetch` 直接注入平台内部绑定（如 Service Binding）实现**零公网跳数直连**；同时客户端强制 `redirect: 'manual'` 拒绝一切 `3xx` 重定向（防止私有 `serviceHeaders` 随重定向泄漏到外部域名），并将边缘 Isolate 的内置结果缓存默认上限从 Node 端的 `128 条 / 32 MiB / 1 MiB` 自动收紧至 **`64 条 / 4 MiB / 512 KiB`**，配合单帧 2 MiB、流缓冲 4 MiB 的背压保护，确保高并发下内存水位绝对可控。
+- **纯 WinterTC 边缘原生与防御性配额**：为了让这套服务不仅能跑在 Node.js 容器里，也能直接部署到 Cloudflare Workers、Deno Deploy 等 128 MiB 内存上限的边缘 Isolate 中，我们提供了零 `node:*` 与零 `Buffer` 依赖的 `/ssr`、`/service-edge`、`/server-edge` 与 `/rsc-server` 入口。宿主与子应用同处边缘网络时，可通过自定义 `fetch` / `resolveFetch` 直接注入平台内部绑定（如 Service Binding）实现**零公网跳数直连**；同时客户端强制 `redirect: 'manual'` 拒绝一切 `3xx` 重定向（防止私有 `serviceHeaders` 随重定向泄漏到外部域名），并将边缘 Isolate 的内置结果缓存默认上限从 Node 端的 `128 条 / 32 MiB / 1 MiB` 自动收紧至 **`64 条 / 4 MiB / 512 KiB`**，配合单帧 2 MiB、流缓冲 4 MiB 的背压保护，确保高并发下内存水位绝对可控。
 
 ## 在 MCP Apps 等新型 UI 载体中的应用
 
@@ -222,7 +222,7 @@ import bridgeServicePlugin from '@module-federation/bridge-react/service-runtime
 import {
   BridgeSSRContext,
   createBridgeSSRController,
-} from '@module-federation/bridge-react/ssr-edge';
+} from '@module-federation/bridge-react/ssr';
 
 // 可选：在 Edge 环境中通过 Service Plugin 的 resolveFetch 注入 Service Binding 实现零公网跳数调用
 const runtime = createInstance({

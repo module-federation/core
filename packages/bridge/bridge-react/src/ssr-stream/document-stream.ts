@@ -41,7 +41,8 @@ type AttrState =
   | 'before-value'
   | 'value-single'
   | 'value-double'
-  | 'value-unquoted';
+  | 'value-unquoted'
+  | 'self-closing';
 
 function isAsciiAlpha(code: number): boolean {
   return (code >= 0x41 && code <= 0x5a) || (code >= 0x61 && code <= 0x7a);
@@ -65,23 +66,29 @@ function advanceAttrState(
   state: AttrState,
   ch: string,
   code: number,
-): AttrState | 'done' {
+): AttrState | 'done' | 'self-closing-done' {
   switch (state) {
     case 'before-name':
       if (ch === '>') return 'done';
-      if (isAsciiWhitespace(code) || ch === '/') return 'before-name';
+      if (ch === '/') return 'self-closing';
+      if (isAsciiWhitespace(code)) return 'before-name';
+      return 'name';
+    case 'self-closing':
+      if (ch === '>') return 'self-closing-done';
+      if (ch === '/') return 'self-closing';
+      if (isAsciiWhitespace(code)) return 'before-name';
       return 'name';
     case 'name':
       if (ch === '>') return 'done';
       if (ch === '=') return 'before-value';
       if (isAsciiWhitespace(code)) return 'after-name';
-      if (ch === '/') return 'before-name';
+      if (ch === '/') return 'self-closing';
       return 'name';
     case 'after-name':
       if (ch === '>') return 'done';
       if (ch === '=') return 'before-value';
       if (isAsciiWhitespace(code)) return 'after-name';
-      if (ch === '/') return 'before-name';
+      if (ch === '/') return 'self-closing';
       return 'name';
     case 'before-value':
       if (ch === '>') return 'done';
@@ -124,6 +131,8 @@ export function createDocumentPieceWriter(
   let tagStart = 0;
   let tagName = '';
   let rawEndName = '';
+  let svgDepth = 0;
+  let mathDepth = 0;
   const isolate = session.createHostIsolator();
 
   const take = (end: number) => {
@@ -148,8 +157,14 @@ export function createDocumentPieceWriter(
       pending.push(session.getBootstrap());
     }
   };
-  const completeOpenTag = (end: number) => {
-    if (rawText.has(tagName)) {
+  const completeOpenTag = (end: number, selfClosing: boolean) => {
+    const inForeign = svgDepth > 0 || mathDepth > 0;
+    if (tagName === 'svg' && !selfClosing) {
+      svgDepth++;
+    } else if (tagName === 'math' && !selfClosing) {
+      mathDepth++;
+    }
+    if (rawText.has(tagName) && !(selfClosing && inForeign)) {
       emit(tagStart);
       raw = tagName;
       state = 'raw-data';
@@ -159,6 +174,18 @@ export function createDocumentPieceWriter(
     }
   };
   const completeCloseTag = (end: number): boolean => {
+    if (tagName === 'svg') {
+      if (svgDepth > 0) svgDepth--;
+      emit(end);
+      state = 'data';
+      return false;
+    }
+    if (tagName === 'math') {
+      if (mathDepth > 0) mathDepth--;
+      emit(end);
+      state = 'data';
+      return false;
+    }
     if (tagName === 'head') {
       emit(tagStart);
       insertBootstrap();
@@ -216,19 +243,22 @@ export function createDocumentPieceWriter(
           }
           break;
         case 'tag-name':
-          if (isAsciiWhitespace(code) || ch === '/') {
+          if (isAsciiWhitespace(code)) {
             attrState = 'before-name';
             state = 'tag-body';
+          } else if (ch === '/') {
+            attrState = 'self-closing';
+            state = 'tag-body';
           } else if (ch === '>') {
-            completeOpenTag(cursor + 1);
+            completeOpenTag(cursor + 1, false);
           } else {
             tagName += toAsciiLower(ch, code);
           }
           break;
         case 'tag-body': {
           const next = advanceAttrState(attrState, ch, code);
-          if (next === 'done') {
-            completeOpenTag(cursor + 1);
+          if (next === 'done' || next === 'self-closing-done') {
+            completeOpenTag(cursor + 1, next === 'self-closing-done');
           } else {
             attrState = next;
           }
@@ -260,7 +290,7 @@ export function createDocumentPieceWriter(
           break;
         case 'end-tag-body': {
           const next = advanceAttrState(attrState, ch, code);
-          if (next === 'done') {
+          if (next === 'done' || next === 'self-closing-done') {
             if (completeCloseTag(cursor + 1)) {
               cursor++;
               return;
@@ -375,7 +405,7 @@ export function createDocumentPieceWriter(
           break;
         case 'raw-end-body': {
           const next = advanceAttrState(attrState, ch, code);
-          if (next === 'done') {
+          if (next === 'done' || next === 'self-closing-done') {
             completeRawCloseTag(cursor + 1);
           } else {
             attrState = next;

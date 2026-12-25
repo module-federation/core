@@ -163,7 +163,6 @@ const checks = [
     'rsc-server',
     'rsc-client',
     'ssr',
-    'ssr-edge',
     'service',
     'service-edge',
     'service-runtime-plugin.node',
