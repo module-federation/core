@@ -16,18 +16,43 @@ export interface CompareAtom {
   preRelease?: string[];
 }
 
+const NUMERIC_IDENTIFIER = /^(0|[1-9]\d*)$/;
+
 function compareAtom(
   rangeAtom: string | number,
   versionAtom: string | number,
 ): number {
-  rangeAtom = Number(rangeAtom) || rangeAtom;
-  versionAtom = Number(versionAtom) || versionAtom;
+  const rangeStr = String(rangeAtom);
+  const versionStr = String(versionAtom);
+  const rangeIsNum = NUMERIC_IDENTIFIER.test(rangeStr);
+  const versionIsNum = NUMERIC_IDENTIFIER.test(versionStr);
 
-  if (rangeAtom > versionAtom) {
+  if (rangeIsNum && versionIsNum) {
+    const r = Number(rangeStr);
+    const v = Number(versionStr);
+    if (r > v) {
+      return 1;
+    }
+    if (r === v) {
+      return 0;
+    }
+    return -1;
+  }
+
+  // SemVer 2.0.0 §11.4.3: numeric identifiers always have lower precedence
+  // than non-numeric identifiers.
+  if (rangeIsNum && !versionIsNum) {
+    return -1;
+  }
+  if (!rangeIsNum && versionIsNum) {
     return 1;
   }
 
-  if (rangeAtom === versionAtom) {
+  if (rangeStr > versionStr) {
+    return 1;
+  }
+
+  if (rangeStr === versionStr) {
     return 0;
   }
 
@@ -53,7 +78,11 @@ function comparePreRelease(
     return 0;
   }
 
-  for (let i = 0, n = rangePreRelease!.length; i <= n; i++) {
+  for (
+    let i = 0, n = Math.max(rangePreRelease!.length, versionPreRelease!.length);
+    i < n;
+    i++
+  ) {
     const rangeElement = rangePreRelease![i];
     const versionElement = versionPreRelease![i];
 
@@ -61,16 +90,14 @@ function comparePreRelease(
       continue;
     }
 
-    if (rangeElement === undefined && versionElement === undefined) {
-      return 0;
-    }
-
-    if (!rangeElement) {
-      return 1;
-    }
-
-    if (!versionElement) {
+    // SemVer 2.0.0 §11.4.4: a larger set of pre-release fields has higher
+    // precedence than a smaller set when all preceding identifiers are equal.
+    if (rangeElement === undefined) {
       return -1;
+    }
+
+    if (versionElement === undefined) {
+      return 1;
     }
 
     return compareAtom(rangeElement, versionElement);
