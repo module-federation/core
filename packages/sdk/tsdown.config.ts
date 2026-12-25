@@ -14,7 +14,6 @@ export default defineConfig([
       entry: {
         index: 'src/index.ts',
         'normalize-webpack-path': 'src/normalize-webpack-path.ts',
-        'deployment/index': 'src/deployment/index.ts',
         node: 'src/node.ts',
       },
       external: [

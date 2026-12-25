@@ -1,228 +1,144 @@
 ---
-title: 使用 Deployment SDK 搭建动态应用部署平台
+title: 使用快照 SDK 原语搭建动态应用部署平台
 ---
 
-import ThemeDiagram from '@components/ThemeDiagram';
-
-# 使用 Deployment SDK 搭建动态应用部署平台
+# 使用快照 SDK 原语搭建动态应用部署平台
 
 在传统的 Module Federation 架构中，远程模块地址（`remotes`）和路由挂载关系通常写死在宿主项目的构建配置中。每次新增子应用、切换版本或调整嵌套路由结构时，都需要修改宿主代码并重新构建发布。
 
-`@module-federation/sdk` 内置了一套框架无关的 **Deployment SDK**，帮助你在 BFF、Serverless、Edge Worker 或自有配置中心之上，快速搭建一个支持**动态路由编排、多层应用嵌套、全量/分层下发与版本一致性校验**的轻量部署平台，而无需修改 `@module-federation/runtime-core` 或侵入现有构建流程。
+`@module-federation/sdk` 提供与框架和存储完全解耦的 **`GlobalModuleInfo` 快照原语**——包括 Manifest 到快照的转换、瘦身投影裁剪、已加载实例提取与确定性优先级合并——帮助你在自有的存储层（KV、Redis、数据库、对象存储）和 BFF / Edge 接口之上快速搭建动态微前端控制面，且无需修改 `@module-federation/runtime-core`。
 
-## 工作流程
+## 将 Manifest 编译为 `GlobalModuleInfo` 快照
 
-Deployment SDK 将控制面的编译存储与运行面的动态发现解耦为四个可自由组合的原语：
+在应用发布期，部署控制面拉取各生产者的 `mf-manifest.json`（或从内部模块注册表读取），调用 `generateSnapshotFromManifest` 转换为标准 `ProviderModuleInfo`，再用 `projectGlobalModuleInfo` 裁剪后写入 KV / Redis / 数据库：
 
-<ThemeDiagram
-  light="/guide/deployment/deployment-sdk-flow-zh-light.svg"
-  dark="/guide/deployment/deployment-sdk-flow-zh-dark.svg"
-  alt="Deployment SDK 控制面与消费端数据流"
-/>
-
-下面以 Node.js、BFF 或 Edge 运行时为例，演示如何搭建一套支持多层嵌套的部署发现服务。
-
-## 定义应用拓扑配置
-
-每个可独立发布的层级对应一份 `DeploymentConfig` 及独立的 `source`（配置表名）。例如宿主团队维护 `source = "portal"`，商城团队独立维护 `source = "shop-children"`：
-
-```ts title="platform/config.ts"
-import type { DeploymentConfig } from '@module-federation/sdk';
-
-// 顶层宿主路由配置（source: "portal"）
-export const portalConfig: DeploymentConfig = {
-  consumer: 'portal_host',
-  sid: 'portal-2026-01',
-  applications: [
-    {
-      route: 'shop/*',
-      title: '商城', // 可选：首屏轻量路由骨架（RouteSkeleton）展示标题
-      meta: { icon: 'shop' }, // 可选：骨架自定义展示元信息
-      manifestUrl: 'https://cdn.example.com/shop/v1/mf-manifest.json',
-      expose: './App',
-      // 声明该子应用下还有动态子路由，指向独立的配置表 "shop-children"
-      children: { source: 'shop-children' },
-      props: { region: 'cn' },
-    },
-    {
-      route: 'billing/*',
-      title: '账单中心',
-      manifestUrl: 'https://cdn.example.com/billing/v1/mf-manifest.json',
-      expose: './App',
-      children: false,
-    },
-  ],
-  // 可选：纯静态远程模块注入或全局版本覆盖
-  remotes: {
-    design_system: 'https://cdn.example.com/ds/v2/mf-manifest.json',
-  },
-  overrides: {
-    ui_lib: 'https://cdn.example.com/ui/v2/mf-manifest.json',
-  },
-};
-
-// 二级嵌套子应用配置（source: "shop-children"，由商城团队独立维护发布）
-export const shopChildrenConfig: DeploymentConfig = {
-  consumer: 'shop_app',
-  consumerManifestUrl: 'https://cdn.example.com/shop/v1/mf-manifest.json',
-  sid: 'shop-2026-01',
-  applications: [
-    {
-      route: 'reviews/*',
-      manifestUrl: 'https://cdn.example.com/reviews/v1/mf-manifest.json',
-      expose: './App',
-      children: false,
-    },
-  ],
-};
-```
-
-:::tip 兼容老版本 Bridge 生产者
-
-如果某个存量远程应用的 `mf-manifest.json` 未包含 `exposes[i].render` 元信息，可在 `applications[i]` 中显式传入 `render: 'bridge'`，消费端会将其透传给 Bridge 渲染层。
-
-:::
-
-## 编译并存储部署快照
-
-发布配置时调用 `computeDeploymentSnapshot`，SDK 会自动拉取各生产者的 `mf-manifest.json`、校验 `expose` 是否真实存在、检测同消费者内的模块版本冲突、递归展开普通静态依赖，并产出标准化的 `DeploymentSnapshot`；随后写入实现 `DeploymentStore` 接口的存储层：
-
-```ts title="platform/publish.ts"
+```ts title="platform/compile.ts"
 import {
-  computeDeploymentSnapshot,
-  createMemoryDeploymentStore,
+  generateSnapshotFromManifest,
+  projectGlobalModuleInfo,
+  type GlobalModuleInfo,
+  type Manifest,
 } from '@module-federation/sdk';
-import { portalConfig, shopChildrenConfig } from './config';
 
-// 生产环境可按 DeploymentStore 接口替换为 MySQL / Redis / S3 / 对象存储实现
-export const deploymentStore = createMemoryDeploymentStore();
+export interface AppCatalogEntry {
+  route: string;
+  title?: string;
+  manifestUrl: string;
+  expose: string;
+}
 
-export async function publishAll() {
-  const shopSnap = await computeDeploymentSnapshot(shopChildrenConfig);
-  const shopDepId = await deploymentStore.save('shop-children', shopSnap);
-  await deploymentStore.activate('shop-children', shopDepId);
+export async function buildDeploymentSnapshot(
+  apps: readonly AppCatalogEntry[],
+): Promise<{ routes: Array<Record<string, unknown>>; moduleInfo: GlobalModuleInfo }> {
+  const rawModuleInfo: GlobalModuleInfo = {};
+  const routes: Array<Record<string, unknown>> = [];
 
-  const portalSnap = await computeDeploymentSnapshot(portalConfig);
-  const portalDepId = await deploymentStore.save('portal', portalSnap);
-  await deploymentStore.activate('portal', portalDepId);
+  for (const app of apps) {
+    const res = await fetch(app.manifestUrl);
+    if (!res.ok) {
+      throw new Error(`Failed to fetch manifest: ${app.manifestUrl}`);
+    }
+    const manifest = (await res.json()) as Manifest;
+    const { remoteSnapshot } = generateSnapshotFromManifest(manifest, {
+      version: app.manifestUrl,
+    });
+
+    const key = `${manifest.name}:${app.manifestUrl}`;
+    rawModuleInfo[key] = remoteSnapshot;
+    routes.push({
+      route: app.route,
+      title: app.title,
+      moduleName: manifest.name,
+      expose: app.expose,
+      versionOrUrl: app.manifestUrl,
+    });
+  }
+
+  // 持久化前按同步资源模式裁剪快照并归一化静态 publicPath
+  const moduleInfo = projectGlobalModuleInfo(rawModuleInfo, {
+    assetsMode: 'sync',
+    includeShared: false,
+  }) as GlobalModuleInfo;
+
+  return { routes, moduleInfo };
 }
 ```
 
-## 暴露 HTTP 发现接口
+## 按请求裁剪与投影模块快照
 
-`createDiscoveryHandler` 基于标准 Web `Request -> Response` 编写，可直接挂载到 Node HTTP Server、Modern.js BFF、Hono、Next.js Route Handler 或 Cloudflare Workers，并原生支持渐进发现阶段（`phase`）、瘦身快照投影（`projection`）、HTTP `409` 一致性校验与不可变 CDN 缓存：
+当单个宿主平级挂载大量子应用时，将所有未命中应用的完整快照全部脱水进首屏 HTML 会显著放大体积。可在 BFF 或 Edge Worker 中组合 `findModuleInfoKey`、`sliceGlobalModuleInfo` 与 `projectGlobalModuleInfo`，仅下发当前命中模块及其传递依赖闭包：
 
 ```ts title="platform/server.ts"
-import { createDiscoveryHandler } from '@module-federation/sdk';
-import { deploymentStore } from './publish';
-
-export const handleDiscovery = createDiscoveryHandler({
-  rootSource: 'portal',
-  readDeployment: input => deploymentStore.read(input),
-  // 可选：默认投影模式（渐进阶段默认 { assetsMode: 'sync', includeShared: false }）
-  projection: { assetsMode: 'sync', includeShared: false },
-  // 可选：从请求头、Cookie 或租户信息动态决定灰度/环境 source
-  // 注意：配置 getConsumerContext 后，sid 绑定的 GET 缓存头会自动降级为 private 以防跨租户串缓存
-  getConsumerContext: request => {
-    const url = new URL(request.url);
-    return {
-      source: url.searchParams.get('source') || 'portal',
-    };
-  },
-});
-```
-
-## 下发策略、瘦身投影与版本一致性
-
-### 全量下发与分层按需下发
-
-同一份 `DeploymentSnapshot` 编译产物可同时服务两种下发策略，区别仅在于返回给客户端的顶层快照是否内联了 `bundledChildren`：
-
-- **分层按需下发（默认）**：请求 `portal` 时只返回 L1 自身的 `routes`、`moduleInfo` 与轻量的 `sources` 指针；当用户真正导航进入 `/shop/reviews` 时，客户端才按需发请求拉取 `shop-children`。首屏体积最小，适合深层嵌套或子应用数量庞大的平台。
-- **全量打包下发**：服务端在返回 `portal` 时，将已激活的子快照放入 `bundledChildren[childKey]` 一并下发。客户端递归发现 L2 时直接命中内存，**零额外网络请求**，同时依然保留独立 `source` 的 `sid` 一致性校验：
-
-```ts
-const childKey = Object.keys(portalSnap.sources)[0];
-const fullPortalSnap = {
-  ...portalSnap,
-  bundledChildren: {
-    [childKey]: shopSnap,
-  },
-};
-```
-
-### 快照裁剪与渐进式发现阶段
-
-当单个宿主平级挂载大量子应用时，原始模块快照会包含所有未命中子应用的元信息、异步分包列表、类型产物路径与空共享数组。SDK 提供了可组合的投影纯函数（`projectDeploymentSnapshot`、`projectGlobalModuleInfo`、`projectModuleInfoEntry`、`toRouteSkeleton`、`matchDeploymentRoute`、`extractStaticPublicPath`），并在 `createDiscoveryHandler` 与 `createDeploymentClient` 中支持四种发现阶段（`phase`）：
-
-- **`'initial'`（首屏命中阶段）**：返回完整路由列表——命中路由保留完整的寻址信息，未命中同级路由裁剪为仅含路径、标题和展示元信息的轻量骨架；模块快照仅保留当前命中链及其传递静态依赖。
-- **`'completion'`（后台空闲补全阶段）**：返回同级路由的完整寻址信息与裁剪后的模块快照，供浏览器在空闲时一次性建立内存索引。
-- **`'route'`（单路由按需阶段）**：按目标路径仅返回命中的单条路由与对应依赖闭包，适合提前点击竞速或按需发现模式。
-- **`'eager'`（兼容全量阶段）**：一次性返回全部完整路由与模块快照。
-
-默认同步资源模式（`assetsMode: 'sync'`）仅保留同步 JS/CSS 资源清单、传递依赖与 Service App / SSR 协议字段，自动剥离异步分包、类型产物路径、默认入口类型与空共享数组，并将静态资源路径表达式归一化为静态 `publicPath`；可按需切换为 `'all'` / `'none'` 或开启 `includeShared: true`。
-
-对携带 `sid` 的 GET 补全与单路由响应，`createDiscoveryHandler` 会自动附带长期不可变缓存头（配置了 `getConsumerContext` 时默认切换为 `private` 以防跨租户串缓存，并支持通过 `immutableCacheControl` 自定义）。
-
-### 固定子应用版本
-
-如果宿主在大促封板等场景下不希望子应用独立发版影响当前基座，可在父配置中传入 `children: { source: 'shop-children', deploymentId: shopDepId }` 并在 `computeDeploymentSnapshot` 中提供 `options.readDeployment`。编译期会将指定历史快照冻结内联进 `fixedChildren`，后续子应用继续发布新版本也不会导致父应用漂移。
-
-### 会话级一致性与过期校验
-
-当同一页面会话中前后两次读取同一个 `source` 时，若后台恰好发布了新版导致返回的 `sid` 发生变化，`createDeploymentClient` 会抛出 `DeploymentSnapshotExpiredError`（`code === 'MF_DEPLOYMENT_SNAPSHOT_EXPIRED'`），`createDiscoveryHandler` 会自动返回 HTTP `409`。消费端可以据此执行受防循环保护的页面刷新或延迟切换，避免同一会话中混跑不兼容的新旧版本。
-
-:::note
-
-如果不需要跨导航的一致性校验（例如纯静态 JSON 托管），配置中省略 `sid` 即可，客户端会自动跳过 `sid` 比对。
-
-:::
-
-## 对接私有模块注册中心
-
-如果你的企业内部不是通过公网 `manifestUrl` 托管产物，而是基于内部模块注册表（版本号、Tag 标签、Semver、多机房 CDN 域名替换）管理模块，可通过 `ComputeDeploymentSnapshotOptions` 提供的 3 个扩展钩子无缝对接：
-
-```ts
 import {
-  computeDeploymentSnapshot,
-  generateSnapshotFromManifest,
+  findModuleInfoKey,
+  projectGlobalModuleInfo,
+  type SlimGlobalModuleInfo,
 } from '@module-federation/sdk';
 
-const snapshot = await computeDeploymentSnapshot(config, {
-  // 1. 将静态依赖中的非 URL 引用（如 "tag:stable" 或 "^2.0.0"）解析为内部标识符
-  resolveRemote: async ({ moduleName, reference }) =>
-    `${moduleName}@${reference}`,
+export function pickSlimSnapshotForModules(
+  fullModuleInfo: SlimGlobalModuleInfo,
+  entries: ReadonlyArray<{ moduleName: string; version?: string }>,
+): SlimGlobalModuleInfo {
+  const keys = entries
+    .map(item =>
+      findModuleInfoKey(fullModuleInfo, item.moduleName, item.version),
+    )
+    .filter((k): k is string => Boolean(k));
 
-  // 2. 从内部数据库/对象存储读取 manifest，并返回规范化版本号 version
-  resolveManifest: async specifier => {
-    const record = await lookupFromRegistry(specifier);
-    return {
-      manifestUrl: specifier,
-      moduleName: record.moduleName,
-      version: record.version, // 作为 moduleInfo 键名与 route.versionOrUrl
-      manifest: record.manifest,
-      snapshot: buildRegionalSnapshot(record.manifest, {
-        version: record.version,
-      }),
-    };
-  },
-
-  // 3. 自定义单模块快照生成（例如按机房替换 CDN 域名占位符或附加内部元信息）
-  generateSnapshot: (manifest, options) => {
-    const base = generateSnapshotFromManifest(manifest, options);
-    // 在此按机房转换 publicPath / ssrPublicPath 等字段
-    return base;
-  },
-});
+  return projectGlobalModuleInfo(fullModuleInfo, {
+    keys,
+    includeTransitiveRemotes: true,
+    assetsMode: 'sync',
+    includeShared: false,
+  });
+}
 ```
+
+默认同步资源模式（`assetsMode: 'sync'`）仅保留同步 JS/CSS 资源清单、传递依赖与 Service App / SSR 协议字段，自动剥离异步分包、类型产物路径、默认入口类型与空共享数组，并将静态 `getPublicPath` 表达式归一化为静态 `publicPath`；可按需切换为 `'all'` / `'none'` 或开启 `includeShared: true`。
+
+## 提取 SSR 已加载快照并在客户端安全合并
+
+在流式 SSR 场景下，常驻 Node 进程可能并发服务多个请求或在运行期刷新远端版本。可使用 `getLoadedGlobalModuleInfo` 直接从 `globalThis.__FEDERATION__.__INSTANCES__` 提取当前已加载实例用到的最小快照子集，并在浏览器端通过 `mergeGlobalModuleInfo` 按优先级安全合并进 `globalThis.__FEDERATION__.moduleInfo`：
+
+```ts title="server/ssr-snapshot.ts"
+import { getLoadedGlobalModuleInfo } from '@module-federation/sdk';
+
+export function extractRequestSnapshot(
+  hostName: string,
+  consumedRemoteNames: readonly string[],
+) {
+  return getLoadedGlobalModuleInfo({
+    instanceNames: [hostName],
+    remoteNames: consumedRemoteNames,
+    includeTransitive: true,
+    pruneConsumerRemotesInfo: true,
+  });
+}
+```
+
+```ts title="client/hydrate-snapshot.ts"
+import { mergeGlobalModuleInfo } from '@module-federation/sdk';
+
+export function mergeSsrSnapshot(ssrModuleInfo: Record<string, unknown>) {
+  const fed = ((globalThis as Record<string, any>).__FEDERATION__ ??= {});
+  fed.moduleInfo = mergeGlobalModuleInfo(fed.moduleInfo, ssrModuleInfo, {
+    priority: 'incoming',
+  });
+}
+```
+
+`mergeGlobalModuleInfo` 在不修改原对象的前提下精确处理多版本合并：
+
+- **顶层 / 显式指定的消费者宿主**：保留 `base` 侧自身非 `remotesInfo` 字段不变，仅按优先级合并 `remotesInfo`（可通过 `consumerKeys` 显式声明宿主键名）。
+- **带版本号的生产者**（以及无版本号的单槽提供者）：按高优先级整体原子替换产物字段，并在存在 `remotesInfo` 时按优先级合并 `remotesInfo`。
+- **仅含 `remotesInfo` 指针的补丁条目**：不会覆盖另一侧已有的生产者产物字段（如 `remoteEntry` / `publicPath`）。
+- **自定义非模块顶层字段**（如业务扩展元数据）：默认按优先级保留，并支持传入 `mergeCustomEntry` 自定义合并策略。
 
 ## 客户端接入
 
 ### 在 Modern.js 中使用
 
-如果你使用 **Modern.js**，无需自行编写路由拦截、Bridge 嵌套透传、多实例 `mountId` 隔离或 SSR 注水逻辑——Modern.js 已通过 `moduleFederation.discovery` 原生内置完整集成。
-
-只需两个文件即可将消费端对接到上面搭建的部署服务：
+如果你使用 **Modern.js**，动态路由注入、嵌套 Bridge `mountId` 隔离、三阶段渐进发现与 SSR 注水已内置在 `moduleFederation.discovery` 中。只需配置指向自定义发现数据源模块的 `discovery` 路径：
 
 ```ts title="modern.config.ts"
 import { appTools, defineConfig } from '@modern-js/app-tools';
@@ -237,51 +153,48 @@ export default defineConfig({
 ```
 
 ```ts title="src/discovery.ts"
-import { createHttpDeploymentClient } from '@module-federation/sdk';
-import type { DiscoveryContext } from '@modern-js/runtime/mf';
+import type {
+  DiscoveryContext,
+  DiscoveryLoadResult,
+} from '@modern-js/runtime/mf';
 
-const client = createHttpDeploymentClient({
-  endpoint: '/api/deployments/discover',
-  source: 'portal',
-});
+export default async function load(
+  ctx: DiscoveryContext,
+): Promise<DiscoveryLoadResult> {
+  const query = new URLSearchParams({
+    pathname: ctx.pathname,
+    phase: ctx.phase,
+  });
+  if (ctx.sid) query.set('sid', ctx.sid);
 
-export default function load(ctx: DiscoveryContext) {
-  return client.getApplications(ctx);
+  const res = await fetch(`/api/deployments/discover?${query}`, {
+    signal: ctx.signal,
+    ...(ctx.priority ? { priority: ctx.priority } : {}),
+  } as RequestInit);
+  return res.json();
 }
-
-export const lifecycle = client.lifecycle;
 ```
 
-（若宿主与快照存储同进程部署、无需经过 HTTP，可继续使用 `createDeploymentClient({ rootSource, readDeployment })`。）
-
-完整的多层嵌套路由、三阶段渐进发现、`useDiscovery()`、SSR 水合、Service App 联动与百级应用性能优化实践，请参阅 [Modern.js 动态应用发现与多层路由](https://modernjs.dev/zh/guides/advanced-features/module-federation/discovery.html)。
+完整的多层嵌套路由、三阶段渐进发现、`useDiscovery()`、SSR 水合与 Service App 联动实践，请参阅 [Modern.js 动态应用发现与多层路由](https://modernjs.dev/zh/guides/advanced-features/module-federation/discovery.html)。
 
 ### 在其他框架中集成
 
-如果你正在基于 React Router、Next.js、Nuxt 或自研微前端基座集成 Deployment SDK，可直接以 [Modern.js 内置集成方案](https://modernjs.dev/zh/guides/advanced-features/module-federation/discovery.html) 为参考实现，核心围绕 `createHttpDeploymentClient` / `createDeploymentClient` 完成以下 4 步闭环：
+如果你正在基于 React Router、TanStack Router、Next.js 或自研微前端基座集成动态应用发现：
 
-1. **按导航发起事务发现**：在首屏渲染与路由跳转拦截中生成唯一 `transactionId`，按当前 `pathname` 与 `phase` 从根层（`consumer: null`, `mountId: 'root'`）开始调用 `client.getApplications(ctx)`；若命中的路由声明了 `discoverChildren: true`，则推进 `basename` 与 `mountId` 递归继续调用下一层。
-2. **注册快照并注入动态路由**：将收集到的所有层 `moduleInfo` 写入 `helpers.global.addGlobalSnapshot(...)` 并按需向 MF 实例执行 `registerRemotes(...)`，再将 `routes` 动态注入当前层的路由树（优先保留精确静态路由，动态路由置于通配 `*` 之前）。
-3. **事务暂存与原子提交**：整条发现链校验成功并更新路由后，调用 `client.lifecycle.onCommit(transactionId)`；若导航被新跳转打断、超时或抛出 409，调用 `client.lifecycle.onDiscard(transactionId)` 清理未提交的暂存记录，避免污染当前页面。
-4. **SSR 脱水与浏览器注水**：若宿主支持 SSR，服务端渲染结束时调用 `client.lifecycle.dehydrate()` 将已接受的 `sid` 与挂载映射随 HTML 序列化下发；浏览器首屏启动时调用 `client.lifecycle.hydrate(state)` 恢复同代上下文，避免重复请求并保持 409 检测连续性。
-
-:::tip 在线端到端参考示例
-
-完整集成 Cloudflare Workers + KV 控制面（`computeDeploymentSnapshot`）、可视化发布切换控制台、Vercel 零静态 `remotes` 流式 SSR 宿主与多层嵌套远程应用的开源工程，请参阅 [2heal1/app-federation-demo](https://github.com/2heal1/app-federation-demo)。
-
-:::
+1. **拉取部署目录**：从自有 BFF / KV / 配置中心接口获取当前路由目录与 `moduleInfo`。
+2. **合并快照并注册远端**：使用 `mergeGlobalModuleInfo`（或 `helpers.global.addGlobalSnapshot(...)`）写入全局快照，并按需通过 `registerRemotes(...)` 懒注册远端。
+3. **挂载远端应用**：使用 `@module-federation/bridge-react`（`ReactRemote` / `createReactRemote`）传入 `basename` 或 `memoryRoute` 渲染子应用。
+4. **SSR 水合一致**：服务端按请求提取已加载快照，客户端使用 `mergeGlobalModuleInfo` 以高优先级合并回全局快照。
 
 ## API
 
 | 导出符号 | 运行环境 | 职责说明 |
 | :--- | :--- | :--- |
-| `resolveManifest(url, options?)` | 服务端 / 通用 | 拉取并校验单个 `mf-manifest.json`，自动推导 `publicPath: 'auto'` 并生成 `ProviderModuleInfo` |
-| `computeDeploymentSnapshot(config, options?)` | 服务端 / 构建期 | 编译某层 `DeploymentConfig`（含静态依赖、overrides、fixedChildren 与骨架 `title`/`meta`）为标准 `DeploymentSnapshot` |
-| `projectDeploymentSnapshot(snapshot, options)` | 服务端 / 通用 | 按 `phase`（`initial`/`completion`/`route`/`eager`）与 `assetsMode` 将快照裁剪为轻量骨架路由与瘦身 `moduleInfo` |
-| `projectGlobalModuleInfo` / `projectModuleInfoEntry` | 服务端 / 通用 | 单独裁剪 `GlobalModuleInfo` 或单模块条目（去 `async`、归一化静态 `publicPath`、保留传递依赖与 Service App 协议字段） |
-| `matchDeploymentRoute` / `toRouteSkeleton` / `extractStaticPublicPath` | 服务端 / 通用 | 路径匹配、路由骨架投影与静态 `publicPath` 提取纯函数 |
-| `createMemoryDeploymentStore()` | 服务端 / 测试 | 内置原子内存版 `DeploymentStore`（`save` / `read` / `activate` / `list`），生产可按同接口替换为 DB/Redis |
-| `createDiscoveryHandler(options)` | BFF / Edge / Node | 标准 Web `Request -> Response` 发现接口封装，支持 `phase`、`projection`、基于 `consumerChain` 的无状态多层嵌套解析、不可变 CDN 缓存与 HTTP `409` |
-| `createHttpDeploymentClient(options)` | 浏览器 & SSR | 面向 HTTP 发现端点的有状态客户端，自动透传 `phase`、`sid`、`priority` 与嵌套层级链路，并映射 HTTP `409` |
-| `createDeploymentClient(options)` | 浏览器 & SSR | 面向自定义 `readDeployment` 的有状态客户端，提供 `getApplications(ctx)` 及 `lifecycle`（`onCommit` / `onDiscard` / `dehydrate` / `hydrate`） |
-| `DeploymentSnapshotExpiredError` / `isSnapshotExpiredError` / `SNAPSHOT_EXPIRED_CODE` | 通用 | 快照过期错误类、类型守卫与标准错误码 `'MF_DEPLOYMENT_SNAPSHOT_EXPIRED'` |
+| `generateSnapshotFromManifest(manifest, options?)` | 通用 | 将单个 `Manifest` 转换为标准 `ProviderModuleInfo` 快照 |
+| `projectGlobalModuleInfo` / `projectModuleInfoEntry` | 通用 | 裁剪 `GlobalModuleInfo` 或单模块条目（去 `async`、归一化静态 `publicPath`、保留传递依赖与 Service App 协议字段） |
+| `sliceGlobalModuleInfo(moduleInfo, options)` | 通用 | 按指定模块键裁剪 `GlobalModuleInfo` 及其传递 `remotesInfo` 依赖闭包 |
+| `findModuleInfoKey(moduleInfo, name, version?)` | 通用 | 在 `GlobalModuleInfo` 中解析匹配的快照键名（兼容类型前缀与版本号） |
+| `extractStaticPublicPath(entry)` | 通用 | 从模块条目或静态 `getPublicPath` 表达式中提取静态 `publicPath` |
+| `getLoadedGlobalModuleInfo(options?)` | 通用 | 从 `__FEDERATION__.__INSTANCES__` 提取当前已加载实例用到的最小 `GlobalModuleInfo` 子集 |
+| `mergeGlobalModuleInfo(base, incoming, options?)` | 通用 | 无副作用地按优先级确定性合并两份 `GlobalModuleInfo` 快照 |
+| `parseModuleInfoKey` / `isVersionedModuleKey` | 通用 | 解析带可选类型前缀与版本号 / URL 的快照键名 |

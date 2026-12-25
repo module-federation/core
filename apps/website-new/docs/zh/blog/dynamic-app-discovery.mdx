@@ -49,7 +49,7 @@ import ThemeDiagram from '@components/ThemeDiagram';
   alt="部署控制面编译快照、零静态配置宿主与多层嵌套子应用拓扑"
 />
 
-每当任何团队或 Agent 构建并上传了新的应用产物后，部署控制面调用 SDK 的 `computeDeploymentSnapshot(config)`。它在服务端一次性拉取并校验所有关联的 `mf-manifest.json`（核对 `expose` 是否存在、收敛静态依赖图、推导 `publicPath`），直接编译出一份开箱即用的标准化 `DeploymentSnapshot` 存入 KV、Redis 或数据库：
+每当任何团队或 Agent 构建并上传了新的应用产物后，部署控制面拉取关联的 `mf-manifest.json`，使用 `@module-federation/sdk` 的 `generateSnapshotFromManifest` 与 `projectGlobalModuleInfo` 转换为标准模块快照（核对 `expose`、收敛静态依赖图、推导 `publicPath`），并写入 KV、Redis 或数据库：
 
 ```json
 {
@@ -100,7 +100,7 @@ import ThemeDiagram from '@components/ThemeDiagram';
 
 分层下发解决了纵向多层嵌套的体积问题，但当单个宿主横向挂载大量同级子应用时，如果将所有未命中应用的完整模块快照都脱水进首屏 HTML 并在启动时急切注册，首屏体积与初始化开销依然会随应用数量线性增长。
 
-为此，`@module-federation/sdk` 提供了快照投影原语（`projectDeploymentSnapshot`）与分阶段发现协议，配合运行时默认启用的 `matched-then-idle` 策略，将首屏加载与后台补全拆分为三个阶段：
+为此，`@module-federation/sdk` 提供了纯快照投影原语（`projectGlobalModuleInfo`、`sliceGlobalModuleInfo`），配合框架侧默认启用的 `matched-then-idle` 分阶段发现策略，将首屏加载与后台补全拆分为三个阶段：
 
 <ThemeDiagram
   light="/blog/app-federation/b2-progressive-discovery-zh-light.svg"
@@ -144,7 +144,7 @@ import ThemeDiagram from '@components/ThemeDiagram';
 2. **SSR 与浏览器水合的版本撕裂**：服务端在 `12:00:00.100` 基于 `v1` 渲染了流式 HTML；`12:00:00.250` 控制台切换线上版本至 `v2`；`12:00:00.400` 浏览器启动若重新请求 `/api/discover`，会拿 `v2` 脚本去水合 `v1` DOM，引发水合异常。
 3. **长驻页面的跨版本漂移**：页面停留在 `v1` 期间平台发布了不兼容的 `v2`，后续按需加载子层路由时父子快照代次（`sid`）已不一致。
 
-针对这类高要求生产场景，`@module-federation/sdk` 的 `createDeploymentClient` 提供了可选的 **`DiscoveryLifecycle` 事务状态机**：
+针对这类高要求生产场景，发现数据源可按需实现事务化的 **`DiscoveryLifecycle`**：
 
 <ThemeDiagram
   light="/blog/app-federation/b2-ssr-transaction-zh-light.svg"
@@ -154,7 +154,7 @@ import ThemeDiagram from '@components/ThemeDiagram';
 
 - **事务暂存与原子提交**：每次导航分配独立的 `transactionId`，整条路径链解析成功后通过 `onCommit(tx)` 一次性生效；取消或超时则调用 `onDiscard(tx)` 清理暂存区，不影响当前已挂载页面。
 - **SSR 脱水锁定版本**：服务端通过 `lifecycle.dehydrate()` 将本次锁定的 `sid` 与挂载映射内联到 HTML（如 `__MODERN_DISCOVERY_DATA__`），浏览器首屏调用 `lifecycle.hydrate(data)` 原样恢复，避免首屏重复请求与水合版本撕裂。
-- **会话期 `HTTP 409` 过期通知**：当旧会话请求子层接口携带的 `sid` 已过期时，`createDiscoveryHandler` 返回 `HTTP 409`（`MF_DEPLOYMENT_SNAPSHOT_EXPIRED`），宿主可根据是否存在未保存表单决定平滑刷新或延后切换。
+- **会话期 `HTTP 409` 过期通知**：当旧会话请求子层接口携带的 `sid` 已过期时，发现接口可返回 `HTTP 409`（`MF_DEPLOYMENT_SNAPSHOT_EXPIRED`），宿主可根据是否存在未保存表单决定平滑刷新或延后切换。
 
 ## 接入方式：自定义控制面与框架内置方案
 
@@ -165,51 +165,71 @@ import ThemeDiagram from '@components/ThemeDiagram';
 
 无论你的控制面跑在 Cloudflare Workers + KV、Node.js BFF、Hono 还是自研发布系统上，也无论前端宿主用的是 Vite、Rsbuild、Rspack、Webpack 还是桌面容器，只需几十行代码就能搭起「部署下发 → 免路由画布渲染」的完整闭环：
 
-```ts title="1. 部署控制面：在应用发布时编译并激活快照（@module-federation/sdk）"
+```ts title="1. 部署控制面：在应用发布时转换并裁剪快照（@module-federation/sdk）"
 import {
-  computeDeploymentSnapshot,
-  createDiscoveryHandler,
-  createMemoryDeploymentStore,
+  generateSnapshotFromManifest,
+  projectGlobalModuleInfo,
+  type GlobalModuleInfo,
+  type Manifest,
 } from '@module-federation/sdk';
 
-// 生产环境只需实现 save / read / activate 即可对接 Cloudflare KV、Redis 或 MySQL
-const store = createMemoryDeploymentStore();
+// 生产环境可替换为 Cloudflare KV、Redis 或 MySQL 存储
+const snapshots = new Map<string, { sid: string; routes: any[]; moduleInfo: GlobalModuleInfo }>();
 
 // 每当 Agent 或 CI 上传完新的子应用产物后调用：
-const snapshot = await computeDeploymentSnapshot({
-  consumer: 'agent_workspace',
-  sid: `rel-${Date.now()}`,
-  applications: [
-    {
-      route: 'weather/*',
-      manifestUrl: 'https://cdn.example.com/remotes/weather/v2/mf-manifest.json',
-      expose: './WeatherApplication',
-      children: false,
-    },
-    {
-      route: 'air-quality/*',
-      manifestUrl: 'https://cdn.example.com/remotes/aqi/v1/mf-manifest.json',
-      expose: './AirQualityApp',
-      children: false,
-    },
-  ],
-});
-const depId = await store.save('workspace', snapshot);
-await store.activate('workspace', depId);
+export async function publishWorkspace(
+  apps: Array<{ route: string; manifestUrl: string; expose: string }>,
+) {
+  const rawModuleInfo: GlobalModuleInfo = {};
+  const routes = [];
 
-// 导出标准 Web Request -> Response 发现接口（自动处理 sid 比对与 HTTP 409）
-export const GET = createDiscoveryHandler({
-  rootSource: 'workspace',
-  readDeployment: (input) => store.read(input),
-});
+  for (const app of apps) {
+    const manifest = (await fetch(app.manifestUrl).then((r) => r.json())) as Manifest;
+    const { remoteSnapshot } = generateSnapshotFromManifest(manifest, {
+      version: app.manifestUrl,
+    });
+    rawModuleInfo[`${manifest.name}:${app.manifestUrl}`] = remoteSnapshot;
+    routes.push({
+      route: app.route,
+      moduleName: manifest.name,
+      expose: app.expose,
+      versionOrUrl: app.manifestUrl,
+    });
+  }
+
+  snapshots.set('workspace', {
+    sid: `rel-${Date.now()}`,
+    routes,
+    moduleInfo: projectGlobalModuleInfo(rawModuleInfo, {
+      assetsMode: 'sync',
+      includeShared: false,
+    }) as GlobalModuleInfo,
+  });
+}
+
+// 导出标准 Web Request -> Response 发现接口
+export async function GET(request: Request) {
+  const source = new URL(request.url).searchParams.get('source') || 'workspace';
+  const snapshot = snapshots.get(source);
+  return Response.json(snapshot ?? { routes: [], moduleInfo: {} });
+}
 ```
 
 ```tsx title="2. 免路由 Agentic 客户端：直接读取部署平台并以 memoryRoute 多卡渲染"
 import { useEffect, useState } from 'react';
 import { loadRemote, registerRemotes } from '@module-federation/enhanced/runtime';
-import { helpers } from '@module-federation/runtime';
+import { mergeGlobalModuleInfo, type GlobalModuleInfo } from '@module-federation/sdk';
 import { ReactRemote } from '@module-federation/bridge-react';
-import type { DeploymentClientEagerResult } from '@module-federation/sdk';
+
+interface CatalogResult {
+  routes: Array<{
+    route: string;
+    moduleName: string;
+    expose: string;
+    versionOrUrl: string;
+  }>;
+  moduleInfo?: GlobalModuleInfo;
+}
 
 const toRemoteId = (moduleName: string, expose: string) => {
   const clean = expose.replace(/^\.\//, '');
@@ -217,17 +237,16 @@ const toRemoteId = (moduleName: string, expose: string) => {
 };
 
 export function AgenticCanvas() {
-  const [catalog, setCatalog] = useState<DeploymentClientEagerResult | null>(
-    null,
-  );
+  const [catalog, setCatalog] = useState<CatalogResult | null>(null);
 
   useEffect(() => {
     fetch('/api/discover?source=workspace')
       .then((res) => res.json())
-      .then((result: DeploymentClientEagerResult) => {
-        // 一次性注入预编译好的模块快照并动态注册所有远程入口
+      .then((result: CatalogResult) => {
+        // 合并预编译好的模块快照并动态注册所有远程入口
         if (result.moduleInfo) {
-          helpers.global.addGlobalSnapshot(result.moduleInfo);
+          const fed = ((globalThis as Record<string, any>).__FEDERATION__ ??= {});
+          fed.moduleInfo = mergeGlobalModuleInfo(fed.moduleInfo, result.moduleInfo);
         }
         registerRemotes(
           result.routes.map((r) =>
@@ -268,7 +287,7 @@ export function AgenticCanvas() {
 </Tab>
 <Tab label="Modern.js 开箱即用">
 
-如果你使用 Modern.js 作为门户宿主，上面提到的三阶段渐进发现（`matched-then-idle` 与瘦身快照）、事务化递归发现、动态路由树注入、嵌套 `mountId` 传递与流式 SSR `__MODERN_DISCOVERY_DATA__` 脱水恢复均已内置在 `moduleFederation.discovery` 中。配合 `createHttpDeploymentClient`，整个宿主项目只需两个极简文件，保持**零静态 `remotes`**：
+如果你使用 Modern.js 作为门户宿主，上面提到的三阶段渐进发现（`matched-then-idle` 与瘦身快照）、事务化递归发现、动态路由树注入、嵌套 `mountId` 传递与流式 SSR `__MODERN_DISCOVERY_DATA__` 脱水恢复均已内置在 `moduleFederation.discovery` 中。整个宿主项目只需两个极简文件，保持**零静态 `remotes`**：
 
 ```ts title="modern.config.ts（零静态 Remotes 的流式 SSR 宿主）"
 import { appTools, defineConfig } from '@modern-js/app-tools';
@@ -284,19 +303,30 @@ export default defineConfig({
 ```
 
 ```ts title="src/discovery.ts"
-import { createHttpDeploymentClient } from '@module-federation/sdk';
-import type { DiscoveryContext } from '@modern-js/runtime/mf';
+import type {
+  DiscoveryContext,
+  DiscoveryLoadResult,
+} from '@modern-js/runtime/mf';
 
-const client = createHttpDeploymentClient({
-  endpoint: 'https://control-plane.example.com/api/discover',
-  source: 'portal',
-});
+export default async function load(
+  ctx: DiscoveryContext,
+): Promise<DiscoveryLoadResult> {
+  const query = new URLSearchParams({
+    source: 'portal',
+    pathname: ctx.pathname,
+    phase: ctx.phase,
+  });
+  if (ctx.sid) query.set('sid', ctx.sid);
 
-export default function load(ctx: DiscoveryContext) {
-  return client.getApplications(ctx);
+  const res = await fetch(
+    `https://control-plane.example.com/api/discover?${query}`,
+    {
+      signal: ctx.signal,
+      ...(ctx.priority ? { priority: ctx.priority } : {}),
+    } as RequestInit,
+  );
+  return res.json();
 }
-
-export const lifecycle = client.lifecycle;
 ```
 
 更多高阶用法（包括关闭自动路由挂载 `autoRoutes: false`、用 `useDiscovery()` 读取已发现列表配合 `memoryRoute` 做工作台画布等）详见 [Modern.js 动态应用发现与多层路由文档](https://modernjs.dev/zh/guides/advanced-features/module-federation/discovery.html)。
@@ -318,7 +348,7 @@ export const lifecycle = client.lifecycle;
 
 | 包路径 | 在真实链路中的角色 | 线上运行环境 |
 | :--- | :--- | :--- |
-| `packages/control-plane` | 调用 `@module-federation/sdk` 的 `computeDeploymentSnapshot` 编译快照并持久化到 KV，对外提供 `full` / `layered` 动态发现 API | Cloudflare Workers + KV |
+| `packages/control-plane` | 使用 `@module-federation/sdk` 的 `generateSnapshotFromManifest` / `projectGlobalModuleInfo` 转换并裁剪快照持久化到 KV，对外提供 `full` / `layered` 动态发现 API | Cloudflare Workers + KV |
 | `packages/shell` | 可视化部署控制台：支持随时上下线路由、一键切换各层应用的 `v1` ↔ `v2`、粘贴任意自定义 `mf-manifest.json` 实时预览，并观察发现链路 Telemetry | Cloudflare Workers Static Assets |
 | `packages/consumer` | **零静态 `remotes`**（仅配置 `discovery: './src/discovery.ts'`）的流式 SSR 宿主站点 | Vercel Node.js Streaming SSR |
 | `packages/remote` | 第一层业务应用，导出多页应用 `WeatherApplication` 与 `AirQualityApp`（同时预构建 `v1` 与 `v2` 两套产物） | Cloudflare Workers Static Assets |

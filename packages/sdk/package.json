@@ -44,20 +44,6 @@
         "default": "./dist/index.cjs"
       }
     },
-    "./deployment": {
-      "module": {
-        "types": "./dist/deployment/index.d.ts",
-        "default": "./dist/deployment/index.js"
-      },
-      "import": {
-        "types": "./dist/deployment/index.d.ts",
-        "default": "./dist/deployment/index.js"
-      },
-      "require": {
-        "types": "./dist/deployment/index.d.cts",
-        "default": "./dist/deployment/index.cjs"
-      }
-    },
     "./node": {
       "module": {
         "types": "./dist/node.d.ts",
@@ -87,9 +73,6 @@
     "*": {
       ".": [
         "./dist/index.d.ts"
-      ],
-      "deployment": [
-        "./dist/deployment/index.d.ts"
       ],
       "node": [
         "./dist/node.d.ts"

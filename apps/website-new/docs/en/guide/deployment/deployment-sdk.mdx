@@ -1,227 +1,144 @@
 ---
-title: Build a Dynamic App Deployment Platform with Deployment SDK
+title: Build a Dynamic App Deployment Platform with Snapshot SDK Primitives
 ---
 
-import ThemeDiagram from '@components/ThemeDiagram';
-
-# Build a Dynamic App Deployment Platform with Deployment SDK
+# Build a Dynamic App Deployment Platform with Snapshot SDK Primitives
 
 In traditional Module Federation setups, remote URLs (`remotes`) and route bindings are hardcoded in the host build configuration. Adding a new sub-application, upgrading a version, or nesting a child app inside another remote requires editing and rebuilding the host or parent codebase.
 
-`@module-federation/sdk` ships a framework-agnostic **Deployment SDK** that lets you build a lightweight dynamic micro-frontend control plane on top of your BFF, Serverless functions, Edge Workers, or configuration center — supporting **dynamic route composition, multi-layer nesting, Full/Layered delivery, and snapshot consistency** without modifying `@module-federation/runtime-core`.
+`@module-federation/sdk` provides framework-agnostic **`GlobalModuleInfo` snapshot primitives** — manifest-to-snapshot conversion, slim snapshot projection, loaded-instance extraction, and deterministic snapshot merging — so you can build a dynamic micro-frontend control plane on top of your own storage (KV, Redis, Postgres, S3) and HTTP/BFF layer without coupling to a specific deployment protocol or modifying `@module-federation/runtime-core`.
 
-## Architecture
+## Compile Manifests into `GlobalModuleInfo` Snapshots
 
-The Deployment SDK separates control-plane compilation and storage from the consumer discovery state machine into four composable primitives:
+At publish time, your deployment control plane fetches each producer's `mf-manifest.json` (or reads it from your internal registry), validates exposed entries, and converts it into a `ProviderModuleInfo` entry via `generateSnapshotFromManifest` + `projectModuleInfoEntry`:
 
-<ThemeDiagram
-  light="/guide/deployment/deployment-sdk-flow-en-light.svg"
-  dark="/guide/deployment/deployment-sdk-flow-en-dark.svg"
-  alt="Deployment SDK control plane and consumer data flow"
-/>
-
-Below is a minimal end-to-end setup running in Node.js, BFF, or any Web-standard Edge runtime.
-
-## Define App Topology
-
-Each independently published layer corresponds to a `DeploymentConfig` and a unique `source` name. For example, the shell team owns `source = "portal"`, while the commerce team independently manages `source = "shop-children"`:
-
-```ts title="platform/config.ts"
-import type { DeploymentConfig } from '@module-federation/sdk';
-
-// Root host route table (source: "portal")
-export const portalConfig: DeploymentConfig = {
-  consumer: 'portal_host',
-  sid: 'portal-2026-01',
-  applications: [
-    {
-      route: 'shop/*',
-      title: 'Shop', // Optional: preserved on lightweight RouteSkeleton entries
-      meta: { icon: 'shop' }, // Optional: custom display metadata preserved on skeletons
-      manifestUrl: 'https://cdn.example.com/shop/v1/mf-manifest.json',
-      expose: './App',
-      // Delegate nested child routes under /shop/* to an independent source
-      children: { source: 'shop-children' },
-      props: { region: 'us' },
-    },
-    {
-      route: 'billing/*',
-      title: 'Billing',
-      manifestUrl: 'https://cdn.example.com/billing/v1/mf-manifest.json',
-      expose: './App',
-      children: false,
-    },
-  ],
-  // Optional: non-routed code remotes & global version overrides
-  remotes: {
-    design_system: 'https://cdn.example.com/ds/v2/mf-manifest.json',
-  },
-  overrides: {
-    ui_lib: 'https://cdn.example.com/ui/v2/mf-manifest.json',
-  },
-};
-
-// Layer-2 child route table (source: "shop-children"), published independently
-export const shopChildrenConfig: DeploymentConfig = {
-  consumer: 'shop_app',
-  consumerManifestUrl: 'https://cdn.example.com/shop/v1/mf-manifest.json',
-  sid: 'shop-2026-01',
-  applications: [
-    {
-      route: 'reviews/*',
-      manifestUrl: 'https://cdn.example.com/reviews/v1/mf-manifest.json',
-      expose: './App',
-      children: false,
-    },
-  ],
-};
-```
-
-:::tip Legacy Bridge Producers
-
-If an older remote's `mf-manifest.json` omits `exposes[i].render` metadata, you can pass `render: 'bridge'` on the `applications[i]` entry so consumers still mount it through the Bridge runtime.
-
-:::
-
-## Compile and Store Snapshots
-
-At publish time, call `computeDeploymentSnapshot`. The SDK fetches each producer's `mf-manifest.json`, verifies that every configured `expose` exists, checks for conflicting module versions within the same consumer, recursively resolves ordinary static `remotes`, and produces a normalized `DeploymentSnapshot` persisted through `DeploymentStore`:
-
-```ts title="platform/publish.ts"
+```ts title="platform/compile.ts"
 import {
-  computeDeploymentSnapshot,
-  createMemoryDeploymentStore,
+  generateSnapshotFromManifest,
+  projectGlobalModuleInfo,
+  type GlobalModuleInfo,
+  type Manifest,
 } from '@module-federation/sdk';
-import { portalConfig, shopChildrenConfig } from './config';
 
-// Replace with a MySQL / Redis / S3 implementation of DeploymentStore in production
-export const deploymentStore = createMemoryDeploymentStore();
+export interface AppCatalogEntry {
+  route: string;
+  title?: string;
+  manifestUrl: string;
+  expose: string;
+}
 
-export async function publishAll() {
-  const shopSnap = await computeDeploymentSnapshot(shopChildrenConfig);
-  const shopDepId = await deploymentStore.save('shop-children', shopSnap);
-  await deploymentStore.activate('shop-children', shopDepId);
+export async function buildDeploymentSnapshot(
+  apps: readonly AppCatalogEntry[],
+): Promise<{ routes: Array<Record<string, unknown>>; moduleInfo: GlobalModuleInfo }> {
+  const rawModuleInfo: GlobalModuleInfo = {};
+  const routes: Array<Record<string, unknown>> = [];
 
-  const portalSnap = await computeDeploymentSnapshot(portalConfig);
-  const portalDepId = await deploymentStore.save('portal', portalSnap);
-  await deploymentStore.activate('portal', portalDepId);
+  for (const app of apps) {
+    const res = await fetch(app.manifestUrl);
+    if (!res.ok) {
+      throw new Error(`Failed to fetch manifest: ${app.manifestUrl}`);
+    }
+    const manifest = (await res.json()) as Manifest;
+    const { remoteSnapshot } = generateSnapshotFromManifest(manifest, {
+      version: app.manifestUrl,
+    });
+
+    const key = `${manifest.name}:${app.manifestUrl}`;
+    rawModuleInfo[key] = remoteSnapshot;
+    routes.push({
+      route: app.route,
+      title: app.title,
+      moduleName: manifest.name,
+      expose: app.expose,
+      versionOrUrl: app.manifestUrl,
+    });
+  }
+
+  // Project down to sync assets and normalize static publicPath before persisting to KV/Redis/DB
+  const moduleInfo = projectGlobalModuleInfo(rawModuleInfo, {
+    assetsMode: 'sync',
+    includeShared: false,
+  }) as GlobalModuleInfo;
+
+  return { routes, moduleInfo };
 }
 ```
 
-## Expose the Discovery Endpoint
+## Slice & Project Per-Request Snapshots
 
-`createDiscoveryHandler` uses the standard Web `Request -> Response` API, so it works out of the box in Node.js, Modern.js BFF, Hono, Next.js Route Handlers, and Cloudflare Workers — with built-in support for progressive discovery `phase`s, slim snapshot `projection`, HTTP `409` consistency enforcement, and immutable CDN caching:
+When a host mounts many sibling applications, dehydrating all unmatched apps into initial SSR HTML inflates startup payload size. Use `sliceGlobalModuleInfo`, `findModuleInfoKey`, and `projectGlobalModuleInfo` in your BFF or Edge Worker to serve only the matched module keys and their transitive `remotesInfo` closure:
 
 ```ts title="platform/server.ts"
-import { createDiscoveryHandler } from '@module-federation/sdk';
-import { deploymentStore } from './publish';
+import {
+  findModuleInfoKey,
+  projectGlobalModuleInfo,
+  type SlimGlobalModuleInfo,
+} from '@module-federation/sdk';
 
-export const handleDiscovery = createDiscoveryHandler({
-  rootSource: 'portal',
-  readDeployment: input => deploymentStore.read(input),
-  // Optional: default slim projection (progressive phases default to { assetsMode: 'sync', includeShared: false })
-  projection: { assetsMode: 'sync', includeShared: false },
-  // Optional: resolve tenant / canary source from headers, cookies, or query params
-  // Note: configuring getConsumerContext automatically switches sid-bound GET cache headers to `private` to prevent cross-tenant CDN leakage
-  getConsumerContext: request => {
-    const url = new URL(request.url);
-    return {
-      source: url.searchParams.get('source') || 'portal',
-    };
-  },
-});
+export function pickSlimSnapshotForModules(
+  fullModuleInfo: SlimGlobalModuleInfo,
+  entries: ReadonlyArray<{ moduleName: string; version?: string }>,
+): SlimGlobalModuleInfo {
+  const keys = entries
+    .map(item =>
+      findModuleInfoKey(fullModuleInfo, item.moduleName, item.version),
+    )
+    .filter((k): k is string => Boolean(k));
+
+  return projectGlobalModuleInfo(fullModuleInfo, {
+    keys,
+    includeTransitiveRemotes: true,
+    assetsMode: 'sync',
+    includeShared: false,
+  });
+}
 ```
-
-## Delivery Modes, Slim Projection, and Consistency
-
-### Full vs. Layered Delivery
-
-The exact same compiled `DeploymentSnapshot` supports both delivery modes — the only difference is whether the parent response embeds `bundledChildren`:
-
-- **Layered Delivery (default)**: Requesting `portal` returns only Layer-1 `routes`, `moduleInfo`, and lightweight `sources` pointers. Child snapshots (`shop-children`) are fetched lazily only when a user navigates into `/shop/*`. This keeps initial payloads minimal regardless of how deeply nested the app tree grows.
-- **Full Delivery (`bundledChildren`)**: When serving `portal`, the server embeds active child snapshots inside `bundledChildren[childKey]`. Client-side Layer-2 discovery reads directly from memory with **zero extra network round-trips**, while still enforcing independent `sid` validation per source:
-
-```ts
-const childKey = Object.keys(portalSnap.sources)[0];
-const fullPortalSnap = {
-  ...portalSnap,
-  bundledChildren: {
-    [childKey]: shopSnap,
-  },
-};
-```
-
-### Snapshot Projection and Progressive Discovery Phases
-
-When a single shell mounts many sibling sub-applications, raw module snapshots include unmatched apps along with async chunk lists, type artifact fields, and empty shared arrays. The SDK exports composable projection helpers (`projectDeploymentSnapshot`, `projectGlobalModuleInfo`, `projectModuleInfoEntry`, `toRouteSkeleton`, `matchDeploymentRoute`, `extractStaticPublicPath`) and supports four discovery phases in `createDiscoveryHandler` and `createDeploymentClient`:
-
-- **`'initial'`**: Returns the full route list with the matched route fully addressed and unmatched siblings projected into lightweight navigation skeletons, plus module snapshots scoped strictly to the matched chain and its transitive static dependencies.
-- **`'completion'`**: Returns full addressing and projected snapshots for sibling routes so the browser can index them in memory during idle time.
-- **`'route'`**: Resolves only the single route matching the requested path and its transitive dependency closure for priority races or on-demand mode.
-- **`'eager'`**: Returns all full routes and module snapshots in one response.
 
 The default sync-only mode (`assetsMode: 'sync'`) retains sync JS/CSS asset lists, transitive remote entries, and Service App / SSR protocol fields while stripping async chunks, type artifact fields, default entry types, and empty shared arrays, and normalizes static `getPublicPath` expressions into `publicPath`. Switch to `'all'` or `'none'`, or set `includeShared: true`, as needed.
 
-For `sid`-pinned GET completion and single-route responses, `createDiscoveryHandler` automatically emits long-lived immutable cache headers (defaulting to `private` when `getConsumerContext` is provided to prevent cross-tenant CDN leakage; override via `immutableCacheControl`).
+## Extract Loaded SSR Snapshots & Merge Safely on the Client
 
-### Pinning Child Snapshots
+During Streaming SSR, a long-lived Node.js process may serve concurrent requests or refresh remote snapshots mid-flight. Use `getLoadedGlobalModuleInfo` to extract the minimal snapshot subset actually loaded by the active runtime instances in `globalThis.__FEDERATION__.__INSTANCES__`, and `mergeGlobalModuleInfo` on the browser to merge the SSR slice into client `globalThis.__FEDERATION__.moduleInfo` with deterministic priority:
 
-When a parent needs to freeze a child deployment to a specific historical release, specify `children: { source: 'shop-children', deploymentId: shopDepId }` and pass `options.readDeployment` to `computeDeploymentSnapshot`. The pinned child snapshot is embedded into `fixedChildren` at publish time and will not drift when the child team ships newer releases.
+```ts title="server/ssr-snapshot.ts"
+import { getLoadedGlobalModuleInfo } from '@module-federation/sdk';
 
-### Session Consistency and 409 Expiration
-
-When the same `source` is read again later in a browser session and returns a different `sid` (because a new deployment was activated mid-session), `createDeploymentClient` throws `DeploymentSnapshotExpiredError` (`code === 'MF_DEPLOYMENT_SNAPSHOT_EXPIRED'`), and `createDiscoveryHandler` responds with HTTP `409`. Consumers can react by reloading (with reload-loop protection) or deferring until the next full navigation.
-
-:::note
-
-If you do not need mid-session expiration checks (for example, static JSON hosting), omit `sid` from your config and the client will skip `sid` validation automatically.
-
-:::
-
-## Integrating Private Module Registries
-
-If your platform stores manifests in a private registry (addressed by semantic versions, tags, or multi-region CDN templates rather than public URLs), plug your registry logic into three optional hooks on `ComputeDeploymentSnapshotOptions`:
-
-```ts
-import {
-  computeDeploymentSnapshot,
-  generateSnapshotFromManifest,
-} from '@module-federation/sdk';
-
-const snapshot = await computeDeploymentSnapshot(config, {
-  // 1. Resolve non-URL static dependency references (e.g. "tag:stable", "^2.0.0")
-  resolveRemote: async ({ moduleName, reference }) =>
-    `${moduleName}@${reference}`,
-
-  // 2. Load manifests from your registry/DB and return a canonical `version`
-  resolveManifest: async specifier => {
-    const record = await lookupFromRegistry(specifier);
-    return {
-      manifestUrl: specifier,
-      moduleName: record.moduleName,
-      version: record.version, // Used for moduleInfo keys & route.versionOrUrl
-      manifest: record.manifest,
-      snapshot: buildRegionalSnapshot(record.manifest, {
-        version: record.version,
-      }),
-    };
-  },
-
-  // 3. Customize per-module snapshot generation (e.g. regional CDN rewriting)
-  generateSnapshot: (manifest, options) => {
-    const base = generateSnapshotFromManifest(manifest, options);
-    return base;
-  },
-});
+export function extractRequestSnapshot(
+  hostName: string,
+  consumedRemoteNames: readonly string[],
+) {
+  return getLoadedGlobalModuleInfo({
+    instanceNames: [hostName],
+    remoteNames: consumedRemoteNames,
+    includeTransitive: true,
+    pruneConsumerRemotesInfo: true,
+  });
+}
 ```
+
+```ts title="client/hydrate-snapshot.ts"
+import { mergeGlobalModuleInfo } from '@module-federation/sdk';
+
+export function mergeSsrSnapshot(ssrModuleInfo: Record<string, unknown>) {
+  const fed = ((globalThis as Record<string, any>).__FEDERATION__ ??= {});
+  fed.moduleInfo = mergeGlobalModuleInfo(fed.moduleInfo, ssrModuleInfo, {
+    priority: 'incoming',
+  });
+}
+```
+
+`mergeGlobalModuleInfo` handles multi-version snapshots without mutating either input:
+
+- **Top-level / explicit consumer hosts** keep their non-`remotesInfo` fields from `base` unchanged and merge `remotesInfo` pointers by priority (`consumerKeys` can be passed to disambiguate host keys explicitly).
+- **Versioned producers** (and unversioned single-slot providers) atomically take producer artifact fields from the higher-priority source and merge `remotesInfo` by priority when present.
+- **Pointer-only consumer patches** (entries carrying only `remotesInfo` without producer artifact fields) preserve producer artifacts already present on the other side.
+- **Custom non-module top-level keys** (such as platform metadata) are preserved and can be merged via `mergeCustomEntry`.
 
 ## Client Integration
 
 ### Using with Modern.js
 
-If you build with **Modern.js**, you do not need to hand-wire route patching, nested Bridge `mountId` propagation, or SSR dehydration — Modern.js natively integrates dynamic discovery via `moduleFederation.discovery`.
-
-Connect your host to the deployment service in two small files:
+If you build with **Modern.js**, route patching, nested Bridge `mountId` propagation, progressive discovery, and SSR dehydration are built into `moduleFederation.discovery`. Point `discovery` at a resolver module that fetches your control plane endpoint:
 
 ```ts title="modern.config.ts"
 import { appTools, defineConfig } from '@modern-js/app-tools';
@@ -236,51 +153,48 @@ export default defineConfig({
 ```
 
 ```ts title="src/discovery.ts"
-import { createHttpDeploymentClient } from '@module-federation/sdk';
-import type { DiscoveryContext } from '@modern-js/runtime/mf';
+import type {
+  DiscoveryContext,
+  DiscoveryLoadResult,
+} from '@modern-js/runtime/mf';
 
-const client = createHttpDeploymentClient({
-  endpoint: '/api/deployments/discover',
-  source: 'portal',
-});
+export default async function load(
+  ctx: DiscoveryContext,
+): Promise<DiscoveryLoadResult> {
+  const query = new URLSearchParams({
+    pathname: ctx.pathname,
+    phase: ctx.phase,
+  });
+  if (ctx.sid) query.set('sid', ctx.sid);
 
-export default function load(ctx: DiscoveryContext) {
-  return client.getApplications(ctx);
+  const res = await fetch(`/api/deployments/discover?${query}`, {
+    signal: ctx.signal,
+    ...(ctx.priority ? { priority: ctx.priority } : {}),
+  } as RequestInit);
+  return res.json();
 }
-
-export const lifecycle = client.lifecycle;
 ```
 
-(When your host reads snapshots in-process without HTTP, use `createDeploymentClient({ rootSource, readDeployment })` directly.)
-
-See the full walkthrough — including zero-edit nested sub-apps, 3-stage progressive discovery, `useDiscovery()`, streaming SSR hydration, Service Apps, and large-scale payload optimization — in [Modern.js Dynamic Application Discovery & Multi-Layer Routing](https://modernjs.dev/guides/advanced-features/module-federation/discovery.html).
+See the full walkthrough — including zero-edit nested sub-apps, 3-stage progressive discovery, `useDiscovery()`, streaming SSR hydration, and Service Apps — in [Modern.js Dynamic Application Discovery & Multi-Layer Routing](https://modernjs.dev/guides/advanced-features/module-federation/discovery.html).
 
 ### Integrating with Other Frameworks
 
-If you are integrating the Deployment SDK into React Router, Next.js, Nuxt, or a custom micro-frontend shell, use [Modern.js's built-in integration](https://modernjs.dev/guides/advanced-features/module-federation/discovery.html) as a reference implementation. Any framework runtime only needs four pieces around `createHttpDeploymentClient` / `createDeploymentClient`:
+To wire dynamic discovery into React Router, TanStack Router, Next.js, or a custom micro-frontend shell:
 
-1. **Transactional recursive discovery on navigation**: On initial render and route transitions, allocate a unique `transactionId` and call `client.getApplications(ctx)` (forwarding `phase`, `sid`, and `priority`) starting at the root (`consumer: null`, `mountId: 'root'`). Whenever a matched route declares `discoverChildren: true`, advance `basename` and `mountId` and continue recursively.
-2. **Register snapshots & inject routes**: Merge discovered `moduleInfo` entries via `helpers.global.addGlobalSnapshot(...)`, lazily register active remotes via `registerRemotes(...)`, and merge `routes` into the router tree (preserving exact static routes ahead of dynamic routes, and local `*` fallbacks last).
-3. **Atomic commit / discard (Staging)**: Call `client.lifecycle.onCommit(transactionId)` only after the entire discovery chain succeeds and routes are updated. On cancellation, timeout, or `409` expiration, call `client.lifecycle.onDiscard(transactionId)` so partially fetched state never leaks into the active page.
-4. **SSR dehydration & browser hydration**: For SSR hosts, serialize `client.lifecycle.dehydrate()` into the HTML response and restore it on the client via `client.lifecycle.hydrate(state)` before first render so client navigations inherit the exact server-accepted `sid` and mount topology.
-
-:::tip Live End-to-End Reference Project
-
-Explore [2heal1/app-federation-demo](https://github.com/2heal1/app-federation-demo) for a complete deployed setup combining a Cloudflare Workers + KV control plane (`computeDeploymentSnapshot`), an interactive release console, a zero-static-remote Streaming SSR host on Vercel, and multi-layer nested remote apps.
-
-:::
+1. **Fetch your deployment catalog** from your own BFF/KV/config endpoint.
+2. **Merge `moduleInfo` & register remotes**: Merge returned `moduleInfo` into `globalThis.__FEDERATION__.moduleInfo` with `mergeGlobalModuleInfo` (or `helpers.global.addGlobalSnapshot(...)`) and lazily register active remotes via `registerRemotes(...)`.
+3. **Mount remotes**: Render matched remotes with `@module-federation/bridge-react` (`ReactRemote` / `createReactRemote`), passing `basename` or `memoryRoute`.
+4. **SSR hydration**: Extract per-request snapshots with `getLoadedGlobalModuleInfo` and merge on the client via `mergeGlobalModuleInfo`.
 
 ## API
 
 | Export | Environment | Purpose |
 | :--- | :--- | :--- |
-| `resolveManifest(url, options?)` | Server / Universal | Fetches and validates a single `mf-manifest.json`, inferring `publicPath: 'auto'` into a `ProviderModuleInfo` |
-| `computeDeploymentSnapshot(config, options?)` | Server / Build | Compiles a `DeploymentConfig` (static deps, overrides, `fixedChildren`, and skeleton `title`/`meta`) into a normalized `DeploymentSnapshot` |
-| `projectDeploymentSnapshot(snapshot, options)` | Server / Universal | Projects a snapshot by `phase` (`initial`/`completion`/`route`/`eager`) and `assetsMode` into lightweight skeletons and slim `moduleInfo` |
-| `projectGlobalModuleInfo` / `projectModuleInfoEntry` | Server / Universal | Projects `GlobalModuleInfo` or single module entries (strips `async`, normalizes static `publicPath`, preserves transitive remotes and Service App fields) |
-| `matchDeploymentRoute` / `toRouteSkeleton` / `extractStaticPublicPath` | Server / Universal | Pure helpers for route matching, skeleton projection, and static `publicPath` extraction |
-| `createMemoryDeploymentStore()` | Server / Tests | Reference in-memory `DeploymentStore` (`save` / `read` / `activate` / `list`); swap with DB/Redis in production |
-| `createDiscoveryHandler(options)` | BFF / Edge / Node | Standard Web `Request -> Response` handler supporting `phase`, `projection`, stateless nested resolution via `consumerChain`, immutable CDN caching, and HTTP `409` |
-| `createHttpDeploymentClient(options)` | Browser & SSR | Stateful HTTP discovery client forwarding `phase`, `sid`, `priority`, and nested mount ancestry, and mapping HTTP `409` |
-| `createDeploymentClient(options)` | Browser & SSR | Stateful runtime client over custom `readDeployment`, exposing `getApplications(ctx)` and `lifecycle` (`onCommit` / `onDiscard` / `dehydrate` / `hydrate`) |
-| `DeploymentSnapshotExpiredError` / `isSnapshotExpiredError` / `SNAPSHOT_EXPIRED_CODE` | Universal | Typed expiration error, type guard, and framework-neutral code `'MF_DEPLOYMENT_SNAPSHOT_EXPIRED'` |
+| `generateSnapshotFromManifest(manifest, options?)` | Universal | Converts a `Manifest` object into a normalized `ProviderModuleInfo` snapshot |
+| `projectGlobalModuleInfo` / `projectModuleInfoEntry` | Universal | Projects `GlobalModuleInfo` or single module entries (strips `async`, normalizes static `publicPath`, preserves transitive remotes and Service App fields) |
+| `sliceGlobalModuleInfo(moduleInfo, options)` | Universal | Slices a `GlobalModuleInfo` down to specific keys and their transitive `remotesInfo` dependency closure |
+| `findModuleInfoKey(moduleInfo, name, version?)` | Universal | Resolves the matching snapshot key in `GlobalModuleInfo` (handling type prefixes and versions) |
+| `extractStaticPublicPath(entry)` | Universal | Extracts a static `publicPath` string from an entry or static `getPublicPath` expression |
+| `getLoadedGlobalModuleInfo(options?)` | Universal | Extracts the minimal `GlobalModuleInfo` subset loaded by runtime instances in `__FEDERATION__.__INSTANCES__` |
+| `mergeGlobalModuleInfo(base, incoming, options?)` | Universal | Deterministically merges two `GlobalModuleInfo` snapshots by priority without mutating inputs |
+| `parseModuleInfoKey` / `isVersionedModuleKey` | Universal | Parses snapshot keys with optional type prefixes and URL/semver versions |
