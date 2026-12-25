@@ -1,8 +1,7 @@
 /** @jest-environment node */
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 import { readFileSync } from 'node:fs';
-import { createServer } from 'node:http';
-import { tmpdir } from 'node:os';
+import { withBrowserFixture } from '../../../tools/testing/browser-fixture';
 import path from 'node:path';
 import { parse } from 'yaml';
 import type { Stats } from '@module-federation/sdk';
@@ -34,9 +33,6 @@ const hostTools = hostRequire.resolve('@module-federation/runtime-tools', {
 const toolsRequire = process
   .getBuiltinModule('module')
   .createRequire(hostTools);
-const { JSDOM } = process
-  .getBuiltinModule('module')
-  .createRequire(hostRequire.resolve('jest-environment-jsdom'))('jsdom');
 
 beforeAll(() => {
   expect(nativeRequire('@rspack/core-release/package.json').version).toBe(
@@ -103,77 +99,6 @@ beforeAll(() => {
     remotePackage,
   });
 });
-
-async function withBrowserFixture<T>(
-  run: (fixture: {
-    directory: string;
-    origin: string;
-    requests: string[];
-    load: <R>(entry: string, warnings?: string[]) => Promise<R>;
-  }) => Promise<T>,
-): Promise<T> {
-  const directory = await mkdtemp(path.join(tmpdir(), 'mf-old-host-'));
-  const requests: string[] = [];
-  const server = createServer(async (request, response) => {
-    requests.push(request.url!);
-    try {
-      const file = path.join(
-        directory,
-        new URL(request.url!, 'http://localhost').pathname,
-      );
-      response.setHeader(
-        'Content-Type',
-        file.endsWith('.json') ? 'application/json' : 'text/javascript',
-      );
-      response.end(await readFile(file));
-    } catch {
-      response.writeHead(404).end();
-    }
-  });
-  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
-  const address = server.address() as import('node:net').AddressInfo;
-  const origin = `http://127.0.0.1:${address.port}/`;
-  let window: Window | undefined;
-  async function load<T>(entry: string, warnings?: string[]): Promise<T> {
-    let timeout: ReturnType<typeof setTimeout> | undefined;
-    const value = await new Promise<T>((resolve, reject) => {
-      timeout = setTimeout(
-        () => reject(new Error(`Host did not finish loading ${entry}`)),
-        10000,
-      );
-      const browser = new JSDOM(`<script src="${entry}"></script>`, {
-        url: origin,
-        runScripts: 'dangerously',
-        resources: 'usable',
-        beforeParse(
-          browserWindow: Window & {
-            complete?: typeof resolve;
-            fail?: typeof reject;
-          },
-        ) {
-          if (warnings)
-            browserWindow.console.warn = (...args) =>
-              warnings.push(args.map(String).join(' '));
-          browserWindow.fetch = fetch;
-          browserWindow.complete = resolve;
-          browserWindow.fail = reject;
-        },
-      });
-      window = browser.window;
-    }).finally(() => {
-      clearTimeout(timeout);
-      window?.close();
-    });
-    return value;
-  }
-  try {
-    return await run({ directory, origin, requests, load });
-  } finally {
-    window?.close();
-    await new Promise<void>((resolve) => server.close(() => resolve()));
-    await rm(directory, { recursive: true, force: true });
-  }
-}
 
 it.each([
   ['remoteEntry.js', 'default'],
