@@ -367,6 +367,17 @@ function isManifestUrl(value: string): boolean {
   return clean.endsWith(MANIFEST_EXT);
 }
 
+function normalizeAbsoluteUrl(url: string): string | undefined {
+  if (!/^https?:\/\//i.test(url)) {
+    return undefined;
+  }
+  try {
+    return new URL(url).href;
+  } catch {
+    return undefined;
+  }
+}
+
 function urlsMatch(a: string, b: string): boolean {
   if (a === b) {
     return true;
@@ -377,6 +388,24 @@ function urlsMatch(a: string, b: string): boolean {
   }
   if (b.startsWith('//') && (a === `https:${b}` || a === `http:${b}`)) {
     return true;
+  }
+  // Normalize dot segments (e.g. `https://cdn.example/./entry.js` produced by
+  // `getResourceUrl` vs `https://cdn.example/entry.js`).
+  const candidatesA = a.startsWith('//')
+    ? [normalizeAbsoluteUrl(`https:${a}`), normalizeAbsoluteUrl(`http:${a}`)]
+    : [normalizeAbsoluteUrl(a)];
+  const candidatesB = b.startsWith('//')
+    ? [normalizeAbsoluteUrl(`https:${b}`), normalizeAbsoluteUrl(`http:${b}`)]
+    : [normalizeAbsoluteUrl(b)];
+  for (const normA of candidatesA) {
+    if (!normA) {
+      continue;
+    }
+    for (const normB of candidatesB) {
+      if (normB && normA === normB) {
+        return true;
+      }
+    }
   }
   return false;
 }
@@ -402,6 +431,15 @@ function resolveExecutableEntryUrls(
       urls.push(url);
     }
   };
+  const addJoined = (base: string | undefined, relPath: string) => {
+    if (!base) {
+      return;
+    }
+    // Preserve literal `${base}${relPath}` concatenation produced by `getResourceUrl`
+    // alongside the normalized join for callers that pre-normalize relative paths.
+    add(`${base}${relPath}`);
+    add(joinPublicPathUrl(base, relPath));
+  };
 
   const versionBase =
     typeof entry['version'] === 'string' &&
@@ -420,12 +458,10 @@ function resolveExecutableEntryUrls(
       ? entry['ssrPublicPath']
       : undefined;
 
-  const resolveRelative = (
-    relPath: string,
-    preferSsrPublicPath: boolean,
-  ): string | undefined => {
+  const addRelative = (relPath: string, preferSsrPublicPath: boolean): void => {
     if (URL_LIKE_PATTERN.test(relPath)) {
-      return relPath;
+      add(relPath);
+      return;
     }
     if (
       preferSsrPublicPath &&
@@ -433,19 +469,20 @@ function resolveExecutableEntryUrls(
       ssrPublicPath !== 'auto' &&
       URL_LIKE_PATTERN.test(ssrPublicPath)
     ) {
-      return joinPublicPathUrl(ssrPublicPath, relPath);
+      addJoined(ssrPublicPath, relPath);
+      return;
     }
     if (
       publicPath === undefined ||
       publicPath === 'auto' ||
       publicPath === ''
     ) {
-      return versionBase ? joinPublicPathUrl(versionBase, relPath) : undefined;
+      addJoined(versionBase, relPath);
+      return;
     }
     if (URL_LIKE_PATTERN.test(publicPath)) {
-      return joinPublicPathUrl(publicPath, relPath);
+      addJoined(publicPath, relPath);
     }
-    return undefined;
   };
 
   const remoteEntry =
@@ -458,16 +495,16 @@ function resolveExecutableEntryUrls(
       : undefined;
 
   if (remoteEntry && !isManifestUrl(remoteEntry)) {
-    add(resolveRelative(remoteEntry, false));
+    addRelative(remoteEntry, false);
     if (!ssrRemoteEntry) {
       // In Node SSR without a dedicated ssrRemoteEntry, runtime-core reuses remoteEntry
       // resolved against ssrPublicPath (via SDK's getResourceUrl).
-      add(resolveRelative(remoteEntry, true));
+      addRelative(remoteEntry, true);
     }
   }
 
   if (ssrRemoteEntry && !isManifestUrl(ssrRemoteEntry)) {
-    add(resolveRelative(ssrRemoteEntry, true));
+    addRelative(ssrRemoteEntry, true);
   }
 
   return urls;

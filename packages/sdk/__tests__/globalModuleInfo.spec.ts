@@ -3,6 +3,7 @@ import {
   isVersionedModuleKey,
   getLoadedGlobalModuleInfo,
   mergeGlobalModuleInfo,
+  getResourceUrl,
   type FederationGlobalLike,
 } from '../src';
 
@@ -1436,6 +1437,140 @@ describe('mergeGlobalModuleInfo', () => {
     ).toEqual({
       shop: { matchedVersion: manifestB },
     });
+  });
+
+  it('matches relative remoteEntry paths like ./entry.js resolved via getResourceUrl', () => {
+    const manifestUrl = 'https://cdn.example/mf-manifest.json';
+    const shopSnapshot = {
+      name: 'shop',
+      version: manifestUrl,
+      remoteEntry: './entry.js',
+      publicPath: 'https://cdn.example/',
+      remotesInfo: {},
+    };
+    const cachedEntryUrl = getResourceUrl(
+      shopSnapshot,
+      shopSnapshot.remoteEntry,
+    );
+    expect(cachedEntryUrl).toBe('https://cdn.example/./entry.js');
+
+    const extracted = getLoadedGlobalModuleInfo({
+      federationGlobal: {
+        moduleInfo: {
+          host: {
+            remotesInfo: {
+              shop: { matchedVersion: manifestUrl },
+            },
+          },
+          [`shop:${manifestUrl}`]: shopSnapshot,
+        },
+        __INSTANCES__: [
+          {
+            name: 'host',
+            moduleCache: new Map([
+              [
+                'shop',
+                {
+                  remoteInfo: {
+                    name: 'shop',
+                    version: manifestUrl,
+                    entry: cachedEntryUrl,
+                  },
+                },
+              ],
+            ]),
+          },
+        ],
+      },
+      instanceNames: ['host'],
+      remoteNames: ['shop'],
+    });
+
+    expect(extracted[`shop:${manifestUrl}`]).toEqual(shopSnapshot);
+    expect(
+      (extracted['host'] as Record<string, unknown>)['remotesInfo'],
+    ).toEqual({
+      shop: { matchedVersion: manifestUrl },
+    });
+
+    // Also covers leading-slash `getResourceUrl` output and protocol-relative `./entry.js`,
+    // while still rejecting a different CDN origin.
+    const slashManifest = 'https://cdn.example/slash/mf-manifest.json';
+    const slashSnapshot = {
+      name: 'shop',
+      version: slashManifest,
+      remoteEntry: '/entry.js',
+      publicPath: 'https://cdn.example/',
+      remotesInfo: {},
+    };
+    const slashUrl = getResourceUrl(slashSnapshot, slashSnapshot.remoteEntry);
+    expect(slashUrl).toBe('https://cdn.example//entry.js');
+
+    const extractedSlash = getLoadedGlobalModuleInfo({
+      federationGlobal: {
+        moduleInfo: {
+          host: {
+            remotesInfo: {
+              shop: { matchedVersion: slashManifest },
+            },
+          },
+          [`shop:${slashManifest}`]: slashSnapshot,
+        },
+        __INSTANCES__: [
+          {
+            name: 'host',
+            moduleCache: new Map([
+              [
+                'shop',
+                {
+                  remoteInfo: {
+                    name: 'shop',
+                    version: slashManifest,
+                    entry: slashUrl,
+                  },
+                },
+              ],
+            ]),
+          },
+        ],
+      },
+      instanceNames: ['host'],
+      remoteNames: ['shop'],
+    });
+    expect(extractedSlash[`shop:${slashManifest}`]).toEqual(slashSnapshot);
+
+    const wrongOrigin = getLoadedGlobalModuleInfo({
+      federationGlobal: {
+        moduleInfo: {
+          host: {
+            remotesInfo: {
+              shop: { matchedVersion: manifestUrl },
+            },
+          },
+          [`shop:${manifestUrl}`]: shopSnapshot,
+        },
+        __INSTANCES__: [
+          {
+            name: 'host',
+            moduleCache: new Map([
+              [
+                'shop',
+                {
+                  remoteInfo: {
+                    name: 'shop',
+                    version: manifestUrl,
+                    entry: 'https://other-cdn.example/./entry.js',
+                  },
+                },
+              ],
+            ]),
+          },
+        ],
+      },
+      instanceNames: ['host'],
+      remoteNames: ['shop'],
+    });
+    expect(wrongOrigin[`shop:${manifestUrl}`]).toBeUndefined();
   });
 
   it('does not leak unrelated cached remotes from a versioned producer-host when remoteNames is set', () => {
