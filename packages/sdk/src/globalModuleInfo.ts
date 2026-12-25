@@ -473,11 +473,16 @@ function findMatchedVersionInRemotesInfo(
 function isCompatibleWithCacheEntry(
   entry: unknown,
   cacheEntry: FederationModuleCacheEntryLike | undefined,
+  parsedKey?: ParsedModuleInfoKey,
 ): boolean {
   if (!isPlainRecord(entry) || !cacheEntry?.remoteInfo) {
     return true;
   }
-  const { version, buildVersion } = cacheEntry.remoteInfo;
+  const {
+    version,
+    buildVersion,
+    entry: cachedEntryUrl,
+  } = cacheEntry.remoteInfo;
   if (
     buildVersion &&
     typeof entry['buildVersion'] === 'string' &&
@@ -486,14 +491,42 @@ function isCompatibleWithCacheEntry(
   ) {
     return false;
   }
-  if (
-    version &&
-    typeof entry['version'] === 'string' &&
-    entry['version'] &&
-    entry['version'] !== version &&
-    entry['realVersion'] !== version
-  ) {
-    return false;
+  if (version) {
+    if (
+      typeof entry['version'] === 'string' &&
+      entry['version'] &&
+      entry['version'] !== version &&
+      entry['realVersion'] !== version
+    ) {
+      return false;
+    }
+    if (
+      parsedKey?.hasVersion &&
+      parsedKey.version &&
+      parsedKey.version !== version &&
+      entry['version'] !== version &&
+      entry['realVersion'] !== version
+    ) {
+      return false;
+    }
+  }
+  if (cachedEntryUrl && parsedKey?.version !== cachedEntryUrl) {
+    if (
+      parsedKey?.hasVersion &&
+      parsedKey.version &&
+      URL_LIKE_PATTERN.test(parsedKey.version) &&
+      parsedKey.version !== cachedEntryUrl
+    ) {
+      return false;
+    }
+    if (
+      URL_LIKE_PATTERN.test(cachedEntryUrl) &&
+      typeof entry['remoteEntry'] === 'string' &&
+      URL_LIKE_PATTERN.test(entry['remoteEntry']) &&
+      entry['remoteEntry'] !== cachedEntryUrl
+    ) {
+      return false;
+    }
   }
   return true;
 }
@@ -522,7 +555,11 @@ function resolveRemoteKeyForInstance(
     );
     if (
       byVersion &&
-      isCompatibleWithCacheEntry(moduleInfo[byVersion], cacheEntry)
+      isCompatibleWithCacheEntry(
+        moduleInfo[byVersion],
+        cacheEntry,
+        index.parsedByKey.get(byVersion),
+      )
     ) {
       return byVersion;
     }
@@ -539,7 +576,11 @@ function resolveRemoteKeyForInstance(
     );
     if (
       byEntry &&
-      isCompatibleWithCacheEntry(moduleInfo[byEntry], cacheEntry)
+      isCompatibleWithCacheEntry(
+        moduleInfo[byEntry],
+        cacheEntry,
+        index.parsedByKey.get(byEntry),
+      )
     ) {
       return byEntry;
     }
@@ -576,7 +617,11 @@ function resolveRemoteKeyForInstance(
     );
     if (
       byMatched &&
-      isCompatibleWithCacheEntry(moduleInfo[byMatched], cacheEntry)
+      isCompatibleWithCacheEntry(
+        moduleInfo[byMatched],
+        cacheEntry,
+        index.parsedByKey.get(byMatched),
+      )
     ) {
       return byMatched;
     }
@@ -598,7 +643,11 @@ function resolveRemoteKeyForInstance(
       );
       if (
         byConfig &&
-        isCompatibleWithCacheEntry(moduleInfo[byConfig], cacheEntry)
+        isCompatibleWithCacheEntry(
+          moduleInfo[byConfig],
+          cacheEntry,
+          index.parsedByKey.get(byConfig),
+        )
       ) {
         return byConfig;
       }
@@ -614,7 +663,11 @@ function resolveRemoteKeyForInstance(
   );
   if (
     fallback &&
-    isCompatibleWithCacheEntry(moduleInfo[fallback], cacheEntry)
+    isCompatibleWithCacheEntry(
+      moduleInfo[fallback],
+      cacheEntry,
+      index.parsedByKey.get(fallback),
+    )
   ) {
     return fallback;
   }
@@ -676,38 +729,246 @@ function matchesRemoteFilter(
   return false;
 }
 
-function pruneRemotesInfoToSelected(
+function resolvePointerVersionForKey(
+  entry: unknown,
+  parsed: ParsedModuleInfoKey | undefined,
+): string | undefined {
+  if (parsed?.hasVersion && parsed.version) {
+    return parsed.version;
+  }
+  if (
+    isPlainRecord(entry) &&
+    typeof entry['version'] === 'string' &&
+    entry['version']
+  ) {
+    return entry['version'];
+  }
+  return undefined;
+}
+
+interface HostResolvedRemotes {
+  byToken: Map<string, string>;
+  keys: Set<string>;
+}
+
+function recordHostResolvedRemote(
+  resolvedByHost: Map<string, HostResolvedRemotes>,
+  index: ParsedEntryIndex,
+  hostKey: string | undefined,
+  instance: FederationInstanceLike,
+  hostEntry: unknown,
+  cachedName: string,
+  cacheEntry: FederationModuleCacheEntryLike | undefined,
+  remoteKey: string | undefined,
+  typePrefixes?: readonly string[],
+): void {
+  if (!hostKey || !remoteKey) {
+    return;
+  }
+  let record = resolvedByHost.get(hostKey);
+  if (!record) {
+    record = { byToken: new Map(), keys: new Set() };
+    resolvedByHost.set(hostKey, record);
+  }
+  record.keys.add(remoteKey);
+
+  const tokens = new Set<string>([
+    cachedName,
+    normalizeModuleName(cachedName, typePrefixes),
+  ]);
+  const infoName = cacheEntry?.remoteInfo?.name;
+  if (infoName) {
+    tokens.add(infoName);
+    tokens.add(normalizeModuleName(infoName, typePrefixes));
+  }
+  const parsedRemote = index.parsedByKey.get(remoteKey);
+  if (parsedRemote) {
+    tokens.add(parsedRemote.name);
+    if (parsedRemote.typePrefix) {
+      tokens.add(`${parsedRemote.typePrefix}${SEPARATOR}${parsedRemote.name}`);
+    }
+  }
+  const configuredRemote = instance.options?.remotes?.find(
+    (r) =>
+      r.name === infoName || r.name === cachedName || r.alias === cachedName,
+  );
+  if (configuredRemote?.alias) {
+    tokens.add(configuredRemote.alias);
+  }
+  if (configuredRemote?.name) {
+    tokens.add(configuredRemote.name);
+    tokens.add(normalizeModuleName(configuredRemote.name, typePrefixes));
+  }
+  if (isPlainRecord(hostEntry) && isPlainRecord(hostEntry['remotesInfo'])) {
+    for (const [depKey, depMeta] of Object.entries(hostEntry['remotesInfo'])) {
+      if (!isPlainRecord(depMeta)) {
+        continue;
+      }
+      const depNormalized = normalizeModuleName(depKey, typePrefixes);
+      if (tokens.has(depKey) || tokens.has(depNormalized)) {
+        tokens.add(depKey);
+        tokens.add(depNormalized);
+        if (typeof depMeta['alias'] === 'string') {
+          tokens.add(depMeta['alias']);
+        }
+        if (typeof depMeta['name'] === 'string') {
+          tokens.add(depMeta['name']);
+          tokens.add(normalizeModuleName(depMeta['name'], typePrefixes));
+        }
+      }
+    }
+  }
+  for (const token of tokens) {
+    if (token) {
+      record.byToken.set(token, remoteKey);
+    }
+  }
+}
+
+function lookupHostResolvedKey(
+  hostResolved: HostResolvedRemotes | undefined,
+  depKey: string,
+  depMeta: unknown,
+  typePrefixes?: readonly string[],
+): string | undefined {
+  if (!hostResolved) {
+    return undefined;
+  }
+  const direct =
+    hostResolved.byToken.get(depKey) ??
+    hostResolved.byToken.get(normalizeModuleName(depKey, typePrefixes));
+  if (direct) {
+    return direct;
+  }
+  if (isPlainRecord(depMeta)) {
+    if (typeof depMeta['name'] === 'string') {
+      const byName =
+        hostResolved.byToken.get(depMeta['name']) ??
+        hostResolved.byToken.get(
+          normalizeModuleName(depMeta['name'], typePrefixes),
+        );
+      if (byName) {
+        return byName;
+      }
+    }
+    if (typeof depMeta['alias'] === 'string') {
+      const byAlias = hostResolved.byToken.get(depMeta['alias']);
+      if (byAlias) {
+        return byAlias;
+      }
+    }
+  }
+  return undefined;
+}
+
+function buildEntryWithResolvedRemotesInfo(
   moduleInfo: Record<string, unknown>,
   index: ParsedEntryIndex,
   entry: Record<string, unknown>,
   selectedKeys: Set<string>,
+  hostResolved: HostResolvedRemotes | undefined,
+  prune: boolean,
   typePrefixes?: readonly string[],
 ): Record<string, unknown> {
-  if (!isPlainRecord(entry['remotesInfo'])) {
+  const existingRemotesInfo = isPlainRecord(entry['remotesInfo'])
+    ? entry['remotesInfo']
+    : undefined;
+  if (!existingRemotesInfo && (!hostResolved || hostResolved.keys.size === 0)) {
     return entry;
   }
 
-  const prunedRemotesInfo: Record<string, unknown> = {};
-  for (const [depKey, depMeta] of Object.entries(entry['remotesInfo'])) {
-    const matchedVersion =
-      isPlainRecord(depMeta) && typeof depMeta['matchedVersion'] === 'string'
-        ? depMeta['matchedVersion']
-        : undefined;
-    const resolvedTarget = resolveSnapshotKey(
-      moduleInfo,
-      index,
-      depKey,
-      matchedVersion,
-      typePrefixes,
-    );
-    if (resolvedTarget && selectedKeys.has(resolvedTarget)) {
-      prunedRemotesInfo[depKey] = depMeta;
+  const nextRemotesInfo: Record<string, unknown> = {};
+  const matchedResolvedKeys = new Set<string>();
+  let changed = prune;
+
+  if (existingRemotesInfo) {
+    for (const [depKey, depMeta] of Object.entries(existingRemotesInfo)) {
+      const actualRemoteKey = lookupHostResolvedKey(
+        hostResolved,
+        depKey,
+        depMeta,
+        typePrefixes,
+      );
+      if (actualRemoteKey && selectedKeys.has(actualRemoteKey)) {
+        matchedResolvedKeys.add(actualRemoteKey);
+        const actualVersion = resolvePointerVersionForKey(
+          moduleInfo[actualRemoteKey],
+          index.parsedByKey.get(actualRemoteKey),
+        );
+        if (
+          actualVersion &&
+          isPlainRecord(depMeta) &&
+          depMeta['matchedVersion'] !== actualVersion
+        ) {
+          nextRemotesInfo[depKey] = {
+            ...depMeta,
+            matchedVersion: actualVersion,
+          };
+          changed = true;
+        } else {
+          nextRemotesInfo[depKey] = depMeta;
+        }
+        continue;
+      }
+
+      if (!prune) {
+        nextRemotesInfo[depKey] = depMeta;
+        continue;
+      }
+
+      if (!hostResolved || hostResolved.keys.size === 0) {
+        const matchedVersion =
+          isPlainRecord(depMeta) &&
+          typeof depMeta['matchedVersion'] === 'string'
+            ? depMeta['matchedVersion']
+            : undefined;
+        const resolvedTarget = resolveSnapshotKey(
+          moduleInfo,
+          index,
+          depKey,
+          matchedVersion,
+          typePrefixes,
+        );
+        if (resolvedTarget && selectedKeys.has(resolvedTarget)) {
+          nextRemotesInfo[depKey] = depMeta;
+        }
+      }
     }
+  }
+
+  if (hostResolved) {
+    for (const actualRemoteKey of hostResolved.keys) {
+      if (
+        matchedResolvedKeys.has(actualRemoteKey) ||
+        !selectedKeys.has(actualRemoteKey)
+      ) {
+        continue;
+      }
+      const parsed = index.parsedByKey.get(actualRemoteKey);
+      const actualVersion = resolvePointerVersionForKey(
+        moduleInfo[actualRemoteKey],
+        parsed,
+      );
+      if (!parsed || !actualVersion) {
+        continue;
+      }
+      const depKey = parsed.typePrefix
+        ? `${parsed.typePrefix}${SEPARATOR}${parsed.name}`
+        : parsed.name;
+      if (!(depKey in nextRemotesInfo)) {
+        nextRemotesInfo[depKey] = { matchedVersion: actualVersion };
+        changed = true;
+      }
+    }
+  }
+
+  if (!changed) {
+    return entry;
   }
 
   return {
     ...entry,
-    remotesInfo: prunedRemotesInfo,
+    remotesInfo: nextRemotesInfo,
   };
 }
 
@@ -793,6 +1054,7 @@ export function getLoadedGlobalModuleInfo<
 
   const selectedKeys = new Set<string>();
   const consumerKeys = new Set<string>();
+  const resolvedByHost = new Map<string, HostResolvedRemotes>();
   const queue: string[] = [];
 
   const enqueueRemoteKey = (key: string | undefined) => {
@@ -873,6 +1135,17 @@ export function getLoadedGlobalModuleInfo<
             cacheEntry,
             typePrefixes,
           );
+          recordHostResolvedRemote(
+            resolvedByHost,
+            index,
+            hostKey,
+            instance,
+            hostEntry,
+            cachedName,
+            cacheEntry,
+            remoteKey,
+            typePrefixes,
+          );
           enqueueRemoteKey(remoteKey);
         }
       }
@@ -899,6 +1172,17 @@ export function getLoadedGlobalModuleInfo<
           cacheEntry,
           typePrefixes,
         );
+        recordHostResolvedRemote(
+          resolvedByHost,
+          index,
+          hostKey,
+          instance,
+          hostEntry,
+          cachedName,
+          cacheEntry,
+          remoteKey,
+          typePrefixes,
+        );
         enqueueRemoteKey(remoteKey);
       }
     }
@@ -909,29 +1193,8 @@ export function getLoadedGlobalModuleInfo<
       const currentKey = queue.shift()!;
       const currentEntry = fullModuleInfo[currentKey];
 
-      if (
-        isPlainRecord(currentEntry) &&
-        isPlainRecord(currentEntry['remotesInfo'])
-      ) {
-        for (const [depKey, depMeta] of Object.entries(
-          currentEntry['remotesInfo'],
-        )) {
-          const matchedVersion =
-            isPlainRecord(depMeta) &&
-            typeof depMeta['matchedVersion'] === 'string'
-              ? depMeta['matchedVersion']
-              : undefined;
-          const resolvedDep = resolveSnapshotKey(
-            fullModuleInfo,
-            index,
-            depKey,
-            matchedVersion,
-            typePrefixes,
-          );
-          enqueueRemoteKey(resolvedDep);
-        }
-      }
-
+      // Check nested container instance caches first so actual loaded remote versions
+      // take precedence over drifted static `remotesInfo` pointers on `currentEntry`.
       const nestedInstances = instancesByKey.get(currentKey);
       if (nestedInstances) {
         for (const nested of nestedInstances) {
@@ -948,8 +1211,53 @@ export function getLoadedGlobalModuleInfo<
               cacheEntry,
               typePrefixes,
             );
+            recordHostResolvedRemote(
+              resolvedByHost,
+              index,
+              currentKey,
+              nested,
+              currentEntry,
+              cachedName,
+              cacheEntry,
+              resolvedDep,
+              typePrefixes,
+            );
             enqueueRemoteKey(resolvedDep);
           }
+        }
+      }
+
+      if (
+        isPlainRecord(currentEntry) &&
+        isPlainRecord(currentEntry['remotesInfo'])
+      ) {
+        const currentResolved = resolvedByHost.get(currentKey);
+        for (const [depKey, depMeta] of Object.entries(
+          currentEntry['remotesInfo'],
+        )) {
+          if (
+            lookupHostResolvedKey(
+              currentResolved,
+              depKey,
+              depMeta,
+              typePrefixes,
+            )
+          ) {
+            continue;
+          }
+          const matchedVersion =
+            isPlainRecord(depMeta) &&
+            typeof depMeta['matchedVersion'] === 'string'
+              ? depMeta['matchedVersion']
+              : undefined;
+          const resolvedDep = resolveSnapshotKey(
+            fullModuleInfo,
+            index,
+            depKey,
+            matchedVersion,
+            typePrefixes,
+          );
+          enqueueRemoteKey(resolvedDep);
         }
       }
     }
@@ -961,16 +1269,16 @@ export function getLoadedGlobalModuleInfo<
       continue;
     }
     const entry = fullModuleInfo[key];
-    if (
-      pruneConsumerRemotesInfo &&
-      consumerKeys.has(key) &&
-      isPlainRecord(entry)
-    ) {
-      result[key] = pruneRemotesInfoToSelected(
+    const hostResolved = resolvedByHost.get(key);
+    const shouldPrune = pruneConsumerRemotesInfo && consumerKeys.has(key);
+    if (isPlainRecord(entry) && (shouldPrune || hostResolved)) {
+      result[key] = buildEntryWithResolvedRemotesInfo(
         fullModuleInfo,
         index,
         entry,
         selectedKeys,
+        hostResolved,
+        shouldPrune,
         typePrefixes,
       );
     } else {

@@ -894,6 +894,174 @@ describe('mergeGlobalModuleInfo', () => {
     expect(Object.keys(extracted).sort()).toEqual(['host', 'shop:1']);
     expect(extracted['shop:1']).toMatchObject({ remoteEntry: 'one.js' });
     expect(extracted['shop:2']).toBeUndefined();
+    // Host pointer must also be rewritten from drifted '2' back to the loaded '1'
+    expect(
+      (extracted['host'] as Record<string, unknown>)['remotesInfo'],
+    ).toEqual({
+      shop: { matchedVersion: '1' },
+    });
+
+    // Merging back into client globalModuleInfo overrides client's drifted host pointer
+    const clientMerged = mergeGlobalModuleInfo(
+      {
+        host: {
+          remotesInfo: {
+            shop: { matchedVersion: '2' },
+            billing: { matchedVersion: '3' },
+          },
+        },
+        'shop:2': {
+          name: 'shop',
+          version: '2',
+          remoteEntry: 'two.js',
+          remotesInfo: {},
+        },
+      },
+      extracted,
+      { priority: 'incoming' },
+    );
+    expect(
+      (clientMerged['host'] as Record<string, unknown>)['remotesInfo'],
+    ).toEqual({
+      shop: { matchedVersion: '1' },
+      billing: { matchedVersion: '3' },
+    });
+    expect(clientMerged['shop:1']).toMatchObject({ remoteEntry: 'one.js' });
+  });
+
+  it('corrects host matchedVersion for single-slot unversioned providers and multi-version coexistence', () => {
+    const fed: FederationGlobalLike = {
+      moduleInfo: {
+        host: {
+          remotesInfo: {
+            shop: { matchedVersion: '2' },
+            cart: { matchedVersion: '1' },
+          },
+        },
+        'shop:1': {
+          name: 'shop',
+          version: '1',
+          remoteEntry: 'one.js',
+          remotesInfo: {},
+        },
+        'shop:2': {
+          name: 'shop',
+          version: '2',
+          remoteEntry: 'two.js',
+          remotesInfo: {},
+        },
+        'cart:1': {
+          name: 'cart',
+          version: '1',
+          remoteEntry: 'cart.js',
+          remotesInfo: {
+            shop: { matchedVersion: '2' },
+          },
+        },
+      },
+      __INSTANCES__: [
+        {
+          name: 'host',
+          moduleCache: new Map([
+            ['shop', { remoteInfo: { name: 'shop', version: '1' } }],
+            ['cart', { remoteInfo: { name: 'cart', version: '1' } }],
+          ]),
+        },
+      ],
+    };
+
+    const extracted = getLoadedGlobalModuleInfo({
+      federationGlobal: fed,
+      instanceNames: ['host'],
+      remoteNames: ['shop', 'cart'],
+    });
+
+    expect(Object.keys(extracted).sort()).toEqual([
+      'cart:1',
+      'host',
+      'shop:1',
+      'shop:2',
+    ]);
+    // Even though shop:2 is present via cart:1, host pointer must point to shop:1
+    expect(
+      (extracted['host'] as Record<string, unknown>)['remotesInfo'],
+    ).toEqual({
+      shop: { matchedVersion: '1' },
+      cart: { matchedVersion: '1' },
+    });
+
+    // Unversioned single-slot provider with embedded version field
+    const singleSlotExtracted = getLoadedGlobalModuleInfo({
+      federationGlobal: {
+        moduleInfo: {
+          host: {
+            remotesInfo: {
+              shop: { matchedVersion: '2' },
+            },
+          },
+          shop: {
+            name: 'shop',
+            version: '1',
+            remoteEntry: 'one.js',
+            remotesInfo: {},
+          },
+        },
+        __INSTANCES__: [
+          {
+            name: 'host',
+            moduleCache: new Map([
+              ['shop', { remoteInfo: { name: 'shop', version: '1' } }],
+            ]),
+          },
+        ],
+      },
+      instanceNames: ['host'],
+      remoteNames: ['shop'],
+    });
+    expect(
+      (singleSlotExtracted['host'] as Record<string, unknown>)['remotesInfo'],
+    ).toEqual({
+      shop: { matchedVersion: '1' },
+    });
+  });
+
+  it('rejects incompatible versioned/URL entries when cacheEntry specifies an unindexed version or manifest URL', () => {
+    const manifestUrlV1 = 'https://cdn.example.com/v1/mf-manifest.json';
+    const manifestUrlV2 = 'https://cdn.example.com/v2/mf-manifest.json';
+    const extracted = getLoadedGlobalModuleInfo({
+      federationGlobal: {
+        moduleInfo: {
+          host: {
+            remotesInfo: {
+              shop: { matchedVersion: manifestUrlV2 },
+              billing: { matchedVersion: '2' },
+            },
+          },
+          [`shop:${manifestUrlV2}`]: {
+            remoteEntry: 'https://cdn.example.com/v2/two.js',
+            remotesInfo: {},
+          },
+          'billing:2': {
+            remoteEntry: 'billing-two.js',
+            remotesInfo: {},
+          },
+        },
+        __INSTANCES__: [
+          {
+            name: 'host',
+            moduleCache: new Map([
+              ['shop', { remoteInfo: { name: 'shop', entry: manifestUrlV1 } }],
+              ['billing', { remoteInfo: { name: 'billing', version: '1' } }],
+            ]),
+          },
+        ],
+      },
+      instanceNames: ['host'],
+      remoteNames: ['shop', 'billing'],
+    });
+
+    expect(extracted[`shop:${manifestUrlV2}`]).toBeUndefined();
+    expect(extracted['billing:2']).toBeUndefined();
   });
 
   it('does not leak unrelated cached remotes from a versioned producer-host when remoteNames is set', () => {
