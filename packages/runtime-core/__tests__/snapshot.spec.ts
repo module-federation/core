@@ -1,5 +1,5 @@
 import { assignRemoteInfo } from '../src/plugins/snapshot';
-import { assert, describe, it } from '@rstest/core';
+import { assert, describe, it, rs } from '@rstest/core';
 import { ModuleFederation } from '../src';
 import { getGlobalSnapshot, resetFederationGlobalInfo } from '../src/global';
 
@@ -62,4 +62,77 @@ it('preserves the producer name and consumer alias when resolving a container gl
   expect(remote.name).toBe('provider');
   expect(remote.alias).toBe('dynamic');
   expect(remote.entryGlobalName).toBe('__FEDERATION_custom:custom__');
+});
+
+it('retains a shared manifest load for an ordinary caller without a signal', async () => {
+  const remote = {
+    name: 'retained-remote',
+    entry: 'https://example.test/retained-manifest.json',
+  };
+  let release!: (response: Response) => void;
+  const response = new Promise<Response>((resolve) => {
+    release = resolve;
+  });
+  let enter!: (init: RequestInit | undefined) => void;
+  const entered = new Promise<RequestInit | undefined>((resolve) => {
+    enter = resolve;
+  });
+  const fallback = rs
+    .spyOn(globalThis, 'fetch')
+    .mockImplementation(async (_url, init) => {
+      enter(init);
+      return response;
+    });
+  const beforeLoad = rs.fn((_url: string, init?: RequestInit) => {
+    if (init) init.headers = { 'x-test-manifest': 'retained' };
+    return undefined;
+  });
+  const first = new ModuleFederation({
+    name: 'first-host',
+    plugins: [{ name: 'decline-manifest', fetch: beforeLoad }],
+  });
+  const second = new ModuleFederation({ name: 'second-host' });
+  try {
+    const controller = new AbortController();
+    const cancelled = first.snapshotHandler.loadRemoteSnapshotInfo({
+      moduleInfo: remote,
+      signal: controller.signal,
+    });
+    const init = await entered;
+    expect(init).toBe(beforeLoad.mock.calls[0][1]);
+    expect(init?.headers).toEqual({ 'x-test-manifest': 'retained' });
+    expect(init?.signal).toBeDefined();
+    expect(init?.signal).not.toBe(controller.signal);
+
+    const ordinary = second.snapshotHandler.loadRemoteSnapshotInfo({
+      moduleInfo: remote,
+      initiator: 'preloadRemote',
+    });
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    controller.abort(new Error('cancelled subscriber'));
+    await expect(cancelled).rejects.toThrow('cancelled subscriber');
+    expect(init?.signal?.aborted).toBe(false);
+    release(
+      new Response(
+        JSON.stringify({
+          metaData: {
+            name: remote.name,
+            globalName: remote.name,
+            publicPath: 'https://example.test/',
+            remoteEntry: { name: 'entry.js', path: '', type: 'global' },
+            buildInfo: { buildVersion: 'retained-v1' },
+          },
+          exposes: [],
+          shared: [],
+          remotes: [],
+        }),
+      ),
+    );
+    await expect(ordinary).resolves.toMatchObject({
+      remoteSnapshot: { buildVersion: 'retained-v1' },
+    });
+    expect(fallback).toHaveBeenCalledTimes(1);
+  } finally {
+    fallback.mockRestore();
+  }
 });

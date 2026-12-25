@@ -64,6 +64,7 @@ export interface LoadRemoteMatch {
   origin: ModuleFederation;
   remoteInfo: RemoteInfo;
   remoteSnapshot?: ModuleInfo;
+  signal?: AbortSignal;
 }
 
 export class RemoteHandler {
@@ -566,13 +567,17 @@ export class RemoteHandler {
     return module;
   }
 
-  async getRemoteModuleAndOptions(options: { id: string }): Promise<{
+  async getRemoteModuleAndOptions(options: {
+    id: string;
+    signal?: AbortSignal;
+  }): Promise<{
     module: Module;
     moduleOptions: ModuleOptions;
     remoteMatchInfo: LoadRemoteMatch;
   }> {
     const { host } = this;
-    const { id } = options;
+    const { id, signal } = options;
+    signal?.throwIfAborted();
     let loadRemoteArgs;
 
     try {
@@ -638,6 +643,7 @@ export class RemoteHandler {
       remoteInfo,
       origin: host,
     });
+    signal?.throwIfAborted();
     const matchInfo =
       await host.sharedHandler.hooks.lifecycle.afterResolve.emit({
         id: idRes,
@@ -645,7 +651,9 @@ export class RemoteHandler {
         options: host.options,
         origin: host,
         remoteInfo,
+        ...(signal ? { signal } : {}),
       });
+    signal?.throwIfAborted();
 
     const { remote, expose } = matchInfo;
     assert(

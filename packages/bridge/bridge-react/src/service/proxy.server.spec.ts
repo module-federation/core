@@ -573,12 +573,16 @@ describe('WinterTC Service ingress', () => {
     expect(neverFetch).not.toHaveBeenCalled();
 
     // 2. Per-remote policy.timeoutMs also governs hung instance.remoteHandler.getRemoteModuleAndOptions.
+    let instanceSignal: AbortSignal | undefined;
     const hungInstanceHandler = createBridgeServiceProxyHandler({
       basePath: '/service',
       instance: {
         options: { remotes: [{ name: 'weather' }] },
         remoteHandler: {
-          getRemoteModuleAndOptions: () => new Promise<never>(() => {}),
+          getRemoteModuleAndOptions: ({ signal }: { signal?: AbortSignal }) => {
+            instanceSignal = signal;
+            return new Promise<never>(() => {});
+          },
         },
       } as unknown as NonNullable<BridgeServiceProxyOptions['instance']>,
       timeoutMs: 5000,
@@ -589,6 +593,7 @@ describe('WinterTC Service ingress', () => {
       post('weather', 'weather'),
     );
     expect(hungInstanceRes.status).toBe(504);
+    expect(instanceSignal?.aborted).toBe(true);
     expect(neverFetch).not.toHaveBeenCalled();
 
     // 3. Client abort AFTER entering hung snapshot resolution propagates AbortSignal and exits immediately.

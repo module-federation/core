@@ -307,6 +307,7 @@ export function createBridgeServiceProxyHandler(
                 Promise.resolve(
                   options.instance.remoteHandler.getRemoteModuleAndOptions({
                     id,
+                    signal: upstreamSignal,
                   }),
                 ),
                 upstreamSignal,
