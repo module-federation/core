@@ -33,9 +33,7 @@
 | `@module-federation/bridge-react/v19`、`/v18` | 浏览器 | 浏览器端生产者工厂 `createBridgeComponent`（绑定对应版本的 `react-dom/client`） |
 | `@module-federation/bridge-react/server` | Node / Edge（按 `workerd`、`worker`、`edge-light` 自动切 Edge 实现） | 服务端 SSR 生产者工厂 `createBridgeComponent` 与 `normalizeBridgeMemoryRoute`（不依赖 DOM 与 `react-dom/client`） |
 | `@module-federation/bridge-react/server-edge` | 仅 Edge（WinterTC） | 显式零 `node:*` 的服务端生产者工厂 `createBridgeComponent` |
-| `@module-federation/bridge-react/ssr` | 通用 | `BridgeSSRContext` 及 SSR 预留/水合共享类型 |
-| `@module-federation/bridge-react/ssr-node` | 仅 Node | Node 端流式合流控制器 `createBridgeSSRController`（支持 `processStream` 与 `processReadableStream`） |
-| `@module-federation/bridge-react/ssr-edge` | 仅 Edge（WinterTC） | 零 `node:*` 的 Web Streams 流式合流控制器 `createBridgeSSRController`（`processReadableStream`） |
+| `@module-federation/bridge-react/ssr` | 通用（Node / Edge） | `BridgeSSRContext`、Web Streams 流式合流控制器 `createBridgeSSRController`（`createTransformStream` 与 `processReadableStream`）、`normalizeBridgeSSR` 及共享 SSR/水合类型 |
 | `@module-federation/bridge-react/service` | 浏览器 | 浏览器端 Service App 运行时插件 `bridgeServicePlugin`（配置同源 `ingressPath`） |
 | `@module-federation/bridge-react/service-node` | 仅 Node | Node 端 Service App 插件 `bridgeServicePlugin`、`createBridgeServiceHandler` 与 `fetchBridgeService` |
 | `@module-federation/bridge-react/service-edge` | 仅 Edge（WinterTC） | 零 `node:*` 的 Edge 端 `bridgeServicePlugin`、`createBridgeServiceHandler` 与 `fetchBridgeService`（支持自定义 `fetch` / `resolveFetch`） |

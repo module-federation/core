@@ -31,6 +31,23 @@ export type Frame =
 export function error(value: unknown): Error {
   return value instanceof Error ? value : new Error(String(value));
 }
+export function getAbortReason(signal: AbortSignal): unknown {
+  if (signal.reason !== undefined) {
+    return signal.reason;
+  }
+  const abortError = new Error('The operation was aborted.');
+  abortError.name = 'AbortError';
+  return abortError;
+}
+export function throwIfAborted(signal?: AbortSignal): void {
+  if (!signal?.aborted) {
+    return;
+  }
+  if (typeof signal.throwIfAborted === 'function') {
+    signal.throwIfAborted();
+  }
+  throw getAbortReason(signal);
+}
 export function deferred<T>() {
   let resolve!: (value: T) => void;
   let reject!: (reason: unknown) => void;

@@ -61,3 +61,9 @@ export type {
   BridgeSSRMessageResult,
   HydrateParams,
 } from './types';
+
+export {
+  createBridgeSSRController,
+  type BridgeSSRControllerOptions,
+} from './ssr-stream/compositor.server';
+export { normalizeBridgeSSR } from './ssr-stream/producer.server';

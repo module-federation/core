@@ -126,3 +126,22 @@ export const processModuleAlias = (name: string, subPath: string) => {
   moduleName = moduleName + subPath;
   return moduleName;
 };
+
+export function getAbortReason(signal: AbortSignal): unknown {
+  if (signal.reason !== undefined) {
+    return signal.reason;
+  }
+  const abortError = new Error('The operation was aborted.');
+  abortError.name = 'AbortError';
+  return abortError;
+}
+
+export function throwIfAborted(signal?: AbortSignal): void {
+  if (!signal?.aborted) {
+    return;
+  }
+  if (typeof signal.throwIfAborted === 'function') {
+    signal.throwIfAborted();
+  }
+  throw getAbortReason(signal);
+}

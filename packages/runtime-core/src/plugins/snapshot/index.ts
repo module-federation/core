@@ -48,6 +48,7 @@ export function snapshotPlugin(): ModuleFederationRuntimePlugin {
           await origin.snapshotHandler.loadRemoteSnapshotInfo({
             moduleInfo: remote,
             id: composeRemoteRequestId(remote.name, expose),
+            signal: args.signal,
           });
 
         assignRemoteInfo(remoteInfo, remoteSnapshot);

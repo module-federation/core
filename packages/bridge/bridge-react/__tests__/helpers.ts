@@ -1,12 +1,11 @@
 import React from 'react';
-import { PassThrough, Writable } from 'node:stream';
+import { PassThrough, Readable, Writable } from 'node:stream';
 import { JSDOM } from 'jsdom';
 import { prettyDOM } from '@testing-library/react';
 import { renderToPipeableStream } from 'react-dom/server.node';
 import { ModuleFederation, helpers } from '@module-federation/enhanced/runtime';
 import type { ModuleInfo } from '@module-federation/sdk';
-import { BridgeSSRContext } from '../src/ssr';
-import { createBridgeSSRController } from '../src/ssr-node';
+import { BridgeSSRContext, createBridgeSSRController } from '../src/ssr';
 import { installBridgeProvenance } from '../src/remote/provenance';
 
 export const tick = () =>
@@ -69,16 +68,25 @@ export function streamHost(
   const shell = new Promise<void>((resolve) => {
     shellReady = resolve;
   });
-  let response = '';
-  const result = new Promise<string>((resolve, reject) => {
-    const output = controller.processStream(input);
-    output.on('data', (chunk) => {
-      response += chunk.toString();
-    });
-    output.on('end', () => resolve(response));
-    output.on('close', () => resolve(response));
-    output.on('error', reject);
-  });
+  const result = (async () => {
+    const output = (
+      Readable.toWeb(input) as ReadableStream<Uint8Array>
+    ).pipeThrough(controller.createTransformStream());
+    const decoder = new TextDecoder();
+    const reader = output.getReader();
+    let response = '';
+    try {
+      while (true) {
+        const next = await reader.read();
+        if (next.done) break;
+        response += decoder.decode(next.value, { stream: true });
+      }
+      response += decoder.decode();
+    } finally {
+      reader.releaseLock();
+    }
+    return response;
+  })();
   const react = renderToPipeableStream(
     React.createElement(
       BridgeSSRContext.Provider,

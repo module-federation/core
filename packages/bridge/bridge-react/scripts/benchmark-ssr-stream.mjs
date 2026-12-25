@@ -6,7 +6,7 @@ import { createRequire } from 'node:module';
 import { cpus, platform, arch } from 'node:os';
 import { performance } from 'node:perf_hooks';
 import { resolve } from 'node:path';
-import { PassThrough } from 'node:stream';
+import { PassThrough, Readable } from 'node:stream';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 // Each sample starts a new Node process. Build first, then run this script with
@@ -45,10 +45,10 @@ function resolveEntry(directory, explicit) {
       }
     }
   };
-  const target = select(manifest.exports?.['./ssr-node']);
+  const target = select(manifest.exports?.['./ssr']);
   assert.ok(
     target,
-    'No Node import export for ./ssr-node; supply --entry for a standalone artifact',
+    'No import export for ./ssr; supply --entry for a standalone artifact',
   );
   return new URL(target, new URL('../', directory));
 }
@@ -132,7 +132,10 @@ if (probe >= 0) {
     );
   }
   const input = new PassThrough();
-  const output = controller.processStream(input);
+  const output = Readable.toWeb(input).pipeThrough(
+    controller.createTransformStream(),
+  );
+  const decoder = new TextDecoder();
   let firstHost;
   let firstRemote;
   let responseBytes = 0;
@@ -141,14 +144,20 @@ if (probe >= 0) {
   let updates = 0;
   const result = (async () => {
     for await (const chunk of output) {
-      const text = chunk.toString();
+      const text = decoder.decode(chunk, { stream: true });
       firstHost ??= performance.now();
       if (text.includes('"type":"html"')) firstRemote ??= performance.now();
-      responseBytes += chunk.length;
+      responseBytes += chunk.byteLength;
       done += (text.match(/"type":"done"/g) || []).length;
       ready += (text.match(/"type":"ready"/g) || []).length;
       updates += (text.match(/"type":"update"/g) || []).length;
       if (fixture.slow) await new Promise((resolve) => setTimeout(resolve, 1));
+    }
+    const tail = decoder.decode();
+    if (tail) {
+      done += (tail.match(/"type":"done"/g) || []).length;
+      ready += (tail.match(/"type":"ready"/g) || []).length;
+      updates += (tail.match(/"type":"update"/g) || []).length;
     }
   })();
   const render = renderToPipeableStream(

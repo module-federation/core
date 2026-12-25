@@ -13,3 +13,8 @@ export type {
   BrowserBridgeServices,
   BrowserBridgeServiceOptions,
 } from './service/config';
+
+export {
+  createBridgeServiceProxyHandler,
+  type BridgeServiceProxyOptions,
+} from './service/proxy';

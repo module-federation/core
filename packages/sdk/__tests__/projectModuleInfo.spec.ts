@@ -26,6 +26,7 @@ describe('@module-federation/sdk projectModuleInfo helpers', () => {
       buildVersion: 'build-123',
       globalName: 'shop_app',
       serviceBaseUrl: 'https://shop.example.com',
+      serviceForwardHeaders: ['x-tenant-id', 123, 'x-locale'],
       remoteEntry: 'https://cdn.example.com/shop/remoteEntry.js',
       remoteEntryType: 'global',
       getPublicPath: "return 'https://cdn.example.com/shop/';",
@@ -77,6 +78,10 @@ describe('@module-federation/sdk projectModuleInfo helpers', () => {
     expect(slimDefault.consumerList).toBeUndefined();
     expect(slimDefault.shared).toBeUndefined();
     expect(slimDefault.serviceBaseUrl).toBe('https://shop.example.com');
+    expect(slimDefault.serviceForwardHeaders).toEqual([
+      'x-tenant-id',
+      'x-locale',
+    ]);
     expect(slimDefault.modules).toEqual([
       {
         moduleName: 'App',

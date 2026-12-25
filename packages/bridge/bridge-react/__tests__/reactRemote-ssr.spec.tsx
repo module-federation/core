@@ -641,7 +641,7 @@ describe('Bridge streaming SSR host integration', () => {
     await shell;
     controller.abort(new Error('request cancelled'));
     react.abort();
-    expect(await result).not.toContain('"type":"html"');
+    await expect(result).rejects.toThrow('request cancelled');
     release();
     await new Promise((resolve) => setImmediate(resolve));
     expect(factory).not.toHaveBeenCalled();

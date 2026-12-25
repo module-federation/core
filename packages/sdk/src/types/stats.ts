@@ -53,6 +53,8 @@ export interface BasicStatsMetaData {
   ssrRemoteEntry?: ResourceInfo;
   /** Absolute HTTP service base, independent of the static asset publicPath. */
   serviceBaseUrl?: string;
+  /** Incoming headers requested by the producer for Service renders. */
+  serviceForwardHeaders?: string[];
   types?: MetaDataTypes;
   type: string;
   pluginVersion?: string;

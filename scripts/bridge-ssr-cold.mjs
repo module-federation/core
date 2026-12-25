@@ -110,15 +110,9 @@ if (args[0] !== '--probe') {
   const start = performance.now();
   const [
     { createReactRemote },
-    { BridgeSSRContext },
-    { createBridgeSSRController },
+    { BridgeSSRContext, createBridgeSSRController },
     { createBridgeComponent },
-  ] = await Promise.all([
-    load('./base'),
-    load('./ssr'),
-    load('./ssr-node'),
-    load('./server'),
-  ]);
+  ] = await Promise.all([load('./base'), load('./ssr'), load('./server')]);
   const React = require('react');
   const { renderToPipeableStream } = require('react-dom/server');
   const importedAt = performance.now();

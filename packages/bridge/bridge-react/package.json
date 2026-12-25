@@ -331,26 +331,6 @@
         "default": "./dist/ssr.cjs"
       }
     },
-    "./ssr-node": {
-      "import": {
-        "types": "./dist/ssr-node.d.mts",
-        "default": "./dist/ssr-node.mjs"
-      },
-      "require": {
-        "types": "./dist/ssr-node.d.ts",
-        "default": "./dist/ssr-node.cjs"
-      }
-    },
-    "./ssr-edge": {
-      "import": {
-        "types": "./dist/ssr-edge.d.mts",
-        "default": "./dist/ssr-edge.mjs"
-      },
-      "require": {
-        "types": "./dist/ssr-edge.d.ts",
-        "default": "./dist/ssr-edge.cjs"
-      }
-    },
     "./server": {
       "workerd": {
         "import": {
@@ -515,12 +495,6 @@
       ],
       "ssr": [
         "./dist/ssr.d.ts"
-      ],
-      "ssr-node": [
-        "./dist/ssr-node.d.ts"
-      ],
-      "ssr-edge": [
-        "./dist/ssr-edge.d.ts"
       ],
       "server": [
         "./dist/server.d.ts"

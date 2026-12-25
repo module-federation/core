@@ -87,6 +87,7 @@ export function moduleInfoFingerprint(
     'ssrPublicPath',
     'getPublicPath',
     'serviceBaseUrl',
+    'serviceForwardHeaders',
     'remotesInfo',
   ];
   const picked: Record<string, unknown> = Object.fromEntries(

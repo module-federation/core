@@ -164,7 +164,7 @@ That leaves the third trap—**preventing server code leakage at build time and 
 />
 
 - **Compile-time dual split**: A single exposed `./ProductList.tsx` compiles into two distinct artifacts—a server bundle wrapping the real async Server Component (with full DB and secret access), and a tiny browser shell that references the module **strictly via `import type`**. Zero bytes of server implementation ever enter the browser dependency graph.
-- **Pure WinterTC & defensive Edge quotas**: To run identically on Cloudflare Workers, Deno Deploy, and Node.js, `/ssr-edge`, `/service-edge`, `/server-edge`, and `/rsc-server` use pure Web `Request`, `Response`, `ReadableStream`, and `Uint8Array` APIs with zero `node:*` or `Buffer` dependencies. When host and producer both run on Edge Workers, injecting a custom `fetch` / `resolveFetch` (such as Cloudflare Service Bindings) turns cross-app rendering into a **zero-public-hop internal call**. Every client request enforces `redirect: 'manual'` (rejecting `3xx` responses so private `serviceHeaders` never leak across redirects), bounds frames to 2 MiB and stream buffers to 4 MiB, and automatically tightens response cache defaults inside 128 MiB Edge isolates to **`64 entries / 4 MiB / 512 KiB`** (compared to `128 / 32 MiB / 1 MiB` on Node.js).
+- **Pure WinterTC & defensive Edge quotas**: To run identically on Cloudflare Workers, Deno Deploy, and Node.js, `/ssr`, `/service-edge`, `/server-edge`, and `/rsc-server` use pure Web `Request`, `Response`, `ReadableStream`, and `Uint8Array` APIs with zero `node:*` or `Buffer` dependencies. When host and producer both run on Edge Workers, injecting a custom `fetch` / `resolveFetch` (such as Cloudflare Service Bindings) turns cross-app rendering into a **zero-public-hop internal call**. Every client request enforces `redirect: 'manual'` (rejecting `3xx` responses so private `serviceHeaders` never leak across redirects), bounds frames to 2 MiB and stream buffers to 4 MiB, and automatically tightens response cache defaults inside 128 MiB Edge isolates to **`64 entries / 4 MiB / 512 KiB`** (compared to `128 / 32 MiB / 1 MiB` on Node.js).
 
 ## Using RSC Service Apps in MCP Apps and New UI Surfaces
 
@@ -224,7 +224,7 @@ import bridgeServicePlugin from '@module-federation/bridge-react/service-runtime
 import {
   BridgeSSRContext,
   createBridgeSSRController,
-} from '@module-federation/bridge-react/ssr-edge';
+} from '@module-federation/bridge-react/ssr';
 
 // Optional: inject Edge Service Bindings via bridgeServicePlugin's resolveFetch
 const runtime = createInstance({

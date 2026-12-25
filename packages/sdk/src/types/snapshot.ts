@@ -43,6 +43,8 @@ interface BasicModuleInfo {
 export interface BasicProviderModuleInfo extends BasicModuleInfo {
   /** Absolute HTTP service base copied from the selected manifest/deployment. */
   serviceBaseUrl?: string;
+  /** Incoming headers requested by the producer for Service renders. */
+  serviceForwardHeaders?: string[];
   remoteEntry: string;
   remoteEntryType: RemoteEntryType;
   // ssrRemoteEntry/ssrRemoteEntryType only appear while manifest has serveSideRemoteEntry field
@@ -142,6 +144,8 @@ export interface SlimBasicModuleInfo {
 
 export interface SlimProviderModuleInfo extends SlimBasicModuleInfo {
   serviceBaseUrl?: string;
+  /** Incoming headers requested by the producer for Service renders. */
+  serviceForwardHeaders?: string[];
   remoteEntry: string;
   remoteEntryType?: RemoteEntryType;
   ssrRemoteEntry?: string;

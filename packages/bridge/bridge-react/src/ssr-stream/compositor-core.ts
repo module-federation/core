@@ -20,9 +20,10 @@ import {
 } from './protocol';
 
 export interface BridgeSSRControllerOptions {
-  request: Request;
+  request?: Request;
+  signal?: AbortSignal;
   nonce?: string;
-  shellEndMarker: string;
+  shellEndMarker?: string;
   identifierPrefix: string;
   timeoutMs?: number;
   /** Retain original producer tasks after cancellation until they settle. */
@@ -118,9 +119,9 @@ export function createBridgeSSRSession(
   options: BridgeSSRControllerOptions,
   platform: BridgeServerPlatform,
 ) {
-  if (!options.shellEndMarker || !options.identifierPrefix) {
+  if (options.shellEndMarker === '' || !options.identifierPrefix) {
     throw Error(
-      'Bridge SSR requires a Host shell marker and identifier prefix',
+      'Bridge SSR requires an identifier prefix and a nonempty shell marker when provided',
     );
   }
   const timeoutMs = options.timeoutMs ?? 30000;
@@ -130,10 +131,19 @@ export function createBridgeSSRSession(
   const normalizeBridgeSSR = createNormalizeBridgeSSR(platform);
   const jobs = new Map<string, BridgeSSRJob>();
   let stopped = false;
+  let stopReason: unknown;
   let started = false;
   let startJob: ((id: string, job: BridgeSSRJob) => void) | undefined;
   let onAbortTransport: ((reason?: unknown) => void) | undefined;
-  const headers = Object.fromEntries(options.request.headers.entries());
+  const headers =
+    options.request && Object.fromEntries(options.request.headers.entries());
+  const signals = [
+    ...new Set(
+      [options.request?.signal, options.signal].filter(
+        (signal): signal is AbortSignal => Boolean(signal),
+      ),
+    ),
+  ];
 
   const context: BridgeSSRContextValue = {
     reserve(id) {
@@ -153,11 +163,6 @@ export function createBridgeSSRSession(
         () => controller.abort(Error('Bridge SSR timed out')),
         timeoutMs,
       );
-      const fromRequest = () => controller.abort(options.request.signal.reason);
-      options.request.signal.addEventListener('abort', fromRequest, {
-        once: true,
-      });
-      if (options.request.signal.aborted) fromRequest();
       let session: BridgeSSRMessageResult | undefined;
       const abortSession = () => session?.abort(signal.reason);
       signal.addEventListener('abort', abortSession, { once: true });
@@ -191,7 +196,7 @@ export function createBridgeSSRSession(
           ...value.params,
           instanceId: id,
           identifierPrefix: prefix,
-          url: options.request.url,
+          url: options.request?.url ?? 'http://localhost/',
           headers,
           nonce: options.nonce,
           signal,
@@ -214,7 +219,6 @@ export function createBridgeSSRSession(
         ready,
         clear() {
           clearTimeout(timer);
-          options.request.signal.removeEventListener('abort', fromRequest);
           signal.removeEventListener('abort', abortSession);
         },
       };
@@ -231,21 +235,27 @@ export function createBridgeSSRSession(
     },
   };
 
+  const detachRequestAbort = () => {
+    for (const signal of signals)
+      signal.removeEventListener('abort', abortRequest);
+  };
   const abort = (reason: unknown = Error('Bridge SSR request aborted')) => {
     if (stopped) return;
     stopped = true;
-    options.request.signal.removeEventListener('abort', abortRequest);
+    stopReason = reason;
+    detachRequestAbort();
     for (const job of jobs.values()) {
       job.controller.abort(reason);
       job.clear();
     }
+    jobs.clear();
     onAbortTransport?.(reason);
   };
-  const abortRequest = () => abort(options.request.signal.reason);
-  options.request.signal.addEventListener('abort', abortRequest, {
-    once: true,
-  });
-  if (options.request.signal.aborted) abortRequest();
+  const abortRequest = () =>
+    abort(signals.find((signal) => signal.aborted)?.reason);
+  for (const signal of signals)
+    signal.addEventListener('abort', abortRequest, { once: true });
+  if (signals.some((signal) => signal.aborted)) abortRequest();
 
   const getBootstrap = () => {
     // Unknown preparations are not expected Bridge sessions. Late discoveries
@@ -286,7 +296,7 @@ export function createBridgeSSRSession(
     onFatal: (error: Error) => void;
     onAbort: (reason?: unknown) => void;
   }) => {
-    if (stopped) throw Error('Bridge SSR request is closed');
+    if (stopped) throw stopReason ?? Error('Bridge SSR request is closed');
     if (started) throw Error('Bridge SSR can compose a Host stream only once');
     started = true;
     onAbortTransport = transport.onAbort;
@@ -374,11 +384,8 @@ export function createBridgeSSRSession(
 
   const finish = () => {
     stopped = true;
-    options.request.signal.removeEventListener('abort', abortRequest);
-  };
-
-  const detachRequestAbort = () => {
-    options.request.signal.removeEventListener('abort', abortRequest);
+    jobs.clear();
+    detachRequestAbort();
   };
 
   return {

@@ -1,12 +1,9 @@
 import { describe, expect, it, rstest } from '@rstest/core';
-import { PassThrough } from 'node:stream';
-import { once } from 'node:events';
 import { createWorkTracker, tick } from './__tests__/harness';
 import {
   createBridgeSSRController,
   type BridgeSSRControllerOptions,
-} from '../ssr-node';
-import { createBridgeSSRController as createWebBridgeSSRController } from './compositor.server';
+} from '../ssr';
 import type {
   BridgeProviderInstance,
   BridgeSSRMessage,
@@ -75,19 +72,50 @@ function producer() {
     },
   };
 }
-function collect(
-  controller: ReturnType<typeof setup>,
-  input = new PassThrough(),
-) {
-  const output = controller.processStream(input);
-  let html = '';
-  output.on('data', (chunk: Buffer) => {
-    html += chunk.toString();
+function collect(controller: ReturnType<typeof setup>) {
+  const encoder = new TextEncoder();
+  const decoder = new TextDecoder();
+  let inputController!: ReadableStreamDefaultController<Uint8Array>;
+  let inputCancelled = false;
+  const inputStream = new ReadableStream<Uint8Array>({
+    start(c) {
+      inputController = c;
+    },
+    cancel() {
+      inputCancelled = true;
+    },
   });
+  const output = controller.processReadableStream(inputStream);
+  const reader = output.getReader();
+  let html = '';
+  const done = (async () => {
+    try {
+      while (true) {
+        const next = await reader.read();
+        if (next.done) break;
+        html += decoder.decode(next.value, { stream: true });
+      }
+      html += decoder.decode();
+    } finally {
+      reader.releaseLock();
+    }
+  })();
   return {
-    input,
+    input: {
+      write(text: string) {
+        inputController.enqueue(encoder.encode(text));
+      },
+      end(text?: string) {
+        if (text) inputController.enqueue(encoder.encode(text));
+        inputController.close();
+      },
+      get cancelled() {
+        return inputCancelled;
+      },
+    },
     output,
-    done: once(output, 'end'),
+    reader,
+    done,
     get html() {
       return html;
     },
@@ -289,12 +317,12 @@ describe('request-scoped Bridge composition', () => {
     const live = collect(controller);
     live.input.write('<div id="a"></div><div id="b"></div>' + marker);
     await tick();
-    const closed = once(live.output, 'close');
-    live.output.destroy();
-    await closed;
+    await live.reader.cancel(Error('Host response closed'));
+    await live.done.catch(() => {});
+    await tick();
     expect(a.aborts).toBeGreaterThan(0);
     expect(b.aborts).toBeGreaterThan(0);
-    expect(live.input.destroyed).toBe(true);
+    expect(live.input.cancelled).toBe(true);
   });
 
   it('closes the response and preparations when the request signal is cancelled', async () => {
@@ -304,12 +332,11 @@ describe('request-scoped Bridge composition', () => {
     const waiting = pending.wait(new Promise<never>(() => {}));
     const live = collect(controller);
     live.input.write('<main>Host</main>' + marker);
-    const closed = once(live.output, 'close');
     const reason = Error('navigation cancelled');
     request.abort(reason);
-    await closed;
+    await expect(live.done).rejects.toBe(reason);
     await expect(waiting).rejects.toBe(reason);
-    expect(live.input.destroyed).toBe(true);
+    expect(live.input.cancelled).toBe(true);
     expect(live.html).not.toContain('"type":"done"');
   });
 
@@ -351,7 +378,7 @@ describe('request-scoped Bridge composition', () => {
   });
 
   it('composes Web ReadableStreams directly without node:stream via processReadableStream', async () => {
-    const controller = createWebBridgeSSRController({
+    const controller = createBridgeSSRController({
       request: new Request('https://host.example/edge/detail/7', {
         headers: { 'accept-language': 'zh-CN' },
       }),
@@ -400,7 +427,7 @@ describe('request-scoped Bridge composition', () => {
   });
 
   it('aborts upstream input and producers when processReadableStream reader cancels', async () => {
-    const controller = createWebBridgeSSRController({
+    const controller = createBridgeSSRController({
       request: new Request('https://host.example/edge/cancel'),
       shellEndMarker: marker,
       identifierPrefix: 'edge-host-',
@@ -428,5 +455,335 @@ describe('request-scoped Bridge composition', () => {
     await tick();
     expect(remote.aborts).toBeGreaterThan(0);
     expect(inputCancelled).toBe(true);
+  });
+});
+
+describe('standard Bridge SSR TransformStream', () => {
+  it.each([1, 2, 3, 512])(
+    'holds the document tail across %i-byte slices',
+    async (chunkSize) => {
+      const controller = createBridgeSSRController({
+        identifierPrefix: 'host-',
+      });
+      const remote = producer();
+      controller.context.register('a', () => remote.provider, { props: {} });
+      controller.context.registerStyles('a', ['/remote.css']);
+      const bytes = new TextEncoder().encode(
+        '<HTML><HEAD><script>const test = "</head></body>";</script></HEAD><BODY><div id="a">🌿</div></BODY></HTML>',
+      );
+      const stream = new ReadableStream<Uint8Array>({
+        start(output) {
+          for (let i = 0; i < bytes.length; i += chunkSize)
+            output.enqueue(bytes.slice(i, i + chunkSize));
+          output.close();
+        },
+      });
+      const transform = controller.createTransformStream();
+      expect(transform).toBeInstanceOf(TransformStream);
+      const result = new Response(stream.pipeThrough(transform)).text();
+      await tick();
+      remote.html('<p>remote-frame</p>');
+      remote.end();
+      const html = await result;
+      expect(html).toContain('const test = "</head></body>";');
+      expect(html.indexOf('/remote.css')).toBeLessThan(html.indexOf('</HEAD>'));
+      expect(html).toContain('<div id="a">🌿</div>');
+      expect(html.indexOf('"type":"done"')).toBeLessThan(
+        html.indexOf('</BODY>'),
+      );
+      expect(html).toMatch(/<\/BODY><\/HTML>$/);
+    },
+  );
+
+  it('injects the bootstrap before frames when there is no head', async () => {
+    const controller = createBridgeSSRController({
+      identifierPrefix: 'host-',
+    });
+    const remote = producer();
+    controller.context.register('a', () => remote.provider, { props: {} });
+    remote.end();
+    const html = await new Response(
+      new Response('<html><body></body></html>').body!.pipeThrough(
+        controller.createTransformStream(),
+      ),
+    ).text();
+    expect(html).toContain(controller.getBootstrap());
+    expect(html.indexOf(controller.getBootstrap())).toBeLessThan(
+      html.indexOf('"type":"done"'),
+    );
+  });
+
+  it('supports the external bootstrap in marker mode', async () => {
+    const controller = createBridgeSSRController({
+      identifierPrefix: 'host-',
+      shellEndMarker: marker,
+    });
+    const remote = producer();
+    controller.context.register('a', () => remote.provider, { props: {} });
+    remote.end();
+    const html = await new Response(
+      new Response(`<main></main>${marker}`).body!.pipeThrough(
+        controller.createTransformStream(),
+      ),
+    ).text();
+    expect(html).toMatch(/^<main><\/main>/);
+    expect(html).toContain(marker);
+    expect(html).not.toContain(controller.getBootstrap());
+    expect(html).toContain('"type":"done"');
+  });
+
+  it('propagates Request abort to every running provider and the host stream', async () => {
+    const controller = new AbortController();
+    const ssr = createBridgeSSRController({
+      identifierPrefix: 'host-',
+      request: new Request('https://host.test/', { signal: controller.signal }),
+    });
+    const remotes = [producer(), producer()];
+    remotes.forEach((remote, index) =>
+      ssr.context.register(String(index), () => remote.provider, { props: {} }),
+    );
+    const cancel = rstest.fn();
+    const result = new Response(
+      new ReadableStream<Uint8Array>({ cancel }).pipeThrough(
+        ssr.createTransformStream(),
+      ),
+    ).text();
+    const failure = expect(result).rejects.toThrow('gone');
+    await tick();
+    controller.abort(Error('gone'));
+    await failure;
+    await tick();
+    for (const remote of remotes) {
+      expect(remote.aborts).toBe(1);
+      expect(remote.request?.signal.aborted).toBe(true);
+    }
+    expect(cancel).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([1, 3, 4096])(
+    'skips rawtext/RCDATA containers (iframe, textarea, title, style, xmp, noembed, noframes) and respects tag-name boundaries across %i-byte slices',
+    async (chunkSize) => {
+      const controller = createBridgeSSRController({
+        identifierPrefix: 'host-',
+      });
+      const remote = producer();
+      controller.context.register('a', () => remote.provider, { props: {} });
+      const markup =
+        '<html><head><TITLE>Fake </HEAD></BODY></TITLE><STYLE>/* </styled></body> */</STYLE></head>' +
+        '<body><IFRAME src="https://embed.test">fallback </head></body></html></iframe-fake></IFRAME>' +
+        '<textarea></body></html></textarea><xmp></body></xmp><noembed></body></noembed><noframes></body></noframes>' +
+        '<styled><div id="a">host</div></styled></body></html>';
+      const bytes = new TextEncoder().encode(markup);
+      const stream = new ReadableStream<Uint8Array>({
+        start(output) {
+          for (let i = 0; i < bytes.length; i += chunkSize)
+            output.enqueue(bytes.slice(i, i + chunkSize));
+          output.close();
+        },
+      });
+      const result = new Response(
+        stream.pipeThrough(controller.createTransformStream()),
+      ).text();
+      await tick();
+      remote.html('<p>iframe-safe-frame</p>');
+      remote.end();
+      const html = await result;
+      expect(html).toContain(
+        '<IFRAME src="https://embed.test">fallback </head></body></html></iframe-fake></IFRAME>',
+      );
+      expect(html.indexOf('</IFRAME>')).toBeLessThan(
+        html.indexOf('iframe-safe-frame'),
+      );
+      expect(html.indexOf('</styled>')).toBeLessThan(
+        html.indexOf('iframe-safe-frame'),
+      );
+      expect(html.indexOf('"type":"done"')).toBeLessThan(
+        html.lastIndexOf('</body>'),
+      );
+      expect(html).toMatch(/<\/body><\/html>$/);
+    },
+  );
+
+  it.each([1, 3, 4096])(
+    'holds top-level </html> when </body> is omitted across %i-byte slices',
+    async (chunkSize) => {
+      const controller = createBridgeSSRController({
+        identifierPrefix: 'host-',
+      });
+      const remote = producer();
+      controller.context.register('a', () => remote.provider, { props: {} });
+      const bytes = new TextEncoder().encode(
+        '<html><main><div id="a">no-body</div></main></html>',
+      );
+      const stream = new ReadableStream<Uint8Array>({
+        start(output) {
+          for (let i = 0; i < bytes.length; i += chunkSize)
+            output.enqueue(bytes.slice(i, i + chunkSize));
+          output.close();
+        },
+      });
+      const result = new Response(
+        stream.pipeThrough(controller.createTransformStream()),
+      ).text();
+      await tick();
+      remote.html('<p>html-tail-frame</p>');
+      remote.end();
+      const html = await result;
+      const bootIdx = html.indexOf(controller.getBootstrap());
+      const frameIdx = html.indexOf('html-tail-frame');
+      const doneIdx = html.indexOf('"type":"done"');
+      const htmlEndIdx = html.lastIndexOf('</html>');
+      expect(bootIdx).toBeGreaterThan(-1);
+      expect(bootIdx).toBeLessThan(frameIdx);
+      expect(frameIdx).toBeLessThan(doneIdx);
+      expect(doneIdx).toBeLessThan(htmlEndIdx);
+      expect(html).toMatch(/<\/html>$/);
+    },
+  );
+
+  it('streams a single-chunk closed >3 MiB inline script while rejecting an unclosed >3 MiB script', async () => {
+    const controller = createBridgeSSRController({
+      identifierPrefix: 'host-',
+    });
+    const remote = producer();
+    controller.context.register('a', () => remote.provider, { props: {} });
+    remote.end();
+    const largePayload = 'a'.repeat(3 * 1024 * 1024 + 4096);
+    const closedDoc = `<html><head></head><body><script>const big="${largePayload}";</script><div id="a"></div></body></html>`;
+    const html = await new Response(
+      new Response(closedDoc).body!.pipeThrough(
+        controller.createTransformStream(),
+      ),
+    ).text();
+    expect(html).toContain(largePayload.slice(0, 64));
+    expect(html).toContain('"type":"done"');
+    expect(html).toMatch(/<\/body><\/html>$/);
+
+    const overflowController = createBridgeSSRController({
+      identifierPrefix: 'host-',
+    });
+    const chunkA = new TextEncoder().encode(
+      `<html><body><script>const x="${'b'.repeat(2 * 1024 * 1024)}`,
+    );
+    const chunkB = new TextEncoder().encode('c'.repeat(2 * 1024 * 1024));
+    const chunkC = new TextEncoder().encode('";</script></body></html>');
+    const overflowStream = new ReadableStream<Uint8Array>({
+      start(output) {
+        output.enqueue(chunkA);
+        output.enqueue(chunkB);
+        output.enqueue(chunkC);
+        output.close();
+      },
+    });
+    await expect(
+      new Response(
+        overflowStream.pipeThrough(overflowController.createTransformStream()),
+      ).text(),
+    ).rejects.toThrow('Bridge document buffer exceeds limit');
+  });
+
+  it.each([1, 2, 3, 7, 4096])(
+    'handles self-closing rawtext tags inside <svg>/<math> foreign namespaces across %i-byte slices',
+    async (chunkSize) => {
+      const markup =
+        '<html><head><title>Doc</title></head><body>' +
+        '<svg-icon><svg viewBox="0 0 24 24" data-hint="a>b"><title/><style/><script/><path d="M0 0"/></svg></svg-icon>' +
+        '<SVG viewBox="0 0 10 10"><TITLE>Icon </body></TITLE><g><svg><title id="nested"/></svg></g></SVG>' +
+        '<math><style/><title/></math>' +
+        '<svg viewBox="0 0 8 8" data-gt=">"/>' +
+        '<title>Fake </head></body></title>' +
+        '<div id="a">host</div></body></html>';
+      const bytes = new TextEncoder().encode(markup);
+      const makeStream = () =>
+        new ReadableStream<Uint8Array>({
+          start(output) {
+            for (let i = 0; i < bytes.length; i += chunkSize)
+              output.enqueue(bytes.slice(i, i + chunkSize));
+            output.close();
+          },
+        });
+
+      // 1. Without remote tasks
+      const noRemoteCtrl = createBridgeSSRController({
+        identifierPrefix: 'host-',
+      });
+      const noRemoteHtml = await new Response(
+        makeStream().pipeThrough(noRemoteCtrl.createTransformStream()),
+      ).text();
+      expect(noRemoteHtml).toContain('<title/><style/><script/>');
+      expect(noRemoteHtml).toContain('<TITLE>Icon </body></TITLE>');
+      expect(noRemoteHtml).toContain('<math><style/><title/></math>');
+      expect(noRemoteHtml).toContain('<title>Fake </head></body></title>');
+      expect(noRemoteHtml).toMatch(/<\/body><\/html>$/);
+
+      // 2. With an active remote task
+      const withRemoteCtrl = createBridgeSSRController({
+        identifierPrefix: 'host-',
+      });
+      const remote = producer();
+      withRemoteCtrl.context.register('a', () => remote.provider, {
+        props: {},
+      });
+      const result = new Response(
+        makeStream().pipeThrough(withRemoteCtrl.createTransformStream()),
+      ).text();
+      await tick();
+      remote.html('<p>svg-safe-remote</p>');
+      remote.end();
+      const withRemoteHtml = await result;
+      expect(withRemoteHtml).toContain('<title/><style/><script/>');
+      expect(withRemoteHtml.indexOf('svg-safe-remote')).toBeGreaterThan(
+        withRemoteHtml.indexOf('<div id="a">host</div>'),
+      );
+      expect(withRemoteHtml.indexOf('"type":"done"')).toBeLessThan(
+        withRemoteHtml.lastIndexOf('</body>'),
+      );
+      expect(withRemoteHtml).toMatch(/<\/body><\/html>$/);
+    },
+  );
+
+  it('handles explicit cross-chunk splits inside <svg><title/></svg> and still rejects unclosed HTML <title/> outside foreign namespaces', async () => {
+    const encoder = new TextEncoder();
+    const parts = [
+      '<html><head></head><body><sv',
+      'g viewBox="0 0 16 16"><ti',
+      'tle/',
+      '></s',
+      'vg><svg/><title>Real HTML Title</title><div id="a">ok</div></body></html>',
+    ];
+    const controller = createBridgeSSRController({
+      identifierPrefix: 'host-',
+    });
+    const remote = producer();
+    controller.context.register('a', () => remote.provider, { props: {} });
+    remote.html('<span>split-ok</span>');
+    remote.end();
+    const stream = new ReadableStream<Uint8Array>({
+      start(output) {
+        for (const part of parts) output.enqueue(encoder.encode(part));
+        output.close();
+      },
+    });
+    const html = await new Response(
+      stream.pipeThrough(controller.createTransformStream()),
+    ).text();
+    expect(html).toContain('<svg viewBox="0 0 16 16"><title/></svg>');
+    expect(html).toContain('<svg/><title>Real HTML Title</title>');
+    expect(html).toContain('split-ok');
+    expect(html.indexOf('"type":"done"')).toBeLessThan(
+      html.lastIndexOf('</body>'),
+    );
+
+    // After self-closing <svg/>, we are back in HTML namespace, so <title/> is NOT self-closing.
+    const invalidCtrl = createBridgeSSRController({
+      identifierPrefix: 'host-',
+    });
+    await expect(
+      new Response(
+        new Response(
+          '<html><body><svg/><title/></body></html>',
+        ).body!.pipeThrough(invalidCtrl.createTransformStream()),
+      ).text(),
+    ).rejects.toThrow('Incomplete raw text in Bridge document');
   });
 });

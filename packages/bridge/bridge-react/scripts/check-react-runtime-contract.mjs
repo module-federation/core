@@ -72,8 +72,7 @@ try {
           major >= 18
             ? `
         export {createBridgeComponent as createServerBridgeComponent} from ${runtimeEntry('./server', 'node')};
-        export {BridgeSSRContext} from ${runtimeEntry('./ssr', 'node')};
-        export {createBridgeSSRController} from ${runtimeEntry('./ssr-node', 'node')};`
+        export {BridgeSSRContext, createBridgeSSRController} from ${runtimeEntry('./ssr', 'node')};`
             : ''
         }
       `,

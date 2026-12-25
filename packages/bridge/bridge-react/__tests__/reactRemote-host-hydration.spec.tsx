@@ -1,6 +1,6 @@
 /** @jest-environment node */
 import React from 'react';
-import { PassThrough } from 'node:stream';
+import { PassThrough, Readable } from 'node:stream';
 import { JSDOM } from 'jsdom';
 import { hydrateRoot, type Root } from 'react-dom/client';
 import { renderToPipeableStream, renderToString } from 'react-dom/server.node';
@@ -8,8 +8,7 @@ import { createReactRemote } from '../src/reactRemote';
 import { createReactRemote as createServerReactRemote } from '../src/reactRemote.node';
 import { createBridgeComponent as createServerBridgeComponent } from '../src/server';
 import { createBridgeComponent } from '../src/v18';
-import { BridgeSSRContext } from '../src/ssr';
-import { createBridgeSSRController } from '../src/ssr-node';
+import { BridgeSSRContext, createBridgeSSRController } from '../src/ssr';
 import { remoteRuntime, tick } from './helpers';
 import { loadServiceClient } from '../src/service/client';
 import { registerBridgeServiceIngress } from '../src/service/config';
@@ -101,13 +100,11 @@ it.each([false, true])(
       onError: serverErrors,
     });
     const input = new PassThrough();
-    const response = new Promise<string>((resolve, reject) => {
-      let html = '';
-      const output = controller.processStream(input);
-      output.on('data', (chunk) => (html += chunk.toString()));
-      output.on('end', () => resolve(html));
-      output.on('error', reject);
-    });
+    const response = new Response(
+      (Readable.toWeb(input) as ReadableStream<Uint8Array>).pipeThrough(
+        controller.createTransformStream(),
+      ),
+    ).text();
     const render = renderToPipeableStream(
       <BridgeSSRContext.Provider value={controller.context}>
         <Host Remote={ServerRemote} />

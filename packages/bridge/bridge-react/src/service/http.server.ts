@@ -27,6 +27,7 @@ import {
   deferred,
   limits,
   requiredSerializedMessageField,
+  throwIfAborted,
   validateStylesheets,
   validateServiceRequest,
   type Frame,
@@ -400,7 +401,7 @@ export function createBridgeServiceHandlerForPlatform(
       }
       const cors = evaluateCorsRequest(request, corsPolicy);
       if (corsPolicy && request.method === 'OPTIONS') {
-        request.signal.throwIfAborted();
+        throwIfAborted(request.signal);
         if (!cors.allowed) {
           return new Response('Invalid Bridge service CORS origin', {
             status: 403,
@@ -437,7 +438,7 @@ export function createBridgeServiceHandlerForPlatform(
         }
         authorizeCacheScope = authOutcome.cacheScope;
       }
-      request.signal.throwIfAborted();
+      throwIfAborted(request.signal);
       if (request.method !== 'POST')
         return new Response('Method not allowed', {
           status: 405,
@@ -467,10 +468,10 @@ export function createBridgeServiceHandlerForPlatform(
         };
         request.signal.addEventListener('abort', abortBody, { once: true });
         try {
-          request.signal.throwIfAborted();
+          throwIfAborted(request.signal);
           while (true) {
             const next = await reader.read();
-            request.signal.throwIfAborted();
+            throwIfAborted(request.signal);
             if (next.done) break;
             size += next.value.byteLength;
             if (size > bound.frame)
@@ -492,7 +493,7 @@ export function createBridgeServiceHandlerForPlatform(
           throw new Error('Invalid Bridge service request.');
         validateServiceRequest(input.request);
       } catch {
-        request.signal.throwIfAborted();
+        throwIfAborted(request.signal);
         return new Response('Invalid Bridge service request', {
           status: 400,
           headers: corsHeaders,
@@ -533,12 +534,12 @@ export function createBridgeServiceHandlerForPlatform(
         request,
       );
       if (invalid) return withCorsHeaders(invalid, corsHeaders);
-      request.signal.throwIfAborted();
+      throwIfAborted(request.signal);
       const buildVersion =
         typeof options.buildVersion === 'function'
           ? await options.buildVersion('')
           : options.buildVersion;
-      request.signal.throwIfAborted();
+      throwIfAborted(request.signal);
       if (!buildVersion)
         throw Error('Service deployment has no build identity.');
       // Keep all render inputs, including instance identity, headers and nonce.

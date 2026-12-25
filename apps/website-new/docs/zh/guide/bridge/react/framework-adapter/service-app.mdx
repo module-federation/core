@@ -160,7 +160,7 @@ bridgeServicePlugin({
 在 Cloudflare Workers 等纯 WinterTC 边缘运行时中（无 `node:*`、`Buffer`、`eval` / `vm`），使用专用 Edge 子路径入口并配合 `fetch` / `resolveFetch` 接入 Service Binding 或 Workers for Platforms：
 
 - **构建裁剪**：在 Rspack / Enhanced MF 插件配置中设置 `experiments.optimization.target: 'webworker'`，自动移除 Node `eval` / `vm` 入口加载代码，同时保留非浏览器服务端语义。
-- **零 Node 依赖子路径**：服务端合流使用 `@module-federation/bridge-react/ssr-edge`（调用 `controller.processReadableStream(readableStream)`），Service 端点与插件使用 `@module-federation/bridge-react/service-edge`，生产者入口使用 `@module-federation/bridge-react/server-edge`（或依赖打包器自动匹配 `workerd` / `worker` / `edge-light` 条件导出）。
+- **零 Node 依赖子路径**：服务端合流使用 `@module-federation/bridge-react/ssr`（调用 `controller.createTransformStream()` / `controller.processReadableStream(readableStream)`），Service 端点与插件使用 `@module-federation/bridge-react/service-edge`，生产者入口使用 `@module-federation/bridge-react/server-edge`（或依赖打包器自动匹配 `workerd` / `worker` / `edge-light` 条件导出）。
 - **自定义传输（`fetch` 与 `resolveFetch`）**：`bridgeServicePlugin` 支持按模块 ID、容器名、全局通配 `'*'` 或顶层默认项注入自定义 `fetch` 或按请求动态解析的 `resolveFetch`（同时适用于 Node 与 Edge）：
 
 ```ts title="framework/runtime/service.edge.ts"
