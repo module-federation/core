@@ -547,15 +547,29 @@ describe('WinterTC Service ingress', () => {
   });
 
   it('applies timeoutMs and client abort during async snapshot resolution and enforces default 30s timeout with zero config', async () => {
-    // 1. Hung resolveSnapshot times out at per-remote / options timeoutMs with 504.
+    // 1. Hung resolveSnapshot receives the request composite AbortSignal and times out at timeoutMs with 504.
     const neverFetch = rstest.fn();
+    let markTimeoutEntered!: () => void;
+    const timeoutEntered = new Promise<void>((resolve) => {
+      markTimeoutEntered = resolve;
+    });
+    let timeoutSignal: AbortSignal | undefined;
     const hungResolveHandler = setup({
       fetch: neverFetch,
       timeoutMs: 25,
-      resolveSnapshot: () => new Promise<never>(() => {}),
+      resolveSnapshot: (_id, _remote, context) => {
+        timeoutSignal = context.signal;
+        markTimeoutEntered();
+        return new Promise<never>(() => {});
+      },
     });
-    const hungResolveRes = await hungResolveHandler(post('weather', 'weather'));
+    const pendingTimeout = hungResolveHandler(post('weather', 'weather'));
+    await timeoutEntered;
+    expect(timeoutSignal).toBeDefined();
+    expect(timeoutSignal!.aborted).toBe(false);
+    const hungResolveRes = await pendingTimeout;
     expect(hungResolveRes.status).toBe(504);
+    expect(timeoutSignal!.aborted).toBe(true);
     expect(neverFetch).not.toHaveBeenCalled();
 
     // 2. Per-remote policy.timeoutMs also governs hung instance.remoteHandler.getRemoteModuleAndOptions.
@@ -577,12 +591,21 @@ describe('WinterTC Service ingress', () => {
     expect(hungInstanceRes.status).toBe(504);
     expect(neverFetch).not.toHaveBeenCalled();
 
-    // 3. Client abort during hung snapshot resolution exits immediately with client abort reason.
+    // 3. Client abort AFTER entering hung snapshot resolution propagates AbortSignal and exits immediately.
     const clientAbort = new AbortController();
+    let markAbortEntered!: () => void;
+    const abortEntered = new Promise<void>((resolve) => {
+      markAbortEntered = resolve;
+    });
+    let abortSignal: AbortSignal | undefined;
     const abortResolveHandler = setup({
       fetch: neverFetch,
       timeoutMs: 5000,
-      resolveSnapshot: () => new Promise<never>(() => {}),
+      resolveSnapshot: (_id, _remote, context) => {
+        abortSignal = context.signal;
+        markAbortEntered();
+        return new Promise<never>(() => {});
+      },
     });
     const pendingAbort = abortResolveHandler(
       post(
@@ -592,10 +615,14 @@ describe('WinterTC Service ingress', () => {
         clientAbort.signal,
       ),
     );
+    await abortEntered;
+    expect(abortSignal).toBeDefined();
+    expect(abortSignal!.aborted).toBe(false);
     clientAbort.abort(Error('client-aborted-during-snapshot'));
     await expect(pendingAbort).rejects.toThrow(
       'client-aborted-during-snapshot',
     );
+    expect(abortSignal!.aborted).toBe(true);
     expect(neverFetch).not.toHaveBeenCalled();
 
     // 4. Zero-config (no timeoutMs passed) defaults to 30_000ms and aborts hung snapshot/fetch with 504.

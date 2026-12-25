@@ -43,6 +43,7 @@ export interface BridgeServiceProxyOptions {
   resolveSnapshot?: (
     id: string,
     remote: ServiceProxyRemote,
+    context: { signal: AbortSignal },
   ) => Promise<{
     remoteSnapshot?: Snapshot;
     expose?: string;
@@ -293,7 +294,11 @@ export function createBridgeServiceProxyHandler(
         id === match.name ? '.' : `./${id.slice(match.name.length + 1)}`;
       const resolved = options.resolveSnapshot
         ? await raceWithSignal(
-            Promise.resolve(options.resolveSnapshot(id, match.remote)),
+            Promise.resolve(
+              options.resolveSnapshot(id, match.remote, {
+                signal: upstreamSignal,
+              }),
+            ),
             upstreamSignal,
           )
         : options.instance
