@@ -393,6 +393,9 @@ function resolveExecutableEntryUrls(
   entry: Record<string, unknown>,
   parsedKey?: ParsedModuleInfoKey,
 ): string[] {
+  if (typeof entry['getPublicPath'] === 'string' && entry['getPublicPath']) {
+    return [];
+  }
   const urls: string[] = [];
   const add = (url: string | undefined) => {
     if (url && !urls.includes(url)) {
@@ -432,34 +435,38 @@ function resolveExecutableEntryUrls(
     ) {
       return joinPublicPathUrl(ssrPublicPath, relPath);
     }
-    if (publicPath !== undefined) {
-      if (publicPath === 'auto' || publicPath === '') {
-        return versionBase
-          ? joinPublicPathUrl(versionBase, relPath)
-          : undefined;
-      }
-      if (URL_LIKE_PATTERN.test(publicPath)) {
-        return joinPublicPathUrl(publicPath, relPath);
-      }
+    if (
+      publicPath === undefined ||
+      publicPath === 'auto' ||
+      publicPath === ''
+    ) {
+      return versionBase ? joinPublicPathUrl(versionBase, relPath) : undefined;
+    }
+    if (URL_LIKE_PATTERN.test(publicPath)) {
+      return joinPublicPathUrl(publicPath, relPath);
     }
     return undefined;
   };
 
-  const remoteEntry = entry['remoteEntry'];
-  if (
-    typeof remoteEntry === 'string' &&
-    remoteEntry &&
-    !isManifestUrl(remoteEntry)
-  ) {
+  const remoteEntry =
+    typeof entry['remoteEntry'] === 'string' && entry['remoteEntry']
+      ? entry['remoteEntry']
+      : undefined;
+  const ssrRemoteEntry =
+    typeof entry['ssrRemoteEntry'] === 'string' && entry['ssrRemoteEntry']
+      ? entry['ssrRemoteEntry']
+      : undefined;
+
+  if (remoteEntry && !isManifestUrl(remoteEntry)) {
     add(resolveRelative(remoteEntry, false));
+    if (!ssrRemoteEntry) {
+      // In Node SSR without a dedicated ssrRemoteEntry, runtime-core reuses remoteEntry
+      // resolved against ssrPublicPath (via SDK's getResourceUrl).
+      add(resolveRelative(remoteEntry, true));
+    }
   }
 
-  const ssrRemoteEntry = entry['ssrRemoteEntry'];
-  if (
-    typeof ssrRemoteEntry === 'string' &&
-    ssrRemoteEntry &&
-    !isManifestUrl(ssrRemoteEntry)
-  ) {
+  if (ssrRemoteEntry && !isManifestUrl(ssrRemoteEntry)) {
     add(resolveRelative(ssrRemoteEntry, true));
   }
 

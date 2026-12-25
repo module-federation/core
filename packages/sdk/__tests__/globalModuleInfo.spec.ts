@@ -1324,6 +1324,120 @@ describe('mergeGlobalModuleInfo', () => {
     expect(cdnBMissing[`shop:${cdnAManifest}`]).toBeUndefined();
   });
 
+  it('matches snapshots that override ssrPublicPath without a dedicated ssrRemoteEntry', () => {
+    const manifestUrl = 'https://cdn.example.com/shop/mf-manifest.json';
+    const shopSnapshot = {
+      name: 'shop',
+      version: manifestUrl,
+      remoteEntry: 'entry.js',
+      publicPath: 'https://cdn.example.com/shop/',
+      ssrPublicPath: 'https://internal.example.com/',
+      remotesInfo: {},
+    };
+    // In Node SSR without `ssrRemoteEntry`, runtime-core calls `getResourceUrl(snapshot, snapshot.remoteEntry)`,
+    // which resolves `remoteEntry` against `ssrPublicPath` -> `https://internal.example.com/entry.js`.
+    const nodeEntryUrl = 'https://internal.example.com/entry.js';
+
+    const extracted = getLoadedGlobalModuleInfo({
+      federationGlobal: {
+        moduleInfo: {
+          host: {
+            remotesInfo: {
+              shop: { matchedVersion: manifestUrl },
+            },
+          },
+          [`shop:${manifestUrl}`]: shopSnapshot,
+        },
+        __INSTANCES__: [
+          {
+            name: 'host',
+            moduleCache: new Map([
+              [
+                'shop',
+                {
+                  remoteInfo: {
+                    name: 'shop',
+                    version: manifestUrl,
+                    entry: nodeEntryUrl,
+                  },
+                },
+              ],
+            ]),
+          },
+        ],
+      },
+      instanceNames: ['host'],
+      remoteNames: ['shop'],
+    });
+
+    expect(extracted[`shop:${manifestUrl}`]).toEqual(shopSnapshot);
+    expect(
+      (extracted['host'] as Record<string, unknown>)['remotesInfo'],
+    ).toEqual({
+      shop: { matchedVersion: manifestUrl },
+    });
+
+    // Distinguishes two deployments with the same buildVersion & remoteEntry but different ssrPublicPath
+    const manifestA = 'https://cdn-a.example.com/mf-manifest.json';
+    const manifestB = 'https://cdn-b.example.com/mf-manifest.json';
+    const extractedB = getLoadedGlobalModuleInfo({
+      federationGlobal: {
+        moduleInfo: {
+          host: {
+            remotesInfo: {
+              shop: { matchedVersion: manifestA },
+            },
+          },
+          [`shop:${manifestA}`]: {
+            name: 'shop',
+            version: manifestA,
+            buildVersion: '1.0.0',
+            remoteEntry: 'entry.js',
+            publicPath: 'https://cdn-a.example.com/',
+            ssrPublicPath: 'https://internal-a.example.com/',
+            remotesInfo: {},
+          },
+          [`shop:${manifestB}`]: {
+            name: 'shop',
+            version: manifestB,
+            buildVersion: '1.0.0',
+            remoteEntry: 'entry.js',
+            publicPath: 'https://cdn-b.example.com/',
+            ssrPublicPath: 'https://internal-b.example.com/',
+            remotesInfo: {},
+          },
+        },
+        __INSTANCES__: [
+          {
+            name: 'host',
+            moduleCache: new Map([
+              [
+                'shop',
+                {
+                  remoteInfo: {
+                    name: 'shop',
+                    entry: 'https://internal-b.example.com/entry.js',
+                    buildVersion: '1.0.0',
+                  },
+                },
+              ],
+            ]),
+          },
+        ],
+      },
+      instanceNames: ['host'],
+      remoteNames: ['shop'],
+    });
+
+    expect(extractedB[`shop:${manifestB}`]).toBeDefined();
+    expect(extractedB[`shop:${manifestA}`]).toBeUndefined();
+    expect(
+      (extractedB['host'] as Record<string, unknown>)['remotesInfo'],
+    ).toEqual({
+      shop: { matchedVersion: manifestB },
+    });
+  });
+
   it('does not leak unrelated cached remotes from a versioned producer-host when remoteNames is set', () => {
     const fed: FederationGlobalLike = {
       moduleInfo: {
