@@ -43,6 +43,7 @@ import {
   composeRemoteRequestId,
   matchRemoteWithNameAndExpose,
   optionsToMFContext,
+  throwIfAborted,
   logger,
 } from '../utils';
 import { DEFAULT_REMOTE_TYPE, DEFAULT_SCOPE } from '../constant';
@@ -577,7 +578,7 @@ export class RemoteHandler {
   }> {
     const { host } = this;
     const { id, signal } = options;
-    signal?.throwIfAborted();
+    throwIfAborted(signal);
     let loadRemoteArgs;
 
     try {
@@ -643,7 +644,7 @@ export class RemoteHandler {
       remoteInfo,
       origin: host,
     });
-    signal?.throwIfAborted();
+    throwIfAborted(signal);
     const matchInfo =
       await host.sharedHandler.hooks.lifecycle.afterResolve.emit({
         id: idRes,
@@ -653,7 +654,7 @@ export class RemoteHandler {
         remoteInfo,
         ...(signal ? { signal } : {}),
       });
-    signal?.throwIfAborted();
+    throwIfAborted(signal);
 
     const { remote, expose } = matchInfo;
     assert(

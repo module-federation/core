@@ -136,3 +136,70 @@ it('retains a shared manifest load for an ordinary caller without a signal', asy
     fallback.mockRestore();
   }
 });
+
+it('handles AbortSignal polyfills without throwIfAborted when loading manifests', async () => {
+  const remote = {
+    name: 'polyfill-signal-remote',
+    entry: 'https://example.test/polyfill-signal-manifest.json',
+  };
+  const fetchSpy = rs.spyOn(globalThis, 'fetch').mockResolvedValue(
+    new Response(
+      JSON.stringify({
+        metaData: {
+          name: remote.name,
+          globalName: remote.name,
+          publicPath: 'https://example.test/',
+          remoteEntry: { name: 'entry.js', path: '', type: 'global' },
+          buildInfo: { buildVersion: 'polyfill-v1' },
+        },
+        exposes: [],
+        shared: [],
+        remotes: [],
+      }),
+    ),
+  );
+  const host = new ModuleFederation({ name: 'polyfill-signal-host' });
+  try {
+    const nonAbortedPolyfill = {
+      aborted: false,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    } as unknown as AbortSignal;
+    await expect(
+      host.snapshotHandler.loadRemoteSnapshotInfo({
+        moduleInfo: remote,
+        signal: nonAbortedPolyfill,
+      }),
+    ).resolves.toMatchObject({
+      remoteSnapshot: { buildVersion: 'polyfill-v1' },
+    });
+
+    const abortedNoReason = {
+      aborted: true,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    } as unknown as AbortSignal;
+    await expect(
+      host.snapshotHandler.loadRemoteSnapshotInfo({
+        moduleInfo: remote,
+        signal: abortedNoReason,
+      }),
+    ).rejects.toMatchObject({ name: 'AbortError' });
+
+    const customReason = new Error('polyfill abort reason');
+    const abortedWithReason = {
+      aborted: true,
+      reason: customReason,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    } as unknown as AbortSignal;
+    await expect(
+      host.snapshotHandler.loadRemoteSnapshotInfo({
+        moduleInfo: remote,
+        signal: abortedWithReason,
+      }),
+    ).rejects.toBe(customReason);
+  } finally {
+    fetchSpy.mockRestore();
+  }
+});

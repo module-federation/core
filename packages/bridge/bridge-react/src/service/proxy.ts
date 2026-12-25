@@ -12,6 +12,8 @@ import {
   BUFFER_HEADER,
   CONTENT_TYPE,
   DEFAULT_FRAME_BYTES,
+  getAbortReason,
+  throwIfAborted,
   validateServiceRequest,
 } from './protocol';
 
@@ -76,7 +78,7 @@ async function readEnvelope(request: Request) {
   try {
     let length = 0;
     while (true) {
-      request.signal.throwIfAborted();
+      throwIfAborted(request.signal);
       const part = await reader.read();
       if (part.done) break;
       length += part.value.byteLength;
@@ -84,7 +86,7 @@ async function readEnvelope(request: Request) {
         throw Error('Service body exceeds limit');
       chunks.push(decoder.decode(part.value, { stream: true }));
     }
-    request.signal.throwIfAborted();
+    throwIfAborted(request.signal);
     const input = JSON.parse(chunks.join('') + decoder.decode());
     if (input?.protocol !== BRIDGE_PRODUCER_PROTOCOL)
       throw Error('Invalid Service protocol');
@@ -239,7 +241,7 @@ export function createBridgeServiceProxyHandler(
       if (!origins.includes(new URL(input.url).origin))
         throw Error('Page URL mismatch');
     } catch {
-      request.signal.throwIfAborted();
+      throwIfAborted(request.signal);
       return reply(400, 'Invalid Service module or page URL');
     }
 
@@ -278,7 +280,7 @@ export function createBridgeServiceProxyHandler(
       request.signal.addEventListener('abort', onClientAbort, { once: true });
       if (request.signal.aborted) {
         onClientAbort();
-        throw request.signal.reason;
+        throw getAbortReason(request.signal);
       }
       timer = setTimeout(() => {
         timer = undefined;
@@ -314,7 +316,7 @@ export function createBridgeServiceProxyHandler(
               )
             ).remoteMatchInfo
           : undefined;
-      upstreamSignal.throwIfAborted();
+      throwIfAborted(upstreamSignal);
       const snapshot =
         resolved?.remoteSnapshot ?? snapshotsByName.get(match.remote.name);
       const resolvedExpose = resolved?.expose ?? expose;
@@ -375,7 +377,7 @@ export function createBridgeServiceProxyHandler(
             upstreamSignal,
           )
         : undefined;
-      upstreamSignal.throwIfAborted();
+      throwIfAborted(upstreamSignal);
       const { signal, ...body } = info;
       const headers = new Headers({
         ...forwarded,

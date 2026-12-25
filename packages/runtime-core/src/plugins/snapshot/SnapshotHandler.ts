@@ -18,6 +18,8 @@ import {
   error,
   optionsToMFContext,
   getRemoteInfo,
+  getAbortReason,
+  throwIfAborted,
 } from '../../utils';
 import {
   getGlobalSnapshot,
@@ -76,7 +78,7 @@ type ManifestWaiter = (
 ) => void;
 type ManifestLoad = Promise<ModuleInfo> & {
   [manifestLoadState]?: {
-    controller: AbortController;
+    controller?: AbortController;
     waiters: Set<ManifestWaiter>;
     retained: boolean;
   };
@@ -179,7 +181,7 @@ export class SnapshotHandler {
         globalSnapshot: GlobalModuleInfo;
       }>
     | never {
-    signal?.throwIfAborted();
+    throwIfAborted(signal);
     const { options } = this.HostInstance;
 
     await this.hooks.lifecycle.beforeLoadRemoteSnapshot.emit({
@@ -188,7 +190,7 @@ export class SnapshotHandler {
       origin: this.HostInstance,
     });
 
-    signal?.throwIfAborted();
+    throwIfAborted(signal);
     let hostSnapshot = getGlobalSnapshotInfoByModuleInfo({
       name: options.name,
       version: options.version,
@@ -234,7 +236,7 @@ export class SnapshotHandler {
       globalSnapshot,
     });
 
-    signal?.throwIfAborted();
+    throwIfAborted(signal);
     let mSnapshot;
     let gSnapshot;
     // global snapshot includes manifest or module info includes manifest
@@ -251,7 +253,7 @@ export class SnapshotHandler {
           { initiator, id: id || moduleInfo.name },
           signal,
         );
-        signal?.throwIfAborted();
+        throwIfAborted(signal);
         // eslint-disable-next-line @typescript-eslint/no-shadow
         const globalSnapshotRes = setGlobalSnapshotInfoByModuleInfo(
           {
@@ -284,7 +286,7 @@ export class SnapshotHandler {
           { initiator, id: id || moduleInfo.name },
           signal,
         );
-        signal?.throwIfAborted();
+        throwIfAborted(signal);
         // eslint-disable-next-line @typescript-eslint/no-shadow
         const globalSnapshotRes = setGlobalSnapshotInfoByModuleInfo(
           moduleInfo,
@@ -340,7 +342,7 @@ export class SnapshotHandler {
     signal?: AbortSignal,
   ): Promise<Manifest> {
     const getManifest = async (): Promise<Manifest> => {
-      signal?.throwIfAborted();
+      throwIfAborted(signal);
       const remoteInfo = getRemoteInfo(moduleInfo);
       let manifestJson: Manifest | undefined =
         this.manifestCache.get(manifestUrl);
@@ -368,8 +370,8 @@ export class SnapshotHandler {
       let recovered = false;
 
       try {
-        signal?.throwIfAborted();
-        const init: RequestInit = { signal };
+        throwIfAborted(signal);
+        const init: RequestInit = signal ? { signal } : {};
         let res = await this.loaderHook.lifecycle.fetch.emit(
           manifestUrl,
           init,
@@ -382,14 +384,14 @@ export class SnapshotHandler {
               }
             : undefined,
         );
-        signal?.throwIfAborted();
+        throwIfAborted(signal);
         if (!res || !(res instanceof Response)) {
           res = await fetch(manifestUrl, init);
         }
         response = res;
         manifestJson = (await res.json()) as Manifest;
       } catch (err) {
-        signal?.throwIfAborted();
+        throwIfAborted(signal);
         loadError = err;
         manifestJson =
           (await this.HostInstance.remoteHandler.hooks.lifecycle.errorLoadRemote.emit(
@@ -427,7 +429,7 @@ export class SnapshotHandler {
         recovered = true;
       }
 
-      signal?.throwIfAborted();
+      throwIfAborted(signal);
       const missingRequiredFields = [
         !manifestJson.metaData && 'metaData',
         !manifestJson.exposes && 'exposes',
@@ -478,7 +480,7 @@ export class SnapshotHandler {
         );
       }
 
-      signal?.throwIfAborted();
+      throwIfAborted(signal);
       this.manifestCache.set(manifestUrl, manifestJson);
       return manifestJson;
     };
@@ -495,15 +497,15 @@ export class SnapshotHandler {
     },
     signal?: AbortSignal,
   ): Promise<ModuleInfo> {
-    signal?.throwIfAborted();
-    const asyncLoadProcess = async (loadSignal: AbortSignal) => {
+    throwIfAborted(signal);
+    const asyncLoadProcess = async (loadSignal?: AbortSignal) => {
       const manifestJson = await this.getManifestJson(
         manifestUrl,
         moduleInfo,
         resourceOptions,
         loadSignal,
       );
-      loadSignal.throwIfAborted();
+      throwIfAborted(loadSignal);
       const remoteSnapshot = generateSnapshotFromManifest(manifestJson, {
         version: manifestUrl,
       });
@@ -517,20 +519,20 @@ export class SnapshotHandler {
           manifestUrl,
           from: 'manifest',
         });
-      loadSignal.throwIfAborted();
+      throwIfAborted(loadSignal);
       return remoteSnapshotRes;
     };
 
     let load: ManifestLoad = this.manifestLoading[manifestUrl];
     if (!load) {
-      const controller = new AbortController();
+      const controller = signal ? new AbortController() : undefined;
       const created: ManifestLoad = Promise.resolve().then(() =>
-        asyncLoadProcess(controller.signal),
+        asyncLoadProcess(controller?.signal),
       );
       const state = {
         controller,
         waiters: new Set<ManifestWaiter>(),
-        retained: false,
+        retained: !signal,
       };
       created[manifestLoadState] = state;
       const settle = (result: Parameters<ManifestWaiter>[0]) => {
@@ -561,13 +563,14 @@ export class SnapshotHandler {
     return new Promise((resolve, reject) => {
       const onAbort = () => {
         state.waiters.delete(finish);
+        const reason = getAbortReason(signal);
         if (!state.retained && state.waiters.size === 0) {
           if (this.manifestLoading[manifestUrl] === load) {
             delete this.manifestLoading[manifestUrl];
           }
-          state.controller.abort(signal.reason);
+          state.controller?.abort(reason);
         }
-        reject(signal.reason);
+        reject(reason);
       };
       const finish: ManifestWaiter = (result) => {
         signal.removeEventListener('abort', onAbort);
