@@ -1,4 +1,9 @@
-const credentials = new Set(['cookie', 'authorization', 'proxy-authorization']);
+const credentials = new Set([
+  'cookie',
+  'authorization',
+  'proxy-authorization',
+  'x-api-key',
+]);
 const excluded = new Set([
   'connection',
   'keep-alive',
@@ -19,7 +24,15 @@ const excluded = new Set([
   'x-mf-bridge-buffer-bytes',
   'forwarded',
 ]);
-const token = /^[!#$%&'*+.^_`|~\w-]+$/;
+const token = /^[!#$%&'+.^_`|~\w-]+$/;
+
+function isSafeForwardPrefix(pattern: string): boolean {
+  if (!pattern.endsWith('*')) return false;
+  const prefix = pattern.slice(0, -1);
+  if (!prefix || prefix.includes('*') || !token.test(prefix)) return false;
+  if (prefix === 'x' || prefix === 'x-') return false;
+  return true;
+}
 
 /** The producer can request business headers, but only the consumer can opt in to credentials. */
 export function selectBridgeServiceForwardHeaders(
@@ -48,8 +61,7 @@ export function selectBridgeServiceForwardHeaders(
         names.some(
           (pattern) =>
             pattern === name ||
-            (pattern.endsWith('*') &&
-              token.test(pattern.slice(0, -1)) &&
+            (isSafeForwardPrefix(pattern) &&
               name.startsWith(pattern.slice(0, -1))),
         ),
     ),

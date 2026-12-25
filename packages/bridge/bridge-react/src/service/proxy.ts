@@ -49,6 +49,7 @@ export interface BridgeServiceProxyOptions {
   }>;
   services?: BridgeServices | (() => BridgeServices);
   serviceOrigin?: string;
+  timeoutMs?: number;
   fetch?: typeof fetch;
 }
 
@@ -103,6 +104,45 @@ const reply = (status: number, message: string) =>
     headers: { 'cache-control': 'no-store' },
   });
 
+function raceWithSignal<T>(
+  promise: Promise<T>,
+  signal: AbortSignal,
+  onLateResolve?: (value: T) => void,
+): Promise<T> {
+  if (signal.aborted) {
+    void promise.then(
+      (value) => onLateResolve?.(value),
+      () => {},
+    );
+    return Promise.reject(signal.reason);
+  }
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => {
+      void promise.then(
+        (value) => onLateResolve?.(value),
+        () => {},
+      );
+      reject(signal.reason);
+    };
+    signal.addEventListener('abort', onAbort, { once: true });
+    promise.then(
+      (value) => {
+        signal.removeEventListener('abort', onAbort);
+        if (signal.aborted) {
+          onLateResolve?.(value);
+          reject(signal.reason);
+        } else {
+          resolve(value);
+        }
+      },
+      (error) => {
+        signal.removeEventListener('abort', onAbort);
+        reject(error);
+      },
+    );
+  });
+}
+
 /** Same-origin, server-side Service ingress. Only the bounded JSON request is parsed;
  * upstream NDJSON / Flight bytes are passed through without decoding or buffering. */
 export function createBridgeServiceProxyHandler(
@@ -155,35 +195,14 @@ export function createBridgeServiceProxyHandler(
       return reply(403, 'Invalid Service request origin');
     }
 
-    const global =
-      options.moduleInfo ??
-      (!options.instance && !options.remotes
-        ? (
-            globalThis as {
-              __FEDERATION__?: { moduleInfo?: SlimGlobalModuleInfo };
-            }
-          ).__FEDERATION__?.moduleInfo
-        : undefined);
-    const snapshots = (typeof global === 'function' ? global() : global) ?? {};
-    const snapshotsByName = new Map<string, Snapshot>();
-    for (const [key, snapshot] of Object.entries(snapshots)) {
-      if (!hasServiceModules(snapshot)) continue;
-      const name = key.split(':')[0];
-      if (key === name || !snapshotsByName.has(name))
-        snapshotsByName.set(name, snapshot);
-      else if (!Object.hasOwn(snapshots, name))
-        snapshotsByName.set(name, undefined);
-    }
-    const remotes = [
-      ...(typeof options.remotes === 'function'
-        ? options.remotes()
-        : (options.remotes ?? [])),
-      ...(options.instance?.options.remotes ?? []),
-      ...Array.from(snapshotsByName.keys(), (name) => ({
-        name,
-        alias: undefined,
-      })),
-    ];
+    const remotes =
+      options.remotes !== undefined
+        ? typeof options.remotes === 'function'
+          ? options.remotes()
+          : options.remotes
+        : options.instance
+          ? options.instance.options.remotes
+          : [];
     const match = remotes
       .flatMap((remote) =>
         [remote.name, remote.alias].flatMap((name) =>
@@ -194,6 +213,20 @@ export function createBridgeServiceProxyHandler(
       )
       .sort((a, b) => b.name.length - a.name.length)[0];
     if (!match) return reply(400, 'Unconfigured Service remote');
+
+    const snapshots =
+      (typeof options.moduleInfo === 'function'
+        ? options.moduleInfo()
+        : options.moduleInfo) ?? {};
+    const snapshotsByName = new Map<string, Snapshot>();
+    for (const [key, snapshot] of Object.entries(snapshots)) {
+      if (!hasServiceModules(snapshot)) continue;
+      const name = key.split(':')[0];
+      if (key === name || !snapshotsByName.has(name))
+        snapshotsByName.set(name, snapshot);
+      else if (!Object.hasOwn(snapshots, name))
+        snapshotsByName.set(name, undefined);
+    }
 
     let input;
     try {
@@ -206,6 +239,20 @@ export function createBridgeServiceProxyHandler(
       request.signal.throwIfAborted();
       return reply(400, 'Invalid Service module or page URL');
     }
+
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let onClientAbort: (() => void) | undefined;
+    let timedOut = false;
+    const cleanup = () => {
+      if (timer !== undefined) {
+        clearTimeout(timer);
+        timer = undefined;
+      }
+      if (onClientAbort) {
+        request.signal.removeEventListener('abort', onClientAbort);
+        onClientAbort = undefined;
+      }
+    };
 
     try {
       const expose =
@@ -245,6 +292,10 @@ export function createBridgeServiceProxyHandler(
           ? options.services()
           : options.services;
       const policy = resolveBridgeServiceBinding(services, id, match.remote);
+      const allowedHeaders =
+        policy.allowForwardHeaders !== undefined
+          ? policy.allowForwardHeaders
+          : options.allowForwardHeaders;
       const forwarded = selectBridgeServiceForwardHeaders(
         request.headers,
         [
@@ -253,29 +304,64 @@ export function createBridgeServiceProxyHandler(
             : []),
           ...(policy.forwardHeaders ?? []),
         ],
-        [
-          ...(options.allowForwardHeaders ?? []),
-          ...(policy.allowForwardHeaders ?? []),
-        ],
+        allowedHeaders,
       );
+      const timeoutMs = policy.timeoutMs ?? options.timeoutMs;
+      if (
+        timeoutMs !== undefined &&
+        (!Number.isFinite(timeoutMs) || timeoutMs <= 0)
+      ) {
+        throw Error('Service timeout must be positive');
+      }
+      const upstreamController =
+        timeoutMs !== undefined ? new AbortController() : undefined;
+      let activeStreamError: ((reason: unknown) => void) | undefined;
+      if (upstreamController && timeoutMs !== undefined) {
+        onClientAbort = () => {
+          cleanup();
+          upstreamController.abort(request.signal.reason);
+          activeStreamError?.(request.signal.reason);
+        };
+        request.signal.addEventListener('abort', onClientAbort, { once: true });
+        if (request.signal.aborted) {
+          onClientAbort();
+          throw request.signal.reason;
+        }
+        timer = setTimeout(() => {
+          timer = undefined;
+          timedOut = true;
+          const timeoutError = Error('Service request timed out');
+          cleanup();
+          upstreamController.abort(timeoutError);
+          activeStreamError?.(timeoutError);
+        }, timeoutMs);
+      }
+      const upstreamSignal = upstreamController?.signal ?? request.signal;
       const info = {
         ...input,
         moduleName: policy.moduleName,
         headers: forwarded,
-        signal: request.signal,
+        signal: upstreamSignal,
       };
       const url = overrideBridgeServiceOrigin(
         declared,
         policy.serviceOrigin ?? serviceOrigin,
       );
-      const customFetch = await policy.resolveFetch?.({
-        id,
-        remoteName: match.remote.name,
-        expose: resolvedExpose,
-        url,
-        request: info,
-      });
-      request.signal.throwIfAborted();
+      const customFetch = policy.resolveFetch
+        ? await raceWithSignal(
+            Promise.resolve(
+              policy.resolveFetch({
+                id,
+                remoteName: match.remote.name,
+                expose: resolvedExpose,
+                url,
+                request: info,
+              }),
+            ),
+            upstreamSignal,
+          )
+        : undefined;
+      upstreamSignal.throwIfAborted();
       const { signal, ...body } = info;
       const headers = new Headers({
         ...forwarded,
@@ -290,7 +376,7 @@ export function createBridgeServiceProxyHandler(
         Number.isSafeInteger(Number(buffer))
       )
         headers.set(BUFFER_HEADER, buffer);
-      const upstream = await (
+      const fetchPromise = (
         customFetch ??
         policy.fetch ??
         options.fetch ??
@@ -305,10 +391,16 @@ export function createBridgeServiceProxyHandler(
           request: body,
         }),
       });
+      const upstream = upstreamController
+        ? await raceWithSignal(fetchPromise, upstreamSignal, (late) => {
+            void late.body?.cancel(upstreamSignal.reason).catch(() => {});
+          })
+        : await fetchPromise;
       if (
         upstream.type === 'opaqueredirect' ||
         (upstream.status >= 300 && upstream.status < 400)
       ) {
+        cleanup();
         void upstream.body?.cancel().catch(() => {});
         return reply(502, 'Service redirects are not allowed');
       }
@@ -318,6 +410,7 @@ export function createBridgeServiceProxyHandler(
         .trim()
         .toLowerCase();
       if (type !== CONTENT_TYPE && type !== 'text/x-component') {
+        cleanup();
         void upstream.body?.cancel().catch(() => {});
         return reply(
           upstream.status >= 400 ? upstream.status : 502,
@@ -338,12 +431,103 @@ export function createBridgeServiceProxyHandler(
         if (value !== null && !hop?.includes(name))
           responseHeaders.set(name, value);
       }
-      return new Response(upstream.body, {
+      if (!upstreamController || !upstream.body) {
+        cleanup();
+        return new Response(upstream.body, {
+          status: upstream.status,
+          headers: responseHeaders,
+        });
+      }
+      if (request.signal.aborted) {
+        cleanup();
+        void upstream.body.cancel(request.signal.reason).catch(() => {});
+        throw request.signal.reason;
+      }
+      if (timedOut) {
+        cleanup();
+        void upstream.body.cancel(upstreamSignal.reason).catch(() => {});
+        return reply(504, 'Service request timed out');
+      }
+      const reader = upstream.body.getReader();
+      let streamSettled = false;
+      let streamController!: ReadableStreamDefaultController<Uint8Array>;
+      const releaseReader = () => {
+        try {
+          reader.releaseLock();
+        } catch {
+          // Reader already released or has an active cancel/read.
+        }
+      };
+      const failStream = (reason: unknown) => {
+        if (streamSettled) return;
+        streamSettled = true;
+        activeStreamError = undefined;
+        cleanup();
+        try {
+          streamController.error(reason);
+        } catch {
+          // Output stream already errored or closed.
+        }
+        void reader
+          .cancel(reason)
+          .catch(() => {})
+          .finally(releaseReader);
+      };
+      activeStreamError = failStream;
+      const proxiedBody = new ReadableStream<Uint8Array>({
+        start(controller) {
+          streamController = controller;
+          if (upstreamSignal.aborted) {
+            failStream(upstreamSignal.reason);
+          }
+        },
+        async pull(controller) {
+          if (streamSettled) return;
+          try {
+            const next = await reader.read();
+            if (streamSettled) return;
+            if (next.done) {
+              streamSettled = true;
+              activeStreamError = undefined;
+              cleanup();
+              releaseReader();
+              controller.close();
+              return;
+            }
+            controller.enqueue(next.value);
+          } catch (error) {
+            failStream(
+              request.signal.aborted
+                ? request.signal.reason
+                : timedOut
+                  ? upstreamSignal.reason
+                  : error,
+            );
+          }
+        },
+        async cancel(reason) {
+          if (streamSettled) return;
+          streamSettled = true;
+          activeStreamError = undefined;
+          cleanup();
+          upstreamController.abort(reason);
+          try {
+            await reader.cancel(reason);
+          } catch {
+            // Ignore upstream cancellation failures.
+          } finally {
+            releaseReader();
+          }
+        },
+      });
+      return new Response(proxiedBody, {
         status: upstream.status,
         headers: responseHeaders,
       });
-    } catch (error) {
+    } catch {
+      cleanup();
       if (request.signal.aborted) throw request.signal.reason;
+      if (timedOut) return reply(504, 'Service request timed out');
       return reply(502, 'Service request failed');
     }
   };

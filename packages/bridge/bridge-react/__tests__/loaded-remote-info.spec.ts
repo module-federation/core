@@ -343,23 +343,78 @@ describe('loaded remote provenance', () => {
     },
   );
 
-  it('shares provenance state across dual-package module copies via Symbol.for store', async () => {
+  it('shares provenance across distinct isolated module copies via public APIs and clears on dispose', async () => {
+    let copyA!: typeof import('../src/remote/provenance');
+    let copyB!: typeof import('../src/remote/provenance');
+    let servicePluginCopyA!: typeof import('../src/service/runtime-plugin.node').default;
+    jest.isolateModules(() => {
+      copyA = require('../src/remote/provenance');
+      servicePluginCopyA =
+        require('../src/service/runtime-plugin.node').default;
+    });
+    jest.isolateModules(() => {
+      copyB = require('../src/remote/provenance');
+    });
+    expect(copyA).not.toBe(copyB);
+    expect(copyA.getBridgeLoadedRemoteInfo).not.toBe(
+      copyB.getBridgeLoadedRemoteInfo,
+    );
+
     const Component = () => null;
     const raw = Object.freeze({ default: Component });
-    const { instance } = fixture({ './Card': raw });
+    const name = `dual_copy_${++sequence}`;
+    const instance = new ModuleFederation({
+      name: `${name}_host`,
+      inBrowser: false,
+      shareStrategy: 'loaded-first',
+      remotes: [
+        { name, alias: 'shop', entry: `https://${name}.test/entry.js` },
+      ],
+      plugins: [
+        servicePluginCopyA(),
+        {
+          name: 'dual-copy-fixture',
+          afterResolve: (args) => ({
+            ...args,
+            remoteSnapshot: {
+              version: 'v1',
+              modules: [
+                {
+                  modulePath: './Card',
+                  moduleName: 'Card',
+                  render: 'component',
+                },
+              ],
+            } as ModuleInfo,
+          }),
+          loadEntry: () => ({
+            init() {},
+            get: async () => () => raw,
+          }),
+        },
+      ],
+    });
+
     await instance.loadRemote('shop/Card');
-    const store = (globalThis as Record<PropertyKey, unknown>)[
-      Symbol.for('module-federation/bridge-provenance-store')
-    ] as
-      | WeakMap<
-          ModuleFederation,
-          { records: WeakMap<object, Map<string, unknown>> }
-        >
-      | undefined;
-    expect(store).toBeInstanceOf(WeakMap);
-    expect(store?.get(instance)?.records.get(Component)?.size).toBe(1);
+
+    // Copy B (isolated consumer copy) resolves the exact remote/expose identity via public APIs.
+    expect(copyB.hasBridgeProvenance(instance)).toBe(true);
+    const resolvedByB = copyB.getBridgeLoadedRemoteInfo(instance, Component);
+    expect(resolvedByB).toMatchObject({
+      id: 'shop/Card',
+      recovered: false,
+      isModule: false,
+    });
+    expect(resolvedByB?.remoteMatchInfo?.expose).toBe('./Card');
+    expect(resolvedByB?.remoteMatchInfo?.remote.name).toBe(name);
+
+    // Instance disposal clears provenance for all module copies.
+    await helpers.dispose.notifyDispose(instance);
     expect(
-      getBridgeLoadedRemoteInfo(instance, Component)?.remoteMatchInfo?.expose,
-    ).toBe('./Card');
+      copyB.getBridgeLoadedRemoteInfo(instance, Component),
+    ).toBeUndefined();
+    expect(
+      copyA.getBridgeLoadedRemoteInfo(instance, Component),
+    ).toBeUndefined();
   });
 });

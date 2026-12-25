@@ -532,4 +532,126 @@ describe('standard Bridge SSR TransformStream', () => {
     }
     expect(cancel).toHaveBeenCalledTimes(1);
   });
+
+  it.each([1, 3, 4096])(
+    'skips rawtext/RCDATA containers (iframe, textarea, title, style, xmp, noembed, noframes) and respects tag-name boundaries across %i-byte slices',
+    async (chunkSize) => {
+      const controller = createWebBridgeSSRController({
+        identifierPrefix: 'host-',
+      });
+      const remote = producer();
+      controller.context.register('a', () => remote.provider, { props: {} });
+      const markup =
+        '<html><head><TITLE>Fake </HEAD></BODY></TITLE><STYLE>/* </styled></body> */</STYLE></head>' +
+        '<body><IFRAME src="https://embed.test">fallback </head></body></html></iframe-fake></IFRAME>' +
+        '<textarea></body></html></textarea><xmp></body></xmp><noembed></body></noembed><noframes></body></noframes>' +
+        '<styled><div id="a">host</div></styled></body></html>';
+      const bytes = new TextEncoder().encode(markup);
+      const stream = new ReadableStream<Uint8Array>({
+        start(output) {
+          for (let i = 0; i < bytes.length; i += chunkSize)
+            output.enqueue(bytes.slice(i, i + chunkSize));
+          output.close();
+        },
+      });
+      const result = new Response(
+        stream.pipeThrough(controller.createTransformStream()),
+      ).text();
+      await tick();
+      remote.html('<p>iframe-safe-frame</p>');
+      remote.end();
+      const html = await result;
+      expect(html).toContain(
+        '<IFRAME src="https://embed.test">fallback </head></body></html></iframe-fake></IFRAME>',
+      );
+      expect(html.indexOf('</IFRAME>')).toBeLessThan(
+        html.indexOf('iframe-safe-frame'),
+      );
+      expect(html.indexOf('</styled>')).toBeLessThan(
+        html.indexOf('iframe-safe-frame'),
+      );
+      expect(html.indexOf('"type":"done"')).toBeLessThan(
+        html.lastIndexOf('</body>'),
+      );
+      expect(html).toMatch(/<\/body><\/html>$/);
+    },
+  );
+
+  it.each([1, 3, 4096])(
+    'holds top-level </html> when </body> is omitted across %i-byte slices',
+    async (chunkSize) => {
+      const controller = createWebBridgeSSRController({
+        identifierPrefix: 'host-',
+      });
+      const remote = producer();
+      controller.context.register('a', () => remote.provider, { props: {} });
+      const bytes = new TextEncoder().encode(
+        '<html><main><div id="a">no-body</div></main></html>',
+      );
+      const stream = new ReadableStream<Uint8Array>({
+        start(output) {
+          for (let i = 0; i < bytes.length; i += chunkSize)
+            output.enqueue(bytes.slice(i, i + chunkSize));
+          output.close();
+        },
+      });
+      const result = new Response(
+        stream.pipeThrough(controller.createTransformStream()),
+      ).text();
+      await tick();
+      remote.html('<p>html-tail-frame</p>');
+      remote.end();
+      const html = await result;
+      const bootIdx = html.indexOf(controller.getBootstrap());
+      const frameIdx = html.indexOf('html-tail-frame');
+      const doneIdx = html.indexOf('"type":"done"');
+      const htmlEndIdx = html.lastIndexOf('</html>');
+      expect(bootIdx).toBeGreaterThan(-1);
+      expect(bootIdx).toBeLessThan(frameIdx);
+      expect(frameIdx).toBeLessThan(doneIdx);
+      expect(doneIdx).toBeLessThan(htmlEndIdx);
+      expect(html).toMatch(/<\/html>$/);
+    },
+  );
+
+  it('streams a single-chunk closed >3 MiB inline script while rejecting an unclosed >3 MiB script', async () => {
+    const controller = createWebBridgeSSRController({
+      identifierPrefix: 'host-',
+    });
+    const remote = producer();
+    controller.context.register('a', () => remote.provider, { props: {} });
+    remote.end();
+    const largePayload = 'a'.repeat(3 * 1024 * 1024 + 4096);
+    const closedDoc = `<html><head></head><body><script>const big="${largePayload}";</script><div id="a"></div></body></html>`;
+    const html = await new Response(
+      new Response(closedDoc).body!.pipeThrough(
+        controller.createTransformStream(),
+      ),
+    ).text();
+    expect(html).toContain(largePayload.slice(0, 64));
+    expect(html).toContain('"type":"done"');
+    expect(html).toMatch(/<\/body><\/html>$/);
+
+    const overflowController = createWebBridgeSSRController({
+      identifierPrefix: 'host-',
+    });
+    const chunkA = new TextEncoder().encode(
+      `<html><body><script>const x="${'b'.repeat(2 * 1024 * 1024)}`,
+    );
+    const chunkB = new TextEncoder().encode('c'.repeat(2 * 1024 * 1024));
+    const chunkC = new TextEncoder().encode('";</script></body></html>');
+    const overflowStream = new ReadableStream<Uint8Array>({
+      start(output) {
+        output.enqueue(chunkA);
+        output.enqueue(chunkB);
+        output.enqueue(chunkC);
+        output.close();
+      },
+    });
+    await expect(
+      new Response(
+        overflowStream.pipeThrough(overflowController.createTransformStream()),
+      ).text(),
+    ).rejects.toThrow('Bridge document buffer exceeds limit');
+  });
 });

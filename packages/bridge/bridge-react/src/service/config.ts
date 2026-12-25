@@ -215,6 +215,21 @@ export function getBridgeService(instance: ModuleFederation, id: string) {
   return resolveBridgeServiceBinding(services, id, remote, fallbackDefaults);
 }
 
+function mergePolicyLayers(
+  ...layers: Array<BridgeServicePolicy | undefined>
+): BridgeServicePolicy {
+  const merged: Record<string, unknown> = {};
+  for (const layer of layers) {
+    if (!layer) continue;
+    for (const [key, value] of Object.entries(layer)) {
+      if (value !== undefined) {
+        merged[key] = value;
+      }
+    }
+  }
+  return merged as BridgeServicePolicy;
+}
+
 export function resolveBridgeServiceBinding(
   services: BridgeServices | undefined,
   id: string,
@@ -232,9 +247,7 @@ export function resolveBridgeServiceBinding(
       services?.[id]?.serviceHeaders,
     );
     return {
-      ...fallbackDefaults,
-      ...services?.['*'],
-      ...services?.[id],
+      ...mergePolicyLayers(fallbackDefaults, services?.['*'], services?.[id]),
       ...(mergedHeaders !== undefined ? { headers: mergedHeaders } : {}),
       ...(mergedServiceHeaders !== undefined
         ? { serviceHeaders: mergedServiceHeaders }
@@ -268,13 +281,15 @@ export function resolveBridgeServiceBinding(
     services?.[id]?.serviceHeaders,
   );
   const merged = {
-    ...fallbackDefaults,
-    ...services?.['*'],
-    ...services?.[remote.name],
-    ...(remote.alias ? services?.[remote.alias] : undefined),
-    ...services?.[canonical],
-    ...services?.[alias],
-    ...services?.[id],
+    ...mergePolicyLayers(
+      fallbackDefaults,
+      services?.['*'],
+      services?.[remote.name],
+      remote.alias ? services?.[remote.alias] : undefined,
+      services?.[canonical],
+      services?.[alias],
+      services?.[id],
+    ),
     ...(mergedHeaders !== undefined ? { headers: mergedHeaders } : {}),
     ...(mergedServiceHeaders !== undefined
       ? { serviceHeaders: mergedServiceHeaders }
