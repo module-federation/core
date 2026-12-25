@@ -80,10 +80,22 @@ export function installInitialConsumes(options: InstallInitialConsumesOptions) {
     id: string | number,
     factoryGetter: () => () => unknown,
   ) => {
+    // The factory removes its own webpack cache entry, so every later
+    // __webpack_require__(id) runs it again. Since webpack 5.112 concatenated
+    // modules can require a shared module at each use, which would call
+    // loadShareSync on every access. Remember the resolved exports and reuse
+    // them instead of resolving the share again (#5371).
+    let resolved = false;
+    let resolvedExports: unknown;
     webpackRequire.m[id] = (module) => {
       // Handle scenario when module is used synchronously
       installedModules[id] = 0;
       delete webpackRequire.c[id];
+
+      if (resolved) {
+        module.exports = resolvedExports;
+        return;
+      }
 
       const factory = factoryGetter();
       if (typeof factory !== 'function') {
@@ -112,6 +124,8 @@ export function installInitialConsumes(options: InstallInitialConsumesOptions) {
         }
       }
       module.exports = result;
+      resolvedExports = result;
+      resolved = true;
     };
   };
 
