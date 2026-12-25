@@ -1,4 +1,5 @@
-import { MFModuleType, SEPARATOR } from './constant';
+import { MANIFEST_EXT, MFModuleType, SEPARATOR } from './constant';
+import { inferAutoPublicPath } from './generateSnapshotFromManifest';
 import { GlobalModuleInfo, SlimGlobalModuleInfo } from './types';
 
 const DEFAULT_TYPE_PREFIXES: readonly string[] = [
@@ -358,12 +359,120 @@ function resolveSnapshotKey(
   return undefined;
 }
 
+function isManifestUrl(value: string): boolean {
+  if (!URL_LIKE_PATTERN.test(value)) {
+    return false;
+  }
+  const clean = value.replace(/[#?].*$/, '');
+  return clean.endsWith(MANIFEST_EXT);
+}
+
+function urlsMatch(a: string, b: string): boolean {
+  if (a === b) {
+    return true;
+  }
+  // runtime-core's assignRemoteInfo prepends `https:` to protocol-relative URLs in Node.
+  if (a.startsWith('//') && (b === `https:${a}` || b === `http:${a}`)) {
+    return true;
+  }
+  if (b.startsWith('//') && (a === `https:${b}` || a === `http:${b}`)) {
+    return true;
+  }
+  return false;
+}
+
+function joinPublicPathUrl(base: string, relativePath: string): string {
+  const cleanRel = relativePath.replace(/^\.\//, '').replace(/^\/+/, '');
+  if (base.endsWith('/')) {
+    return `${base}${cleanRel}`;
+  }
+  return `${base}/${cleanRel}`;
+}
+
+function resolveExecutableEntryUrls(
+  entry: Record<string, unknown>,
+  parsedKey?: ParsedModuleInfoKey,
+): string[] {
+  const urls: string[] = [];
+  const add = (url: string | undefined) => {
+    if (url && !urls.includes(url)) {
+      urls.push(url);
+    }
+  };
+
+  const versionBase =
+    typeof entry['version'] === 'string' &&
+    URL_LIKE_PATTERN.test(entry['version'])
+      ? inferAutoPublicPath(entry['version'])
+      : parsedKey?.hasVersion &&
+          parsedKey.version &&
+          URL_LIKE_PATTERN.test(parsedKey.version)
+        ? inferAutoPublicPath(parsedKey.version)
+        : undefined;
+
+  const publicPath =
+    typeof entry['publicPath'] === 'string' ? entry['publicPath'] : undefined;
+  const ssrPublicPath =
+    typeof entry['ssrPublicPath'] === 'string'
+      ? entry['ssrPublicPath']
+      : undefined;
+
+  const resolveRelative = (
+    relPath: string,
+    preferSsrPublicPath: boolean,
+  ): string | undefined => {
+    if (URL_LIKE_PATTERN.test(relPath)) {
+      return relPath;
+    }
+    if (
+      preferSsrPublicPath &&
+      ssrPublicPath &&
+      ssrPublicPath !== 'auto' &&
+      URL_LIKE_PATTERN.test(ssrPublicPath)
+    ) {
+      return joinPublicPathUrl(ssrPublicPath, relPath);
+    }
+    if (publicPath !== undefined) {
+      if (publicPath === 'auto' || publicPath === '') {
+        return versionBase
+          ? joinPublicPathUrl(versionBase, relPath)
+          : undefined;
+      }
+      if (URL_LIKE_PATTERN.test(publicPath)) {
+        return joinPublicPathUrl(publicPath, relPath);
+      }
+    }
+    return undefined;
+  };
+
+  const remoteEntry = entry['remoteEntry'];
+  if (
+    typeof remoteEntry === 'string' &&
+    remoteEntry &&
+    !isManifestUrl(remoteEntry)
+  ) {
+    add(resolveRelative(remoteEntry, false));
+  }
+
+  const ssrRemoteEntry = entry['ssrRemoteEntry'];
+  if (
+    typeof ssrRemoteEntry === 'string' &&
+    ssrRemoteEntry &&
+    !isManifestUrl(ssrRemoteEntry)
+  ) {
+    add(resolveRelative(ssrRemoteEntry, true));
+  }
+
+  return urls;
+}
+
 function resolveKeyByBuildVersion(
   moduleInfo: Record<string, unknown>,
   index: ParsedEntryIndex,
   moduleName: string,
   buildVersion: string,
   typePrefixes?: readonly string[],
+  cacheEntry?: FederationModuleCacheEntryLike,
 ): string | undefined {
   const normalizedName = normalizeModuleName(moduleName, typePrefixes);
   for (const key of index.keys) {
@@ -372,7 +481,11 @@ function resolveKeyByBuildVersion(
       continue;
     }
     const entry = moduleInfo[key];
-    if (isPlainRecord(entry) && entry['buildVersion'] === buildVersion) {
+    if (
+      isPlainRecord(entry) &&
+      entry['buildVersion'] === buildVersion &&
+      isCompatibleWithCacheEntry(entry, cacheEntry, parsed)
+    ) {
       return key;
     }
   }
@@ -492,40 +605,76 @@ function isCompatibleWithCacheEntry(
     return false;
   }
   if (version) {
-    if (
-      typeof entry['version'] === 'string' &&
-      entry['version'] &&
-      entry['version'] !== version &&
-      entry['realVersion'] !== version
-    ) {
+    const entryVersion =
+      typeof entry['version'] === 'string' && entry['version']
+        ? entry['version']
+        : undefined;
+    const entryRealVersion =
+      typeof entry['realVersion'] === 'string' && entry['realVersion']
+        ? entry['realVersion']
+        : undefined;
+    const matchesEntryVersion = Boolean(
+      (entryVersion && urlsMatch(entryVersion, version)) ||
+      (entryRealVersion && urlsMatch(entryRealVersion, version)),
+    );
+    if (entryVersion && !matchesEntryVersion) {
       return false;
     }
     if (
       parsedKey?.hasVersion &&
       parsedKey.version &&
-      parsedKey.version !== version &&
-      entry['version'] !== version &&
-      entry['realVersion'] !== version
+      !urlsMatch(parsedKey.version, version) &&
+      !matchesEntryVersion
     ) {
       return false;
     }
   }
-  if (cachedEntryUrl && parsedKey?.version !== cachedEntryUrl) {
+  if (cachedEntryUrl) {
+    const cachedIsManifest = isManifestUrl(cachedEntryUrl);
     if (
       parsedKey?.hasVersion &&
       parsedKey.version &&
-      URL_LIKE_PATTERN.test(parsedKey.version) &&
-      parsedKey.version !== cachedEntryUrl
+      URL_LIKE_PATTERN.test(parsedKey.version)
     ) {
-      return false;
+      const keyIsManifest = isManifestUrl(parsedKey.version);
+      if (cachedIsManifest) {
+        if (!urlsMatch(parsedKey.version, cachedEntryUrl)) {
+          return false;
+        }
+      } else if (!keyIsManifest) {
+        // Both are executable entry URLs (not manifest identities): they must match.
+        if (!urlsMatch(parsedKey.version, cachedEntryUrl)) {
+          return false;
+        }
+      } else if (
+        !version &&
+        typeof entry['remoteEntry'] === 'string' &&
+        isManifestUrl(entry['remoteEntry']) &&
+        resolveExecutableEntryUrls(entry, parsedKey).length === 0
+      ) {
+        // Pure JS entry load (no manifest version) should not match a bare manifest stub.
+        return false;
+      }
     }
-    if (
-      URL_LIKE_PATTERN.test(cachedEntryUrl) &&
-      typeof entry['remoteEntry'] === 'string' &&
-      URL_LIKE_PATTERN.test(entry['remoteEntry']) &&
-      entry['remoteEntry'] !== cachedEntryUrl
-    ) {
-      return false;
+
+    if (URL_LIKE_PATTERN.test(cachedEntryUrl)) {
+      if (cachedIsManifest) {
+        if (
+          typeof entry['remoteEntry'] === 'string' &&
+          isManifestUrl(entry['remoteEntry']) &&
+          !urlsMatch(entry['remoteEntry'], cachedEntryUrl)
+        ) {
+          return false;
+        }
+      } else {
+        const executableUrls = resolveExecutableEntryUrls(entry, parsedKey);
+        if (
+          executableUrls.length > 0 &&
+          !executableUrls.some((url) => urlsMatch(url, cachedEntryUrl))
+        ) {
+          return false;
+        }
+      }
     }
   }
   return true;
@@ -594,6 +743,7 @@ function resolveRemoteKeyForInstance(
       remoteName,
       buildVersion,
       typePrefixes,
+      cacheEntry,
     );
     if (byBuildVersion) {
       return byBuildVersion;

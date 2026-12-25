@@ -1064,6 +1064,266 @@ describe('mergeGlobalModuleInfo', () => {
     expect(extracted['billing:2']).toBeUndefined();
   });
 
+  it('selects manifest URL remotes when runtime-core stores version=manifestUrl and entry=resolved JS/SSR URL', () => {
+    const manifestUrl = 'https://cdn-b.example.com/shop/mf-manifest.json';
+    const jsEntryUrl = 'https://cdn-b.example.com/shop/remoteEntry.js';
+    const ssrEntryUrl = 'https://cdn-b.example.com/shop/server/remoteEntry.js';
+
+    // 1) Normal browser manifest URL remote WITHOUT buildVersion
+    const browserExtracted = getLoadedGlobalModuleInfo({
+      federationGlobal: {
+        moduleInfo: {
+          host: {
+            remotesInfo: {
+              shop: { matchedVersion: manifestUrl },
+            },
+          },
+          [`shop:${manifestUrl}`]: {
+            version: manifestUrl,
+            publicPath: 'https://cdn-b.example.com/shop/',
+            remoteEntry: 'remoteEntry.js',
+            remotesInfo: {},
+          },
+        },
+        __INSTANCES__: [
+          {
+            name: 'host',
+            moduleCache: new Map([
+              [
+                'shop',
+                {
+                  remoteInfo: {
+                    name: 'shop',
+                    version: manifestUrl,
+                    entry: jsEntryUrl,
+                  },
+                },
+              ],
+            ]),
+          },
+        ],
+      },
+      instanceNames: ['host'],
+      remoteNames: ['shop'],
+    });
+
+    expect(browserExtracted[`shop:${manifestUrl}`]).toMatchObject({
+      publicPath: 'https://cdn-b.example.com/shop/',
+      remoteEntry: 'remoteEntry.js',
+    });
+    expect(
+      (browserExtracted['host'] as Record<string, unknown>)['remotesInfo'],
+    ).toEqual({
+      shop: { matchedVersion: manifestUrl },
+    });
+
+    // 2) Node SSR manifest URL remote where runtime-core resolved entry to ssrRemoteEntry
+    const ssrExtracted = getLoadedGlobalModuleInfo({
+      federationGlobal: {
+        moduleInfo: {
+          host: {
+            remotesInfo: {
+              shop: { matchedVersion: manifestUrl },
+            },
+          },
+          [`shop:${manifestUrl}`]: {
+            version: manifestUrl,
+            publicPath: 'https://cdn-b.example.com/shop/',
+            remoteEntry: 'remoteEntry.js',
+            ssrPublicPath: 'https://cdn-b.example.com/shop/server/',
+            ssrRemoteEntry: 'remoteEntry.js',
+            remotesInfo: {},
+          },
+        },
+        __INSTANCES__: [
+          {
+            name: 'host',
+            moduleCache: new Map([
+              [
+                'shop',
+                {
+                  remoteInfo: {
+                    name: 'shop',
+                    version: manifestUrl,
+                    entry: ssrEntryUrl,
+                  },
+                },
+              ],
+            ]),
+          },
+        ],
+      },
+      instanceNames: ['host'],
+      remoteNames: ['shop'],
+    });
+
+    expect(ssrExtracted[`shop:${manifestUrl}`]).toBeDefined();
+
+    // 3) Manifest URL remote with publicPath: 'auto'
+    const autoPublicPathExtracted = getLoadedGlobalModuleInfo({
+      federationGlobal: {
+        moduleInfo: {
+          host: {
+            remotesInfo: {
+              shop: { matchedVersion: manifestUrl },
+            },
+          },
+          [`shop:${manifestUrl}`]: {
+            version: manifestUrl,
+            publicPath: 'auto',
+            remoteEntry: 'remoteEntry.js',
+            remotesInfo: {},
+          },
+        },
+        __INSTANCES__: [
+          {
+            name: 'host',
+            moduleCache: new Map([
+              [
+                'shop',
+                {
+                  remoteInfo: {
+                    name: 'shop',
+                    version: manifestUrl,
+                    entry: jsEntryUrl,
+                  },
+                },
+              ],
+            ]),
+          },
+        ],
+      },
+      instanceNames: ['host'],
+      remoteNames: ['shop'],
+    });
+
+    expect(autoPublicPathExtracted[`shop:${manifestUrl}`]).toBeDefined();
+  });
+
+  it('distinguishes two CDN deployments sharing the same buildVersion by manifest URL and resolved entry URL', () => {
+    const cdnAManifest = 'https://cdn-a.example.com/shop/mf-manifest.json';
+    const cdnBManifest = 'https://cdn-b.example.com/shop/mf-manifest.json';
+    const cdnBEntry = 'https://cdn-b.example.com/shop/remoteEntry.js';
+
+    const moduleInfo = {
+      host: {
+        remotesInfo: {
+          shop: { matchedVersion: cdnAManifest },
+        },
+      },
+      [`shop:${cdnAManifest}`]: {
+        version: cdnAManifest,
+        buildVersion: '1.0.0',
+        publicPath: 'https://cdn-a.example.com/shop/',
+        remoteEntry: 'remoteEntry.js',
+        remotesInfo: {},
+      },
+      [`shop:${cdnBManifest}`]: {
+        version: cdnBManifest,
+        buildVersion: '1.0.0',
+        publicPath: 'https://cdn-b.example.com/shop/',
+        remoteEntry: 'remoteEntry.js',
+        remotesInfo: {},
+      },
+    };
+
+    // With manifest version + resolved JS entry + shared buildVersion -> must pick CDN B and rewrite host pointer
+    const withVersion = getLoadedGlobalModuleInfo({
+      federationGlobal: {
+        moduleInfo,
+        __INSTANCES__: [
+          {
+            name: 'host',
+            moduleCache: new Map([
+              [
+                'shop',
+                {
+                  remoteInfo: {
+                    name: 'shop',
+                    version: cdnBManifest,
+                    entry: cdnBEntry,
+                    buildVersion: '1.0.0',
+                  },
+                },
+              ],
+            ]),
+          },
+        ],
+      },
+      instanceNames: ['host'],
+      remoteNames: ['shop'],
+    });
+
+    expect(withVersion[`shop:${cdnBManifest}`]).toBeDefined();
+    expect(withVersion[`shop:${cdnAManifest}`]).toBeUndefined();
+    expect(
+      (withVersion['host'] as Record<string, unknown>)['remotesInfo'],
+    ).toEqual({
+      shop: { matchedVersion: cdnBManifest },
+    });
+
+    // Even when version is omitted and buildVersion fallback runs, CDN A must be rejected and CDN B selected
+    const byBuildVersionOnly = getLoadedGlobalModuleInfo({
+      federationGlobal: {
+        moduleInfo,
+        __INSTANCES__: [
+          {
+            name: 'host',
+            moduleCache: new Map([
+              [
+                'shop',
+                {
+                  remoteInfo: {
+                    name: 'shop',
+                    entry: cdnBEntry,
+                    buildVersion: '1.0.0',
+                  },
+                },
+              ],
+            ]),
+          },
+        ],
+      },
+      instanceNames: ['host'],
+      remoteNames: ['shop'],
+    });
+
+    expect(byBuildVersionOnly[`shop:${cdnBManifest}`]).toBeDefined();
+    expect(byBuildVersionOnly[`shop:${cdnAManifest}`]).toBeUndefined();
+
+    // If CDN B is missing from moduleInfo, buildVersion fallback must NOT substitute CDN A
+    const cdnBMissing = getLoadedGlobalModuleInfo({
+      federationGlobal: {
+        moduleInfo: {
+          host: moduleInfo.host,
+          [`shop:${cdnAManifest}`]: moduleInfo[`shop:${cdnAManifest}`],
+        },
+        __INSTANCES__: [
+          {
+            name: 'host',
+            moduleCache: new Map([
+              [
+                'shop',
+                {
+                  remoteInfo: {
+                    name: 'shop',
+                    version: cdnBManifest,
+                    entry: cdnBEntry,
+                    buildVersion: '1.0.0',
+                  },
+                },
+              ],
+            ]),
+          },
+        ],
+      },
+      instanceNames: ['host'],
+      remoteNames: ['shop'],
+    });
+
+    expect(cdnBMissing[`shop:${cdnAManifest}`]).toBeUndefined();
+  });
+
   it('does not leak unrelated cached remotes from a versioned producer-host when remoteNames is set', () => {
     const fed: FederationGlobalLike = {
       moduleInfo: {
