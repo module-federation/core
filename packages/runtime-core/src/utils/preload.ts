@@ -345,6 +345,10 @@ export function preloadAssets(
       defaultAttrs = {
         rel: 'preload',
         as: 'script',
+        // Module scripts are always fetched in cors mode, so the preload must
+        // match or the browser downloads them again. Classic chunks are loaded
+        // without crossorigin, so their preload must not set it (#3057).
+        ...(isEsmRemoteType(remoteInfo.type) && { crossorigin: 'anonymous' }),
       };
     } else if (isEsmRemoteType(remoteInfo.type)) {
       preloadJsAsset = waitForLinkPreload;
