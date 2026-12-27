@@ -3,7 +3,6 @@ import React, { useContext } from 'react';
 // @ts-ignore
 import * as ReactRouterDom from 'react-router-dom/index.js';
 import { RouterContext } from '../provider/context';
-import { normalizeBridgeMemoryRoute } from '../memoryRoute';
 import { LoggerInstance } from '../utils';
 
 function WraperRouter(props: Record<string, unknown>) {
@@ -20,15 +19,11 @@ function WraperRouter(props: Record<string, unknown>) {
     WraperRouterProps: props,
   });
 
-  const normalizedMemory = normalizeBridgeMemoryRoute(
-    routerContextProps?.memoryRoute,
-  );
-  if (normalizedMemory) {
+  if (routerContextProps?.memoryRoute) {
     return (
       <MemoryRouter
-        {...propsRes}
-        initialEntries={normalizedMemory.initialEntries}
-        initialIndex={normalizedMemory.initialIndex}
+        {...props}
+        initialEntries={[routerContextProps?.memoryRoute.entryPath]}
       />
     );
   }

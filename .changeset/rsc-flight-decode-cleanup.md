@@ -1,5 +1,5 @@
 ---
-"@module-federation/bridge-react": patch
+"@module-federation/react": patch
 ---
 
 Release failed Flight requests and allow a new render on the same element after RSC hydration fails.

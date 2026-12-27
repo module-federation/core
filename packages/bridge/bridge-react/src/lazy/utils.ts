@@ -22,7 +22,7 @@ import type {
   MF_DATA_FETCH_MAP_VALUE_PROMISE_SET,
   MF_DATA_FETCH_CACHE,
 } from './types';
-import type { ModuleFederation } from '@module-federation/enhanced/runtime';
+import type { ModuleFederation } from '@module-federation/runtime';
 import { clearStore } from './data-fetch/cache';
 
 export const getDataFetchInfo = ({
@@ -39,10 +39,7 @@ export const getDataFetchInfo = ({
   if (!remoteSnapshot) {
     return;
   }
-  if (
-    !('modules' in remoteSnapshot) ||
-    !Array.isArray(remoteSnapshot.modules)
-  ) {
+  if (!('modules' in remoteSnapshot)) {
     return;
   }
   const regex = new RegExp(`^${name}(/[^/].*|)$`);
@@ -88,23 +85,7 @@ export function initDataFetchMap() {
 }
 
 export function getDataFetchItem(id: string) {
-  const map = globalThis.__MF_DATA_FETCH_MAP__ as MF_DATA_FETCH_MAP | undefined;
-  if (!map) return undefined;
-  if (map[id]) return map[id];
-  let matchedKey: string | undefined;
-  for (const key of Object.keys(map)) {
-    if (
-      id.startsWith(`${key}:`) &&
-      (!matchedKey || key.length > matchedKey.length)
-    ) {
-      matchedKey = key;
-    }
-  }
-  if (matchedKey) {
-    map[id] = [map[matchedKey][0], undefined, MF_DATA_FETCH_STATUS.AWAIT];
-    return map[id];
-  }
-  return undefined;
+  return (globalThis.__MF_DATA_FETCH_MAP__ as MF_DATA_FETCH_MAP)?.[id];
 }
 
 export function getDataFetchMap() {
@@ -227,7 +208,6 @@ export async function fetchData(
 export function getDataFetchMapKey(
   dataFetchInfo?: ReturnType<typeof getDataFetchInfo>,
   hostInfo?: { name: string; version?: string },
-  params?: DataFetchParams,
 ) {
   if (!dataFetchInfo || !hostInfo) {
     return;
@@ -235,12 +215,7 @@ export function getDataFetchMapKey(
 
   const { dataFetchKey } = dataFetchInfo;
 
-  return composeKeyWithSeparator(
-    dataFetchKey,
-    hostInfo.name,
-    hostInfo.version,
-    params !== undefined ? JSON.stringify(params) : undefined,
-  );
+  return composeKeyWithSeparator(dataFetchKey, hostInfo.name, hostInfo.version);
 }
 
 export async function loadDataFetchModule(

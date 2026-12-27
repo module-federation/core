@@ -1,25 +1,33 @@
 /**
- * Entry point for modern React (18 / 19+) bridge components using react-dom/client
+ * Entry point for React 18 specific bridge components
  */
 import React from 'react';
-import { createRoot, hydrateRoot } from 'react-dom/client';
+import { createRoot as createReactRoot, hydrateRoot } from 'react-dom/client';
 import { createBaseBridgeComponent } from './bridge-base';
-import type { CreateRootOptions, ProviderFnParams, Root } from '../../types';
+import type { ProviderFnParams } from '../../types';
 
-export type { CreateRootOptions, Root };
+export interface CreateRootOptions {
+  identifierPrefix?: string;
+  onRecoverableError?: (error: unknown, errorInfo: unknown) => void;
+}
 
-export function createModernReactRoot(
+export interface Root {
+  render(children: React.ReactNode): void;
+  unmount(): void;
+}
+
+export function createReact18Root(
   container: Element | DocumentFragment,
   options?: CreateRootOptions,
 ): Root {
-  return createRoot(container as Element, options);
+  return createReactRoot(container, options);
 }
 
-export function hydrateModernReactRoot(
+export function hydrateReact18Root(
   container: Element | DocumentFragment,
   initialChildren: React.ReactNode,
   options?: CreateRootOptions,
-): Root {
+) {
   return hydrateRoot(
     container as Element,
     initialChildren as React.ReactElement,
@@ -31,8 +39,7 @@ export function createBridgeComponent<T = any>(
   bridgeInfo: Omit<ProviderFnParams<T>, 'createRoot'>,
 ) {
   const fullBridgeInfo = {
-    createRoot: createModernReactRoot,
-    hydrateRoot: hydrateModernReactRoot,
+    createRoot: createReact18Root,
     ...bridgeInfo,
   } as unknown as ProviderFnParams<T>;
 

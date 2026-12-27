@@ -1,7 +1,7 @@
 import type {
   ModuleFederation,
   ModuleFederationRuntimePlugin,
-} from '@module-federation/enhanced/runtime';
+} from '@module-federation/runtime';
 import {
   createLazyComponent,
   prefetch,
@@ -10,7 +10,7 @@ import {
 } from '../lazy';
 import type { CreateLazyComponentOptions, PrefetchOptions } from '../lazy';
 
-declare module '@module-federation/enhanced/runtime' {
+declare module '@module-federation/runtime-core' {
   interface ModuleFederation {
     createLazyComponent<T, E extends keyof T>(
       options: Omit<CreateLazyComponentOptions<T, E>, 'instance'>,
