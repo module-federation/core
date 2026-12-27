@@ -1,4 +1,5 @@
 import { it, expect, describe, rs, afterEach } from '@rstest/core';
+import type { moduleFederationPlugin } from '@module-federation/sdk';
 import {
   moduleFederationConfigPlugin,
   patchMFConfig,
@@ -46,6 +47,23 @@ afterEach(() => {
 });
 
 describe('patchMFConfig', async () => {
+  it.each([false, true])(
+    'leaves local JSX runtimes available for consume-only React, server: %s',
+    (isServer) => {
+      const shared = {
+        react: { singleton: true, import: false },
+      } satisfies moduleFederationPlugin.SharedObject;
+      const config = { name: 'remote', shared };
+
+      patchMFConfig(config, isServer);
+
+      expect(config.shared).toBe(shared);
+      expect(config.shared).toStrictEqual({
+        react: { singleton: true, import: false },
+      });
+    },
+  );
+
   it('patchMFConfig: server', async () => {
     const patchedConfig = JSON.parse(JSON.stringify(mfConfig));
     patchMFConfig(patchedConfig, true);
@@ -73,6 +91,14 @@ describe('patchMFConfig', async () => {
           eager: true,
           singleton: true,
         },
+        'react/jsx-runtime': {
+          eager: true,
+          singleton: true,
+        },
+        'react/jsx-dev-runtime': {
+          eager: true,
+          singleton: true,
+        },
         'react-dom': {
           eager: true,
           singleton: true,
@@ -97,6 +123,14 @@ describe('patchMFConfig', async () => {
       ],
       shared: {
         react: {
+          eager: true,
+          singleton: true,
+        },
+        'react/jsx-runtime': {
+          eager: true,
+          singleton: true,
+        },
+        'react/jsx-dev-runtime': {
           eager: true,
           singleton: true,
         },
