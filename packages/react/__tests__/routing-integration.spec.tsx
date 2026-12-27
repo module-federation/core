@@ -1,0 +1,623 @@
+import React, { useEffect } from 'react';
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from '@testing-library/react';
+import '@testing-library/jest-dom';
+import {
+  MemoryRouter,
+  Route,
+  Routes,
+  useLocation,
+  useNavigate,
+  useParams,
+} from 'react-router-dom';
+import type { ModuleFederation } from '@module-federation/enhanced/runtime';
+import {
+  BridgeRouterProvider,
+  BridgeRouterSync,
+  connectBridgeRouter,
+  createBridgeComponent,
+  createBrowserNavigation,
+  createReactRemote,
+  createReactRemoteFactory,
+  inferBasenameFromSplat,
+  joinBasename,
+  normalizeBasename,
+  resolveInitialBridgeLocation,
+  sliceRawPathnameBase,
+  stripBasename,
+  useBridgeNavigationSync,
+  useBridgeRouter,
+  type BridgeHostTanStackRouterLike,
+  type BridgeNavigation,
+} from '../src';
+import { createBridgeComponent as createServerBridgeComponent } from '../src/server';
+import { remoteRuntime } from './helpers';
+
+function createMockBridgeRemote(
+  _id: string,
+  providerFactory: ReturnType<typeof createBridgeComponent>,
+) {
+  return remoteRuntime({ default: providerFactory }, 'bridge');
+}
+
+describe('@module-federation/react universal routing primitives', () => {
+  it('handles basename normalization, stripping, joining, and raw segment slicing', () => {
+    expect(normalizeBasename(undefined)).toBe('/');
+    expect(normalizeBasename('/')).toBe('/');
+    expect(normalizeBasename('/shop/')).toBe('/shop');
+    expect(() => normalizeBasename('shop')).toThrow();
+    expect(() => normalizeBasename('/shop?a=1')).toThrow();
+    expect(() => normalizeBasename('/shop#hash')).toThrow();
+
+    expect(stripBasename('/shop/items/42?sort=asc#top', '/shop')).toBe(
+      '/items/42?sort=asc#top',
+    );
+    expect(stripBasename('/shop', '/shop')).toBe('/');
+    expect(stripBasename('/shop?tab=1', '/shop')).toBe('/?tab=1');
+    expect(stripBasename('/shopping/1', '/shop')).toBeUndefined();
+    expect(stripBasename('/other', '/shop')).toBeUndefined();
+
+    expect(joinBasename('/items/42', '/shop')).toBe('/shop/items/42');
+    expect(joinBasename('/', '/shop')).toBe('/shop');
+    expect(joinBasename('/?tab=1', '/shop')).toBe('/shop?tab=1');
+    expect(joinBasename('/items', '/')).toBe('/items');
+
+    expect(sliceRawPathnameBase('/shop/a%2Fb/details', '/shop/a/b')).toBe(
+      '/shop/a%2Fb/details',
+    );
+    expect(sliceRawPathnameBase('/org/my%20team/shop', '/org/my team')).toBe(
+      '/org/my%20team',
+    );
+  });
+
+  it('deterministically infers mount basename from wildcard splat params', () => {
+    expect(inferBasenameFromSplat('/shop/products/42', 'products/42')).toBe(
+      '/shop',
+    );
+    expect(inferBasenameFromSplat('/shop/', '')).toBe('/shop');
+    expect(inferBasenameFromSplat('/shop', undefined)).toBe('/shop');
+    expect(
+      inferBasenameFromSplat('/shop/items/a%20b/view', 'items/a b/view'),
+    ).toBe('/shop');
+    expect(inferBasenameFromSplat('/shop/a%2Fb', 'a/b')).toBe('/shop');
+    expect(inferBasenameFromSplat('/products/42', 'products/42')).toBe('/');
+    expect(inferBasenameFromSplat('/app/shop/cart?tab=1', 'cart')).toBe(
+      '/app/shop',
+    );
+  });
+
+  it('resolves initial location consistently across SSR URL, CSR window, and memoryRoute', () => {
+    const ssrLoc = resolveInitialBridgeLocation({
+      url: 'https://host.example/shop/items/7?q=hat#details',
+      basename: '/shop',
+    });
+    expect(ssrLoc).toMatchObject({
+      pathname: '/shop/items/7',
+      search: '?q=hat',
+      hash: '#details',
+      fullPath: '/shop/items/7?q=hat#details',
+      relativePath: '/items/7?q=hat#details',
+      basename: '/shop',
+      routerBasename: '/shop',
+    });
+
+    const memLoc = resolveInitialBridgeLocation({
+      url: 'https://host.example/shop/items/7',
+      basename: '/shop',
+      memoryRoute: { entryPath: '/card/info?x=1' },
+    });
+    expect(memLoc.basename).toBe('/shop');
+    // Prevents double basename stacking when mounted inside /shop with memoryRoute
+    expect(memLoc.routerBasename).toBe('/');
+    expect(memLoc.relativePath).toBe('/card/info?x=1');
+    expect(memLoc.memoryRoute?.initialEntries).toEqual(['/card/info?x=1']);
+  });
+
+  it('provides zero-framework createBrowserNavigation with push/replace/dedup', () => {
+    window.history.replaceState(null, '', '/start');
+    const nav = createBrowserNavigation();
+    const events: string[] = [];
+    const unsubscribe = nav.subscribe(() => {
+      events.push(nav.getLocation());
+    });
+
+    expect(nav.getLocation()).toBe('/start');
+    nav.navigate('/shop/1');
+    expect(window.location.pathname).toBe('/shop/1');
+    expect(events).toEqual(['/shop/1']);
+
+    // Duplicate navigation to the same URL is a no-op
+    nav.navigate('/shop/1');
+    expect(events).toEqual(['/shop/1']);
+
+    nav.navigate('/shop/2?tab=a', { replace: true });
+    expect(nav.getLocation()).toBe('/shop/2?tab=a');
+    expect(events).toEqual(['/shop/1', '/shop/2?tab=a']);
+
+    expect(() => nav.navigate('//evil.example/x')).toThrow();
+    unsubscribe();
+  });
+});
+
+describe('4 integration modes: plain component, bare React+React Router, TanStack Router, meta-framework factory', () => {
+  afterEach(() => {
+    window.history.replaceState(null, '', '/');
+  });
+
+  it('Mode 1: mounts a router-free plain bridge component with shorthand createReactRemote(loader)', async () => {
+    const PlainWidget = ({ title }: { title: string }) => {
+      const bridge = useBridgeRouter();
+      return (
+        <div>
+          <span data-testid="plain-title">{title}</span>
+          <span data-testid="plain-base">{bridge?.routerBasename}</span>
+          <span data-testid="plain-ssr">{String(bridge?.isSSR)}</span>
+        </div>
+      );
+    };
+    const provider = createBridgeComponent({ rootComponent: PlainWidget });
+    const { instance, remote } = createMockBridgeRemote(
+      'plain/Widget',
+      provider,
+    );
+
+    const RemoteWidget = createReactRemote<{ title: string }>(remote, {
+      instance,
+    });
+
+    render(<RemoteWidget title="Hello MF React" />);
+
+    await waitFor(() => {
+      expect(screen.getByTestId('plain-title')).toHaveTextContent(
+        'Hello MF React',
+      );
+    });
+    expect(screen.getByTestId('plain-base')).toHaveTextContent('/');
+    expect(screen.getByTestId('plain-ssr')).toHaveTextContent('false');
+  });
+
+  it('Mode 2a: bare React minimal mode wires built-in createBrowserNavigation() when basename is provided', async () => {
+    window.history.replaceState(null, '', '/sub/initial');
+    let capturedNavigation: BridgeNavigation | undefined;
+    let capturedBasename: string | undefined;
+
+    const BareApp = () => {
+      const bridge = useBridgeRouter();
+      capturedNavigation = bridge?.navigation;
+      capturedBasename = bridge?.routerBasename;
+      return <div data-testid="bare-app">{bridge?.routerBasename}</div>;
+    };
+    const provider = createBridgeComponent({ rootComponent: BareApp });
+    const { instance, remote } = createMockBridgeRemote('bare/App', provider);
+
+    const RemoteApp = createReactRemote(remote, {
+      instance,
+      basename: '/sub',
+    });
+
+    render(<RemoteApp />);
+    await waitFor(() => {
+      expect(screen.getByTestId('bare-app')).toHaveTextContent('/sub');
+    });
+    expect(capturedBasename).toBe('/sub');
+    expect(capturedNavigation).toBeDefined();
+    expect(capturedNavigation?.getLocation()).toBe('/sub/initial');
+
+    act(() => {
+      capturedNavigation?.navigate('/sub/next');
+    });
+    expect(window.location.pathname).toBe('/sub/next');
+  });
+
+  it('Mode 2b: bare React + React Router v6 deep bidirectional sync via BridgeRouterProvider + BridgeRouterSync', async () => {
+    let remoteRenderCount = 0;
+
+    function RemoteRouterInner() {
+      remoteRenderCount += 1;
+      const location = useLocation();
+      const navigate = useNavigate();
+      const { navigateHost } = useBridgeNavigationSync({ location, navigate });
+      return (
+        <div>
+          <BridgeRouterSync location={location} navigate={navigate} />
+          <div data-testid="remote-path">
+            {`${location.pathname}${location.search}`}
+          </div>
+          <button
+            data-testid="remote-go-detail"
+            onClick={() => navigate('/detail/42?tab=specs')}
+          >
+            Go Detail
+          </button>
+          <button
+            data-testid="remote-jump-host"
+            onClick={() => navigateHost('/dashboard')}
+          >
+            Jump Host
+          </button>
+        </div>
+      );
+    }
+
+    function ProducerShopApp() {
+      const bridge = useBridgeRouter();
+      if (!bridge) return null;
+      const initialEntry = bridge.normalizedMemoryRoute
+        ? bridge.normalizedMemoryRoute.activePath
+        : bridge.initialLocation.relativePath;
+      return (
+        <div data-testid="producer-basename" data-base={bridge.routerBasename}>
+          <MemoryRouter initialEntries={[initialEntry]}>
+            <Routes>
+              <Route path="*" element={<RemoteRouterInner />} />
+            </Routes>
+          </MemoryRouter>
+        </div>
+      );
+    }
+
+    const provider = createBridgeComponent({ rootComponent: ProducerShopApp });
+    const { instance, remote } = createMockBridgeRemote('shop/App', provider);
+    const RemoteShop = createReactRemote({ remote, instance });
+
+    function HostShopMount() {
+      const location = useLocation();
+      const navigate = useNavigate();
+      const params = useParams();
+      return (
+        <BridgeRouterProvider
+          value={{ location, navigate, splat: params['*'] }}
+        >
+          <div data-testid="host-path">
+            {`${location.pathname}${location.search}`}
+          </div>
+          <button
+            data-testid="host-go-settings"
+            onClick={() => navigate('/shop/settings?from=host')}
+          >
+            Host Go Settings
+          </button>
+          <RemoteShop />
+        </BridgeRouterProvider>
+      );
+    }
+
+    function HostApp() {
+      return (
+        <MemoryRouter initialEntries={['/shop/catalog']}>
+          <Routes>
+            <Route path="/shop/*" element={<HostShopMount />} />
+            <Route
+              path="/dashboard"
+              element={<div data-testid="host-dashboard">Host Dashboard</div>}
+            />
+          </Routes>
+        </MemoryRouter>
+      );
+    }
+
+    render(<HostApp />);
+
+    await waitFor(() => {
+      expect(screen.getByTestId('remote-path')).toHaveTextContent('/catalog');
+    });
+    expect(screen.getByTestId('producer-basename')).toHaveAttribute(
+      'data-base',
+      '/shop',
+    );
+    expect(screen.getByTestId('host-path')).toHaveTextContent('/shop/catalog');
+
+    // 1. Remote internal navigation drives Host React Router
+    fireEvent.click(screen.getByTestId('remote-go-detail'));
+    await waitFor(() => {
+      expect(screen.getByTestId('host-path')).toHaveTextContent(
+        '/shop/detail/42?tab=specs',
+      );
+    });
+    expect(screen.getByTestId('remote-path')).toHaveTextContent(
+      '/detail/42?tab=specs',
+    );
+
+    // 2. Host navigation drives Remote React Router
+    fireEvent.click(screen.getByTestId('host-go-settings'));
+    await waitFor(() => {
+      expect(screen.getByTestId('remote-path')).toHaveTextContent(
+        '/settings?from=host',
+      );
+    });
+    expect(screen.getByTestId('host-path')).toHaveTextContent(
+      '/shop/settings?from=host',
+    );
+
+    // Anti-loop sanity check: render count stayed strictly bounded
+    expect(remoteRenderCount).toBeLessThan(15);
+
+    // 3. Cross-app jump from Remote navigates Host out of /shop/*
+    fireEvent.click(screen.getByTestId('remote-jump-host'));
+    await waitFor(() => {
+      expect(screen.getByTestId('host-dashboard')).toHaveTextContent(
+        'Host Dashboard',
+      );
+    });
+  });
+
+  it('Mode 2c: memoryRoute isolates producer from host navigation and prevents double basename', async () => {
+    let observedNavigation: BridgeNavigation | undefined;
+    let observedRouterBasename: string | undefined;
+    let observedEntries: unknown;
+
+    const MemoryApp = () => {
+      const bridge = useBridgeRouter();
+      observedNavigation = bridge?.navigation;
+      observedRouterBasename = bridge?.routerBasename;
+      observedEntries = bridge?.normalizedMemoryRoute?.initialEntries;
+      return (
+        <div data-testid="memory-active">
+          {bridge?.normalizedMemoryRoute?.activePath}
+        </div>
+      );
+    };
+    const provider = createBridgeComponent({ rootComponent: MemoryApp });
+    const { instance, remote } = createMockBridgeRemote('mem/App', provider);
+    const RemoteMem = createReactRemote({
+      remote,
+      instance,
+      basename: '/host-section',
+      memoryRoute: { entryPath: '/card/99' },
+    });
+
+    const hostNav: BridgeNavigation = {
+      getLocation: () => '/host-section/page',
+      subscribe: () => () => {},
+      navigate: jest.fn(),
+    };
+
+    render(
+      <BridgeRouterProvider value={hostNav}>
+        <RemoteMem />
+      </BridgeRouterProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId('memory-active')).toHaveTextContent('/card/99');
+    });
+    expect(observedNavigation).toBeUndefined();
+    expect(observedRouterBasename).toBe('/');
+    expect(observedEntries).toEqual(['/card/99']);
+  });
+
+  it('Mode 3: TanStack Router host adapter & connectBridgeRouter bidirectional sync', async () => {
+    function createFakeTanStackRouter(
+      initialPath: string,
+      basepath = '/',
+    ): BridgeHostTanStackRouterLike & {
+      triggerNavigate: (to: string) => void;
+    } {
+      const resolvedListeners = new Set<() => void>();
+      const router: BridgeHostTanStackRouterLike & {
+        triggerNavigate: (to: string) => void;
+      } = {
+        basepath,
+        buildLocation: () => ({}),
+        state: {
+          location: {
+            pathname: initialPath,
+            searchStr: '',
+            hash: '',
+            href: initialPath,
+          },
+        },
+        subscribe(eventType, listener) {
+          if (eventType === 'onResolved') {
+            resolvedListeners.add(listener);
+            return () => resolvedListeners.delete(listener);
+          }
+          return () => {};
+        },
+        navigate({ to }) {
+          const nextFull = basepath !== '/' ? joinBasename(to, basepath) : to;
+          const parsed = new URL(nextFull, 'http://mf.test');
+          router.state.location = {
+            pathname: parsed.pathname,
+            searchStr: parsed.search,
+            hash: parsed.hash,
+            href: `${parsed.pathname}${parsed.search}${parsed.hash}`,
+          };
+          for (const listener of resolvedListeners) listener();
+        },
+        triggerNavigate(to: string) {
+          router.navigate({ to });
+        },
+      };
+      return router;
+    }
+
+    const hostTanStack = createFakeTanStackRouter('/app/shop/items/1', '/app');
+    const producerTanStack = createFakeTanStackRouter(
+      '/app/shop/items/1',
+      '/app/shop',
+    );
+
+    let connectedBase: string | undefined;
+    const TanStackProducerApp = () => {
+      const bridge = useBridgeRouter();
+      connectedBase = bridge?.routerBasename;
+      useEffect(() => {
+        if (!bridge?.navigation) return;
+        const conn = connectBridgeRouter(producerTanStack, {
+          navigation: bridge.navigation,
+          basename: bridge.routerBasename,
+        });
+        return () => conn.dispose();
+      }, [bridge?.navigation, bridge?.routerBasename]);
+      return <div data-testid="ts-producer">{bridge?.routerBasename}</div>;
+    };
+
+    const provider = createBridgeComponent({
+      rootComponent: TanStackProducerApp,
+    });
+    const { instance, remote } = createMockBridgeRemote('ts/App', provider);
+    const RemoteTanStack = createReactRemote({ remote, instance });
+
+    render(
+      <BridgeRouterProvider value={{ router: hostTanStack, splat: 'items/1' }}>
+        <RemoteTanStack />
+      </BridgeRouterProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId('ts-producer')).toHaveTextContent('/app/shop');
+    });
+    expect(connectedBase).toBe('/app/shop');
+
+    // Host TanStack Router navigates -> Producer TanStack Router syncs
+    act(() => {
+      hostTanStack.triggerNavigate('/shop/checkout?step=2');
+    });
+    expect(producerTanStack.state.location.href).toBe(
+      '/app/shop/checkout?step=2',
+    );
+
+    // Producer TanStack Router navigates -> Host TanStack Router syncs
+    act(() => {
+      producerTanStack.triggerNavigate('/receipt/88');
+    });
+    expect(hostTanStack.state.location.href).toBe('/app/shop/receipt/88');
+  });
+
+  it('Mode 4: createReactRemoteFactory supports autoInject, explicit overrides, and browser fallback outside router', async () => {
+    window.history.replaceState(null, '', '/fallback/hello');
+    const navigateSpy = jest.fn();
+    let inRouterContext = true;
+
+    const captured: Array<{
+      basename?: string;
+      hasNavigation: boolean;
+      location?: string;
+    }> = [];
+
+    const FactoryProbe = () => {
+      const bridge = useBridgeRouter();
+      captured.push({
+        basename: bridge?.routerBasename,
+        hasNavigation: Boolean(bridge?.navigation),
+        location: bridge?.navigation?.getLocation(),
+      });
+      return <div data-testid="factory-base">{bridge?.routerBasename}</div>;
+    };
+
+    const provider = createBridgeComponent({ rootComponent: FactoryProbe });
+    const { instance, remote } = createMockBridgeRemote(
+      'factory/App',
+      provider,
+    );
+
+    const { createReactRemote: createFrameworkRemote } =
+      createReactRemoteFactory({
+        getInstance: () => instance,
+        useHostRouter: ({ inferBasename, hasMemoryRoute }) => {
+          if (!inRouterContext) return null;
+          return {
+            location: { pathname: '/portal/orders/5', search: '', hash: '' },
+            navigate: navigateSpy,
+            splat: inferBasename && !hasMemoryRoute ? 'orders/5' : undefined,
+          };
+        },
+      });
+
+    // 1. Inside framework router: autoInject infers basename '/portal' & wires navigation
+    const AutoRemote = createFrameworkRemote({ remote });
+    const { unmount } = render(<AutoRemote />);
+    await waitFor(() => {
+      expect(screen.getByTestId('factory-base')).toHaveTextContent('/portal');
+    });
+    expect(captured.at(-1)).toMatchObject({
+      basename: '/portal',
+      hasNavigation: true,
+      location: '/portal/orders/5',
+    });
+    unmount();
+
+    // 2. Outside framework router (useHostRouter returns null): falls back to createBrowserNavigation()
+    inRouterContext = false;
+    const FallbackRemote = createFrameworkRemote({
+      remote,
+      basename: '/fallback',
+    });
+    const renderedFallback = render(<FallbackRemote />);
+    await waitFor(() => {
+      expect(screen.getByTestId('factory-base')).toHaveTextContent('/fallback');
+    });
+    expect(captured.at(-1)).toMatchObject({
+      basename: '/fallback',
+      hasNavigation: true,
+      location: '/fallback/hello',
+    });
+    renderedFallback.unmount();
+
+    // 3. autoInject: false delegates cleanly to native createReactRemote
+    inRouterContext = true;
+    const NativeRemote = createFrameworkRemote({
+      remote,
+      instance,
+      autoInject: false,
+    });
+    const renderedNative = render(<NativeRemote />);
+    await waitFor(() => {
+      expect(screen.getByTestId('factory-base')).toHaveTextContent('/');
+    });
+    expect(captured.at(-1)?.hasNavigation).toBe(false);
+    renderedNative.unmount();
+  });
+
+  it('populates isSSR and initialLocation during server-side renderStream', async () => {
+    let observedSSR: boolean | undefined;
+    let observedRelative: string | undefined;
+    const ServerProbe = () => {
+      const bridge = useBridgeRouter();
+      observedSSR = bridge?.isSSR;
+      observedRelative = bridge?.initialLocation.relativePath;
+      return React.createElement(
+        'div',
+        null,
+        bridge?.initialLocation.relativePath,
+      );
+    };
+
+    const serverProvider = createServerBridgeComponent({
+      rootComponent: ServerProbe,
+      async renderStream(app) {
+        const { renderToStaticMarkup } = await import('react-dom/server');
+        const html = renderToStaticMarkup(app);
+        return {
+          stream: new ReadableStream({
+            start(controller) {
+              controller.enqueue(new TextEncoder().encode(html));
+              controller.close();
+            },
+          }),
+          snapshot: Promise.resolve({}),
+          abort() {},
+        };
+      },
+    });
+
+    const controller = new AbortController();
+    const res = await serverProvider().renderStream!({
+      instanceId: 'ssr-1',
+      identifierPrefix: 'mf_',
+      url: 'https://host.test/shop/items/9?view=full',
+      basename: '/shop',
+      props: {},
+      signal: controller.signal,
+    });
+    expect(res.protocol).toBe('module-federation/bridge-ssr/producer/v1');
+    expect(observedSSR).toBe(true);
+    expect(observedRelative).toBe('/items/9?view=full');
+  });
+});
