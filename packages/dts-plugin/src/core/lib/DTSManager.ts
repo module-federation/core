@@ -14,6 +14,7 @@ import {
   downloadTypesArchive,
   isTypesArchiveWorkspace,
   LocalTypesArchiveError,
+  retrieveTypesArchiveDestinationPath,
   TypesArchivePreparationError,
 } from './archiveHandler';
 import {
@@ -45,6 +46,15 @@ import { UpdateMode } from '../../server/constant';
 
 export const MODULE_DTS_MANAGER_IDENTIFIER = 'MF DTS Manager';
 
+// CommonJS and ESM consumers can publish to the same directory.
+const refreshQueueKey = Symbol.for(
+  'module-federation.dts.pendingTypeRefreshes',
+);
+const dtsGlobal = globalThis as typeof globalThis & {
+  [refreshQueueKey]?: Map<string, Promise<unknown>>;
+};
+const pendingTypeRefreshes = (dtsGlobal[refreshQueueKey] ??= new Map());
+
 interface UpdateTypesOptions {
   updateMode: UpdateMode;
   remoteName?: string;
@@ -60,8 +70,6 @@ class DTSManager {
   loadedRemoteAPIAlias: Set<string>;
   extraOptions: Record<string, any>;
   updatedRemoteInfos: Record<string, Required<RemoteInfo>>;
-  private readonly pendingTypeRefreshes = new Map<string, Promise<unknown>>();
-
   constructor(options: DTSManagerOptions) {
     this.options = cloneDeepOptions(options);
     this.runtimePkgs = [
@@ -476,19 +484,15 @@ class DTSManager {
     alias: string,
     refresh: () => Promise<T>,
   ): Promise<T> {
-    const destination = path.resolve(
-      hostOptions.context,
-      hostOptions.typesFolder,
-      alias,
-    );
-    const previous = this.pendingTypeRefreshes.get(destination);
+    const destination = retrieveTypesArchiveDestinationPath(hostOptions, alias);
+    const previous = pendingTypeRefreshes.get(destination);
     const current = (
       previous ? previous.catch(() => undefined) : Promise.resolve()
     ).then(refresh);
-    this.pendingTypeRefreshes.set(destination, current);
+    pendingTypeRefreshes.set(destination, current);
     return current.finally(() => {
-      if (this.pendingTypeRefreshes.get(destination) === current) {
-        this.pendingTypeRefreshes.delete(destination);
+      if (pendingTypeRefreshes.get(destination) === current) {
+        pendingTypeRefreshes.delete(destination);
       }
     });
   }
@@ -634,11 +638,6 @@ class DTSManager {
         this.options.host,
       );
       const refresh = async (remoteInfo: Required<RemoteInfo>) => {
-        if (!remoteInfo.zipUrl) {
-          throw new Error(
-            `Can not get ${remoteInfo.name}'s types archive url!`,
-          );
-        }
         const result = await this.refreshRemoteTypes(
           hostOptions,
           remoteInfo,
@@ -683,9 +682,9 @@ class DTSManager {
           if (installed && once) {
             return;
           }
-          const resolved =
-            installed ??
-            (await this.requestRemoteManifest(parsed, hostOptions));
+          const resolved = installed?.zipUrl
+            ? installed
+            : await this.requestRemoteManifest(parsed, hostOptions);
           if (await refresh(resolved)) {
             this.updatedRemoteInfos[alias] = resolved;
           }

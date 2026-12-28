@@ -82,14 +82,14 @@ export class ConsumeTypesPlugin implements WebpackPluginInstance {
   dtsOptions: moduleFederationPlugin.PluginDtsOptions;
   callback: () => void;
   fetchRemoteTypeUrlsResolve: (
-    options: moduleFederationPlugin.RemoteTypeUrls,
+    options: moduleFederationPlugin.RemoteTypeUrls | undefined,
   ) => void;
 
   constructor(
     pluginOptions: moduleFederationPlugin.ModuleFederationPluginOptions,
     dtsOptions: moduleFederationPlugin.PluginDtsOptions,
     fetchRemoteTypeUrlsResolve: (
-      options: moduleFederationPlugin.RemoteTypeUrls,
+      options: moduleFederationPlugin.RemoteTypeUrls | undefined,
     ) => void,
   ) {
     this.pluginOptions = pluginOptions;
@@ -121,6 +121,8 @@ export class ConsumeTypesPlugin implements WebpackPluginInstance {
       dtsManagerOptions,
       fetchRemoteTypeUrlsResolve,
     );
+    // The other DTS hooks wait on this signal even when the URL provider fails.
+    void promise.catch(() => fetchRemoteTypeUrlsResolve(undefined));
 
     compiler.hooks.thisCompilation.tap('mf:generateTypes', (compilation) => {
       compilation.hooks.processAssets.tapPromise(

@@ -247,6 +247,24 @@ describe('hostPlugin', () => {
       });
     });
 
+    it.each([
+      'remote@//cdn.example.com/static/remoteEntry.js',
+      '@scope/remote@//cdn.example.com/static/remoteEntry.js',
+      '//cdn.example.com/static/remoteEntry.js',
+    ])('infers HTTPS declaration URLs for %s', (entry) => {
+      const { mapRemotesToDownload } = retrieveHostConfig({
+        moduleFederationConfig: {
+          ...moduleFederationConfig,
+          remotes: { app: entry },
+        },
+      });
+
+      expect(mapRemotesToDownload.app).toMatchObject({
+        zipUrl: 'https://cdn.example.com/static/@mf-types.zip',
+        apiTypeUrl: 'https://cdn.example.com/static/@mf-types.d.ts',
+      });
+    });
+
     it('uses the federation alias for an override without its own alias', () => {
       const { mapRemotesToDownload } = retrieveHostConfig({
         moduleFederationConfig: {

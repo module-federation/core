@@ -666,6 +666,54 @@ describe('DTSManager', () => {
         );
       });
 
+      it('uses a live archive override when the configured manifest is unavailable', async () => {
+        const downloads = mockDownloads(httpZip, httpApi);
+        downloads.mockRejectedValueOnce(new Error('Manifest is unavailable'));
+
+        await createManager(`remote@${manifestUrl}`).updateTypes({
+          remoteName: 'remote',
+          remoteTarPath: httpZip,
+          updateMode: UpdateMode.PASSIVE,
+        });
+
+        expect(downloads.mock.calls.map(([url]) => url)).toEqual([
+          manifestUrl,
+          httpZip,
+        ]);
+        expect(readFileSync(join(output, 'index.d.ts'), 'utf-8')).toBe(
+          'export type Network = true;',
+        );
+      });
+
+      it('retries a dynamic manifest after publishing a supplied live archive', async () => {
+        const downloads = mockDownloads(httpZip, httpApi);
+        downloads.mockRejectedValueOnce(new Error('Manifest is unavailable'));
+        const manager = createManager(`remote@${manifestUrl}`, {
+          moduleFederationConfig: { remotes: {} },
+        });
+        const update = {
+          updateMode: UpdateMode.PASSIVE,
+          remoteInfo: { name: 'remote', alias: 'remote', url: manifestUrl },
+        };
+
+        await manager.updateTypes({ ...update, remoteTarPath: httpZip });
+        expect(readFileSync(join(output, 'index.d.ts'), 'utf-8')).toBe(
+          'export type Network = true;',
+        );
+        await manager.updateTypes(update);
+
+        expect(downloads.mock.calls.map(([url]) => url)).toEqual([
+          manifestUrl,
+          httpZip,
+          manifestUrl,
+          httpZip,
+          httpApi,
+        ]);
+        expect(readFileSync(join(output, 'apis.d.ts'), 'utf-8')).toBe(
+          "export type RemoteKeys = 'remote/http';",
+        );
+      });
+
       it.each([true, false])(
         'preserves the previous archive and API types when the configured API file is missing with abortOnError=%s',
         async (abortOnError) => {
@@ -768,58 +816,67 @@ describe('DTSManager', () => {
         );
       });
 
-      it('keeps the newer live update when an older archive download is held', async () => {
-        const oldUrl = 'https://foo.it/old.zip';
-        const newUrl = 'https://foo.it/new.zip';
-        const oldArchive = new AdmZip();
-        oldArchive.addFile('index.d.ts', Buffer.from(previousDeclaration));
-        const oldDownloadStarted = deferred<void>();
-        const oldDownload = deferred<utils.FetchResponseLike>();
-        const fetchTypes = rs
-          .spyOn(utils, 'nativeFetch')
-          .mockImplementation(async (url) => {
-            if (url === oldUrl) {
-              oldDownloadStarted.resolve();
-              return oldDownload.promise;
-            }
-            if (url === newUrl)
-              return { data: archive.toBuffer(), headers: {}, status: 200 };
-            throw new Error(`Unexpected URL: ${url}`);
+      it.each([false, true])(
+        'keeps the newer live update when an older download is held with separate managers=%s',
+        async (separateManagers) => {
+          const oldUrl = 'https://foo.it/old.zip';
+          const newUrl = 'https://foo.it/new.zip';
+          const oldArchive = new AdmZip();
+          oldArchive.addFile('index.d.ts', Buffer.from(previousDeclaration));
+          const oldDownloadStarted = deferred<void>();
+          const oldDownload = deferred<utils.FetchResponseLike>();
+          const fetchTypes = rs
+            .spyOn(utils, 'nativeFetch')
+            .mockImplementation(async (url) => {
+              if (url === oldUrl) {
+                oldDownloadStarted.resolve();
+                return oldDownload.promise;
+              }
+              if (url === newUrl)
+                return { data: archive.toBuffer(), headers: {}, status: 200 };
+              throw new Error(`Unexpected URL: ${url}`);
+            });
+          const makeManager = () =>
+            createManager(`remote@${manifestUrl}`, {
+              consumeAPITypes: false,
+              remoteTypeUrls: {
+                remote: { alias: 'remote', zip: zipPath, api: '' },
+              },
+            });
+          const manager = makeManager();
+          const update = (manager: DTSManager, remoteTarPath: string) =>
+            manager.updateTypes({
+              remoteName: 'remote',
+              remoteTarPath,
+              updateMode: UpdateMode.PASSIVE,
+            });
+          const older = update(manager, oldUrl);
+          await oldDownloadStarted.promise;
+          const newer = update(
+            separateManagers ? makeManager() : manager,
+            newUrl,
+          );
+          await new Promise<void>((resolve) => setImmediate(resolve));
+          // Let an overlapping download finish first on implementations that allow it.
+          if (fetchTypes.mock.calls.some(([url]) => url === newUrl)) {
+            await newer;
+          }
+          oldDownload.resolve({
+            data: oldArchive.toBuffer(),
+            headers: {},
+            status: 200,
           });
-        const manager = createManager(`remote@${manifestUrl}`, {
-          consumeAPITypes: false,
-          remoteTypeUrls: {
-            remote: { alias: 'remote', zip: zipPath, api: '' },
-          },
-        });
-        const update = (remoteTarPath: string) =>
-          manager.updateTypes({
-            remoteName: 'remote',
-            remoteTarPath,
-            updateMode: UpdateMode.PASSIVE,
-          });
-        const older = update(oldUrl);
-        await oldDownloadStarted.promise;
-        const newer = update(newUrl);
-        // Let an overlapping download finish first on implementations that allow it.
-        if (fetchTypes.mock.calls.some(([url]) => url === newUrl)) {
-          await newer;
-        }
-        oldDownload.resolve({
-          data: oldArchive.toBuffer(),
-          headers: {},
-          status: 200,
-        });
-        await Promise.all([older, newer]);
+          await Promise.all([older, newer]);
 
-        expect(readFileSync(join(output, 'index.d.ts'), 'utf-8')).toBe(
-          declaration,
-        );
-        expect(fetchTypes.mock.calls.map(([url]) => url)).toEqual([
-          oldUrl,
-          newUrl,
-        ]);
-      });
+          expect(readFileSync(join(output, 'index.d.ts'), 'utf-8')).toBe(
+            declaration,
+          );
+          expect(fetchTypes.mock.calls.map(([url]) => url)).toEqual([
+            oldUrl,
+            newUrl,
+          ]);
+        },
+      );
 
       it('retries a manifest on the next consume after a transient manifest failure', async () => {
         const downloads = mockDownloads(httpZip, httpApi);

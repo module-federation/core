@@ -90,11 +90,11 @@ export class DtsPlugin implements WebpackPluginInstance {
       return;
     }
 
-    let fetchRemoteTypeUrlsResolve: (
-      options: moduleFederationPlugin.RemoteTypeUrls,
+    let fetchRemoteTypeUrlsResolve!: (
+      options: moduleFederationPlugin.RemoteTypeUrls | undefined,
     ) => void;
     const fetchRemoteTypeUrlsPromise: Promise<
-      moduleFederationPlugin.DtsHostOptions['remoteTypeUrls'] | undefined
+      moduleFederationPlugin.RemoteTypeUrls | undefined
     > = new Promise((resolve) => {
       fetchRemoteTypeUrlsResolve = resolve;
     });

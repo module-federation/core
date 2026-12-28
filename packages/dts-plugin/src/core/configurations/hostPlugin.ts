@@ -6,7 +6,7 @@ import {
 } from '@module-federation/sdk';
 import { utils } from '@module-federation/managers';
 import { HostOptions, RemoteInfo } from '../interfaces/HostOptions';
-import { validateOptions } from '../lib/utils';
+import { validateOptions, withDefaultProtocol } from '../lib/utils';
 
 const defaultOptions = {
   typesFolder: '@mf-types',
@@ -52,12 +52,15 @@ export const retrieveRemoteInfo = (options: {
 
   const parsedInfo = parseEntry(decodedRemote, undefined, '@');
 
-  const url =
+  const entry =
     'entry' in parsedInfo
       ? parsedInfo.entry
-      : parsedInfo.name === decodedRemote
-        ? decodedRemote
-        : '';
+      : parsedInfo.version.startsWith('//')
+        ? parsedInfo.version
+        : undefined;
+  const url = withDefaultProtocol(
+    entry ?? (parsedInfo.name === decodedRemote ? decodedRemote : ''),
+  );
 
   let zipUrl = '';
   let apiTypeUrl = '';
