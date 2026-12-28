@@ -34,7 +34,7 @@ export function createLocalE2EHelpers({
         return;
       }
       if (cypress) {
-        await runCommand('npx', ['cypress', 'install'], ctx);
+        await runCommand('pnpm', ['exec', 'cypress', 'install'], ctx);
       }
       await runPackagesBuild(ctx);
     });

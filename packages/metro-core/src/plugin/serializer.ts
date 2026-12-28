@@ -3,7 +3,7 @@ import type { Module, ReadOnlyGraph, SerializerOptions } from 'metro';
 import type { SerializerConfigT } from 'metro-config';
 import type { ModuleFederationConfigNormalized, ShareObject } from '../types';
 import { ConfigError } from '../utils/errors';
-import { toPosixPath } from './helpers';
+import { getDevBundleId, toPosixPath } from './helpers';
 import {
   type ManifestGenerationOptions,
   recordBundleHash,
@@ -200,7 +200,7 @@ function getBundlePath(
   const relativeEntryPath = path.relative(projectRoot, entryPoint);
   const normalizedRelativeEntryPath = normalizeEntryPath(relativeEntryPath);
   if (!isUsingMFBundleCommand) {
-    return removePathExtension(normalizedRelativeEntryPath);
+    return getDevBundleId(normalizedRelativeEntryPath);
   }
 
   // try to match with an exposed module first

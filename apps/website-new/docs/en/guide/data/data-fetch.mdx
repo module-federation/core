@@ -4,7 +4,7 @@ Remote modules typically want to handle data fetching on their own: the consumer
 
 In CSR scenarios, a remote can simply call `useEffect` inside the component to fire the request. In SSR scenarios, however, `useEffect` does not run on the server, so the remote cannot fetch data on the server before rendering.
 
-Mainstream SSR frameworks (Next.js, Remix, Modern.js, etc.) usually provide route-level data prefetching: when a route matches, a data-loading function runs first, and its data is injected into the matching route component. But this mechanism depends on each framework's own router, and modules exposed by {props.name || 'Module Federation'} do not live in the host's route tree, so this cannot be reused directly.
+Mainstream SSR frameworks (Remix, Modern.js, etc.) usually provide route-level data prefetching: when a route matches, a data-loading function runs first, and its data is injected into the matching route component. But this mechanism depends on each framework's own router, and modules exposed by {props.name || 'Module Federation'} do not live in the host's route tree, so this cannot be reused directly.
 
 To solve this, {props.name || 'Module Federation'} provides **component-level** data fetching capabilities, so developers can fetch data and render components in SSR scenarios.
 

@@ -55,10 +55,6 @@
         "link": "/integrations/framework/modernjs"
       },
       {
-        "text": "Next.js",
-        "link": "/integrations/framework/nextjs"
-      },
-      {
         "text": "Angular",
         "link": "/integrations/framework/angular"
       },

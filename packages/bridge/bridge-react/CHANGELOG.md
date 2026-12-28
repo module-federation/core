@@ -1,5 +1,40 @@
 # @module-federation/bridge-react
 
+## 2.9.7
+
+### Patch Changes
+
+- @module-federation/sdk@2.9.7
+
+## 2.9.6
+
+### Patch Changes
+
+- @module-federation/sdk@2.9.6
+
+## 2.9.5
+
+### Patch Changes
+
+- Updated dependencies [394619a]
+- Updated dependencies [5c54699]
+- Updated dependencies [394619a]
+  - @module-federation/sdk@2.9.5
+
+## 2.9.4
+
+### Patch Changes
+
+- Updated dependencies [28187fb]
+  - @module-federation/sdk@2.9.4
+
+## 2.9.3
+
+### Patch Changes
+
+- Updated dependencies [9135b23]
+  - @module-federation/sdk@2.9.3
+
 ## 2.9.2
 
 ### Patch Changes

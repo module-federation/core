@@ -9,10 +9,10 @@
     "start": "TS_NODE_COMPILER=typescript-compiler modern start",
     "serve": "TS_NODE_COMPILER=typescript-compiler modern serve",
     "new": "TS_NODE_COMPILER=typescript-compiler modern new",
-    "lint": "TS_NODE_COMPILER=typescript-compiler modern lint",
+    "lint": "ESLINT_USE_FLAT_CONFIG=false pnpm exec eslint --no-error-on-unmatched-pattern --ignore-pattern node_modules '**/*.{ts,tsx,js,jsx}'",
     "upgrade": "TS_NODE_COMPILER=typescript-compiler modern upgrade",
     "e2e": "pnpm exec cypress run --project . --e2e --config baseUrl=http://localhost:3050 --browser chrome",
-    "e2e:development": "pnpm exec cypress open --project . --e2e --config baseUrl=http://localhost:3050 --browser electron",
+    "e2e:development": "pnpm exec cypress open --project . --e2e --config baseUrl=http://localhost:3050 --browser chrome",
     "test:e2e": "pnpm run e2e"
   },
   "engines": {

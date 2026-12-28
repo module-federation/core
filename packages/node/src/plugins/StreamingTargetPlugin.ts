@@ -32,7 +32,7 @@ class StreamingTargetPlugin implements WebpackPluginInstance {
    * @param {Compiler} compiler - The webpack compiler
    */
   apply(compiler: Compiler) {
-    // When used with Next.js, context is needed to use Next.js webpack
+    // Use the active compiler's webpack instance.
     const { webpack } = compiler;
 
     compiler.options.output.chunkFormat = 'commonjs';

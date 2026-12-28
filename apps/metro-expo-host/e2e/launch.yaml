@@ -1,0 +1,6 @@
+appId: ${APP_ID}
+---
+# Development builds are launched by Maestro. Expo Go is opened by simctl with
+# the project deep link, before the shared startup assertions run.
+- launchApp:
+    clearState: true

@@ -57,7 +57,9 @@ async function init(shared = {}, initScope = []) {
 
   // IMPORTANT: load early shared deps immediately without
   // waiting for the async part of initializeSharing to resolve
-  __EARLY_SHARED__.forEach(loadSharedToRegistry);
+  const isActiveShare = (id) =>
+    Object.prototype.hasOwnProperty.call(instance.options.shared, id);
+  __EARLY_SHARED__.filter(isActiveShare).forEach(loadSharedToRegistry);
 
   await initSharingPromise;
 
@@ -68,8 +70,16 @@ async function init(shared = {}, initScope = []) {
     hmrInitialized = true;
   }
 
-  // load the rest of shared deps
-  await Promise.all(Object.keys(shared).map(loadSharedToRegistry));
+  // Preload declared shares that remain in the initialized scope and runtime
+  // config. beforeInit can remove a declaration even if the host provides it.
+  await Promise.all(
+    Object.keys(usedShared)
+      .filter(
+        (id) =>
+          isActiveShare(id) && Object.prototype.hasOwnProperty.call(shared, id),
+      )
+      .map(loadSharedToRegistry),
+  );
 
   return instance;
 }

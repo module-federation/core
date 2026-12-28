@@ -2,7 +2,7 @@
 
 Module Federation lets independently built JavaScript applications share code at runtime. One application can load another application's modules after deployment, while both applications keep their own build, release, and ownership boundaries.
 
-In this repository, Module Federation is not only a webpack plugin. It is a layered system: build plugins create containers and runtime metadata, manifests describe deployed applications, runtime packages load remote modules and shared dependencies, and platform adapters make the same contract work in browsers, servers, React Native, Next.js, Modern.js, Rsbuild, Rspack, Metro, and other hosts.
+In this repository, Module Federation is not only a webpack plugin. It is a layered system: build plugins create containers and runtime metadata, manifests describe deployed applications, runtime packages load remote modules and shared dependencies, and platform adapters make the same contract work in browsers, servers, React Native, Modern.js, Rsbuild, Rspack, Metro, and other hosts.
 
 ## Table of Contents
 
@@ -219,7 +219,7 @@ flowchart TB
     end
 
     subgraph SSR["Server-rendered application"]
-        ServerHost["Node / Next host"]
+        ServerHost["Node host"]
         ServerRemote["server remote container"]
         ClientHydration["client hydration assets"]
     end
@@ -240,7 +240,7 @@ flowchart TB
     MetroRemote --> Contract
 ```
 
-Platform adapters handle the environment-specific lifecycle: browser script loading, server execution, Next.js server/client separation, Metro module registration, or framework route/data lifecycles. The shared architectural goal is to keep those platform concerns outside `runtime-core`.
+Platform adapters handle the environment-specific lifecycle: browser script loading, server execution, Metro module registration, or framework route/data lifecycles. The shared architectural goal is to keep those platform concerns outside `runtime-core`.
 
 ## How This Maps to the Repository
 
@@ -249,7 +249,7 @@ flowchart LR
     Concept["Concept"] --> Build["Build plugins<br/>enhanced, rspack, rsbuild, metro, esbuild"]
     Concept --> Runtime["Runtime<br/>runtime-core, runtime, webpack-bundler-runtime"]
     Concept --> Metadata["Metadata<br/>manifest, managers, dts-plugin, sdk"]
-    Concept --> Adapters["Platform adapters<br/>nextjs-mf, node, modern-js, bridge, native federation"]
+    Concept --> Adapters["Platform adapters<br/>node, modern-js, bridge, native federation"]
     Concept --> Validation["Validation<br/>apps, e2e fixtures, treeshake demos, devtools"]
 
     Build --> RemoteEntries["remote entries and runtime modules"]

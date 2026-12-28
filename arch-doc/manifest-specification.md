@@ -21,7 +21,7 @@ Use `architecture-overview.md` for the canonical repo-wide package taxonomy. Thi
 | Option normalization | `@module-federation/managers` | Normalizes remotes, containers, shared config, package metadata, and base plugin options before manifest/stat emission. |
 | Type metadata | `@module-federation/dts-plugin` | Publishes and consumes type artifacts that manifests and runtime type hints can point to. |
 | Runtime consumption | `@module-federation/runtime-core` | `SnapshotHandler` reads manifest data and converts it into remote snapshots for loading, preloading, and version decisions. |
-| Platform integrations | `enhanced`, `rspack`, `rsbuild-plugin`, `rspress-plugin`, `metro`, `nextjs-mf`, `node`, `modern-js` | Decide when and where manifests are generated, served, rewritten, or fetched for each build/runtime environment. |
+| Platform integrations | `enhanced`, `rspack`, `rsbuild-plugin`, `rspress-plugin`, `metro`, `node`, `modern-js` | Decide when and where manifests are generated, served, rewritten, or fetched for each build/runtime environment. |
 
 The manifest is an interoperability artifact, not a replacement for the remote container contract. A remote still needs a loadable entry with `init` and `get`; the manifest makes the entry discoverable, enriches it with asset/type/shared metadata, and gives the runtime enough information to preload or resolve snapshots safely.
 

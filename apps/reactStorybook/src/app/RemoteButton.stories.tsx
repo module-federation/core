@@ -1,5 +1,5 @@
 import React, { Suspense } from 'react';
-import { Meta, Story } from '@storybook/nextjs';
+import type { Meta, StoryFn } from '@storybook/react-webpack5';
 
 // @ts-ignore
 const LazyButton = React.lazy(() => import('reactRemoteUI/Button'));
@@ -18,15 +18,15 @@ export default {
   },
 } as Meta;
 
-const Template: Story = (args) => <Button {...args} />;
+const Template: StoryFn = (args) => <Button {...args} />;
 
-export const Primary: Story = Template.bind({ variant: 'primary' });
+export const Primary: StoryFn = Template.bind({});
 Primary.args = {
   variant: 'primary',
   children: <div>Button primary</div>,
 };
 
-export const Secondary: Story = Template.bind({});
+export const Secondary: StoryFn = Template.bind({});
 Secondary.args = {
   variant: 'secondary',
   children: 'Button secondary',

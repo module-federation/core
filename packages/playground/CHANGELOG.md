@@ -1,5 +1,41 @@
 # @module-federation/playground
 
+## 0.1.7
+
+### Patch Changes
+
+- @module-federation/runtime@2.9.7
+- @module-federation/bridge-react@2.9.7
+
+## 0.1.6
+
+### Patch Changes
+
+- @module-federation/bridge-react@2.9.6
+- @module-federation/runtime@2.9.6
+
+## 0.1.5
+
+### Patch Changes
+
+- @module-federation/bridge-react@2.9.5
+- @module-federation/runtime@2.9.5
+
+## 0.1.4
+
+### Patch Changes
+
+- @module-federation/bridge-react@2.9.4
+- @module-federation/runtime@2.9.4
+
+## 0.1.3
+
+### Patch Changes
+
+- Updated dependencies [9135b23]
+  - @module-federation/runtime@2.9.3
+  - @module-federation/bridge-react@2.9.3
+
 ## 0.1.2
 
 ### Patch Changes

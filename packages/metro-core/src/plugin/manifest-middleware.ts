@@ -8,7 +8,7 @@ import { Server } from '../utils/metro-compat';
 import type { Server as MetroServer } from '../utils/metro-compat';
 import { MANIFEST_FILENAME } from './constants';
 import { getRemoteEntryModule, getRemoteModule } from './generators';
-import { removeExtension, replaceExtension, toPosixPath } from './helpers';
+import { getDevBundleId, removeExtension, toPosixPath } from './helpers';
 import { getSharedVirtualModulePath } from './manifest';
 
 type BundleOptions = Parameters<MetroServer['build']>[0];
@@ -200,7 +200,7 @@ function getBundleWarmupRequests({
     const sharedImportName = getSharedImportName(sharedName, sharedConfig);
 
     requests.push({
-      bundlePath: replaceExtension(relativeSharedVirtualModulePath, '.bundle'),
+      bundlePath: getBundlePathForSource(relativeSharedVirtualModulePath),
       entryFile: normalizeEntryFile(relativeSharedVirtualModulePath),
       isContainer: false,
       virtualModule: {
@@ -289,7 +289,7 @@ function getBundlePathForSource(sourcePath: string) {
   const withoutPrefix = normalized.startsWith('./')
     ? normalized.slice(2)
     : normalized;
-  return replaceExtension(withoutPrefix, '.bundle');
+  return `${getDevBundleId(withoutPrefix)}.bundle`;
 }
 
 function normalizeEntryFile(sourcePath: string) {

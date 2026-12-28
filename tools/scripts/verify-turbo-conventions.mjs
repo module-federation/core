@@ -76,8 +76,6 @@ function listPackageJsonPaths() {
       '!**/dist/**',
       '--glob',
       '!**/build/**',
-      '--glob',
-      '!**/.next/**',
     ],
     {
       cwd: ROOT,
@@ -317,8 +315,7 @@ function isExcludedPackageJsonPath(path) {
   return (
     path.includes('/node_modules/') ||
     path.includes('/dist/') ||
-    path.includes('/build/') ||
-    path.includes('/.next/')
+    path.includes('/build/')
   );
 }
 

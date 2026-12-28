@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="https://github.com/module-federation/nextjs-mf/blob/main/packages/node/assets/banner.png" width="800"/>
+  <img src="https://github.com/module-federation/core/blob/main/packages/node/assets/banner.png" width="800"/>
 </p>
 <div align="center">
 	<!--  for version -->
@@ -230,6 +230,6 @@ globalThis.webpackChunkLoad = async (url) => {
 
 List of our amazing contributors 💥
 
-<a href="https://github.com/module-federation/nextjs-mf/graphs/contributors">
+<a href="https://github.com/module-federation/core/graphs/contributors">
   <img src="https://contrib.rocks/image?repo=module-federation/node" />
 </a>

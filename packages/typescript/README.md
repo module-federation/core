@@ -123,32 +123,6 @@ To have the type definitions automatically found for imports, add `paths` in `ts
 | typescriptFolderName          | string           | No       | `@mf-types` | The folder name to download remote types and output compiled types                                                                                                                         |
 | typescriptCompiledFolderName  | string           | No       | `_types`    | The folder name to output the raw output from the ts compiler                                                                                                                              |
 
-## Usage in Next.js
-
-You need to manually pass the `federationConfig` object to the plugin. The `remotes` value should contain absolute path.
-
-Sample code:
-
-```typescript
-// next.config.js
-const FederatedTypesPlugin = require('@module-federation/typescript');
-
-module.exports = {
-  webpack: (config, { buildId, dev, isServer, defaultLoaders, webpack }) => {
-    config.plugins.push(
-      new FederatedTypesPlugin({
-        federationConfig: {
-          ...federationConfig,
-          remotes: { app2: 'app2@http://localhost:3000/remoteEntry.js' },
-        },
-        // ...
-      }),
-    );
-    return config;
-  },
-};
-```
-
 ### Support
 
 Drop me a message on twitter for support/feedback, or maybe just say Hi at [@prasannamestha](https://twitter.com/prasannamestha)

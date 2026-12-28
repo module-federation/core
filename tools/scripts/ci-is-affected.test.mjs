@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -77,6 +77,31 @@ test('treats the Metro workflow as input to only the Metro suite', () => {
       .map(([suiteName]) => suiteName),
     ['metro'],
   );
+});
+
+test('treats every Expo script and workflow as input to only the Expo suite', () => {
+  const inputs = ['tools/scripts', '.github/workflows'].flatMap((directory) => {
+    const files = readdirSync(join(ROOT, directory))
+      .filter((name) => name.includes('metro-expo'))
+      .map((name) => `${directory}/${name}`);
+    assert.ok(files.length > 0, directory);
+    return files;
+  });
+
+  for (const input of inputs) {
+    const decisions = computeE2ESuiteDecisions({
+      affectedPackageNames: new Set(),
+      changedFiles: [input],
+    });
+
+    assert.deepEqual(
+      Object.entries(decisions)
+        .filter(([, shouldRun]) => shouldRun)
+        .map(([suiteName]) => suiteName),
+      ['metroExpo'],
+      input,
+    );
+  }
 });
 
 test('runs every suite for shared E2E policy changes', () => {

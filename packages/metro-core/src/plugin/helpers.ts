@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { gte } from 'semver';
 import { TMP_DIR_NAME } from './constants';
 
 export function isUsingMFCommand(command = process.argv[2]) {
@@ -29,6 +30,21 @@ export function replaceExtension(filepath: string, extension: string) {
 
 export function removeExtension(filepath: string) {
   return replaceExtension(filepath, '');
+}
+
+// Metro used to replace the source extension with .bundle. Since 0.88 it
+// appends .bundle instead. The loader strips just that final suffix.
+const keepsSourceExtension = gte(
+  require('metro/package.json').version,
+  '0.88.0',
+);
+
+export function getDevBundleId(sourcePath: string) {
+  return keepsSourceExtension ? sourcePath : removeExtension(sourcePath);
+}
+
+export function getBundleSourcePath(outputPath: string) {
+  return keepsSourceExtension ? removeExtension(outputPath) : outputPath;
 }
 
 export function stubHostEntry(hostEntryPath: string) {

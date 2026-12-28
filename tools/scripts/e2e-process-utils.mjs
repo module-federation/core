@@ -56,7 +56,7 @@ export async function runGuardedCommand(
   }
 }
 
-export async function shutdownServe(proc, exitPromise) {
+export async function shutdownServe(proc, exitPromise, { onSignal } = {}) {
   if (proc.exitCode !== null || proc.signalCode !== null) {
     return exitPromise;
   }
@@ -72,7 +72,9 @@ export async function shutdownServe(proc, exitPromise) {
       break;
     }
 
-    sendSignal(proc, signal);
+    if (sendSignal(proc, signal)) {
+      onSignal?.(signal);
+    }
 
     try {
       await waitWithTimeout(exitPromise, timeoutMs);
@@ -89,13 +91,13 @@ export async function shutdownServe(proc, exitPromise) {
 
 function sendSignal(proc, signal) {
   if (proc.exitCode !== null || proc.signalCode !== null) {
-    return;
+    return false;
   }
 
   if (proc[DETACHED_PROCESS_GROUP]) {
     try {
       process.kill(-proc.pid, signal);
-      return;
+      return true;
     } catch (error) {
       if (error.code !== 'ESRCH' && error.code !== 'EPERM') {
         throw error;
@@ -104,11 +106,12 @@ function sendSignal(proc, signal) {
   }
 
   try {
-    proc.kill(signal);
+    return proc.kill(signal);
   } catch (error) {
     if (error.code !== 'ESRCH') {
       throw error;
     }
+    return false;
   }
 }
 
@@ -147,7 +150,7 @@ function waitWithTimeout(promise, timeoutMs) {
   });
 }
 
-export function isExpectedServeExit(info) {
+export function isExpectedServeExit(info, { shutdownSignal } = {}) {
   if (!info) {
     return false;
   }
@@ -155,6 +158,12 @@ export function isExpectedServeExit(info) {
   const { code, signal } = info;
 
   if (code === 0) {
+    return true;
+  }
+
+  // pnpm can translate a signaled nested script into exit 1. Only the caller
+  // that actually sent a shutdown signal may opt into accepting that status.
+  if (code === 1 && ['SIGINT', 'SIGTERM', 'SIGKILL'].includes(shutdownSignal)) {
     return true;
   }
 

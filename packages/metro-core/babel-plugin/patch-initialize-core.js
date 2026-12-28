@@ -3,39 +3,35 @@ const metroPath = require.resolve('metro');
 const babelTypesPath = require.resolve('@babel/types', { paths: [metroPath] });
 const t = require(babelTypesPath);
 
-/**
- * Inject require('mf:init-host') right after 'use strict' directive
- * in React Native's Initialize Core
- */
-function injectInitHostRequire(path, state) {
-  // Only process once per file
-  if (state.hasInjected) return;
+// React Native runs one of these before the main module. Up to 0.86 the CLI
+// runs `Libraries/Core/InitializeCore.js`. From 0.87 it runs `src/setup-env.js`
+// (`react-native/setup-env`), and InitializeCore only delegates to it later.
+// Patch both, so the host runtime is set up before React Native's environment
+// requires shared modules such as `react`. Metro runs a module once, so a
+// graph that contains both files still initializes the host once.
+const STARTUP_MODULE_REGEX =
+  /(?:^|\/)react-native\/(?:Libraries\/Core\/InitializeCore|src\/setup-env)\.js$/;
 
-  let insertIndex = 0;
-
-  // Find the position after 'use strict' directive
-  for (let i = 0; i < path.node.body.length; i++) {
-    const node = path.node.body[i];
-    if (
-      t.isExpressionStatement(node) &&
-      t.isStringLiteral(node.expression) &&
-      node.expression.value === 'use strict'
-    ) {
-      insertIndex = i + 1;
-      break;
-    }
-  }
-
-  // Create the require('mf:init-host') statement
-  const requireStatement = t.expressionStatement(
-    t.callExpression(t.identifier('require'), [
-      t.stringLiteral('mf:init-host'),
-    ]),
+function isStartupModule(filename) {
+  return (
+    typeof filename === 'string' &&
+    STARTUP_MODULE_REGEX.test(filename.replaceAll('\\', '/'))
   );
+}
 
-  // Insert the require statement
-  path.node.body.splice(insertIndex, 0, requireStatement);
-  state.hasInjected = true;
+/**
+ * Insert require('mf:init-host') before the first statement. Directives such
+ * as 'use strict' are kept in `directives`, so they stay first.
+ */
+function injectInitHostRequire(path) {
+  path.unshiftContainer(
+    'body',
+    t.expressionStatement(
+      t.callExpression(t.identifier('require'), [
+        t.stringLiteral('mf:init-host'),
+      ]),
+    ),
+  );
 }
 
 function metroPatchInitializeCorePlugin() {
@@ -43,15 +39,9 @@ function metroPatchInitializeCorePlugin() {
     name: 'module-federation-metro-patch-initialize-core',
     visitor: {
       Program: {
-        enter(_, state) {
-          state.hasInjected = false;
-          state.shouldTransform = state.file.opts.filename
-            .replaceAll('\\', '/')
-            .includes('react-native/Libraries/Core/InitializeCore.js');
-        },
         exit(path, state) {
-          if (!state.shouldTransform) return;
-          injectInitHostRequire(path, state);
+          if (!isStartupModule(state.file.opts.filename)) return;
+          injectInitHostRequire(path);
         },
       },
     },

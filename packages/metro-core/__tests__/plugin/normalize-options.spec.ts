@@ -14,16 +14,18 @@ let projectCount = 0;
 const DYNAMIC_REMOTE_TYPE_HINTS_PLUGIN =
   '@module-federation/dts-plugin/dynamic-remote-type-hints-plugin';
 
-function createProjectRoot() {
+function createProjectRoot(
+  packageJson: Record<string, unknown> = {
+    dependencies: {
+      react: '19.1.0',
+      'react-native': '0.80.0',
+    },
+  },
+) {
   projectCount += 1;
   const projectRoot = `/virtual/metro-core-${projectCount}`;
   vol.fromJSON({
-    [path.join(projectRoot, 'package.json')]: JSON.stringify({
-      dependencies: {
-        react: '19.1.0',
-        'react-native': '0.80.0',
-      },
-    }),
+    [path.join(projectRoot, 'package.json')]: JSON.stringify(packageJson),
   });
   return projectRoot;
 }
@@ -50,6 +52,82 @@ describe('normalizeOptions', () => {
     vol.reset();
     rs.restoreAllMocks();
   });
+
+  it.each([
+    ['^2.0.0', '^2.0.0'],
+    ['2.1.0-RC.1', '2.1.0-RC.1'],
+    ['vercel/next.js', ''],
+    ['vercel/next.js#canary', ''],
+    ['1org/repo#main', ''],
+    ['vuejs/core#v3.5.0', 'v3.5.0'],
+    ['vitejs/vite#semver:^7.0.0', '^7.0.0'],
+    ['vuejs/core#v3.5.0-RC.1', 'v3.5.0-RC.1'],
+    ['github:org/repo#main', ''],
+    ['github:org/repo#feature/metro', ''],
+    [
+      'git+https://github.com/org/repo.git#1234567890abcdef1234567890abcdef12345678',
+      '',
+    ],
+    ['github:org/repo#1234567', ''],
+    ['github:org/repo#semver:1234567', '1234567'],
+    ['github:org/repo#semver:^2.0.0', '^2.0.0'],
+    ['github:org/repo#v2.1.0', 'v2.1.0'],
+    ['github:org/repo#semver:2.1.0-RC.1', '2.1.0-RC.1'],
+    ['git+https://github.com/org/repo.git#v2.1.0-RC.1', 'v2.1.0-RC.1'],
+    ['github:org/repo#semver:not-a-range', 'not-a-range'],
+    ['github:org/repo#semver:', 'semver:'],
+    ['https://github.com/org/repo/tree/v1.2.3-rc.1#v1.2.3-RC.1', 'v1.2.3-rc.1'],
+    ['https://github.com/org/repo/tree/main', 'main'],
+  ])(
+    'infers the Metro range for %s without modifying project configuration',
+    (dependency, metroRange) => {
+      const packageJson = { dependencies: { lodash: dependency } };
+      const originalPackageJson = JSON.stringify(packageJson);
+      const projectRoot = createProjectRoot(packageJson);
+      const shared = {
+        ...getShared(),
+        lodash: { singleton: true, version: '2.0.0' },
+      };
+      const originalShared = structuredClone(shared);
+
+      const normalized = normalizeOptions(
+        { name: 'MetroHost', shared },
+        { projectRoot, tmpDirPath: projectRoot },
+      );
+
+      expect(normalized.shared.lodash.requiredVersion).toBe(metroRange);
+      expect(
+        vol.readFileSync(path.join(projectRoot, 'package.json'), 'utf8'),
+      ).toBe(originalPackageJson);
+      expect(shared).toEqual(originalShared);
+    },
+  );
+
+  it.each([false, '', '^3.0.0', 'github:org/repo#main', 'vuejs/core#v3.5.0'])(
+    'preserves an explicit requiredVersion %s instead of applying Git inference',
+    (requiredVersion) => {
+      const projectRoot = createProjectRoot({
+        dependencies: { lodash: 'github:org/repo#semver:^2.0.0' },
+      });
+
+      const normalized = normalizeOptions(
+        {
+          name: 'MetroHost',
+          shared: {
+            ...getShared(),
+            lodash: {
+              singleton: true,
+              version: '2.0.0',
+              requiredVersion: requiredVersion as string | false,
+            },
+          },
+        },
+        { projectRoot, tmpDirPath: projectRoot },
+      );
+
+      expect(normalized.shared.lodash.requiredVersion).toBe(requiredVersion);
+    },
+  );
 
   it('defaults dts to false and does not inject type-hints plugin', () => {
     const projectRoot = createProjectRoot();

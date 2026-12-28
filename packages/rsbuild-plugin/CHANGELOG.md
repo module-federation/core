@@ -1,5 +1,66 @@
 # @module-federation/rsbuild-plugin
 
+## 2.9.7
+
+### Patch Changes
+
+- Updated dependencies [3365035]
+  - @module-federation/enhanced@2.9.7
+  - @module-federation/node@2.7.57
+  - @module-federation/sdk@2.9.7
+
+## 2.9.6
+
+### Patch Changes
+
+- Updated dependencies [b14966f]
+  - @module-federation/node@2.7.56
+  - @module-federation/enhanced@2.9.6
+  - @module-federation/sdk@2.9.6
+
+## 2.9.5
+
+### Patch Changes
+
+- 394619a: Accept split-chunk configurations from different Rspack versions in the shared cache-group helper. Preserve the caller's configuration type without requiring unrelated compiler types to match.
+- Updated dependencies [d6cd24b]
+- Updated dependencies [394619a]
+- Updated dependencies [394619a]
+- Updated dependencies [5c54699]
+- Updated dependencies [394619a]
+- Updated dependencies [394619a]
+  - @module-federation/enhanced@2.9.5
+  - @module-federation/sdk@2.9.5
+  - @module-federation/node@2.7.55
+
+## 2.9.4
+
+### Patch Changes
+
+- Updated dependencies [28187fb]
+- Updated dependencies [28187fb]
+- Updated dependencies [28187fb]
+  - @module-federation/enhanced@2.9.4
+  - @module-federation/sdk@2.9.4
+  - @module-federation/node@2.7.54
+
+## 2.9.3
+
+### Patch Changes
+
+- Updated dependencies [9135b23]
+- Updated dependencies [ee32a0d]
+- Updated dependencies [caafd8d]
+- Updated dependencies [edf1219]
+- Updated dependencies [b4b5477]
+- Updated dependencies [543eba3]
+- Updated dependencies [fdaeb75]
+- Updated dependencies [020fa27]
+- Updated dependencies [06cb964]
+  - @module-federation/sdk@2.9.3
+  - @module-federation/enhanced@2.9.3
+  - @module-federation/node@2.7.53
+
 ## 2.9.2
 
 ### Patch Changes

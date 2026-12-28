@@ -8,16 +8,24 @@
   },
   {
     "type": "dir",
-    "name": "nextjs",
-    "label": "Next.js",
-    "collapsible": true,
-    "collapsed": true
-  },
-  {
-    "type": "dir",
     "name": "angular",
     "label": "Angular",
     "collapsible": true,
     "collapsed": true
+  },
+  {
+    "type": "file",
+    "name": "nuxt",
+    "label": "Nuxt"
+  },
+  {
+    "type": "file",
+    "name": "tanstack",
+    "label": "TanStack"
+  },
+  {
+    "type": "file",
+    "name": "vinext",
+    "label": "Vinext"
   }
 ]

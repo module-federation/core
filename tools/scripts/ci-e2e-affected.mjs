@@ -1,3 +1,4 @@
+import { matchesGlob } from 'node:path';
 import {
   E2E_SUITE_DEFINITIONS,
   E2E_SUITES,
@@ -53,7 +54,9 @@ export function isGlobalE2EInput(relativePath) {
 
 export function isE2ESuiteInput(suiteName, relativePath) {
   return (
-    E2E_SUITE_DEFINITIONS[suiteName]?.inputs.includes(relativePath) ?? false
+    E2E_SUITE_DEFINITIONS[suiteName]?.inputs.some((pattern) =>
+      matchesGlob(relativePath, pattern),
+    ) ?? false
   );
 }
 
