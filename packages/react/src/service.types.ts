@@ -5,6 +5,10 @@ import type {
   BrowserBridgeServiceOptions,
 } from './service/config';
 
+export {
+  serviceApp,
+  type ServiceAppPluginOptions,
+} from './service/service-app';
 export { createBridgeServiceHandler } from './service/http.server';
 export type {
   BridgeServiceAuthorizeOutcome,

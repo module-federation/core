@@ -12,24 +12,29 @@ import { overrideBridgeServiceOrigin } from './service-origin';
 import { selectBridgeServiceForwardHeaders } from './forward-headers';
 import { fetchBridgeService } from './fetch';
 
-const POLICY_KEYS = new Set([
-  'timeoutMs',
-  'direct',
-  'forwardHeaders',
-  'allowForwardHeaders',
-  'serviceOrigin',
-  'serviceHeaders',
-  'fetch',
-  'resolveFetch',
-]);
-const PLUGIN_OPTION_KEYS = new Set(['services', 'fetch', 'resolveFetch']);
+function isPolicyKey(key: string): boolean {
+  return (
+    key === 'timeoutMs' ||
+    key === 'direct' ||
+    key === 'forwardHeaders' ||
+    key === 'allowForwardHeaders' ||
+    key === 'serviceOrigin' ||
+    key === 'serviceHeaders' ||
+    key === 'fetch' ||
+    key === 'resolveFetch'
+  );
+}
+
+function isPluginOptionKey(key: string): boolean {
+  return key === 'services' || key === 'fetch' || key === 'resolveFetch';
+}
 
 function isPolicyObject(value: unknown): boolean {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
   const entries = Object.entries(value as Record<string, unknown>);
   if (!entries.length) return false;
   return entries.every(([key, item]) => {
-    if (!POLICY_KEYS.has(key)) return false;
+    if (!isPolicyKey(key)) return false;
     if (key === 'timeoutMs') return typeof item === 'number';
     if (key === 'direct') return typeof item === 'boolean';
     if (key === 'forwardHeaders' || key === 'allowForwardHeaders')
@@ -55,7 +60,7 @@ function normalizePluginOptions(
   const keys = Object.keys(record);
   const isOptions =
     keys.length > 0 &&
-    keys.every((key) => PLUGIN_OPTION_KEYS.has(key)) &&
+    keys.every((key) => isPluginOptionKey(key)) &&
     (typeof record.fetch === 'function' ||
       typeof record.resolveFetch === 'function' ||
       typeof record.services === 'function' ||
@@ -112,6 +117,13 @@ export default function bridgeServicePlugin(
   };
   return {
     name: 'bridge-service',
+    init(args) {
+      if (args?.origin) {
+        installBridgeProvenance(args.origin);
+        registerBridgeServices(args.origin, services, defaults);
+      }
+      return args;
+    },
     apply(instance) {
       installBridgeProvenance(instance);
       registerBridgeServices(instance, services, defaults);

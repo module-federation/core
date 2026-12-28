@@ -19,7 +19,9 @@ describe('@module-federation/react memoryRoute contract', () => {
       serverEdgeEntry,
     ]) {
       expect(entry.normalizeBridgeMemoryRoute).toBe(normalizeBridgeMemoryRoute);
-      expect(entry.bridgeMemoryEntryToPath).toBe(bridgeMemoryEntryToPath);
+      expect(
+        (entry as Record<string, unknown>).bridgeMemoryEntryToPath,
+      ).toBeUndefined();
     }
   });
 

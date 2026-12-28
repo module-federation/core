@@ -12,9 +12,19 @@ const SERVER_ONLY_DEP = /^(node:|acorn$|htmlparser2$|react-dom\/server)/;
 const FORBIDDEN_FRAMEWORK_DEP =
   /^(react-router|react-router-dom|@remix-run\/|@tanstack\/|@modern-js\/|@module-federation\/bridge-react)($|\/)/;
 
-// 1. Verify package.json dependency boundaries
+// 1. Verify package.json dependency, engines, and export boundaries
 const pkg = JSON.parse(
   readFileSync(resolve(directory, 'package.json'), 'utf8'),
+);
+assert.equal(
+  pkg.engines?.node,
+  '>=20.19.0',
+  'package.json engines.node must declare >=20.19.0',
+);
+assert.equal(
+  pkg.typesVersions,
+  undefined,
+  'package.json must not retain legacy node10 typesVersions',
 );
 for (const section of ['dependencies', 'peerDependencies']) {
   const deps = Object.keys(pkg[section] || {});
@@ -68,15 +78,6 @@ function verifyExportLeafFiles(node, trail) {
 for (const [subpath, target] of Object.entries(pkg.exports)) {
   verifyExportLeafFiles(target, `exports[${subpath}]`);
 }
-for (const [subpathKey, targets] of Object.entries(pkg.typesVersions['*'])) {
-  for (const rel of targets) {
-    const content = readFileSync(resolve(directory, rel), 'utf8');
-    assert(
-      content.length > 0,
-      `Empty typesVersions declaration ${subpathKey} -> ${rel}`,
-    );
-  }
-}
 // Verify dist/ssr-context.{mjs,cjs} keeps a direct ./ssr.{mjs,cjs} edge in dist/
 // for bundler multi-copy BridgeSSRContext deduplication plugins.
 assert.match(
@@ -108,7 +109,7 @@ for (const forbiddenSubpath of [
     `package.json exports must not expose legacy subpath ${forbiddenSubpath}`,
   );
 }
-console.log('package.json dependency and export boundaries passed');
+console.log('package.json dependency, Node 20+, and export boundaries passed');
 
 async function bundle({ entry, format = 'esm', platform, exportsSpec }) {
   const ext = format === 'esm' ? 'mjs' : 'cjs';
@@ -123,6 +124,7 @@ async function bundle({ entry, format = 'esm', platform, exportsSpec }) {
     metafile: true,
     treeShaking: true,
     platform,
+    target: platform === 'node' ? 'node20' : 'es2022',
     format,
     packages: 'external',
   });
@@ -200,6 +202,19 @@ const checks = [
         exportsSpec:
           'createReactRemote, ReactRemote, createReactRemoteFactory, BridgeRouterProvider',
         verify({ text, imports }) {
+          // Core consumer must never statically or dynamically reference ./service/* or legacy v2 lazy/data-fetch.
+          assert(
+            !/receiveBridgeService|loadServiceClient|resolveBrowserService|collectBrowserServicePreloadAssets|fetchBridgeService|bridge-service-client-snapshots|__MF_BRIDGE_PREFETCH__/.test(
+              text,
+            ),
+            `${entry}/${format} retained Service App runtime code in core consumer`,
+          );
+          assert(
+            !/createLazyComponent|autoFetchDataPlugin|SizeLimitedCache|DATA_FETCH_FUNCTION|FEDERATION_SSR/.test(
+              text,
+            ),
+            `${entry}/${format} retained legacy lazy/data-fetch/cache code`,
+          );
           if (server) {
             assert(
               !imports.some((p) => p.startsWith('react-dom/client')),
@@ -236,10 +251,16 @@ const checks = [
     entry: 'service',
     format,
     platform: 'browser',
-    verify({ imports }) {
+    verify({ text, imports }) {
       assert(
         !imports.some((id) => SERVER_ONLY_DEP.test(id)),
         `service/${format} imported server-only dependencies: ${imports.join(', ')}`,
+      );
+      assert(
+        !/createBridgeServiceProxyHandler|overrideBridgeServiceOrigin/.test(
+          text,
+        ),
+        `service/${format} browser entry must not bundle server-only proxy handler`,
       );
     },
   })),
@@ -280,11 +301,11 @@ const checks = [
   })),
   ...['esm', 'cjs'].flatMap((format) =>
     ['data-loader', 'prefetch'].map((entry) => ({
-      label: `${entry}/${format}: React-free boundary passed`,
+      label: `${entry}/${format}: React-free and Service-free boundary passed`,
       entry,
       format,
       platform: 'browser',
-      verify({ imports }) {
+      verify({ text, imports }) {
         assert(
           !imports.some(
             (id) =>
@@ -295,6 +316,12 @@ const checks = [
               SERVER_ONLY_DEP.test(id),
           ),
           `${entry}/${format} imported forbidden React/Node dependency: ${imports.join(', ')}`,
+        );
+        assert(
+          !/resolveBrowserService|collectBrowserServicePreloadAssets|receiveBridgeService|fetchBridgeService|__MF_BRIDGE_PREFETCH__/.test(
+            text,
+          ),
+          `${entry}/${format} must not reference Service App modules`,
         );
         if (entry === 'data-loader') {
           assert.equal(

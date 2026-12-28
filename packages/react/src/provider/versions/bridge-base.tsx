@@ -17,6 +17,7 @@ import { BRIDGE_ROUTING } from '../routing';
 import { defineNonEnumerableRenderMeta, LoggerInstance } from '../../utils';
 import { federationRuntime } from '../plugin';
 import { createBridgeElement } from '../create-element';
+import { BRIDGE_PROVIDER_SYMBOL } from '../../remote/plugin-types';
 
 export function createBaseBridgeComponent<T>({
   createRoot,
@@ -25,7 +26,7 @@ export function createBaseBridgeComponent<T>({
   renderStream: _renderStream,
   ...bridgeInfo
 }: ProviderFnParams<T>): BridgeProvider<T, Promise<void>> {
-  return () => {
+  const provider: BridgeProvider<T, Promise<void>> = () => {
     const rootMap = new Map<any, RootType>();
     const instance = federationRuntime.instance;
     LoggerInstance.debug(
@@ -174,4 +175,9 @@ export function createBaseBridgeComponent<T>({
       },
     };
   };
+  Object.defineProperty(provider, BRIDGE_PROVIDER_SYMBOL, {
+    value: true,
+    enumerable: false,
+  });
+  return provider;
 }

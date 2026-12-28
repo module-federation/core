@@ -120,7 +120,35 @@ interface PrefetchEntry {
   handle: BridgeServicePrefetchHandle;
 }
 
-const prefetchEntries = new Set<PrefetchEntry>();
+export interface ServicePrefetchStore {
+  getEntries(): Set<PrefetchEntry>;
+  hasEntries(): boolean;
+  clear(reason?: unknown): void;
+}
+
+export function createServicePrefetchStore(): ServicePrefetchStore {
+  let entries: Set<PrefetchEntry> | undefined;
+  return {
+    getEntries() {
+      return (entries ??= new Set<PrefetchEntry>());
+    },
+    hasEntries() {
+      return Boolean(entries && entries.size > 0);
+    },
+    clear(reason: unknown = new Error('Bridge service prefetches cleared.')) {
+      if (!entries) return;
+      for (const entry of [...entries.values()]) {
+        evictUnclaimedPrefetch(entries, entry, reason);
+      }
+      entries.clear();
+    },
+  };
+}
+
+let defaultPrefetchStore: ServicePrefetchStore | undefined;
+function getDefaultPrefetchStore(): ServicePrefetchStore {
+  return (defaultPrefetchStore ??= createServicePrefetchStore());
+}
 
 function normalizeHeaderEntries(
   headers: Record<string, string> | undefined,
@@ -178,9 +206,11 @@ function isSamePrefetchRequest(
 }
 
 function findMatchingPrefetchEntry(
+  store: ServicePrefetchStore,
   identity: PrefetchRequestIdentity,
 ): PrefetchEntry | undefined {
-  for (const entry of prefetchEntries) {
+  if (!store.hasEntries()) return undefined;
+  for (const entry of store.getEntries()) {
     if (isSamePrefetchRequest(entry.identity, identity)) {
       return entry;
     }
@@ -379,17 +409,22 @@ function detachExternalSignal(entry: PrefetchEntry) {
   }
 }
 
-function evictUnclaimedPrefetch(entry: PrefetchEntry, reason: unknown) {
+function evictUnclaimedPrefetch(
+  entries: Set<PrefetchEntry>,
+  entry: PrefetchEntry,
+  reason: unknown,
+) {
   if (entry.claimed || entry.aborted) return;
   entry.aborted = true;
   clearTimeout(entry.ttlTimer);
   detachExternalSignal(entry);
-  prefetchEntries.delete(entry);
+  entries.delete(entry);
   entry.runtime.release(entry.sessionId);
   entry.aborter.abort(reason);
 }
 
 function startPrefetchSession(
+  store: ServicePrefetchStore,
   options: BridgeServicePrefetchOptions,
   adopted?: EarlyBridgeServicePrefetchRecord,
 ): BridgeServicePrefetchHandle {
@@ -419,8 +454,9 @@ function startPrefetchSession(
     customFetch: adopted ? adopted.fetch : options.fetch,
   });
 
+  const prefetchEntries = store.getEntries();
   const now = Date.now();
-  const existing = findMatchingPrefetchEntry(identity);
+  const existing = findMatchingPrefetchEntry(store, identity);
   if (existing) {
     if (
       !existing.claimed &&
@@ -437,6 +473,7 @@ function startPrefetchSession(
       return existing.handle;
     }
     evictUnclaimedPrefetch(
+      prefetchEntries,
       existing,
       new Error('Bridge service prefetch expired.'),
     );
@@ -446,6 +483,7 @@ function startPrefetchSession(
     const oldest = prefetchEntries.values().next().value;
     if (!oldest) break;
     evictUnclaimedPrefetch(
+      prefetchEntries,
       oldest,
       new Error('Bridge service prefetch evicted by capacity limit.'),
     );
@@ -490,6 +528,7 @@ function startPrefetchSession(
 
   entry.ttlTimer = setTimeout(() => {
     evictUnclaimedPrefetch(
+      prefetchEntries,
       entry,
       new Error('Bridge service prefetch expired.'),
     );
@@ -501,7 +540,7 @@ function startPrefetchSession(
         options.signal?.reason ||
         new Error('Bridge service prefetch cancelled.');
       if (!entry.claimed) {
-        evictUnclaimedPrefetch(entry, reason);
+        evictUnclaimedPrefetch(prefetchEntries, entry, reason);
       } else if (!entry.aborted) {
         entry.aborted = true;
         entry.aborter.abort(reason);
@@ -595,7 +634,7 @@ function startPrefetchSession(
     done,
     abort(reason = new Error('Bridge service prefetch cancelled.')) {
       if (!entry.claimed) {
-        evictUnclaimedPrefetch(entry, reason);
+        evictUnclaimedPrefetch(prefetchEntries, entry, reason);
       } else if (!entry.aborted) {
         entry.aborted = true;
         entry.aborter.abort(reason);
@@ -610,7 +649,9 @@ function startPrefetchSession(
 }
 
 /** Adopt any raw `<head>` inline bootstrap prefetches queued on `window.__MF_BRIDGE_PREFETCH__`. */
-export function adoptEarlyBridgeServicePrefetches(): void {
+export function adoptEarlyBridgeServicePrefetches(
+  store: ServicePrefetchStore = getDefaultPrefetchStore(),
+): void {
   if (typeof window === 'undefined') return;
   const globalStore = window as unknown as Record<string, unknown>;
   const earlyRecords = globalStore[EARLY_PREFETCH_GLOBAL_KEY];
@@ -619,6 +660,9 @@ export function adoptEarlyBridgeServicePrefetches(): void {
     0,
     earlyRecords.length,
   ) as EarlyBridgeServicePrefetchRecord[];
+  if (earlyRecords.length === 0) {
+    delete globalStore[EARLY_PREFETCH_GLOBAL_KEY];
+  }
   for (const record of drained) {
     if (
       !record ||
@@ -662,6 +706,7 @@ export function adoptEarlyBridgeServicePrefetches(): void {
     }
     try {
       startPrefetchSession(
+        store,
         {
           url: record.url,
           moduleName: record.moduleName,
@@ -689,20 +734,16 @@ export function adoptEarlyBridgeServicePrefetches(): void {
  */
 export function prefetchBridgeService(
   options: BridgeServicePrefetchOptions,
+  store: ServicePrefetchStore = getDefaultPrefetchStore(),
 ): BridgeServicePrefetchHandle {
-  adoptEarlyBridgeServicePrefetches();
-  return startPrefetchSession(options);
-}
-
-if (typeof globalThis !== 'undefined') {
-  (globalThis as Record<PropertyKey, unknown>)[
-    Symbol.for('module-federation/bridge-service-prefetch')
-  ] = prefetchBridgeService;
+  adoptEarlyBridgeServicePrefetches(store);
+  return startPrefetchSession(store, options);
 }
 
 /** Abort and clear all unclaimed prefetched Service sessions. */
 export function clearPrefetchedBridgeServices(
   reason: unknown = new Error('Bridge service prefetches cleared.'),
+  store?: ServicePrefetchStore,
 ): void {
   if (typeof window !== 'undefined') {
     const globalStore = window as unknown as Record<string, unknown>;
@@ -716,12 +757,15 @@ export function clearPrefetchedBridgeServices(
         clearTimeout(record?.timer);
         record?.controller?.abort(reason);
       }
+      delete globalStore[EARLY_PREFETCH_GLOBAL_KEY];
     }
+    delete globalStore.__MF_BRIDGE_PREFETCH_KEYS__;
   }
-  for (const entry of [...prefetchEntries.values()]) {
-    evictUnclaimedPrefetch(entry, reason);
+  if (store) {
+    store.clear(reason);
+  } else {
+    defaultPrefetchStore?.clear(reason);
   }
-  prefetchEntries.clear();
 }
 
 /** Called after the Host commits an empty container. Network reading stays
@@ -731,12 +775,14 @@ export function receiveBridgeService(
   instanceId: string,
   request: Omit<BridgeSSRRequest, 'identifierPrefix' | 'instanceId'>,
   options: BrowserServiceRequest,
+  store?: ServicePrefetchStore,
 ) {
   const endpoint = new URL(options.url, location.href);
   if (!options.direct && endpoint.origin !== location.origin)
     throw Error('Browser Service ingress must be same-origin.');
 
-  adoptEarlyBridgeServicePrefetches();
+  const primaryStore = store ?? getDefaultPrefetchStore();
+  adoptEarlyBridgeServicePrefetches(primaryStore);
 
   const key = buildServicePrefetchKey({
     endpointHref: endpoint.href,
@@ -754,8 +800,21 @@ export function receiveBridgeService(
     requestHeaders: request.headers,
     customFetch: options.fetch,
   });
-  const prefetched = findMatchingPrefetchEntry(identity);
+
+  let matchedStore = primaryStore;
+  let prefetched = findMatchingPrefetchEntry(primaryStore, identity);
+  if (
+    !prefetched &&
+    store &&
+    defaultPrefetchStore &&
+    defaultPrefetchStore !== store
+  ) {
+    prefetched = findMatchingPrefetchEntry(defaultPrefetchStore, identity);
+    if (prefetched) matchedStore = defaultPrefetchStore;
+  }
+
   if (prefetched) {
+    const entries = matchedStore.getEntries();
     if (
       !prefetched.claimed &&
       !prefetched.aborted &&
@@ -763,7 +822,7 @@ export function receiveBridgeService(
       Date.now() <= prefetched.expiresAt
     ) {
       prefetched.claimed = true;
-      prefetchEntries.delete(prefetched);
+      entries.delete(prefetched);
       clearTimeout(prefetched.ttlTimer);
       const nonce = prefetched.nonce || resolveDocumentNonce(request.nonce);
       startParallelAssetPreloads(options.preloadAssets, nonce);
@@ -798,6 +857,7 @@ export function receiveBridgeService(
       }
     } else {
       evictUnclaimedPrefetch(
+        entries,
         prefetched,
         new Error('Bridge service prefetch expired.'),
       );

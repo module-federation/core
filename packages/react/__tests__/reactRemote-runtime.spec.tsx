@@ -914,22 +914,36 @@ describe('remote callback inputs', () => {
     expect(runtime.loadRemote).toHaveBeenCalledTimes(1);
   });
 
-  it('initializes data fetching for a truly preloaded component without replaying its load', async () => {
-    globalThis.__MF_DATA_FETCH_MAP__ = undefined;
-    const dataFetch = rs.fn(async () => ({ weather: 'sunny' }));
+  it('renders a truly preloaded plain React component inline with host React Context and zero extra DOM wrapper', async () => {
+    const HostThemeContext = React.createContext('default');
     const raw = {
-      default: ({ mfData }: { mfData?: { weather: string } }) => (
-        <p>{mfData?.weather}</p>
-      ),
+      default: ({ label }: { label: string }) => {
+        const theme = React.useContext(HostThemeContext);
+        return (
+          <p data-testid="inline-remote">
+            {label}:{theme}
+          </p>
+        );
+      },
     };
-    const runtime = snapshotRuntime({ module: raw, dataFetch });
+    const runtime = snapshotRuntime({ module: raw });
     const preloaded =
       await runtime.instance.loadRemote<typeof raw>('alias/Card');
-    expect(globalThis.__MF_DATA_FETCH_MAP__).toBeUndefined();
     const loader = rs.fn(() => preloaded!.default);
-    render(<ReactRemote remote={loader} instance={runtime.instance} />);
-    await screen.findByText('sunny');
-    expect(dataFetch).toHaveBeenCalledTimes(1);
+    const { container } = render(
+      <HostThemeContext.Provider value="dark">
+        <ReactRemote
+          remote={loader}
+          instance={runtime.instance}
+          props={{ label: 'weather' }}
+        />
+      </HostThemeContext.Provider>,
+    );
+    await screen.findByText('weather:dark');
+    expect(container.querySelector('[data-mf-bridge]')).toBeNull();
+    expect(container.firstElementChild?.getAttribute('data-testid')).toBe(
+      'inline-remote',
+    );
     expect(loader).toHaveBeenCalledTimes(1);
     expect(runtime.factory).toHaveBeenCalledTimes(1);
     expect(

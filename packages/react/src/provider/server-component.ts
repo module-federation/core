@@ -8,6 +8,7 @@ import type {
 } from '../types';
 import { createBridgeElement } from './create-element';
 import { federationRuntime } from './plugin';
+import { BRIDGE_PROVIDER_SYMBOL } from '../remote/plugin-types';
 
 /** Shared server-side Bridge provider factory parameterized by platform stream normalizer. */
 export function createServerBridgeComponentFactory(
@@ -20,7 +21,7 @@ export function createServerBridgeComponentFactory(
     rootComponent,
     renderStream,
   }: ProviderFnParams<T>): BridgeProvider<T, Promise<void>> {
-    return () => {
+    const provider: BridgeProvider<T, Promise<void>> = () => {
       const instance = federationRuntime.instance;
       const createElement = createBridgeElement(rootComponent, instance);
       return {
@@ -58,5 +59,10 @@ export function createServerBridgeComponentFactory(
         }),
       };
     };
+    Object.defineProperty(provider, BRIDGE_PROVIDER_SYMBOL, {
+      value: true,
+      enumerable: false,
+    });
+    return provider;
   };
 }

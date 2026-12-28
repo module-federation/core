@@ -1,8 +1,13 @@
 import type * as React from 'react';
 import type { ModuleFederation } from '@module-federation/enhanced/runtime';
-import type { DataFetchParams } from './lazy/types';
+import type { ReactRemotePlugin } from './remote/plugin-types';
 import type { BridgeHostRouterInput } from './routing/navigation';
-import type { BridgeNavigation, BridgeProvider, ProviderParams } from './types';
+import type {
+  BridgeNavigation,
+  BridgeProvider,
+  BridgeSSRRequest,
+  ProviderParams,
+} from './types';
 
 export type RemoteSource = () => unknown;
 
@@ -25,11 +30,18 @@ export interface CreateReactRemoteOptions<
 > {
   /** A function returning an MF export or module namespace, or its Promise. */
   remote: Source;
+  /** Optional MF remote module ID hint (enables immediate `App.prefetch()` before loading). */
+  id?: string;
   instance?: ModuleFederation | null;
   exportName?: Export;
   render?: 'component' | 'bridge';
   loading?: React.ReactNode;
   fallback?: (info: ReactRemoteErrorInfo) => React.ReactNode;
+  /**
+   * Explicit SSR toggle. When `false`, skips server rendering and renders only in the browser.
+   */
+  ssr?: boolean;
+  /** Legacy alias for `ssr: false`. */
   noSSR?: boolean;
   /**
    * Recovery strategy when remote SSR streaming or hydration fails in the browser.
@@ -40,7 +52,6 @@ export interface CreateReactRemoteOptions<
   ssrFallback?: SSRFallbackMode;
   /** Called when a remote SSR failure triggers automatic in-place CSR fallback. */
   onSSRFallback?: (info: ReactRemoteSSRFallbackInfo) => void;
-  dataFetchParams?: DataFetchParams;
   injectScript?: boolean;
   injectLink?: boolean;
   delayLoading?: number;
@@ -52,6 +63,11 @@ export interface CreateReactRemoteOptions<
    * TanStack Router, or `BridgeNavigation`). Overrides `<BridgeRouterProvider>`.
    */
   router?: BridgeHostRouterInput | null;
+  /**
+   * Pure-memory plugins (such as `serviceApp()` from `@module-federation/react/service`)
+   * scoped to this remote component and its `.prefetch()` method.
+   */
+  plugins?: readonly ReactRemotePlugin[];
 }
 
 type RemoteModule<Source extends RemoteSource> =
@@ -121,6 +137,30 @@ type DefaultRemoteExport<Source extends RemoteSource> =
     ? RemoteExportName<Source>
     : Extract<'default', RemoteExportName<Source>>;
 
+export interface ReactRemoteComponentPrefetchOptions<
+  Props = Record<string, unknown>,
+> {
+  /** Optional MF remote ID override (uses `options.id` or resolves via loader when omitted). */
+  id?: string;
+  instance?: ModuleFederation | null;
+  props?: Partial<Props>;
+  url?: string;
+  basename?: string;
+  memoryRoute?: BridgeSSRRequest['memoryRoute'];
+  dataFetchParams?: Record<string, unknown>;
+  preloadComponentResource?: boolean;
+  ssr?: boolean;
+  noSSR?: boolean;
+  signal?: AbortSignal;
+}
+
+export type ReactRemoteBoundComponent<Props = Record<string, unknown>> =
+  React.ComponentType<Props> & {
+    prefetch: (
+      options?: ReactRemoteComponentPrefetchOptions<Props>,
+    ) => Promise<unknown>;
+  };
+
 /** Shared callable contract for Core and framework adapters. Supports both `(options)` and `(loader, options?)`. */
 export interface CreateReactRemote {
   <
@@ -129,7 +169,7 @@ export interface CreateReactRemote {
     Export extends RemoteExportName<Source> = DefaultRemoteExport<Source>,
   >(
     options: CreateReactRemoteOptions<Source, Export>,
-  ): React.ComponentType<ConsumerProps<Props, Source, Export>>;
+  ): ReactRemoteBoundComponent<ConsumerProps<Props, Source, Export>>;
   <
     Props extends object = Record<string, unknown>,
     Source extends RemoteSource = RemoteSource,
@@ -137,7 +177,7 @@ export interface CreateReactRemote {
   >(
     remote: Source,
     options?: Omit<CreateReactRemoteOptions<Source, Export>, 'remote'>,
-  ): React.ComponentType<ConsumerProps<Props, Source, Export>>;
+  ): ReactRemoteBoundComponent<ConsumerProps<Props, Source, Export>>;
 }
 
 export interface ReactRemoteComponent {
@@ -212,6 +252,8 @@ export interface CreateReactRemoteFactoryConfig {
   ) => Promise<unknown>;
   /** Default `inferBasename` setting for `createReactRemote` (defaults to `true`). */
   defaultInferBasename?: boolean;
+  /** Pure-memory plugins shared across all remotes and `prefetch()` created by this factory. */
+  plugins?: readonly ReactRemotePlugin[];
   /** Optional base `createReactRemote` implementation to delegate to (for layered factories/testing). */
   createReactRemote?: CreateReactRemote;
   /** Optional base `ReactRemote` component to delegate to (for layered factories/testing). */
@@ -228,11 +270,6 @@ export type FactoryCreateReactRemoteOptions<
    * @default true
    */
   autoInject?: ReactRemoteAutoInject;
-  /**
-   * Explicit SSR toggle. When `false`, sets `noSSR: true`; when `true`, sets
-   * `noSSR: false` unless `noSSR` is explicitly provided.
-   */
-  ssr?: boolean;
 };
 
 export interface FactoryCreateReactRemote {
@@ -242,7 +279,7 @@ export interface FactoryCreateReactRemote {
     Export extends RemoteExportName<Source> = DefaultRemoteExport<Source>,
   >(
     options: FactoryCreateReactRemoteOptions<Source, Export>,
-  ): React.ComponentType<ConsumerProps<Props, Source, Export>>;
+  ): ReactRemoteBoundComponent<ConsumerProps<Props, Source, Export>>;
   <
     Props extends object = Record<string, unknown>,
     Source extends RemoteSource = RemoteSource,
@@ -250,7 +287,7 @@ export interface FactoryCreateReactRemote {
   >(
     remote: Source,
     options?: Omit<FactoryCreateReactRemoteOptions<Source, Export>, 'remote'>,
-  ): React.ComponentType<ConsumerProps<Props, Source, Export>>;
+  ): ReactRemoteBoundComponent<ConsumerProps<Props, Source, Export>>;
 }
 
 export type FactoryReactRemoteByIdProps<
@@ -267,7 +304,25 @@ export interface FactoryReactRemoteComponent extends ReactRemoteComponent {
   ): React.ReactElement | null;
 }
 
+export interface FactoryPrefetchOptions {
+  id: string;
+  instance?: ModuleFederation | null;
+  props?: Record<string, unknown>;
+  url?: string;
+  basename?: string;
+  memoryRoute?: BridgeSSRRequest['memoryRoute'];
+  dataFetchParams?: Record<string, unknown>;
+  preloadComponentResource?: boolean;
+  ssr?: boolean;
+  noSSR?: boolean;
+  signal?: AbortSignal;
+  plugins?: readonly ReactRemotePlugin[];
+}
+
 export interface ReactRemoteFactoryResult {
   createReactRemote: FactoryCreateReactRemote;
   ReactRemote: FactoryReactRemoteComponent;
+  prefetch: (options: FactoryPrefetchOptions) => Promise<unknown>;
 }
+
+export type { ReactRemotePlugin } from './remote/plugin-types';

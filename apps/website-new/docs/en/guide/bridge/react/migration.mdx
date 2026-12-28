@@ -21,6 +21,7 @@ Before changing dependencies, identify which release track your project currentl
 
 ## Runtime and Dependency Requirements
 
+- **Node.js `>= 20.19.0`**: `@module-federation/react` targets native Node 20.19+ `exports` resolution and global WinterTC Web Streams with no legacy `node10` `typesVersions` shims. For production Service App SSR servers, **Node >= 22 LTS** is recommended.
 - **React 18 or 19**: Both `react` and `react-dom` must match `^18.0.0 || ^19.0.0` (`@module-federation/react` targets `react-dom/client` `createRoot` / `hydrateRoot` and standard Web Streams, eliminating separate `/v18` and `/v19` subpaths). Projects locked to React 16 / 17 should remain on `@module-federation/bridge-react`.
 - **Zero router lock-in**: `@module-federation/react` carries zero dependencies on `react-router-dom`, `@tanstack/react-router`, or any meta-framework, and never rewrites router imports at build time.
 - **Shared configuration**: When host and remote share a single React instance, declare `'react-dom/'` with a trailing slash in Module Federation `shared` so `react-dom/client` is shared alongside `react`:
@@ -49,9 +50,9 @@ Install `@module-federation/react`:
 | Legacy Source (`bridge-react`) | New Source (`@module-federation/react`) | Migration Notes |
 | :--- | :--- | :--- |
 | `@module-federation/bridge-react/v18`, `/v19` (`createBridgeComponent`) | `@module-federation/react` (`createBridgeComponent`) | Unified into a single isomorphic React 18 / 19 browser entry; remove `/v18` and `/v19` subpaths |
-| `@module-federation/bridge-react` (`createRemoteAppComponent` / `createRemoteComponent`) | `@module-federation/react` (`createReactRemote` / `<ReactRemote>`) | Unifies plain components, Bridge sub-apps, and Service Apps; supports shorthand `createReactRemote(loader, options)`; `loader` becomes `remote`, `export` becomes `exportName`, and `fallback` becomes `({ error, retry }) => ReactNode` |
+| `@module-federation/bridge-react` (`createRemoteAppComponent` / `createRemoteComponent` / `createLazyComponent`) | `@module-federation/react` (`createReactRemote` / `<ReactRemote>`) | Merges Component and Bridge into a single `createReactRemote` kernel: plain React components render inline with zero wrapper DOM, shared host Context, exact Props inference, and zero routing listeners; `createBridgeComponent` apps run isolated container lifecycles and on-demand routing sync; supports `createReactRemote(loader, options)`, `ssr: false`, and `App.prefetch(...)` |
 | `@module-federation/bridge-react/base` (preview router-free consumer and routing primitives) | `@module-federation/react` | The root `.` entry is already completely free of `react-router`; `/base` merges directly into `.` |
-| `@module-federation/bridge-react` (`createLazyComponent`, `collectSSRAssets`, `lazyLoadComponentPlugin`, `autoFetchDataPlugin`, `prefetch`, `cache`, etc.) | `@module-federation/react` | Exported under the same names; use `createLazyComponent` when targeting strictly shared-tree plain React components with minimal bundle footprint |
+| `@module-federation/bridge-react` (`prefetch`, `lazyLoadComponentPlugin`, `autoFetchDataPlugin`, `cache`, `callDataFetch`, etc.) | `@module-federation/react/data-loader`, `@module-federation/react/prefetch` | Legacy v2 `lazy/data-fetch` and global LRU `cache` are removed from `.`; use React-free `defineDataLoader`, `prefetch` / `prefetchPlugin`, or `App.prefetch(...)` / `factory.prefetch(...)` |
 | `@module-federation/bridge-react/plugin` | `@module-federation/react/plugin` | Default-exports the Bridge runtime plugin under the same subpath name |
 
 ### Server and Extension Subpaths
@@ -62,10 +63,10 @@ For integration-branch preview users and custom meta-framework adapters:
 | :--- | :--- | :--- |
 | `@module-federation/bridge-react/ssr` | `@module-federation/react/ssr` | Exports `BridgeSSRContext`, `createBridgeSSRController`, and `normalizeBridgeSSR` |
 | `@module-federation/bridge-react/server`, `/server-edge` | `@module-federation/react/server` | Consolidated into `./server`; automatically selects the zero-`node:*` WinterTC Edge entry under `workerd` / `worker` / `edge-light` conditions |
-| `@module-federation/bridge-react/service`, `/service-node`, `/service-edge` | `@module-federation/react/service`, `@module-federation/react/service/edge` | `./service` routes automatically across `workerd`, `node`, and `browser` conditions (exposing `createBridgeServiceHandler`, `createBridgeServiceProxyHandler`, `fetchBridgeService`); use `./service/edge` when explicitly importing the WinterTC Edge build inside Node |
-| `@module-federation/bridge-react/service-runtime-plugin`, `/service-runtime-plugin.node` | `@module-federation/react/service/plugin` | Consolidated into `./service/plugin` with automatic `workerd` / `node` vs. `browser` conditional resolution |
+| `@module-federation/bridge-react/service`, `/service-node`, `/service-edge` | `@module-federation/react/service`, `@module-federation/react/service/edge` | `./service` routes automatically across `workerd`, `node`, and `browser` conditions: browser builds expose the pure-memory synchronous `serviceApp()` plugin plus `prefetchBridgeService` / `clearPrefetchedBridgeServices` (without server-only `proxy`), while server builds expose `createBridgeServiceHandler`, `createBridgeServiceProxyHandler`, and `fetchBridgeService`; use `./service/edge` to import the WinterTC Edge build explicitly inside Node |
+| `@module-federation/bridge-react/service-runtime-plugin`, `/service-runtime-plugin.node` | `@module-federation/react/service/plugin` | Consolidated into `./service/plugin`; in browsers, registers Service rendering and prefetch adapters on a non-enumerable `FederationHost` instance slot during `init({ origin })` (zero `globalThis` registry) |
 | `@module-federation/bridge-react/rsc-server`, `/rsc-client` | `@module-federation/react/rsc-server`, `@module-federation/react/rsc-client` | Exports `createBridgeRscServerComponent` and `createBridgeRscClientComponent` |
-| `@module-federation/bridge-react/data-loader`, `/prefetch` | `@module-federation/react/data-loader`, `@module-federation/react/prefetch` | React-free `defineDataLoader`, `prefetch`, and default-exported `prefetchPlugin` |
+| `@module-federation/bridge-react/data-loader`, `/prefetch` | `@module-federation/react/data-loader`, `@module-federation/react/prefetch` | React-free, Service-free `defineDataLoader`, `prefetch`, and default-exported `prefetchPlugin` |
 
 ### Removed Surfaces Without Direct Equivalents
 
@@ -74,8 +75,9 @@ The following legacy entrypoints and implicit mechanisms have been **permanently
 | Removed Surface | Why It Was Removed | Migration Path |
 | :--- | :--- | :--- |
 | Root React 16 / 17 `ReactDOM.render` adapter | React 18+ concurrent hydration and Streaming SSR require `react-dom/client` | Upgrade to React 18 / 19; stay on `@module-federation/bridge-react` if locked to React 16 / 17 |
-| `/router`, `/router-v5`, `/router-v6`, `/router-v7` and build-time `bridge.enableBridgeRouter` alias hijacking | Rewriting `react-router-dom` at build time coupled apps to specific bundler plugins and a single router, causing subtle SSR and multi-router conflicts | Use explicit runtime routing primitives: `<BridgeRouterProvider>` or `basename` on the host, and `useBridgeRouter` + `<BridgeRouterSync>` / `connectBridgeRouter` on the producer. React Router v5 apps can stay on `bridge-react` or bridge custom `history` via `createBridgeRouterConnector` |
-| Internal deep subpaths (`/lazy-utils`, `/data-fetch`, `/data-fetch-utils`, `/data-fetch-server-middleware`, `/lazy-load-component-plugin`, `/size-limited-cache`, `./dist/*`) | Strict `exports` encapsulation prevents coupling user code to internal directory layout | Import `lazyLoadComponentPlugin`, `autoFetchDataPlugin`, `cache`, and `prefetch` from `.`; import `defineDataLoader` from `./data-loader`; keep server data-fetch middleware inside your meta-framework adapter |
+| `/router`, `/router-v5`, `/router-v6`, `/router-v7` and build-time `bridge.enableBridgeRouter` alias hijacking | Rewriting `react-router-dom` at build time coupled apps to specific bundler plugins and a single router, causing subtle SSR and multi-router conflicts | Use explicit runtime routing primitives: `<BridgeRouterProvider>` or `basename` on the host, and `useBridgeRouter` + `<BridgeRouterSync>` / `connectBridgeRouter` on the producer; React Router v5 apps can remain on `bridge-react` |
+| Legacy v2 `createLazyComponent`, `lazyLoadComponentPlugin`, `autoFetchDataPlugin`, `ERROR_TYPE`, `cache`, `configureCache`, `CacheSize`, `CacheTime`, `generateKey`, `revalidateTag`, `clearStore`, `callDataFetch`, `collectSSRAssets`, `setSSREnv` | Component and Bridge consumption share one `createReactRemote` kernel; removing global singleton caches and implicit plugin registration eliminates top-level side effects and shrinks initial bundles | Consume components with `createReactRemote` / `<ReactRemote>`; move data loading and prefetching to `@module-federation/react/data-loader` (`defineDataLoader`) and `@module-federation/react/prefetch` (`prefetch` / `prefetchPlugin`) |
+| Root-entry Service prefetch & internal helper symbols (`prefetchBridgeService`, `clearPrefetchedBridgeServices`, `sliceRawPathnameBase`, `bridgeMemoryEntryToPath`, `createBridgeMountWindow`, `createBridgeRouterConnector`) and internal deep subpaths | Keeps the root entry 100% free of Service code, fully tree-shakeable, and tightly encapsulated | Opt into Service rendering & prefetch via `@module-federation/react/service` (`serviceApp()`, `prefetchBridgeService`, `clearPrefetchedBridgeServices`); use `connectBridgeRouter` for router binding |
 
 ## Changes Beyond Swapping Import Paths
 
@@ -297,6 +299,35 @@ const RemoteShop = createReactRemote(() => loadRemote('shop/App'), {
   ),
 });
 ```
+
+### Opt Into Service Apps with the Pure-Memory Plugin
+
+The default `@module-federation/react` entry contains **0 B** of Service App code and emits **0** extra async chunks when Service Apps are unused. When a host consumes Service Apps, import the synchronous `serviceApp()` plugin from `@module-federation/react/service` (statically bundled with zero extra async chunks, zero network waterfalls, and no `globalThis` capability registry):
+
+```tsx
+import { loadRemote } from '@module-federation/enhanced/runtime';
+import { createReactRemote, createReactRemoteFactory } from '@module-federation/react';
+import { serviceApp } from '@module-federation/react/service';
+
+// 1. Component-scoped closure: App.prefetch() and <WeatherApp /> share a lazy consume-once cache
+const WeatherApp = createReactRemote(() => loadRemote('weather/App'), {
+  id: 'weather/App',
+  basename: '/weather',
+  plugins: [serviceApp({ ingressPath: '/_modern/mf/service' })],
+});
+
+// Start streaming Service SSR before route navigation or hover
+WeatherApp.prefetch({ props: { city: 'Tokyo' } });
+
+// 2. Factory-scoped closure: share plugins and prefetch cache across remotes
+const mf = createReactRemoteFactory({
+  plugins: [serviceApp({ ingressPath: '/_modern/mf/service' })],
+});
+
+mf.prefetch({ id: 'orders/App', basename: '/orders' });
+```
+
+If your host already registers `@module-federation/react/service/plugin` on the MF runtime instance (for example when Modern.js injects it for apps that explicitly enable Service configuration), the plugin attaches the Service adapter onto a non-enumerable slot on `FederationHost` during `init({ origin })`, so individual `createReactRemote` calls automatically pick it up without repeating `plugins: [serviceApp()]`.
 
 ## Complete Examples by Stack
 

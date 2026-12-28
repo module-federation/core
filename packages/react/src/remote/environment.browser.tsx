@@ -1,10 +1,11 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { transformError, DelayedLoading } from '../lazy/AwaitDataFetch';
 import { asError } from '../utils';
+import { DelayedLoading } from './assets';
 import type {
   RemoteResource,
   UseRemoteEnvironment,
 } from '../reactRemote.shared';
+
 function ClientOnlyRemote<P extends object>({
   resource,
   loading,
@@ -27,29 +28,19 @@ function ClientOnlyRemote<P extends object>({
   }>();
   useEffect(() => {
     let active = true;
-    // Start work in the first effect, without waiting for a gate render or
-    // mounting the legacy consumer's second client-loading effect.
     if (pending.current?.resource !== resource) {
       pending.current = {
         resource,
-        promise: resource
-          .prepare()
-          .then((result) =>
-            result.loadClient ? result.loadClient() : result.Component,
-          ),
+        promise: resource.prepare().then((result) => result.Component),
       };
     }
     const commit = (next: NonNullable<typeof state>) => {
       if (!active) return;
-      // This effect belongs to the placeholder inside Suspense, so that
-      // boundary has hydrated before preparation starts. No gate transition is
-      // needed, and ready content can commit at the usual update priority.
       setState(next);
     };
     pending.current.promise.then(
       (Component) => commit({ resource, Component }),
-      (error) =>
-        commit({ resource, error: transformError(asError(error)).error }),
+      (error) => commit({ resource, error: asError(error) }),
     );
     return () => {
       active = false;
@@ -111,24 +102,12 @@ function BrowserRemote<P extends object>({
   return <Component {...remoteProps} />;
 }
 
-// Select once per React runtime, never from props or SSR context. React 16/17
-// retain CSR without invoking a hook they do not provide. Modern SSR hydration
-// requires useId; a broken modern runtime must fail instead of losing identity.
-const useInstanceId =
-  Number.parseInt(React.version, 10) >= 18
-    ? function useModernInstanceId() {
-        return `mf-bridge-${React.useId()}`;
-      }
-    : function useLegacyInstanceId() {
-        return undefined;
-      };
-
 export const useBrowserEnvironment: UseRemoteEnvironment = (
   getOptions,
   attempt,
 ) => {
   const options = getOptions();
-  const instanceId = useInstanceId();
+  const instanceId = `mf-bridge-${React.useId()}`;
   const [serverBridge] = useState(() => {
     if (typeof document === 'undefined' || !instanceId) return;
     const container = document.getElementById(instanceId);

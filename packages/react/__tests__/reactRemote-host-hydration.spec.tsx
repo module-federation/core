@@ -11,6 +11,7 @@ import { BridgeSSRContext, createBridgeSSRController } from '../src/ssr';
 import { remoteRuntime, tick } from './helpers';
 import { loadServiceClient } from '../src/service/client';
 import { registerBridgeServiceIngress } from '../src/service/config';
+import { serviceApp } from '../src/service/service-app';
 rs.mock('../src/service/client', () => ({ loadServiceClient: rs.fn() }));
 
 it.each([false, true])(
@@ -164,6 +165,7 @@ it.each([false, true])(
       const pending = new Promise<void>((resolve) => (release = resolve));
       const ClientRemote = createReactRemote({
         instance: clientRuntime.instance,
+        plugins: isService ? [serviceApp()] : undefined,
         remote: async () => {
           await pending;
           return clientRuntime.remote();

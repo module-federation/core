@@ -1,9 +1,3 @@
-import {
-  collectBrowserServicePreloadAssets,
-  resolveBrowserService,
-  type BrowserServiceRequest,
-} from './service/config';
-import { getServiceUrl } from '@module-federation/sdk';
 import React, { Suspense, useCallback, useMemo, useRef, useState } from 'react';
 import {
   getInstance,
@@ -18,10 +12,13 @@ import type {
   CreateReactRemoteOptions,
   FactoryCreateReactRemote,
   FactoryCreateReactRemoteOptions,
+  FactoryPrefetchOptions,
   FactoryReactRemoteByIdProps,
   FactoryReactRemoteComponent,
   ReactRemoteAutoInject,
+  ReactRemoteBoundComponent,
   ReactRemoteComponent,
+  ReactRemoteComponentPrefetchOptions,
   ReactRemoteFactoryResult,
   ReactRemoteProps,
   RemoteSource,
@@ -34,21 +31,28 @@ export type {
   CreateReactRemoteOptions,
   FactoryCreateReactRemote,
   FactoryCreateReactRemoteOptions,
+  FactoryPrefetchOptions,
   FactoryReactRemoteByIdProps,
   FactoryReactRemoteComponent,
   ReactRemoteAutoInject,
   ReactRemoteAutoInjectOptions,
+  ReactRemoteBoundComponent,
+  ReactRemoteComponentPrefetchOptions,
   ReactRemoteErrorInfo,
   ReactRemoteFactoryResult,
+  ReactRemotePlugin,
   ReactRemoteProps,
   ReactRemoteSSRFallbackInfo,
   ResolvedReactRemoteAutoInject,
   SSRFallbackMode,
 } from './reactRemoteTypes';
 import type { RemoteAppWrapperProps } from './remote/RemoteAppWrapper';
-import { createLazyComponentResource } from './lazy/createLazyComponent';
-import { autoFetchDataPlugin } from './lazy';
-import { initializeRemoteDataFetch } from './lazy/data-fetch/runtime-plugin';
+import {
+  isBridgeProviderFactory,
+  mergeReactRemotePlugins,
+  type ReactRemotePlugin,
+  type ReactRemoteResolvedPluginMount,
+} from './remote/plugin-types';
 import {
   ensureGlobalBridgeProvenance,
   getBridgeLoadedRemoteInfo,
@@ -71,10 +75,21 @@ import {
 } from './routing/navigation';
 import { normalizeBasename } from './routing/path';
 import type { BridgeProviderInstance } from './types';
+import { prefetch as runPrefetch } from './prefetch';
 
 type Namespace = Record<string, any> & { [key: symbol]: unknown };
-const configured = new WeakSet<ModuleFederation>();
 const moduleId = Symbol.for('mf_module_id');
+
+function isValidReactComponentType(value: unknown): boolean {
+  if (typeof value === 'function') return true;
+  if (!value || typeof value !== 'object') return false;
+  const tag = (value as { $$typeof?: symbol }).$$typeof;
+  return (
+    tag === Symbol.for('react.memo') ||
+    tag === Symbol.for('react.forward_ref') ||
+    tag === Symbol.for('react.lazy')
+  );
+}
 
 function namespace(
   value: unknown,
@@ -106,13 +121,15 @@ export type RemoteMatch = Awaited<
 >['remoteMatchInfo'];
 
 function selectProtocol(
-  match: RemoteMatch,
+  match: RemoteMatch | undefined,
   id: string,
   hint?: CreateReactRemoteOptions['render'],
+  resolvedExport?: unknown,
 ) {
-  const { remoteSnapshot: snapshot, expose } = match;
+  const snapshot = match?.remoteSnapshot;
+  const expose = match?.expose;
   const metadata =
-    snapshot && 'modules' in snapshot
+    snapshot && expose && 'modules' in snapshot
       ? snapshot.modules.find(
           (item) =>
             item.modulePath === expose ||
@@ -139,8 +156,12 @@ function selectProtocol(
       `Remote '${id}' render hint conflicts with its manifest protocol.`,
     );
   }
+  const protocol: 'component' | 'bridge' =
+    metadata?.render ||
+    hint ||
+    (isBridgeProviderFactory(resolvedExport) ? 'bridge' : 'component');
   return {
-    protocol: metadata?.render || hint || 'component',
+    protocol,
     metadata,
   };
 }
@@ -180,9 +201,8 @@ class RemoteBoundary extends React.Component<
 
 export type PreparedRemote<P extends object> = {
   Component: React.ComponentType<P>;
-  loadClient?: () => Promise<React.ComponentType<P>>;
   loadProvider?: RemoteAppWrapperProps['loadProvider'];
-  service?: BrowserServiceRequest;
+  pluginMount?: ReactRemoteResolvedPluginMount;
 };
 export type RemoteResource<P extends object> = {
   prepare: () => Promise<PreparedRemote<P>>;
@@ -199,6 +219,146 @@ function resolveCreateReactRemoteOptions<
   return first;
 }
 
+function isOptionNoSSR(options: { ssr?: boolean; noSSR?: boolean }): boolean {
+  return Boolean(options.noSSR || options.ssr === false);
+}
+
+function resolveDefaultFederationInstance(): ModuleFederation | null {
+  return (
+    getInstance() ||
+    (
+      globalThis as {
+        __FEDERATION__?: {
+          __INSTANCES__?: Array<ModuleFederation>;
+        };
+      }
+    ).__FEDERATION__?.__INSTANCES__?.[0] ||
+    null
+  );
+}
+
+function createBoundPrefetch<P extends object>(
+  getOptions: () => CreateReactRemoteOptions,
+  factoryPlugins?: readonly ReactRemotePlugin[],
+  resolveInstance: () =>
+    | ModuleFederation
+    | null
+    | undefined = resolveDefaultFederationInstance,
+) {
+  return async function prefetchRemote(
+    prefetchOptions: ReactRemoteComponentPrefetchOptions<P> = {},
+  ): Promise<unknown> {
+    const baseOptions = getOptions();
+    const activeInstance =
+      prefetchOptions.instance ??
+      baseOptions.instance ??
+      resolveInstance() ??
+      undefined;
+    const activePlugins = mergeReactRemotePlugins(
+      baseOptions.plugins,
+      factoryPlugins,
+      activeInstance,
+    );
+    const isNoSSR =
+      prefetchOptions.noSSR !== undefined || prefetchOptions.ssr !== undefined
+        ? isOptionNoSSR(prefetchOptions)
+        : isOptionNoSSR(baseOptions);
+    const basename = prefetchOptions.basename ?? baseOptions.basename;
+    const memoryRoute = prefetchOptions.memoryRoute ?? baseOptions.memoryRoute;
+    const targetId = prefetchOptions.id ?? baseOptions.id;
+
+    if (targetId && activeInstance) {
+      return runPrefetch({
+        id: targetId,
+        instance: activeInstance,
+        url: prefetchOptions.url,
+        basename,
+        memoryRoute,
+        props: prefetchOptions.props as Record<string, unknown> | undefined,
+        dataFetchParams: prefetchOptions.dataFetchParams,
+        preloadComponentResource: prefetchOptions.preloadComponentResource,
+        noSSR: isNoSSR,
+        signal: prefetchOptions.signal,
+        plugins: activePlugins,
+      });
+    }
+
+    if (activeInstance) {
+      installBridgeProvenance(activeInstance);
+    }
+    const loadedValue = await baseOptions.remote();
+    if (!activeInstance) {
+      return loadedValue;
+    }
+    const exportName = baseOptions.exportName || 'default';
+    let source = getBridgeLoadedRemoteInfo(activeInstance, loadedValue);
+    if (!source && loadedValue && typeof loadedValue === 'object') {
+      source = getBridgeLoadedRemoteInfo(
+        activeInstance,
+        (loadedValue as Namespace)[exportName],
+      );
+    }
+    const discoveredId =
+      source?.id ??
+      (loadedValue &&
+      (typeof loadedValue === 'object' || typeof loadedValue === 'function')
+        ? ((loadedValue as Namespace)[moduleId] as string | undefined)
+        : undefined);
+    const match = source?.remoteMatchInfo;
+    if (
+      discoveredId &&
+      activePlugins.some((plugin) => Boolean(plugin.prefetch))
+    ) {
+      const metadata =
+        match?.remoteSnapshot &&
+        match.expose &&
+        'modules' in match.remoteSnapshot
+          ? match.remoteSnapshot.modules.find(
+              (item) =>
+                item.modulePath === match.expose ||
+                item.moduleName === match.expose.replace(/^\.\//, ''),
+            )
+          : undefined;
+      for (const plugin of activePlugins) {
+        if (!plugin.prefetch) continue;
+        const outcome = await plugin.prefetch({
+          id: discoveredId,
+          instance: activeInstance,
+          expose: match?.expose,
+          remoteSnapshot: match?.remoteSnapshot,
+          metadata,
+          url: prefetchOptions.url,
+          basename,
+          memoryRoute,
+          props: prefetchOptions.props as Record<string, unknown> | undefined,
+          noSSR: isNoSSR,
+          preloadComponentResource: prefetchOptions.preloadComponentResource,
+          signal: prefetchOptions.signal,
+        });
+        if (outcome?.handled) {
+          return outcome.result;
+        }
+      }
+    }
+    if (discoveredId) {
+      return runPrefetch({
+        id: discoveredId,
+        instance: activeInstance,
+        url: prefetchOptions.url,
+        basename,
+        memoryRoute,
+        props: prefetchOptions.props as Record<string, unknown> | undefined,
+        dataFetchParams: prefetchOptions.dataFetchParams,
+        preloadComponentResource: prefetchOptions.preloadComponentResource,
+        noSSR: isNoSSR,
+        signal: prefetchOptions.signal,
+        plugins: activePlugins,
+      });
+    }
+    return loadedValue;
+  };
+}
+
 function createConsumer<P extends object>(
   getOptions: () => CreateReactRemoteOptions,
   RemoteApp: React.ComponentType<RemoteAppWrapperProps>,
@@ -210,11 +370,15 @@ function createConsumer<P extends object>(
     const propHostRouter = useResolvedHostRouter(rawOptions.router);
     const activeHostRouter: ResolvedHostBridgeRouter | null =
       propHostRouter ?? contextHostRouter;
-    const browserFallbackNavigation = useMemo(
-      () =>
-        typeof window !== 'undefined' ? createBrowserNavigation() : undefined,
-      [],
-    );
+
+    const browserFallbackNavigationRef = useRef<
+      ReturnType<typeof createBrowserNavigation> | undefined
+    >(undefined);
+    const getBrowserFallbackNavigation = useCallback(() => {
+      if (typeof window === 'undefined') return undefined;
+      return (browserFallbackNavigationRef.current ??=
+        createBrowserNavigation());
+    }, []);
 
     const activeHostRouterRef = useRef<ResolvedHostBridgeRouter | null>(
       activeHostRouter,
@@ -223,6 +387,7 @@ function createConsumer<P extends object>(
 
     const resolveEffectiveRouting = (
       currentOptions: CreateReactRemoteOptions,
+      forBridge: boolean,
     ) => {
       const hostRouter = activeHostRouterRef.current;
       const hasMemoryRoute = Boolean(currentOptions.memoryRoute);
@@ -232,11 +397,14 @@ function createConsumer<P extends object>(
           : hasMemoryRoute
             ? undefined
             : hostRouter?.basename;
-      const navigation = hasMemoryRoute
-        ? undefined
-        : (currentOptions.navigation ??
-          hostRouter?.navigation ??
-          (basename !== undefined ? browserFallbackNavigation : undefined));
+      const navigation =
+        !forBridge || hasMemoryRoute
+          ? undefined
+          : (currentOptions.navigation ??
+            hostRouter?.navigation ??
+            (basename !== undefined
+              ? getBrowserFallbackNavigation()
+              : undefined));
       return {
         basename,
         memoryRoute: currentOptions.memoryRoute,
@@ -244,31 +412,36 @@ function createConsumer<P extends object>(
       };
     };
 
-    const getEffectiveOptions = useCallback((): CreateReactRemoteOptions => {
-      const current = getOptions();
-      const routing = resolveEffectiveRouting(current);
-      return {
-        ...current,
-        basename: routing.basename,
-        memoryRoute: routing.memoryRoute,
-        navigation: routing.navigation,
-      };
+    const getEffectiveOptions = useCallback(
+      (forBridge = false): CreateReactRemoteOptions => {
+        const current = getOptions();
+        const routing = resolveEffectiveRouting(current, forBridge);
+        return {
+          ...current,
+          basename: routing.basename,
+          memoryRoute: routing.memoryRoute,
+          navigation: routing.navigation,
+        };
+      },
       // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [browserFallbackNavigation]);
+      [getBrowserFallbackNavigation],
+    );
 
-    const options = getEffectiveOptions();
+    const options = getEffectiveOptions(false);
+    const noSSR = isOptionNoSSR(options);
     const instance =
-      options.instance ||
-      getInstance() ||
-      (
-        globalThis as {
-          __FEDERATION__?: { __INSTANCES__?: ModuleFederation[] };
-        }
-      ).__FEDERATION__?.__INSTANCES__?.[0];
+      options.instance || resolveDefaultFederationInstance() || undefined;
+    const activePlugins = useMemo(
+      () => mergeReactRemotePlugins(options.plugins, undefined, instance),
+      [options.plugins, instance],
+    );
     const [attempt, setAttempt] = useState(0);
     const retry = useCallback(() => setAttempt((value) => value + 1), []);
-    const paramsKey = JSON.stringify(options.dataFetchParams);
-    const environment = useEnvironment(getEffectiveOptions, attempt, instance);
+    const environment = useEnvironment(
+      () => getEffectiveOptions(false),
+      attempt,
+      instance,
+    );
     const { instanceId, serverBridge, ClientOnlyRemote } = environment;
 
     const resource = useMemo(() => {
@@ -277,11 +450,11 @@ function createConsumer<P extends object>(
           id: string,
           loadProvider: NonNullable<RemoteAppWrapperProps['loadProvider']>,
           serverProvider?: BridgeProviderInstance,
-          service?: BrowserServiceRequest,
-          loadService?: RemoteAppWrapperProps['loadService'],
+          pluginMount?: ReactRemoteResolvedPluginMount,
+          loadPluginMount?: RemoteAppWrapperProps['loadPluginMount'],
         ) =>
         (businessProps: P) => {
-          const latestOptions = getEffectiveOptions();
+          const latestOptions = getEffectiveOptions(true);
           return (
             <RemoteApp
               loadProvider={loadProvider}
@@ -289,8 +462,9 @@ function createConsumer<P extends object>(
               moduleName={id}
               ssrInstanceId={instanceId}
               ssrProvider={serverProvider}
-              service={service}
-              loadService={loadService}
+              pluginMount={pluginMount}
+              loadPluginMount={loadPluginMount}
+              plugins={activePlugins}
               loading={latestOptions.loading}
               hasFallback={Boolean(latestOptions.fallback)}
               ssrFallback={latestOptions.ssrFallback}
@@ -313,10 +487,6 @@ function createConsumer<P extends object>(
                 'An initialized MF runtime instance is required.',
               );
             installBridgeProvenance(instance);
-            if (!configured.has(instance)) {
-              instance.registerPlugins([autoFetchDataPlugin()]);
-              configured.add(instance);
-            }
             let id: string;
             let module: Namespace;
             let match: RemoteMatch | undefined;
@@ -327,6 +497,7 @@ function createConsumer<P extends object>(
             const provenanceAvailable = hasBridgeProvenance(instance);
             let source = getBridgeLoadedRemoteInfo(instance, value);
             let selectedNamespace: Namespace | undefined;
+            const exportName = options.exportName || 'default';
             if (
               !source &&
               provenanceAvailable &&
@@ -335,7 +506,6 @@ function createConsumer<P extends object>(
             ) {
               // Bundler interop may create another namespace after the factory
               // returns. Identify only the export actually requested here.
-              const exportName = options.exportName || 'default';
               const selected = (value as Namespace)[exportName];
               source = getBridgeLoadedRemoteInfo(instance, selected);
               if (source) selectedNamespace = { [exportName]: selected };
@@ -363,60 +533,51 @@ function createConsumer<P extends object>(
                 await instance.remoteHandler.getRemoteModuleAndOptions({ id })
               ).remoteMatchInfo;
             }
+            const resolvedExport = module[exportName];
             const { protocol, metadata } =
               match && !recovered
-                ? selectProtocol(match, id, options.render)
+                ? selectProtocol(match, id, options.render, resolvedExport)
                 : {
-                    protocol: options.render || 'component',
+                    protocol:
+                      options.render ||
+                      (isBridgeProviderFactory(resolvedExport)
+                        ? 'bridge'
+                        : 'component'),
                     metadata: undefined,
                   };
             if (protocol !== 'bridge' && environment.target === 'server')
               environment.skip();
-            if (recovered && protocol === 'component') {
-              // A runtime fallback has no successful remote registry entry,
-              // data loader or remote asset metadata to hydrate.
-              return {
-                Component: module[
-                  options.exportName || 'default'
-                ] as React.ComponentType<P>,
-              };
-            }
-            const load = () => Promise.resolve(module);
+
             if (protocol === 'bridge') {
-              let service: BrowserServiceRequest | undefined;
-              if (
-                environment.target === 'browser' &&
-                metadata &&
-                Object.prototype.hasOwnProperty.call(metadata, 'servicePath') &&
-                !options.noSSR &&
-                !new URLSearchParams(location.search).get('csr')
-              ) {
-                const snapshot = match?.remoteSnapshot;
-                const preloadAssets = collectBrowserServicePreloadAssets(
-                  snapshot,
+              let pluginMount: ReactRemoteResolvedPluginMount | undefined;
+              const currentPlugins = mergeReactRemotePlugins(
+                options.plugins,
+                undefined,
+                instance,
+              );
+              for (const plugin of currentPlugins) {
+                if (!plugin.resolveMount) continue;
+                const payload = plugin.resolveMount({
+                  id,
+                  instance,
+                  target: environment.target,
+                  protocol,
+                  snapshot: match?.remoteSnapshot,
                   metadata,
-                  options,
-                );
-                const resolved = resolveBrowserService(instance, id, {
-                  directUrl: getServiceUrl(
-                    snapshot && 'serviceBaseUrl' in snapshot
-                      ? snapshot.serviceBaseUrl
-                      : undefined,
-                    metadata.servicePath!,
-                  ),
-                  requireIngress: true,
+                  noSSR,
+                  injectScript: options.injectScript,
+                  injectLink: options.injectLink,
                 });
-                service =
-                  resolved && preloadAssets
-                    ? { ...resolved, preloadAssets }
-                    : resolved;
+                if (payload !== undefined) {
+                  pluginMount = { plugin, payload };
+                  break;
+                }
               }
               if (options.exportName && options.exportName !== 'default')
                 throw new Error(
                   'Bridge exposes use the default provider export.',
                 );
               const loadProvider = async () => {
-                const module = await load();
                 if (typeof module.default !== 'function')
                   throw new Error(
                     `Bridge '${id}' must have a default provider export.`,
@@ -432,62 +593,31 @@ function createConsumer<P extends object>(
                   id,
                   loadProvider,
                   serverProvider,
-                  service,
+                  pluginMount,
                 ),
                 loadProvider,
-                service,
+                pluginMount,
               };
             }
-            const resolvedRemoteInfo = match?.remoteInfo && {
-              ...match.remoteInfo,
-              snapshot: match.remoteSnapshot,
-              expose: match.expose,
-            };
-            if (match?.remoteInfo) {
-              initializeRemoteDataFetch({
-                id,
-                moduleInfo: match.remoteInfo,
-                remoteSnapshot: match.remoteSnapshot,
-                host: instance,
-              });
+
+            // Plain React component: render directly inline with zero extra DOM wrapper,
+            // sharing host React Context and starting zero routing listeners.
+            if (!isValidReactComponentType(resolvedExport)) {
+              throw new Error(
+                `Make sure that ${id} has the correct export when export is ${String(
+                  exportName,
+                )}`,
+              );
             }
-            const lazy = createLazyComponentResource({
-              resolvedRemoteInfo,
-              cacheDataForMount: true,
-              loader: load,
-              instance,
-              export: options.exportName || 'default',
-              loading: options.loading ?? null,
-              fallback: ({ error }: { error: Error }) => {
-                // React error boundaries do not catch during server rendering.
-                // Keep the lazy data/loader fallback in the server response.
-                const fallback = getEffectiveOptions().fallback;
-                if (environment.target === 'server' && fallback) {
-                  return fallback({ error: asError(error), retry });
-                }
-                throw error;
-              },
-              noSSR: options.noSSR,
-              dataFetchParams: options.dataFetchParams,
-              injectScript: options.injectScript,
-              injectLink: options.injectLink,
-              delayLoading: options.delayLoading,
-            });
             return {
-              Component: lazy.Component as React.ComponentType<P>,
-              loadClient: async () => {
-                const loaded = await lazy.loadClient();
-                return (businessProps: P) => (
-                  <loaded.Component {...businessProps} mfData={loaded.data} />
-                );
-              },
+              Component: resolvedExport as React.ComponentType<P>,
             };
           })();
           return (
             environment.target === 'server' ? environment.wait(work) : work
           ).catch((error) => {
             if (environment.target === 'server') environment.fail(error);
-            const fallback = getEffectiveOptions().fallback;
+            const fallback = getEffectiveOptions(false).fallback;
             if (environment.target === 'server' && fallback) {
               return {
                 Component: () => fallback({ error: asError(error), retry }),
@@ -515,7 +645,7 @@ function createConsumer<P extends object>(
                 },
                 undefined,
                 undefined,
-                async () => (await prepare()).service,
+                async () => (await prepare()).pluginMount,
               )
             : undefined,
         Lazy: React.lazy(async () => ({
@@ -527,10 +657,10 @@ function createConsumer<P extends object>(
       options.remote,
       options.render,
       options.exportName,
-      options.noSSR,
+      noSSR,
       options.injectScript,
       options.injectLink,
-      paramsKey,
+      activePlugins,
       attempt,
       environment,
       instanceId,
@@ -545,7 +675,7 @@ function createConsumer<P extends object>(
         retry={retry}
       >
         <Suspense fallback={options.loading ?? null}>
-          {options.noSSR ? (
+          {noSSR ? (
             <ClientOnlyRemote
               resource={resource}
               loading={options.loading ?? null}
@@ -580,11 +710,17 @@ export function createInternalReactRemoteFactory(
   return function createReactRemote<P extends object = Record<string, unknown>>(
     first: CreateReactRemoteOptions | RemoteSource,
     second?: Omit<CreateReactRemoteOptions, 'remote'>,
-  ): React.ComponentType<P> {
+  ): ReactRemoteBoundComponent<P> {
     const options = resolveCreateReactRemoteOptions(first, second);
     ensureGlobalBridgeProvenance();
     installBridgeProvenance(options.instance);
-    return createConsumer<P>(() => options, RemoteApp, useEnvironment);
+    const Component = createConsumer<P>(
+      () => options,
+      RemoteApp,
+      useEnvironment,
+    ) as ReactRemoteBoundComponent<P>;
+    Component.prefetch = createBoundPrefetch<P>(() => options);
+    return Component;
   } as CreateReactRemote;
 }
 
@@ -640,27 +776,13 @@ function isDirectHostRouterInput(
   );
 }
 
-function resolveDefaultFederationInstance(): ModuleFederation | null {
-  return (
-    getInstance() ||
-    (
-      globalThis as {
-        __FEDERATION__?: {
-          __INSTANCES__?: Array<ModuleFederation>;
-        };
-      }
-    ).__FEDERATION__?.__INSTANCES__?.[0] ||
-    null
-  );
-}
-
 /**
- * Create meta-framework-bound `createReactRemote` and `ReactRemote` APIs.
+ * Create meta-framework-bound `createReactRemote`, `ReactRemote`, and `prefetch` APIs.
  *
  * Meta-frameworks (Modern.js, TanStack Start, etc.) only provide a thin
  * `useHostRouter` hook; `autoInject`, `inferBasename`, `memoryRoute` isolation,
- * browser fallback (`createBrowserNavigation()`), and explicit option precedence
- * are all handled uniformly by `@module-federation/react`.
+ * browser fallback (`createBrowserNavigation()`), plugin sharing, and explicit
+ * option precedence are all handled uniformly by `@module-federation/react`.
  */
 export function createPublicReactRemoteFactory(
   CoreCreateReactRemote: CreateReactRemote,
@@ -674,12 +796,22 @@ export function createPublicReactRemoteFactory(
       config.createReactRemote ?? CoreCreateReactRemote;
     const BaseReactRemote = config.ReactRemote ?? CoreReactRemote;
     const defaultInferBasename = config.defaultInferBasename ?? true;
+    const factoryPlugins = config.plugins;
     const resolveInstance =
       config.getInstance ?? resolveDefaultFederationInstance;
     const loadRemoteById =
       config.loadRemoteById ??
       ((id: string, active?: ModuleFederation | null) =>
         active ? active.loadRemote(id) : loadRemote(id));
+
+    const combinePlugins = (
+      localPlugins?: readonly ReactRemotePlugin[],
+    ): readonly ReactRemotePlugin[] | undefined => {
+      if (!localPlugins?.length && !factoryPlugins?.length) return undefined;
+      if (!localPlugins?.length) return factoryPlugins;
+      if (!factoryPlugins?.length) return localPlugins;
+      return mergeReactRemotePlugins(localPlugins, factoryPlugins);
+    };
 
     type InternalInput =
       | (ReactRemoteProps & {
@@ -729,9 +861,12 @@ export function createPublicReactRemoteFactory(
         injectInstance,
         extraInstance,
       ]);
+      const combinedPlugins = useMemo(
+        () => combinePlugins(input.plugins),
+        [input.plugins],
+      );
 
       const {
-        id: _id,
         inferBasename: _infer,
         injectInstance: _injInst,
         injectRouter: _injRouter,
@@ -745,6 +880,7 @@ export function createPublicReactRemoteFactory(
           : activeInstance
             ? { instance: activeInstance }
             : {}),
+        ...(combinedPlugins ? { plugins: combinedPlugins } : {}),
         remote: resolvedRemote,
       } as ReactRemoteProps;
     }
@@ -787,13 +923,9 @@ export function createPublicReactRemoteFactory(
         hostState?.instance,
       );
 
-      const browserFallbackNavigation = useMemo(
-        () =>
-          !isServerEntry && typeof window !== 'undefined'
-            ? createBrowserNavigation()
-            : undefined,
-        [],
-      );
+      const browserFallbackNavigationRef = useRef<
+        ReturnType<typeof createBrowserNavigation> | undefined
+      >(undefined);
 
       const basename =
         resolved.basename !== undefined
@@ -807,7 +939,8 @@ export function createPublicReactRemoteFactory(
           hostState?.navigation ??
           resolvedRouter?.navigation ??
           (!isServer && basename !== undefined
-            ? browserFallbackNavigation
+            ? (browserFallbackNavigationRef.current ??=
+                createBrowserNavigation())
             : undefined));
 
       return React.createElement(
@@ -846,8 +979,10 @@ export function createPublicReactRemoteFactory(
       const options = resolveCreateReactRemoteOptions(first, second);
       const { autoInject, ssr, ...rest } = options;
       const inject = resolveAutoInject(autoInject);
+      const combinedPlugins = combinePlugins(rest.plugins);
       const coreOptions: CreateReactRemoteOptions = {
         ...rest,
+        ...(combinedPlugins ? { plugins: combinedPlugins } : {}),
         ...(rest.noSSR === undefined && ssr !== undefined
           ? { noSSR: !ssr }
           : {}),
@@ -855,7 +990,7 @@ export function createPublicReactRemoteFactory(
       if (!inject.instance && !inject.router && !inject.ssr) {
         return BaseCreateReactRemote(coreOptions);
       }
-      return function FactoryCreatedReactRemote(
+      const BoundComponent = function FactoryCreatedReactRemote(
         props: Record<string, unknown>,
       ) {
         const isServer = isServerEntry || typeof window === 'undefined';
@@ -894,12 +1029,47 @@ export function createPublicReactRemoteFactory(
             inferBasename={defaultInferBasename}
           />
         );
-      };
+      } as ReactRemoteBoundComponent<Record<string, unknown>>;
+      BoundComponent.prefetch = createBoundPrefetch(
+        () => coreOptions,
+        factoryPlugins,
+        inject.instance ? resolveInstance : () => undefined,
+      );
+      return BoundComponent;
     } as FactoryCreateReactRemote;
+
+    const factoryPrefetch = (
+      prefetchOptions: FactoryPrefetchOptions,
+    ): Promise<unknown> => {
+      const activeInstance =
+        prefetchOptions.instance !== undefined
+          ? prefetchOptions.instance
+          : (resolveInstance() ?? undefined);
+      const plugins = mergeReactRemotePlugins(
+        prefetchOptions.plugins,
+        factoryPlugins,
+        activeInstance,
+      );
+      return runPrefetch({
+        id: prefetchOptions.id,
+        instance: activeInstance,
+        url: prefetchOptions.url,
+        basename: prefetchOptions.basename,
+        memoryRoute: prefetchOptions.memoryRoute,
+        props: prefetchOptions.props,
+        dataFetchParams: prefetchOptions.dataFetchParams,
+        preloadComponentResource: prefetchOptions.preloadComponentResource,
+        ssr: prefetchOptions.ssr,
+        noSSR: prefetchOptions.noSSR,
+        signal: prefetchOptions.signal,
+        plugins,
+      });
+    };
 
     return {
       createReactRemote,
       ReactRemote: FactoryReactRemote,
+      prefetch: factoryPrefetch,
     };
   };
 }

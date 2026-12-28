@@ -1,8 +1,12 @@
 import { createBridgeServiceHandlerForPlatform } from './service/http.server';
 import { nodePlatform } from './ssr-stream/platform.node';
 
+export {
+  serviceApp,
+  type ServiceAppPluginOptions,
+} from './service/service-app.server';
 export const createBridgeServiceHandler =
-  createBridgeServiceHandlerForPlatform(nodePlatform);
+  /* @__PURE__ */ createBridgeServiceHandlerForPlatform(nodePlatform);
 export type {
   BridgeServiceAuthorizeOutcome,
   BridgeServiceAuthorizeResult,

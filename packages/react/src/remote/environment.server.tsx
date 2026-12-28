@@ -1,8 +1,8 @@
 import React, { useContext, useMemo } from 'react';
 import { BridgeSSRContext } from '../ssr-context';
-import { collectSSRAssetDescriptors } from '../lazy/createLazyComponent';
-import { DelayedLoading } from '../lazy/AwaitDataFetch';
+import { collectSSRAssetDescriptors, DelayedLoading } from './assets';
 import type { UseRemoteEnvironment } from '../reactRemote.shared';
+
 function ServerLoading({
   loading,
   delayLoading,
@@ -12,6 +12,7 @@ function ServerLoading({
 }) {
   return <DelayedLoading delayLoading={delayLoading}>{loading}</DelayedLoading>;
 }
+
 export const useServerEnvironment: UseRemoteEnvironment = (
   getOptions,
   attempt,
@@ -20,12 +21,13 @@ export const useServerEnvironment: UseRemoteEnvironment = (
   const options = getOptions();
   const ssr = useContext(BridgeSSRContext);
   const instanceId = `mf-bridge-${React.useId()}`;
+  const isNoSSR = Boolean(options.noSSR || options.ssr === false);
   const session = useMemo(
     () =>
-      !options.noSSR && ssr
+      !isNoSSR && ssr
         ? { context: ssr, reservation: ssr.reserve(instanceId) }
         : undefined,
-    [ssr, instanceId, options.noSSR, attempt],
+    [ssr, instanceId, isNoSSR, attempt],
   );
   return useMemo(
     () => ({

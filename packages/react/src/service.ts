@@ -1,3 +1,7 @@
+export {
+  serviceApp,
+  type ServiceAppPluginOptions,
+} from './service/service-app';
 export { default as bridgeServicePlugin } from './service/runtime-plugin';
 export {
   prefetchBridgeService,
@@ -13,7 +17,3 @@ export type {
   BrowserBridgeServices,
   BrowserBridgeServiceOptions,
 } from './service/config';
-export {
-  createBridgeServiceProxyHandler,
-  type BridgeServiceProxyOptions,
-} from './service/proxy';

@@ -26,7 +26,7 @@ export interface BridgeSSRContextValue {
 }
 
 export const BridgeSSRContext =
-  React.createContext<BridgeSSRContextValue | null>(null);
+  /* @__PURE__ */ React.createContext<BridgeSSRContextValue | null>(null);
 
 export type {
   BridgeBrowserSnapshot as BridgeSSRBrowserSnapshot,

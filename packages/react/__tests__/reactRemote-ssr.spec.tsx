@@ -281,56 +281,32 @@ describe('remote callback SSR', () => {
     expect(runtime.afterResolve).not.toHaveBeenCalled();
   });
 
-  it('uses the final preloaded snapshot for SSR data and assets without replaying the component request', async () => {
-    globalThis.__MF_DATA_FETCH_MAP__ = undefined;
-    const dataFetch = rs.fn(async () => ({ weather: 'sunny on server' }));
+  it('renders a preloaded plain React component inline during SSR without replaying its load or mutating legacy globals', async () => {
+    const HostThemeContext = React.createContext('light');
     const raw = {
-      default: ({ mfData }: { mfData?: { weather: string } }) => (
-        <strong>{mfData?.weather}</strong>
-      ),
+      default: ({ city }: { city: string }) => {
+        const theme = React.useContext(HostThemeContext);
+        return <strong>{`${city}:${theme}`}</strong>;
+      },
     };
     const runtime = snapshotRuntime({
       module: raw,
-      dataFetch,
       globalSnapshot: true,
     });
-    runtime.afterResolve.mockImplementation((args) => ({
-      ...args,
-      remoteSnapshot: {
-        ...runtime.snapshot,
-        publicPath: 'https://selected.test/',
-        modules: runtime.snapshot.modules.map((item) =>
-          item.modulePath === './Card'
-            ? {
-                ...item,
-                assets: {
-                  ...item.assets,
-                  css: { sync: ['selected.css'], async: [] },
-                },
-              }
-            : item,
-        ),
-      },
-    }));
     const preloaded =
       await runtime.instance.loadRemote<typeof raw>('alias/Card');
-    expect(globalThis.__MF_DATA_FETCH_MAP__).toBeUndefined();
     const loader = rs.fn(() => preloaded!.default);
     const Remote = createReactRemote({
       remote: loader,
       instance: runtime.instance,
     });
-    const previousSSR = globalThis.FEDERATION_SSR;
-    globalThis.FEDERATION_SSR = true;
-    let response: string;
-    try {
-      response = await html(<Remote />);
-    } finally {
-      globalThis.FEDERATION_SSR = previousSSR;
-    }
-    expect(response).toContain('<strong>sunny on server</strong>');
-    expect(response).toContain('https://selected.test/selected.css');
-    expect(dataFetch).toHaveBeenCalledTimes(1);
+    const response = await html(
+      <HostThemeContext.Provider value="dark">
+        <Remote city="tokyo" />
+      </HostThemeContext.Provider>,
+    );
+    expect(response).toContain('<strong>tokyo:dark</strong>');
+    expect(response).not.toContain('data-mf-bridge');
     expect(loader).toHaveBeenCalledTimes(1);
     expect(runtime.factory).toHaveBeenCalledTimes(1);
     expect(
@@ -340,73 +316,53 @@ describe('remote callback SSR', () => {
     ).toHaveLength(1);
   });
 
-  it('keeps distinct SSR dataFetchParams mounts isolated without key collisions', async () => {
-    globalThis.__MF_DATA_FETCH_MAP__ = undefined;
-    const dataFetch = rs.fn(async (params: { city?: string }) => ({
-      weather: `forecast:${params.city}`,
-    }));
+  it('keeps distinct SSR component mounts isolated with exact props forwarding', async () => {
     const raw = {
-      default: ({ mfData }: { mfData?: { weather: string } }) => (
-        <strong>{mfData?.weather}</strong>
+      default: ({ city }: { city: string }) => (
+        <strong>{`forecast:${city}`}</strong>
       ),
     };
-    const runtime = snapshotRuntime({ module: raw, dataFetch });
-    const RemoteTokyo = createReactRemote({
+    const runtime = snapshotRuntime({ module: raw });
+    const RemoteCard = createReactRemote({
       remote: () => runtime.instance.loadRemote('alias/Card'),
       instance: runtime.instance,
-      dataFetchParams: { city: 'tokyo' } as any,
     });
-    const RemoteParis = createReactRemote({
-      remote: () => runtime.instance.loadRemote('alias/Card'),
-      instance: runtime.instance,
-      dataFetchParams: { city: 'paris' } as any,
-    });
-    const previousSSR = globalThis.FEDERATION_SSR;
-    globalThis.FEDERATION_SSR = true;
-    try {
-      const response = await html(
-        <>
-          <RemoteTokyo />
-          <RemoteParis />
-        </>,
-      );
-      expect(response).toContain('<strong>forecast:tokyo</strong>');
-      expect(response).toContain('<strong>forecast:paris</strong>');
-      expect(response).toContain(
-        JSON.stringify(
-          `${runtime.name}/Card.data:${runtime.instance.name}:${JSON.stringify({ city: 'tokyo' })}`,
-        ),
-      );
-      expect(response).toContain(
-        JSON.stringify(
-          `${runtime.name}/Card.data:${runtime.instance.name}:${JSON.stringify({ city: 'paris' })}`,
-        ),
-      );
-    } finally {
-      globalThis.FEDERATION_SSR = previousSSR;
-    }
+    const response = await html(
+      <>
+        <RemoteCard city="tokyo" />
+        <RemoteCard city="paris" />
+      </>,
+    );
+    expect(response).toContain('<strong>forecast:tokyo</strong>');
+    expect(response).toContain('<strong>forecast:paris</strong>');
   });
 
-  it('keeps cached data local to each unified consumer SSR request', async () => {
-    globalThis.__MF_DATA_FETCH_MAP__ = undefined;
-    let request = 'first request';
-    const dataFetch = rs.fn(async () => ({ request }));
+  it('keeps SSR component rendering request-local across sequential requests', async () => {
+    const RequestContext = React.createContext('');
     const raw = {
-      default: ({ mfData }: { mfData?: { request: string } }) => (
-        <strong>{mfData?.request}</strong>
-      ),
+      default: () => <strong>{React.useContext(RequestContext)}</strong>,
     };
-    const runtime = snapshotRuntime({ module: raw, dataFetch });
+    const runtime = snapshotRuntime({ module: raw });
     const preloaded =
       await runtime.instance.loadRemote<typeof raw>('alias/Card');
     const Remote = createReactRemote({
       remote: () => preloaded!.default,
       instance: runtime.instance,
     });
-    expect(await html(<Remote />)).toContain('<strong>first request</strong>');
-    request = 'second request';
-    expect(await html(<Remote />)).toContain('<strong>second request</strong>');
-    expect(dataFetch).toHaveBeenCalledTimes(2);
+    expect(
+      await html(
+        <RequestContext.Provider value="first request">
+          <Remote />
+        </RequestContext.Provider>,
+      ),
+    ).toContain('<strong>first request</strong>');
+    expect(
+      await html(
+        <RequestContext.Provider value="second request">
+          <Remote />
+        </RequestContext.Provider>,
+      ),
+    ).toContain('<strong>second request</strong>');
   });
 
   it('streams a placeholder before an unresolved callback and then component content', async () => {

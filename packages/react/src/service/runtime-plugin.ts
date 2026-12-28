@@ -10,11 +10,14 @@ import {
   type ModuleInfo,
 } from '@module-federation/sdk';
 import { installBridgeProvenance } from '../remote/provenance';
+import { attachReactRemotePlugin } from '../remote/plugin-types';
+import { loadServiceClient } from './client';
 import {
   registerBridgeServices,
   registerBridgeServiceIngress,
   type BrowserBridgeServiceOptions,
 } from './config';
+import { serviceApp } from './service-app';
 
 function normalizeExposeKey(expose: string | undefined): string {
   if (!expose || expose === '.' || expose === './') return '.';
@@ -227,7 +230,6 @@ function createServiceLazyModule(
           `Service App '${name}' cannot load CSR client without a resolved remoteEntry in its snapshot.`,
         );
       }
-      const { loadServiceClient } = await import('./client');
       const selected = await loadServiceClient(
         {
           name,
@@ -267,9 +269,36 @@ function createServiceLazyModule(
 }
 
 export default function bridgeServicePlugin(
-  options: BrowserBridgeServiceOptions,
+  options: BrowserBridgeServiceOptions = {},
 ): ModuleFederationRuntimePlugin {
   const resolvedSnapshots = new Map<string, ModuleInfo>();
+  let configuredInstances: WeakSet<ModuleFederation> | undefined;
+  let reactPlugin: ReturnType<typeof serviceApp> | undefined;
+  const setupInstance = (instance: ModuleFederation) => {
+    configuredInstances ??= new WeakSet<ModuleFederation>();
+    if (configuredInstances.has(instance)) return;
+    configuredInstances.add(instance);
+    installBridgeProvenance(instance);
+    const configuredServices = options.services || {};
+    const defaultOptions = {
+      ...(options.direct ? { direct: true } : {}),
+      ...(options.credentials !== undefined
+        ? { credentials: options.credentials }
+        : {}),
+      ...(options.headers !== undefined ? { headers: options.headers } : {}),
+      ...(options.fetch !== undefined ? { fetch: options.fetch } : {}),
+    };
+    registerBridgeServices(
+      instance,
+      configuredServices,
+      Object.keys(defaultOptions).length ? defaultOptions : undefined,
+    );
+    if (typeof options.ingressPath === 'string' && options.ingressPath) {
+      registerBridgeServiceIngress(instance, options.ingressPath);
+    }
+    reactPlugin ??= serviceApp(options);
+    attachReactRemotePlugin(instance, reactPlugin);
+  };
   const loadRemoteSnapshot: ModuleFederationRuntimePlugin['loadRemoteSnapshot'] =
     (args) => {
       const enriched = enrichSnapshotFromManifest(
@@ -302,6 +331,12 @@ export default function bridgeServicePlugin(
 
   return {
     name: 'bridge-service',
+    init(args) {
+      if (args?.origin) {
+        setupInstance(args.origin);
+      }
+      return args;
+    },
     loadRemoteSnapshot,
     generatePreloadAssets,
     beforeLoadRemote(match) {
@@ -317,28 +352,7 @@ export default function bridgeServicePlugin(
       return { factory: () => module };
     },
     apply(instance) {
-      installBridgeProvenance(instance);
-      const configuredServices = options.services || {};
-      const defaultOptions = {
-        ...(options.direct ? { direct: true } : {}),
-        ...(options.credentials !== undefined
-          ? { credentials: options.credentials }
-          : {}),
-        ...(options.headers !== undefined ? { headers: options.headers } : {}),
-        ...(options.fetch !== undefined ? { fetch: options.fetch } : {}),
-      };
-      registerBridgeServices(
-        instance,
-        configuredServices,
-        Object.keys(defaultOptions).length ? defaultOptions : undefined,
-      );
-      if (typeof options.ingressPath === 'string' && options.ingressPath) {
-        registerBridgeServiceIngress(instance, options.ingressPath);
-      }
-      // Leave any queued `window.__MF_BRIDGE_PREFETCH__` records in place rather than
-      // importing `./browser` here (which would pull the ~30 kB streaming DOM runtime
-      // into single-chunk `mf-early-runtime.js`); `receiveBridgeService()` and
-      // `prefetchBridgeService()` adopt them automatically once `./browser` loads.
+      setupInstance(instance);
       const hasBeforeLoadRemote =
         typeof instance.remoteHandler?.hooks?.lifecycle?.beforeLoadRemote
           ?.on === 'function';

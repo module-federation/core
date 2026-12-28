@@ -17,6 +17,7 @@ import {
 import { useBridgeRouter } from '../src/provider/context';
 import { federationRuntime } from '../src/provider/plugin';
 import { registerBridgeServiceIngress } from '../src/service/config';
+import { serviceApp } from '../src/service/service-app';
 import type { BridgeNavigation } from '../src/types';
 import { createContainer, getHtml, remoteRuntime } from './helpers';
 
@@ -100,6 +101,7 @@ describe('@module-federation/react Bridge renderer', () => {
       instance: runtime.instance,
       navigation,
       noSSR: true,
+      plugins: [serviceApp()],
     });
     const view = render(<Remote basename="/app" label="ok" />);
     await waitFor(() => expect(received).toHaveLength(1));

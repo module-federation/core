@@ -28,13 +28,13 @@ import {
   joinBasename,
   normalizeBasename,
   resolveInitialBridgeLocation,
-  sliceRawPathnameBase,
   stripBasename,
   useBridgeNavigationSync,
   useBridgeRouter,
   type BridgeHostTanStackRouterLike,
   type BridgeNavigation,
 } from '../src';
+import { sliceRawPathnameBase } from '../src/routing/path';
 import { createBridgeComponent as createServerBridgeComponent } from '../src/server';
 import { remoteRuntime } from './helpers';
 

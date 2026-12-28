@@ -132,7 +132,7 @@ export default defineConfig({
   lib: [
     {
       format: 'esm',
-      syntax: 'es2021',
+      syntax: 'node 20',
       bundle: false,
       outBase: 'src',
       autoExtension: true,
@@ -143,7 +143,7 @@ export default defineConfig({
     },
     {
       format: 'cjs',
-      syntax: 'es2021',
+      syntax: 'node 20',
       bundle: false,
       outBase: 'src',
       autoExtension: false,
@@ -168,7 +168,7 @@ export default defineConfig({
     },
     {
       format: 'esm',
-      syntax: 'es2021',
+      syntax: 'node 20',
       bundle: true,
       autoExtension: true,
       dts: false,
@@ -199,7 +199,7 @@ export default defineConfig({
     },
     {
       format: 'cjs',
-      syntax: 'es2021',
+      syntax: 'node 20',
       bundle: true,
       autoExtension: false,
       shims: {

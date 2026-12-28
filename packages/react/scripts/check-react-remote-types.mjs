@@ -19,11 +19,6 @@ const compiler = join(
   dirname(require.resolve('typescript/package.json')),
   'bin/tsc',
 );
-const workspaceRequire = createRequire(join(packageRoot, '../../package.json'));
-const classicCompiler = join(
-  dirname(workspaceRequire.resolve('typescript/package.json')),
-  'bin/tsc',
-);
 const fixture = mkdtempSync(join(tmpdir(), 'mf-react-types-'));
 const packageDir = (name) => {
   for (
@@ -66,19 +61,16 @@ import {
   useBridgeNavigationSync,
   BridgeRouterSync,
   connectBridgeRouter,
-  createBridgeRouterConnector,
-  createBridgeMountWindow,
   createBrowserNavigation,
   inferBasenameFromSplat,
   normalizeBasename,
   stripBasename,
   joinBasename,
-  sliceRawPathnameBase,
   normalizeBridgeMemoryRoute,
-  bridgeMemoryEntryToPath,
   resolveInitialBridgeLocation,
-  prefetchBridgeService,
   type CreateReactRemoteOptions,
+  type ReactRemoteBoundComponent,
+  type ReactRemotePlugin,
   type ReactRemoteSSRFallbackInfo,
   type SSRFallbackMode,
   type BridgeMemoryRoute,
@@ -95,14 +87,19 @@ import {
   type BridgeSSRResult,
 } from '@module-federation/react/ssr';
 import {
+  serviceApp,
   createBridgeServiceHandler,
   createBridgeServiceProxyHandler,
   fetchBridgeService,
   bridgeServicePlugin,
+  prefetchBridgeService,
+  clearPrefetchedBridgeServices,
+  type ServiceAppPluginOptions,
   type BridgeServiceCacheOptions,
   type BridgeServices,
 } from '@module-federation/react/service';
 import {
+  serviceApp as edgeServiceApp,
   createBridgeServiceHandler as createEdgeServiceHandler,
   fetchBridgeService as fetchEdgeService,
 } from '@module-federation/react/service/edge';
@@ -118,19 +115,20 @@ bridgePlugin();
 prefetchPlugin();
 serviceRuntimePlugin(() => ({}));
 
+const servicePlugin: ReactRemotePlugin = serviceApp({ direct: true });
+const edgePlugin: ReactRemotePlugin = edgeServiceApp();
 const mem: BridgeMemoryRoute = { entryPath: '/ok', initialEntries: ['/ok'] };
 const normalizedMem = normalizeBridgeMemoryRoute(mem);
-const activePath: string = bridgeMemoryEntryToPath('/ok');
 const inferred: string = inferBasenameFromSplat('/shop/products/42', 'products/42');
 const normBase: string = normalizeBasename('/shop/');
 const stripped: string | undefined = stripBasename('/shop/a', '/shop');
 const joined: string = joinBasename('/a', '/shop');
-const sliced: string = sliceRawPathnameBase('/shop/a%2Fb', '/shop');
 const initLoc = resolveInitialBridgeLocation({ url: '/shop/items', basename: '/shop' });
 const browserNav: BridgeNavigation = createBrowserNavigation();
 
 const loader = defineDataLoader(async (params: { id: string }) => ({ ok: params.id }));
 const factory = createReactRemoteFactory({
+  plugins: [servicePlugin],
   useHostRouter: () => ({
     location: { pathname: '/shop/1', search: '', hash: '' },
     navigate: (_to: string | number) => {},
@@ -141,9 +139,11 @@ const factory = createReactRemoteFactory({
 const DirectOptions = createReactRemote({
   remote: () => Promise.resolve(Shop),
   basename: '/shop',
+  plugins: [servicePlugin],
 });
 const DirectShorthand = createReactRemote(() => Promise.resolve(Shop), {
   basename: '/shop',
+  ssr: false,
 });
 const FactoryRemote = factory.createReactRemote({
   remote: () => Promise.resolve(Shop),
@@ -154,6 +154,13 @@ const NamedComponent = createReactRemote({
   remote: () => Promise.resolve(namespace),
   exportName: 'Card',
 });
+const PlainComponent: React.ComponentType<{ label: string }> = NamedComponent;
+const BoundCard: ReactRemoteBoundComponent<{ label: string }> = NamedComponent;
+
+void DirectOptions.prefetch({ props: { count: 1 } });
+void DirectShorthand.prefetch();
+void FactoryRemote.prefetch({ props: { count: 2 } });
+void factory.prefetch({ id: 'shop/App', basename: '/shop' });
 
 function ProducerApp(props: { count: number }) {
   const bridge = useBridgeRouter();
@@ -199,6 +206,8 @@ const checkHost = (
     <DirectShorthand count={2} />
     <FactoryRemote count={3} />
     <NamedComponent label="ok" />
+    <PlainComponent label="plain" />
+    <BoundCard label="bound" />
     <ReactRemote remote={() => Promise.resolve(Shop)} props={{ count: 4 }} />
     <factory.ReactRemote id="shop/App" props={{ count: 5 }} />
   </BridgeRouterProvider>
@@ -212,13 +221,13 @@ const badShorthand = React.createElement(DirectShorthand, {});
 const badNamed = React.createElement(NamedComponent, { label: 123 });
 
 void [
+  servicePlugin,
+  edgePlugin,
   normalizedMem,
-  activePath,
   inferred,
   normBase,
   stripped,
   joined,
-  sliced,
   initLoc,
   browserNav,
   loader,
@@ -232,9 +241,8 @@ void [
   badNamed,
   useHostBridgeRouter,
   connectBridgeRouter,
-  createBridgeRouterConnector,
-  createBridgeMountWindow,
   prefetchBridgeService,
+  clearPrefetchedBridgeServices,
   BridgeSSRContext,
   createBridgeSSRController,
   normalizeBridgeSSR,
@@ -250,6 +258,7 @@ void [
 ];
 type _UnusedTypes = [
   CreateReactRemoteOptions,
+  ServiceAppPluginOptions,
   BridgeSSRResult,
   BridgeRouterAdapter,
   BridgeRouterLocation,
@@ -271,28 +280,17 @@ export default Shop;
 
   const configs = [
     {
-      name: 'node16',
-      tsc: compiler,
+      name: 'nodenext',
       compilerOptions: {
-        module: 'node16',
-        moduleResolution: 'node16',
+        module: 'nodenext',
+        moduleResolution: 'nodenext',
       },
     },
     {
       name: 'bundler',
-      tsc: compiler,
       compilerOptions: {
         module: 'esnext',
         moduleResolution: 'bundler',
-      },
-    },
-    {
-      name: 'node10',
-      tsc: classicCompiler,
-      compilerOptions: {
-        module: 'commonjs',
-        moduleResolution: 'node',
-        ignoreDeprecations: '6.0',
       },
     },
   ];
@@ -318,7 +316,7 @@ export default Shop;
         2,
       ),
     );
-    const result = spawnSync(process.execPath, [cfg.tsc, '-p', tsconfigPath], {
+    const result = spawnSync(process.execPath, [compiler, '-p', tsconfigPath], {
       encoding: 'utf8',
       cwd: fixture,
     });

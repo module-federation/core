@@ -1,6 +1,9 @@
 {
   "name": "@module-federation/react",
   "version": "2.9.7",
+  "engines": {
+    "node": ">=20.19.0"
+  },
   "sideEffects": false,
   "publishConfig": {
     "access": "public"
@@ -122,11 +125,11 @@
       },
       "node": {
         "import": {
-          "types": "./dist/service.node.d.mts",
+          "types": "./dist/service.types.d.mts",
           "default": "./dist/service.node.mjs"
         },
         "require": {
-          "types": "./dist/service.node.d.ts",
+          "types": "./dist/service.types.d.ts",
           "default": "./dist/service.node.cjs"
         }
       },
@@ -278,43 +281,6 @@
       }
     },
     "./package.json": "./package.json"
-  },
-  "typesVersions": {
-    "*": {
-      ".": [
-        "./dist/index.d.ts"
-      ],
-      "ssr": [
-        "./dist/ssr.d.ts"
-      ],
-      "server": [
-        "./dist/server.d.ts"
-      ],
-      "service": [
-        "./dist/service.types.d.ts"
-      ],
-      "service/edge": [
-        "./dist/service.edge.d.ts"
-      ],
-      "service/plugin": [
-        "./dist/service-plugin.types.d.ts"
-      ],
-      "rsc-server": [
-        "./dist/rsc-server.d.ts"
-      ],
-      "rsc-client": [
-        "./dist/rsc-client.d.ts"
-      ],
-      "data-loader": [
-        "./dist/data-loader.d.ts"
-      ],
-      "prefetch": [
-        "./dist/prefetch.d.ts"
-      ],
-      "plugin": [
-        "./dist/plugin.d.ts"
-      ]
-    }
   },
   "scripts": {
     "dev": "rslib build --watch",

@@ -413,10 +413,61 @@ export function resolveBrowserService(
   options?: {
     directUrl?: string;
     requireIngress?: boolean;
+    override?: BrowserBridgeServiceOptions & { timeoutMs?: number };
   },
 ): BrowserServiceRequest | undefined {
-  if (!id || !instance || !instance.options?.remotes) return undefined;
-  const binding = getBridgeService(instance, id);
+  if (!id) return undefined;
+  const override = options?.override;
+  const hasInstanceRemotes = Boolean(instance && instance.options?.remotes);
+  if (!hasInstanceRemotes && !override) return undefined;
+
+  const instanceBinding = hasInstanceRemotes
+    ? getBridgeService(instance!, id)
+    : undefined;
+  const matchedRemote = hasInstanceRemotes
+    ? instance!.options.remotes.find(
+        (remote) =>
+          id === remote.name ||
+          id.startsWith(`${remote.name}/`) ||
+          (remote.alias &&
+            (id === remote.alias || id.startsWith(`${remote.alias}/`))),
+      )
+    : undefined;
+  const overrideDefaults = override
+    ? {
+        ...(override.direct !== undefined ? { direct: override.direct } : {}),
+        ...(override.timeoutMs !== undefined
+          ? { timeoutMs: override.timeoutMs }
+          : {}),
+        ...(override.credentials !== undefined
+          ? { credentials: override.credentials }
+          : {}),
+        ...(override.headers !== undefined
+          ? { headers: override.headers }
+          : {}),
+        ...(override.fetch !== undefined ? { fetch: override.fetch } : {}),
+      }
+    : undefined;
+  const overrideBinding = override
+    ? resolveBridgeServiceBinding(
+        override.services,
+        id,
+        matchedRemote,
+        overrideDefaults,
+      )
+    : undefined;
+
+  const mergedHeaders = mergeHeaderRecords(
+    instanceBinding?.headers,
+    overrideBinding?.headers,
+  );
+  const binding = {
+    ...(instanceBinding || {}),
+    ...(overrideBinding || {}),
+    ...(mergedHeaders !== undefined ? { headers: mergedHeaders } : {}),
+    moduleName:
+      instanceBinding?.moduleName || overrideBinding?.moduleName || id,
+  };
   const transportExtras = {
     ...(binding.credentials !== undefined
       ? { credentials: binding.credentials }
@@ -427,8 +478,8 @@ export function resolveBrowserService(
   if (binding.direct) {
     const directUrl =
       options?.directUrl ||
-      getDirectBridgeServiceUrl(instance, id) ||
-      (binding.moduleName !== id
+      (instance ? getDirectBridgeServiceUrl(instance, id) : undefined) ||
+      (instance && binding.moduleName !== id
         ? getDirectBridgeServiceUrl(instance, binding.moduleName)
         : undefined);
     if (!directUrl) return undefined;
@@ -440,7 +491,26 @@ export function resolveBrowserService(
       ...transportExtras,
     };
   }
-  const ingressUrl = getBridgeServiceIngress(instance, binding.moduleName);
+  const overrideIngressPrefix =
+    typeof override?.ingressPath === 'string' && override.ingressPath
+      ? override.ingressPath
+      : undefined;
+  if (overrideIngressPrefix) {
+    if (
+      !overrideIngressPrefix.startsWith('/') ||
+      overrideIngressPrefix.startsWith('//') ||
+      /[?#\\]/.test(overrideIngressPrefix)
+    ) {
+      throw Error('Service ingress must be a same-origin path prefix.');
+    }
+  }
+  const ingressUrl = overrideIngressPrefix
+    ? `${overrideIngressPrefix.endsWith('/') ? overrideIngressPrefix : `${overrideIngressPrefix}/`}${encodeURIComponent(binding.moduleName)}`
+    : override?.ingressPath === false
+      ? undefined
+      : instance
+        ? getBridgeServiceIngress(instance, binding.moduleName)
+        : undefined;
   if (!ingressUrl) {
     if (options?.requireIngress) {
       throw Error(

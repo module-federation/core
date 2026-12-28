@@ -1,9 +1,4 @@
-/** Shared Bridge lifecycle used by legacy and unified consumers. */
-import type { receiveBridgeService } from '../service/browser';
-import {
-  resolveBrowserService,
-  type BrowserServiceRequest,
-} from '../service/config';
+/** Shared Bridge lifecycle used by unified ReactRemote consumers. */
 import React, { forwardRef, useEffect, useRef, useState } from 'react';
 import type { ModuleFederation } from '@module-federation/enhanced/runtime';
 import type { BridgeOperationContext } from '@module-federation/bridge-shared';
@@ -30,6 +25,11 @@ import {
   hydrateRemoteRoot,
   readRemoteSSRHTML,
 } from './hydration';
+import type {
+  ReactRemotePlugin,
+  ReactRemoteReceivedStream,
+  ReactRemoteResolvedPluginMount,
+} from './plugin-types';
 
 type Provider = BridgeProviderInstance;
 type ProviderFactory = () => Provider | Promise<Provider>;
@@ -51,9 +51,12 @@ export interface RemoteAppWrapperProps {
   ssrInstanceId?: string;
   /** Request-local producer instance, only present during server rendering. */
   ssrProvider?: BridgeProviderInstance;
-  service?: BrowserServiceRequest;
-  /** Resolve discovery while retaining an already streamed SSR container. */
-  loadService?: () => Promise<BrowserServiceRequest | undefined>;
+  /** Pure-memory plugin mount claim (e.g. from `serviceApp()`). */
+  pluginMount?: ReactRemoteResolvedPluginMount;
+  /** Lazy plugin mount resolver when hydrating an already streamed SSR container. */
+  loadPluginMount?: () => Promise<ReactRemoteResolvedPluginMount | undefined>;
+  /** Active pure-memory plugins for this mount (component, factory, and host instance). */
+  plugins?: readonly ReactRemotePlugin[];
   /** Recovery strategy when remote SSR streaming or hydration fails. Defaults to `'csr'`. */
   ssrFallback?: SSRFallbackMode;
   /** Invoked when a remote SSR failure triggers automatic in-place CSR fallback. */
@@ -133,13 +136,13 @@ export const RemoteAppWrapper = /* @__PURE__ */ forwardRef<
     const initialProps = latest.current;
     const ssrFallbackMode: SSRFallbackMode = initialProps.ssrFallback ?? 'csr';
     let hydration: ReturnType<typeof claimRemoteHydration>;
-    let service: ReturnType<typeof receiveBridgeService> | undefined;
-    let resolvedService: BrowserServiceRequest | undefined =
-      initialProps.service;
+    let receivedStream: ReactRemoteReceivedStream | undefined;
+    let resolvedMount: ReactRemoteResolvedPluginMount | undefined =
+      initialProps.pluginMount;
     let localRecovery = Boolean(initialProps.hasFallback);
     let attemptedSSR = false;
-    let isServiceSSR = Boolean(initialProps.service);
-    let isClientServiceSSR = false;
+    let isPluginSSR = Boolean(initialProps.pluginMount);
+    let isClientPluginSSR = false;
     let csrFallbackStarted = false;
     let runtimeFallback: ((error?: unknown) => void) | undefined;
     let renderedProps: RemoteAppWrapperProps | undefined;
@@ -164,11 +167,11 @@ export const RemoteAppWrapper = /* @__PURE__ */ forwardRef<
     const releaseSSRSession = () => {
       // Producer abort listeners may synchronously cancel hydration readers.
       // Release transport ownership first so cleanup cannot trigger recovery.
-      if (service) {
-        const activeService = service;
-        service = undefined;
+      if (receivedStream) {
+        const activeStream = receivedStream;
+        receivedStream = undefined;
         hydration = undefined;
-        activeService.release();
+        activeStream.release();
         if (instanceId && element.id !== instanceId) element.id = instanceId;
       } else if (hydration) {
         const activeHydration = hydration;
@@ -191,8 +194,33 @@ export const RemoteAppWrapper = /* @__PURE__ */ forwardRef<
       return candidate as Provider;
     };
 
-    const resolveFallbackService = (): BrowserServiceRequest | undefined =>
-      resolvedService || resolveBrowserService(instance, moduleName);
+    const resolveFallbackService = (): RenderParams['service'] => {
+      if (resolvedMount?.plugin.resolveRenderMeta) {
+        const meta = resolvedMount.plugin.resolveRenderMeta({
+          instance,
+          moduleName,
+          mountPayload: resolvedMount.payload,
+        });
+        if (meta?.service !== undefined) {
+          return meta.service as RenderParams['service'];
+        }
+      }
+      const plugins = latest.current.plugins;
+      if (plugins?.length) {
+        for (const plugin of plugins) {
+          const meta = plugin.resolveRenderMeta?.({
+            instance,
+            moduleName,
+            mountPayload: resolvedMount?.payload,
+          });
+          if (meta?.service !== undefined) {
+            return meta.service as RenderParams['service'];
+          }
+        }
+      }
+      return undefined;
+    };
+
     const getRenderInfo = () => {
       const { remoteProps, routing, fallback } = latest.current;
       const activeService = resolveFallbackService();
@@ -220,7 +248,7 @@ export const RemoteAppWrapper = /* @__PURE__ */ forwardRef<
       failed = true;
       releaseClientScope();
       const shouldRequestDocumentRecovery =
-        (ssrFallbackMode === 'document' && !isClientServiceSSR) ||
+        (ssrFallbackMode === 'document' && !isClientPluginSSR) ||
         !localRecovery;
       if (shouldRequestDocumentRecovery) {
         (hydration?.runtime.fallback || runtimeFallback)?.(failure);
@@ -387,7 +415,7 @@ export const RemoteAppWrapper = /* @__PURE__ */ forwardRef<
         latest.current.onSSRFallback?.({
           moduleName,
           error: ssrError,
-          mode: isServiceSSR ? 'service' : 'bridge',
+          mode: isPluginSSR ? 'service' : 'bridge',
         });
       } catch (callbackError) {
         LoggerInstance.warn(
@@ -414,23 +442,22 @@ export const RemoteAppWrapper = /* @__PURE__ */ forwardRef<
           // Observe post-ready progressive stream errors independently of ready.
           void hydration.session.done.catch(handleFailure);
         }
-        const serviceOptions =
-          initialProps.service || (await initialProps.loadService?.());
-        if (serviceOptions) resolvedService = serviceOptions;
+        const activeMount =
+          initialProps.pluginMount || (await initialProps.loadPluginMount?.());
+        if (activeMount) resolvedMount = activeMount;
         if (!owner.active || csrFallbackStarted) return;
-        if (!hydration && serviceOptions) {
+        const bridgeMountHook = activeMount?.plugin.bridgeMount;
+        if (!hydration && activeMount && bridgeMountHook) {
           if (!instanceId)
             throw Error('Service hydration requires React 18 or newer.');
           attemptedSSR = true;
-          isServiceSSR = true;
-          isClientServiceSSR = true;
+          isPluginSSR = true;
+          isClientPluginSSR = true;
           localRecovery = true;
-          const { receiveBridgeService } = await import('../service/browser');
-          if (!isSSRActive()) return;
-          service = receiveBridgeService(
+          receivedStream = bridgeMountHook.receive({
             element,
             instanceId,
-            {
+            request: {
               moduleName,
               url: new URL(
                 initialProps.routing?.navigation?.getLocation() ||
@@ -442,18 +469,18 @@ export const RemoteAppWrapper = /* @__PURE__ */ forwardRef<
               props: initialProps.remoteProps,
               signal: ssrController.signal,
             },
-            serviceOptions,
-          );
-          hydration = service;
-          void service.done.catch(handleFailure);
+            payload: activeMount.payload,
+          });
+          hydration = receivedStream;
+          void receivedStream.done.catch(handleFailure);
           void hydration.session.painted?.then(() => {
             if (isSSRActive()) setPaintedOwner(owner);
           });
           void hydration.session.done.catch(handleFailure);
         }
         let factory;
-        if (hydration && serviceOptions) {
-          isServiceSSR = true;
+        if (hydration && activeMount && bridgeMountHook) {
+          isPluginSSR = true;
           const readyPromise =
             hydration.session.ready || hydration.session.done;
           const clientSource = hydration.session.clientReady
@@ -464,15 +491,20 @@ export const RemoteAppWrapper = /* @__PURE__ */ forwardRef<
               if (!isSSRActive()) return undefined;
               if (!selectedClient || !instance)
                 throw Error('Service response has no client description');
-              const { loadServiceClient } = await import('../service/client');
-              if (!isSSRActive()) return undefined;
-              return loadServiceClient(selectedClient, instance);
+              const loaded = await bridgeMountHook.loadClient({
+                client: selectedClient,
+                instance,
+                payload: activeMount.payload,
+              });
+              if (!isSSRActive()) {
+                loaded.release();
+                return undefined;
+              }
+              return loaded;
             },
           );
           let selected:
-            | Awaited<
-                ReturnType<typeof import('../service/client').loadServiceClient>
-              >
+            | Awaited<ReturnType<typeof bridgeMountHook.loadClient>>
             | undefined;
           try {
             [selected] = await Promise.all([loadClientPromise, readyPromise]);
@@ -527,12 +559,6 @@ export const RemoteAppWrapper = /* @__PURE__ */ forwardRef<
             isSSRActive,
             (failure) => {
               if (!isSSRActive()) return;
-              // React invokes `onRecoverableError` only after it has already
-              // locally recovered the hydrated root (e.g. browser extension
-              // mutations or minor text/attribute mismatches). Keep the live
-              // hydrated root instead of tearing down and remounting CSR;
-              // genuine stream, `$!`, or hydrate() failures already route to
-              // `handleFailure` via `session.done` / `hydrateRemoteRoot`.
               LoggerInstance.warn(
                 `Bridge '${moduleName}' reported a recoverable hydration mismatch:`,
                 asError(failure),
@@ -571,9 +597,10 @@ export const RemoteAppWrapper = /* @__PURE__ */ forwardRef<
 
   if (error) throw error;
   const preparedActive = Boolean(prepared?.owner.active);
+  const hasPluginMount = Boolean(props.pluginMount);
   return (
     <>
-      {props.service && !preparedActive && !paintedOwner?.active && !serverHTML
+      {hasPluginMount && !preparedActive && !paintedOwner?.active && !serverHTML
         ? loading
         : null}
       <div
@@ -595,7 +622,7 @@ export const RemoteAppWrapper = /* @__PURE__ */ forwardRef<
         suppressHydrationWarning={Boolean(serverHTML)}
         {...(serverHTML
           ? { dangerouslySetInnerHTML: serverHTML }
-          : { children: props.service || preparedActive ? null : loading })}
+          : { children: hasPluginMount || preparedActive ? null : loading })}
       />
     </>
   );

@@ -2,7 +2,7 @@ import type { CSSProperties } from 'react';
 import { createLogger } from '@module-federation/sdk';
 import type { RenderParams } from '../types';
 
-export const LoggerInstance = createLogger(
+export const LoggerInstance = /* @__PURE__ */ createLogger(
   '[ Module Federation Bridge React ]',
 );
 

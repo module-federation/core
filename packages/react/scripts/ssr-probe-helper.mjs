@@ -53,18 +53,11 @@ export async function runStreamingSSRProbe({
   const decoder = new TextDecoder();
   const result = (async () => {
     let html = '';
-    const reader = output.getReader();
-    try {
-      while (true) {
-        const next = await reader.read();
-        if (next.done) break;
-        onFirstChunk?.();
-        html += decoder.decode(next.value, { stream: true });
-      }
-      html += decoder.decode();
-    } finally {
-      reader.releaseLock();
+    for await (const chunk of output) {
+      onFirstChunk?.();
+      html += decoder.decode(chunk, { stream: true });
     }
+    html += decoder.decode();
     return html;
   })();
   const render = renderToPipeableStream(

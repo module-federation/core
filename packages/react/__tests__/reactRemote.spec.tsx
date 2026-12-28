@@ -10,6 +10,7 @@ import {
 import { hydrateRoot } from 'react-dom/client';
 import { renderToString } from 'react-dom/server.node';
 import { createReactRemote, ReactRemote } from '../src/reactRemote';
+import { serviceApp } from '../src/service/service-app';
 import { useServerEnvironment } from '../src/remote/environment.server';
 import { useBrowserEnvironment } from '../src/remote/environment.browser';
 import { BridgeSSRContext, type BridgeSSRContextValue } from '../src/ssr';
@@ -311,6 +312,7 @@ describe('unified React remote consumption', () => {
             remote={() => instance.loadRemote('shop/Card')}
             instance={instance}
             render={hint}
+            plugins={service ? [serviceApp()] : undefined}
             fallback={({ error }) => <span>{error.message}</span>}
           />,
         );

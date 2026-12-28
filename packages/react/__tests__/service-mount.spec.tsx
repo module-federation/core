@@ -14,6 +14,13 @@ import { BRIDGE_PRODUCER_PROTOCOL } from '../src/service/protocol';
 import type { BridgeProviderInstance } from '../src/types';
 import { loadServiceClient } from '../src/service/client';
 import type { BridgeServiceClient } from '../src/service/protocol';
+import { serviceApp } from '../src/service/service-app';
+
+const testServicePlugin = serviceApp();
+const serviceMount = (payload: unknown) => ({
+  plugin: testServicePlugin,
+  payload,
+});
 
 rs.mock('../src/service/client', () => ({ loadServiceClient: rs.fn() }));
 const client = {
@@ -116,7 +123,7 @@ it('hands off an empty container, hydrates once before done, and retains the net
         moduleName="weather/App"
         instance={instance}
         ssrInstanceId="service-mount"
-        service={service}
+        pluginMount={serviceMount(service)}
         loadProvider={loadProvider}
         remoteProps={{ label }}
         loading={<span>Loading service</span>}
@@ -243,11 +250,11 @@ it.each([true, false])(
               moduleName="weather/App"
               instance={instance}
               ssrInstanceId="repeat-service"
-              service={{
+              pluginMount={serviceMount({
                 moduleName: 'weather/App',
                 url: '/render',
                 buildVersion: 'build-1',
-              }}
+              })}
               loadProvider={async () => () => provider}
               remoteProps={{ label: `mount-${mount}` }}
             />
@@ -363,10 +370,10 @@ it('starts loadServiceClient immediately on meta in parallel with HTML/ready and
         moduleName="weather/App"
         instance={instance}
         ssrInstanceId="parallel-service"
-        service={{
+        pluginMount={serviceMount({
           moduleName: 'weather/App',
           url: '/render',
-        }}
+        })}
         loadProvider={async () => () => provider}
         remoteProps={{ label: 'parallel' }}
         loading={<span data-testid="svc-loading">Loading service</span>}
@@ -525,12 +532,12 @@ describe('prefetchBridgeService & early CSR route claim', () => {
             moduleName="weather/App"
             instance={instance}
             ssrInstanceId="claimed-prefetch"
-            service={{
+            pluginMount={serviceMount({
               moduleName: 'weather/App',
               url: '/render',
               credentials: 'include',
               headers: { 'x-early-token': 'prefetched-1' },
-            }}
+            })}
             routing={{ basename: '/weather' }}
             loadProvider={async () => () => provider}
             remoteProps={{ label: 'early-ssr' }}
@@ -638,7 +645,10 @@ describe('prefetchBridgeService & early CSR route claim', () => {
           moduleName="weather/App"
           instance={instance}
           ssrInstanceId="expired-fallback"
-          service={{ moduleName: 'weather/App', url: '/render' }}
+          pluginMount={serviceMount({
+            moduleName: 'weather/App',
+            url: '/render',
+          })}
           loadProvider={async () => () => provider}
           remoteProps={{ label: 'test' }}
         />,
@@ -726,7 +736,10 @@ describe('prefetchBridgeService & early CSR route claim', () => {
           moduleName="weather/App"
           instance={instance}
           ssrInstanceId="head-adopted"
-          service={{ moduleName: 'weather/App', url: '/render' }}
+          pluginMount={serviceMount({
+            moduleName: 'weather/App',
+            url: '/render',
+          })}
           loadProvider={async () => () => provider}
           remoteProps={{ label: 'head-early' }}
         />,
@@ -929,7 +942,7 @@ describe('Service App SSR automatic in-place CSR fallback', () => {
                 moduleName="weather/App"
                 instance={instance}
                 ssrInstanceId="service-auto-csr"
-                service={service}
+                pluginMount={serviceMount(service)}
                 loadProvider={loadProvider}
                 onSSRFallback={onSSRFallback}
                 remoteProps={{ label: 'weather' }}
@@ -973,7 +986,7 @@ describe('Service App SSR automatic in-place CSR fallback', () => {
                 moduleName="weather/App"
                 instance={instance}
                 ssrInstanceId="service-auto-csr"
-                service={service}
+                pluginMount={serviceMount(service)}
                 loadProvider={loadProvider}
                 onSSRFallback={onSSRFallback}
                 remoteProps={{ label: 'updated' }}
@@ -1090,7 +1103,10 @@ describe('Service App SSR automatic in-place CSR fallback', () => {
               moduleName="weather/App"
               instance={instance}
               ssrInstanceId={`svc-${failureMode}`}
-              service={{ moduleName: 'weather/App', url: '/render' }}
+              pluginMount={serviceMount({
+                moduleName: 'weather/App',
+                url: '/render',
+              })}
               loadProvider={loadProvider}
               remoteProps={{ label: failureMode }}
             />
@@ -1170,7 +1186,10 @@ describe('Service App SSR automatic in-place CSR fallback', () => {
               moduleName="weather/App"
               instance={instance}
               ssrInstanceId={`svc-both-fail-${csrFailStage}`}
-              service={{ moduleName: 'weather/App', url: '/render' }}
+              pluginMount={serviceMount({
+                moduleName: 'weather/App',
+                url: '/render',
+              })}
               loadProvider={loadProvider}
               onSSRFallback={onSSRFallback}
               hasFallback
@@ -1224,7 +1243,10 @@ describe('Service App SSR automatic in-place CSR fallback', () => {
             moduleName="weather/App"
             instance={instance}
             ssrInstanceId="svc-conflict-409"
-            service={{ moduleName: 'weather/App', url: '/render' }}
+            pluginMount={serviceMount({
+              moduleName: 'weather/App',
+              url: '/render',
+            })}
             loadProvider={loadProvider}
             onSSRFallback={onSSRFallback}
             hasFallback
@@ -1271,7 +1293,10 @@ describe('Service App SSR automatic in-place CSR fallback', () => {
             moduleName="weather/App"
             instance={instance}
             ssrInstanceId="svc-unmount-abort"
-            service={{ moduleName: 'weather/App', url: '/render' }}
+            pluginMount={serviceMount({
+              moduleName: 'weather/App',
+              url: '/render',
+            })}
             loadProvider={loadProvider}
             onSSRFallback={onSSRFallback}
             remoteProps={{ label: 'abort' }}
@@ -1331,7 +1356,10 @@ describe('Service App SSR automatic in-place CSR fallback', () => {
             moduleName="weather/App"
             instance={instance}
             ssrInstanceId="svc-client-404"
-            service={{ moduleName: 'weather/App', url: '/render' }}
+            pluginMount={serviceMount({
+              moduleName: 'weather/App',
+              url: '/render',
+            })}
             loadProvider={loadProvider}
             onSSRFallback={onSSRFallback}
             remoteProps={{ label: 'client404' }}
@@ -1374,7 +1402,10 @@ describe('Service App SSR automatic in-place CSR fallback', () => {
             moduleName="weather/App"
             instance={instance}
             ssrInstanceId="svc-opt-out"
-            service={{ moduleName: 'weather/App', url: '/render' }}
+            pluginMount={serviceMount({
+              moduleName: 'weather/App',
+              url: '/render',
+            })}
             loadProvider={loadProvider}
             onSSRFallback={onSSRFallback}
             ssrFallback="error"
@@ -1623,7 +1654,10 @@ describe('Service App SSR automatic in-place CSR fallback', () => {
           moduleName="weather/App"
           instance={instance}
           ssrInstanceId="svc-recoverable-only"
-          service={{ moduleName: 'weather/App', url: '/render' }}
+          pluginMount={serviceMount({
+            moduleName: 'weather/App',
+            url: '/render',
+          })}
           loadProvider={loadProvider}
           onSSRFallback={onSSRFallback}
           remoteProps={{ label: 'keep' }}

@@ -21,6 +21,7 @@ import { PackageManagerTabs, Tab, Tabs } from '@theme';
 
 ## 环境与依赖要求
 
+- **Node.js 版本**：要求 `Node >= 20.19.0`（直接基于原生 ESM/CJS `exports` 解析与全局 WinterTC Web Streams，不再保留旧版 Node 兼容垫片与 `node10` `typesVersions`）；若在服务端部署 Service App 流式 SSR，生产环境推荐使用 `Node >= 22 LTS`。
 - **React 版本**：要求 `react` 与 `react-dom` 均为 `^18.0.0 || ^19.0.0`（统一基于 `react-dom/client` 的 `createRoot` / `hydrateRoot` 与标准 Web Streams 构建，不再区分 `/v18` 与 `/v19` 子路径）。锁定在 React 16 / 17 的存量应用请继续使用 `@module-federation/bridge-react`。
 - **零内置路由依赖**：新包不依赖 `react-router-dom`、`@tanstack/react-router` 或任何特定元框架，不会在构建期改写业务路由包。
 - **共享配置约定**：若宿主与远程模块共享同一份 React 单例，请在 Module Federation `shared` 配置中使用带尾部斜杠的 `'react-dom/'`，确保 `react-dom/client` 一并纳入共享作用域：
@@ -49,9 +50,9 @@ shared: {
 | 旧版来源（`bridge-react`） | 新版来源（`@module-federation/react`） | 迁移变化说明 |
 | :--- | :--- | :--- |
 | `@module-federation/bridge-react/v18`、`/v19`（`createBridgeComponent`） | `@module-federation/react`（`createBridgeComponent`） | 合并为单一 React 18 / 19 同构浏览器入口，无需按版本切换子路径 |
-| `@module-federation/bridge-react`（`createRemoteAppComponent` / `createRemoteComponent`） | `@module-federation/react`（`createReactRemote` / `<ReactRemote>`） | 统一消费普通组件、Bridge 子应用与 Service App；支持 `createReactRemote(loader, options)` 简写；入参 `loader` 改为 `remote`、`export` 改为 `exportName`、`fallback` 改为 `({ error, retry }) => ReactNode` |
+| `@module-federation/bridge-react`（`createRemoteAppComponent` / `createRemoteComponent` / `createLazyComponent`） | `@module-federation/react`（`createReactRemote` / `<ReactRemote>`） | Component 与 Bridge 合并为单一 `createReactRemote` 内核：普通远程 React 组件内联直出（零额外 DOM 容器、共享宿主 Context、保留精确 Props 推导、不启动路由监听），`createBridgeComponent` 子应用自动走独立容器生命周期与按需路由同步；支持 `createReactRemote(loader, options)`、`ssr: false` 与 `App.prefetch(...)` |
 | `@module-federation/bridge-react/base`（预览版无路由消费与路由原语） | `@module-federation/react` | 主入口本身已彻底移除 `react-router` 依赖，原 `/base` 子路径直接合并入根入口 `.` |
-| `@module-federation/bridge-react`（`createLazyComponent`、`collectSSRAssets`、`lazyLoadComponentPlugin`、`autoFetchDataPlugin`、`prefetch`、`cache` 等） | `@module-federation/react` | 保持同名导出；仅在确定目标为同树普通 React 组件且追求最小体积时使用 `createLazyComponent` |
+| `@module-federation/bridge-react`（`prefetch`、`lazyLoadComponentPlugin`、`autoFetchDataPlugin`、`cache`、`callDataFetch` 等旧版数据获取） | `@module-federation/react/data-loader`、`@module-federation/react/prefetch` | 旧版 v2 `lazy/data-fetch` 与全局 LRU `cache` 已从主入口彻底移除；统一改用零 React 依赖的 `defineDataLoader` 与 `prefetch` / `prefetchPlugin`，或使用 `App.prefetch(...)` / `factory.prefetch(...)` |
 | `@module-federation/bridge-react/plugin` | `@module-federation/react/plugin` | 默认导出 Bridge 运行时插件，路径后缀保持一致 |
 
 ### 服务端与扩展子路径
@@ -62,10 +63,10 @@ shared: {
 | :--- | :--- | :--- |
 | `@module-federation/bridge-react/ssr` | `@module-federation/react/ssr` | 导出 `BridgeSSRContext`、`createBridgeSSRController`、`normalizeBridgeSSR` |
 | `@module-federation/bridge-react/server`、`/server-edge` | `@module-federation/react/server` | 统一为 `./server`，按 `workerd` / `worker` / `edge-light` 条件自动分流至零 `node:*` 的 WinterTC Edge 实现 |
-| `@module-federation/bridge-react/service`、`/service-node`、`/service-edge` | `@module-federation/react/service`、`@module-federation/react/service/edge` | `./service` 按 `workerd` / `node` / `browser` 条件自动分流（服务端含 `createBridgeServiceHandler`、`createBridgeServiceProxyHandler`、`fetchBridgeService`）；在 Node 进程中显式调用纯 WinterTC 实现时用 `./service/edge` |
-| `@module-federation/bridge-react/service-runtime-plugin`、`/service-runtime-plugin.node` | `@module-federation/react/service/plugin` | 统一为 `./service/plugin`，按运行时条件自动选择浏览器或 Node / Edge 插件实现 |
+| `@module-federation/bridge-react/service`、`/service-node`、`/service-edge` | `@module-federation/react/service`、`@module-federation/react/service/edge` | `./service` 按 `workerd` / `node` / `browser` 条件自动分流：浏览器侧提供纯内存同步插件 `serviceApp()` 与 `prefetchBridgeService` / `clearPrefetchedBridgeServices`（不含服务端 `proxy`），服务端提供 `createBridgeServiceHandler`、`createBridgeServiceProxyHandler`、`fetchBridgeService`；在 Node 进程中显式调用纯 WinterTC 实现时用 `./service/edge` |
+| `@module-federation/bridge-react/service-runtime-plugin`、`/service-runtime-plugin.node` | `@module-federation/react/service/plugin` | 统一为 `./service/plugin`，浏览器侧通过 `FederationHost` 实例上的非枚举槽位自动挂载 Service 渲染与预取能力（不碰 `globalThis` 注册表） |
 | `@module-federation/bridge-react/rsc-server`、`/rsc-client` | `@module-federation/react/rsc-server`、`@module-federation/react/rsc-client` | 导出 `createBridgeRscServerComponent` 与 `createBridgeRscClientComponent` |
-| `@module-federation/bridge-react/data-loader`、`/prefetch` | `@module-federation/react/data-loader`、`@module-federation/react/prefetch` | 零 React 依赖的 `defineDataLoader`、`prefetch` 与默认导出的 `prefetchPlugin` |
+| `@module-federation/bridge-react/data-loader`、`/prefetch` | `@module-federation/react/data-loader`、`@module-federation/react/prefetch` | 零 React 依赖、零 Service 耦合的 `defineDataLoader`、`prefetch` 与默认导出的 `prefetchPlugin` |
 
 ### 已移除且无直接等价替代的能力
 
@@ -74,8 +75,9 @@ shared: {
 | 已移除项 | 移除原因 | 替代方案 |
 | :--- | :--- | :--- |
 | 根入口 React 16 / 17 `ReactDOM.render` 适配器 | React 18+ 并发水合与流式 SSR 均依赖 `react-dom/client` | 升级至 React 18 / 19；无法升级 React 的旧项目保留使用 `@module-federation/bridge-react` |
-| `/router`、`/router-v5`、`/router-v6`、`/router-v7` 及构建期 `bridge.enableBridgeRouter` 别名劫持 | 构建期替换 `react-router-dom` 强绑定特定打包器与单一路由库，易在 SSR 或多路由并存时引发隐式冲突 | 改用显式路由原语：消费端用 `<BridgeRouterProvider>` 或 `basename`，生产端用 `useBridgeRouter` + `<BridgeRouterSync>` / `connectBridgeRouter`；React Router v5 项目建议保留 `bridge-react` 或通过 `createBridgeRouterConnector` 对接自定义 `history` |
-| 内部工具裸子路径（`/lazy-utils`、`/data-fetch`、`/data-fetch-utils`、`/data-fetch-server-middleware`、`/lazy-load-component-plugin`、`/size-limited-cache`、`./dist/*`） | 收敛包 `exports` 公共契约，防止业务代码耦合内部目录结构 | `lazyLoadComponentPlugin`、`autoFetchDataPlugin`、`cache`、`prefetch` 统一从根入口 `.` 导入；`defineDataLoader` 从 `./data-loader` 导入；服务端数据获取中间件改由元框架适配层自身提供 |
+| `/router`、`/router-v5`、`/router-v6`、`/router-v7` 及构建期 `bridge.enableBridgeRouter` 别名劫持 | 构建期替换 `react-router-dom` 强绑定特定打包器与单一路由库，易在 SSR 或多路由并存时引发隐式冲突 | 改用显式路由原语：消费端用 `<BridgeRouterProvider>` 或 `basename`，生产端用 `useBridgeRouter` + `<BridgeRouterSync>` / `connectBridgeRouter`；React Router v5 项目建议保留 `bridge-react` |
+| 旧版 v2 `createLazyComponent`、`lazyLoadComponentPlugin`、`autoFetchDataPlugin`、`ERROR_TYPE`、`cache`、`configureCache`、`CacheSize`、`CacheTime`、`generateKey`、`revalidateTag`、`clearStore`、`callDataFetch`、`collectSSRAssets`、`setSSREnv` | Component 与 Bridge 已统一到单一 `createReactRemote` 内核，移除全局单例缓存与静默插件注入可消除顶层副作用并显著压缩首屏体积 | 组件消费统一改用 `createReactRemote` / `<ReactRemote>`；数据加载与预取改用 `@module-federation/react/data-loader`（`defineDataLoader`）与 `@module-federation/react/prefetch`（`prefetch` / `prefetchPlugin`） |
+| 主入口中的 Service 预取与内部辅助符号（`prefetchBridgeService`、`clearPrefetchedBridgeServices`、`sliceRawPathnameBase`、`bridgeMemoryEntryToPath`、`createBridgeMountWindow`、`createBridgeRouterConnector`）及内部裸子路径 | 保持主入口 100% 零 Service 残留、可干净 Tree-shaking 且公共契约最小化 | Service 渲染与预取统一通过 `@module-federation/react/service`（`serviceApp()` / `prefetchBridgeService` / `clearPrefetchedBridgeServices`）按需引入；路由绑定统一使用 `connectBridgeRouter` |
 
 ## 哪些改动不是简单替换导入路径
 
@@ -297,6 +299,35 @@ const RemoteShop = createReactRemote(() => loadRemote('shop/App'), {
   ),
 });
 ```
+
+### 按需启用 Service App 纯内存插件
+
+`@module-federation/react` 默认主入口不包含任何 Service App 代码（未启用时同步体积与异步 chunk 均为 `0 B`）。当宿主需要消费 Service App 的流式 SSR 水合与预取能力时，从 `@module-federation/react/service` 静态引入 `serviceApp()` 插件即可（静态同步打入主包，零额外异步 chunk、零瀑布流，且不向 `globalThis` 挂载能力注册表）：
+
+```tsx
+import { loadRemote } from '@module-federation/enhanced/runtime';
+import { createReactRemote, createReactRemoteFactory } from '@module-federation/react';
+import { serviceApp } from '@module-federation/react/service';
+
+// 1. 组件闭包级：App.prefetch() 与组件挂载共享同一份惰性消费即删预取缓存
+const WeatherApp = createReactRemote(() => loadRemote('weather/App'), {
+  id: 'weather/App',
+  basename: '/weather',
+  plugins: [serviceApp({ ingressPath: '/_modern/mf/service' })],
+});
+
+// 路由切换或悬停前预拉取流式 SSR
+WeatherApp.prefetch({ props: { city: 'Tokyo' } });
+
+// 2. 工厂闭包级：多个远程组件与 factory.prefetch() 共享同一插件列表与预取缓存
+const mf = createReactRemoteFactory({
+  plugins: [serviceApp({ ingressPath: '/_modern/mf/service' })],
+});
+
+mf.prefetch({ id: 'orders/App', basename: '/orders' });
+```
+
+若宿主已在 MF 运行时实例上注册了 `@module-federation/react/service/plugin`（如 Modern.js 在显式启用 Service 配置时自动注入），该插件会在 `init({ origin })` 中通过 `FederationHost` 实例上的非枚举槽位自动挂载 Service 渲染与预取适配器，无需在每个 `createReactRemote` 重复传入 `plugins: [serviceApp()]`。
 
 ## 分场景完整迁移示例
 

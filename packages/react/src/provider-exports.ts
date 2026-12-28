@@ -25,11 +25,7 @@ export {
   useBridgeRouter,
   type BridgeRouterContextValue,
 } from './provider/context';
-export {
-  normalizeBridgeMemoryRoute,
-  bridgeMemoryEntryToPath,
-} from './memoryRoute';
-export { createBridgeRouterConnector } from './bridgeRouter';
+export { normalizeBridgeMemoryRoute } from './memoryRoute';
 export type {
   BridgeRouterAdapter,
   BridgeRouterConnector,
@@ -42,12 +38,10 @@ export {
   normalizeBasename,
   stripBasename,
   joinBasename,
-  sliceRawPathnameBase,
   inferBasenameFromSplat,
   formatBridgeLocation,
   resolveInitialBridgeLocation,
   createBrowserNavigation,
-  createBridgeMountWindow,
   createHostRouterInstanceAdapter,
   BridgeRouterProvider,
   useHostBridgeRouter,

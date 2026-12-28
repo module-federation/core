@@ -1,7 +1,7 @@
 import { act, render, waitFor } from '@testing-library/react';
 import { hydrateRoot } from 'react-dom/client';
 import { renderToString } from 'react-dom/server';
-import { HydratedStylesheetAssets } from '../src/lazy/HydratedStylesheetAssets';
+import { HydratedStylesheetAssets } from '../src/remote/assets';
 
 const href = 'https://cdn.example.com/remote.css';
 

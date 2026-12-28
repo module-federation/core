@@ -2,7 +2,7 @@ import React, { forwardRef, useContext } from 'react';
 import { BridgeSSRContext } from '../ssr-context';
 import { getBridgeContainerAttrs } from '../utils';
 import type { RemoteAppWrapperProps } from './RemoteAppWrapper';
-export const RemoteAppWrapper = forwardRef<
+export const RemoteAppWrapper = /* @__PURE__ */ forwardRef<
   HTMLDivElement,
   RemoteAppWrapperProps
 >((props, ref) => {

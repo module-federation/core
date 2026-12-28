@@ -12,8 +12,8 @@ const require = createRequire(import.meta.url);
 const React = require('react');
 const { renderToPipeableStream } = require('react-dom/server');
 
-// Test each native loader in its own process, without another format warming
-// imports or hiding a declaration/runtime format mismatch.
+// Test each native loader in its own cold process, relying on Node 20.19+
+// native exports resolution and global WinterTC Web Streams.
 const modes = process.argv[2] === '--native-probe' ? [process.argv[3]] : [];
 if (!modes.length) {
   for (const mode of ['require', 'import']) {
@@ -42,13 +42,16 @@ for (const mode of modes) {
   const manifest = JSON.parse(
     readFileSync(new URL('../package.json', import.meta.url), 'utf8'),
   );
+  assert.equal(manifest.engines?.node, '>=20.19.0');
+  assert.equal(manifest.typesVersions, undefined);
   assert.equal(manifest.exports['./v18'], undefined);
   assert.equal(manifest.exports['./v19'], undefined);
   assert.equal(manifest.exports['./base'], undefined);
   assert.equal(manifest.exports['./router'], undefined);
+
   const load = (name) => (mode === 'require' ? require(name) : import(name));
   const [
-    { createReactRemote },
+    rootMod,
     { BridgeSSRContext, createBridgeSSRController },
     { createBridgeComponent },
     serviceMod,
@@ -60,10 +63,18 @@ for (const mode of modes) {
     load('@module-federation/react/service'),
     load('@module-federation/react/service/edge'),
   ]);
+
+  assert.equal(typeof rootMod.createReactRemote, 'function');
+  assert.equal(rootMod.createLazyComponent, undefined);
+  assert.equal(rootMod.autoFetchDataPlugin, undefined);
+  assert.equal(rootMod.prefetchBridgeService, undefined);
+  assert.equal(typeof serviceMod.serviceApp, 'function');
   assert.equal(typeof serviceMod.createBridgeServiceHandler, 'function');
   assert.equal(typeof serviceMod.createBridgeServiceProxyHandler, 'function');
+  assert.equal(typeof serviceEdgeMod.serviceApp, 'function');
   assert.equal(typeof serviceEdgeMod.createBridgeServiceHandler, 'function');
 
+  const encoder = new TextEncoder();
   let renders = 0;
   const factory = createBridgeComponent({
     rootComponent: () => null,
@@ -71,11 +82,11 @@ for (const mode of modes) {
       renders++;
       assert.equal(info.basename, '/inventory');
       const html = `<button>built SSR content 世界 &amp; 🌿</button><script nonce="test">function $RC(a,b){document.getElementById(a)};$RC("${info.identifierPrefix}B:0","${info.identifierPrefix}S:0")</script>`;
+      const bytes = encoder.encode(html);
       return {
         stream: new ReadableStream({
           start(controller) {
-            for (const byte of Buffer.from(html))
-              controller.enqueue(Uint8Array.of(byte));
+            for (const byte of bytes) controller.enqueue(Uint8Array.of(byte));
             controller.close();
           },
         }),
@@ -84,7 +95,7 @@ for (const mode of modes) {
       };
     },
   });
-  const Remote = createReactRemote({
+  const Remote = rootMod.createReactRemote({
     remote: () => factory,
     instance: createMockBridgeInstance(factory),
     basename: '/inventory',

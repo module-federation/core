@@ -14,13 +14,25 @@ import type { BridgeProviderInstance } from '../types';
 import type { BridgeServiceClient } from './protocol';
 import { validateServiceClient } from './protocol';
 
-const locks = new Map<string, Promise<unknown>>();
-const entries = new Map<string, Set<object>>();
-const loadedContainers = new Map<
+let locksMap: Map<string, Promise<unknown>> | undefined;
+let entriesMap: Map<string, Set<object>> | undefined;
+let loadedContainersMap:
+  | Map<string, { url: string; buildVersion?: string; container: unknown }>
+  | undefined;
+let sequence = 0;
+
+function getLocks(): Map<string, Promise<unknown>> {
+  return (locksMap ??= new Map());
+}
+function getEntries(): Map<string, Set<object>> {
+  return (entriesMap ??= new Map());
+}
+function getLoadedContainers(): Map<
   string,
   { url: string; buildVersion?: string; container: unknown }
->();
-let sequence = 0;
+> {
+  return (loadedContainersMap ??= new Map());
+}
 
 function stripInternalServiceParams(rawUrl: string): string {
   try {
@@ -229,6 +241,7 @@ export async function loadServiceClient(
     entry: string;
     buildVersion?: string;
   }) => {
+    const entries = getEntries();
     for (const key of getEntryUniqueKeys(remoteInfo)) {
       const users = entries.get(key) || new Set<object>();
       entries.set(key, users);
@@ -316,6 +329,8 @@ export async function loadServiceClient(
       plugin.loadEntry = async ({ remoteInfo, loaderHook }) => {
         if (!['global', 'var'].includes(remoteInfo.type)) return;
         const key = remoteInfo.entryGlobalName || remoteInfo.name;
+        const locks = getLocks();
+        const loadedContainers = getLoadedContainers();
         const previous = locks.get(key) || Promise.resolve();
         const loading = previous
           .catch(() => {})
@@ -450,12 +465,13 @@ export async function loadServiceClient(
     }
     installed.clear();
     const globalLoading = globalThis.__GLOBAL_LOADING_REMOTE_ENTRY__;
+    const entries = entriesMap;
     for (const key of ownedEntries) {
-      const users = entries.get(key);
+      const users = entries?.get(key);
       if (!users) continue;
       users.delete(token);
       if (!users.size) {
-        entries.delete(key);
+        entries?.delete(key);
         if (globalLoading) delete globalLoading[key];
       }
     }

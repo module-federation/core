@@ -52,14 +52,14 @@ In real projects you do not write this glue code yourself—use the official Bri
 
 ### React
 
-> Packages: `@module-federation/react` (router-agnostic React 18 / 19 package) | `@module-federation/bridge-react` (legacy compatibility for React 16–19 and build-time router aliasing)
+> Packages: `@module-federation/react` (router-agnostic React 18 / 19 package for Node >= 20.19.0; Node >= 22 LTS recommended for Service App SSR servers) | `@module-federation/bridge-react` (legacy compatibility for React 16–19 and build-time router aliasing)
 
 Designed for both standard React apps and custom meta-frameworks:
 
 - **Export components or apps**: Wrap any React component or routed application into an isolated Root module with `createBridgeComponent`.
-- **Unified consumer API**: Load both ordinary remote components and Bridge modules through `createReactRemote` / `<ReactRemote>`, selecting the right renderer from manifest metadata automatically.
+- **Unified Component + Bridge kernel**: Consume both ordinary remote React components (inline rendering with zero wrapper DOM, shared host Context, exact Props inference, and zero routing listeners) and Bridge sub-apps (isolated lifecycle + on-demand routing sync) through a single `createReactRemote` / `<ReactRemote>` API with `ssr: false` and `App.prefetch(...)`.
 - **Router-agnostic routing modes**: Supports React Router, TanStack Router, and custom host-linked routing (`basename`) alongside URL-independent memory routing (`memoryRoute`).
-- **Meta-framework primitives**: Streaming SSR composition (`/ssr`, `/server`), WinterTC Service Apps (`/service`), and RSC Service Apps (`/rsc-server`, `/rsc-client`).
+- **Pure-memory opt-in extensions**: Zero Service App bytes in the root entry when unused; opt in synchronously via `serviceApp()` from `@module-federation/react/service` for streaming SSR hydration and prefetching, alongside `/ssr`, `/server`, `/rsc-server`, `/rsc-client`, and React-free `/data-loader` + `/prefetch`.
 
 Guides:
 

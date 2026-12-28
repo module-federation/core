@@ -1,3 +1,7 @@
+export {
+  serviceApp,
+  type ServiceAppPluginOptions,
+} from './service/service-app.server';
 export { createBridgeServiceHandler } from './service/http.server';
 export type {
   BridgeServiceAuthorizeOutcome,

@@ -63,7 +63,10 @@ interface DataLoaderCacheSlot<TData> {
 }
 
 const DEFAULT_TTL_MS = 15_000;
-const INTERNAL_PARAM_KEYS = new Set(['_id', 'isDowngrade']);
+
+function isInternalParamKey(key: string): boolean {
+  return key === '_id' || key === 'isDowngrade';
+}
 
 function stripInternalParamKeys(value: unknown): unknown {
   if (
@@ -76,20 +79,13 @@ function stripInternalParamKeys(value: unknown): unknown {
     return value;
   }
   const obj = value as Record<string, unknown>;
-  let hasInternal = false;
-  for (const key of INTERNAL_PARAM_KEYS) {
-    if (key in obj) {
-      hasInternal = true;
-      break;
-    }
-  }
-  if (!hasInternal) {
+  if (!('_id' in obj) && !('isDowngrade' in obj)) {
     return value;
   }
   const cleaned: Record<string, unknown> = {};
   let remaining = 0;
   for (const [k, v] of Object.entries(obj)) {
-    if (INTERNAL_PARAM_KEYS.has(k) || v === undefined) continue;
+    if (isInternalParamKey(k) || v === undefined) continue;
     cleaned[k] = v;
     remaining++;
   }
