@@ -148,7 +148,16 @@ describe('DTSManager General Tests', () => {
       expect(result).toEqual(remoteInfo);
     });
 
-    it('should handle manifest URLs with auto publicPath', async () => {
+    it.each([
+      [
+        'http://example.com/subdir/remote.manifest.json',
+        'http://example.com/subdir/',
+      ],
+      [
+        '//example.com/subdir/remote.manifest.json',
+        'https://example.com/subdir/',
+      ],
+    ])('resolves types with auto publicPath from %s', async (url, base) => {
       const manifestResponse = {
         data: {
           metaData: {
@@ -161,7 +170,7 @@ describe('DTSManager General Tests', () => {
         },
       };
 
-      rs.spyOn(utils, 'nativeFetch').mockResolvedValueOnce({
+      const fetch = rs.spyOn(utils, 'nativeFetch').mockResolvedValueOnce({
         data: manifestResponse.data,
         status: 200,
         headers: {},
@@ -169,14 +178,17 @@ describe('DTSManager General Tests', () => {
 
       const remoteInfo: RemoteInfo = {
         name: 'test',
-        url: 'http://example.com/remote.manifest.json',
+        url,
         alias: 'test-alias',
       };
       // @ts-expect-error only need timeout, which is not required
       const result = await dtsManager.requestRemoteManifest(remoteInfo, {});
-      expect(result.zipUrl).toBeDefined();
-      expect(result.apiTypeUrl).toBeDefined();
-      expect(result.zipUrl).toContain('http://example.com/types.zip');
+      expect(fetch).toHaveBeenCalledWith(`${base}remote.manifest.json`, {
+        timeout: undefined,
+        family: undefined,
+      });
+      expect(result.zipUrl).toBe(`${base}types.zip`);
+      expect(result.apiTypeUrl).toBe(`${base}api.d.ts`);
     });
 
     it('should preserve manifest type URLs under Windows path semantics', async () => {
@@ -247,6 +259,31 @@ describe('DTSManager General Tests', () => {
       const result = await dtsManager.requestRemoteManifest(remoteInfo, {});
       expect(result.zipUrl).toBeDefined();
       expect(result.apiTypeUrl).toBe('');
+    });
+
+    it('keeps the configured API source while loading the ZIP URL from a manifest', async () => {
+      rs.spyOn(utils, 'nativeFetch').mockResolvedValueOnce({
+        data: {
+          metaData: {
+            types: { zip: 'types.zip', api: 'manifest-api.d.ts' },
+            publicPath: 'auto',
+          },
+        },
+        status: 200,
+        headers: {},
+      });
+
+      const remoteInfo: RemoteInfo = {
+        name: 'test',
+        alias: 'test-alias',
+        url: 'https://example.com/mf-manifest.json',
+        apiTypeUrl: './configured-api.d.ts',
+      };
+      // @ts-expect-error only optional request settings are needed
+      const result = await dtsManager.requestRemoteManifest(remoteInfo, {});
+
+      expect(result.zipUrl).toBe('https://example.com/types.zip');
+      expect(result.apiTypeUrl).toBe('./configured-api.d.ts');
     });
 
     it('should handle manifest fetch errors', async () => {
@@ -512,6 +549,10 @@ describe('DTSManager General Tests', () => {
         import type { PackageType as PackageType_0, RemoteKeys as RemoteKeys_0 } from './existing/apis.d.ts';
       `;
       rs.spyOn(fs, 'readFileSync').mockReturnValue(existingContent);
+      rs.mocked(fs.existsSync).mockImplementation(
+        (file) =>
+          file === path.join(projectRoot, '@mf-types', 'existing', 'apis.d.ts'),
+      );
       rs.spyOn(fs, 'writeFileSync');
 
       // Mock the ThirdPartyExtractor to return the existing import

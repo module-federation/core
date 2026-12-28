@@ -386,9 +386,11 @@ describe('archiveHandler', () => {
       };
       const archivePath = join(tmpDir, destinationFolder);
       writeFileSync(join(archivePath, 'old.d.ts'), 'old content');
+      writeFileSync(join(archivePath, 'updated.d.ts'), 'previous content');
 
       const zip = new AdmZip();
       zip.addFile('new.d.ts', Buffer.from('new content'));
+      zip.addFile('updated.d.ts', Buffer.from('updated content'));
       rs.spyOn(utils, 'nativeFetch').mockResolvedValueOnce({
         data: zip.toBuffer(),
         status: 200,
@@ -399,6 +401,38 @@ describe('archiveHandler', () => {
 
       expect(existsSync(join(archivePath, 'old.d.ts'))).toBeTruthy();
       expect(existsSync(join(archivePath, 'new.d.ts'))).toBeTruthy();
+      expect(readFileSync(join(archivePath, 'updated.d.ts'), 'utf-8')).toBe(
+        'updated content',
+      );
+    });
+
+    it('leaves the previous declarations and skips retries when preparation fails', async () => {
+      const archivePath = join(tmpDir, destinationFolder);
+      writeFileSync(join(archivePath, 'old.d.ts'), 'old content');
+      const zip = new AdmZip();
+      zip.addFile('new.d.ts', Buffer.from('new content'));
+      const nativeFetchMock = rs.spyOn(utils, 'nativeFetch').mockResolvedValue({
+        data: zip.toBuffer(),
+        status: 200,
+        headers: {},
+      } as any);
+      const prepareTypes = rs.fn(async (stagingPath: string) => {
+        expect(readFileSync(join(stagingPath, 'new.d.ts'), 'utf-8')).toBe(
+          'new content',
+        );
+        throw new Error('prepare failed');
+      });
+
+      await expect(
+        downloadTypesArchive(
+          hostOptions,
+          prepareTypes,
+        )([destinationFolder, fileToDownload]),
+      ).rejects.toThrow(/prepare failed/);
+
+      expect(nativeFetchMock).toHaveBeenCalledTimes(1);
+      expect(prepareTypes).toHaveBeenCalledTimes(1);
+      expect(readdirSync(archivePath)).toEqual(['old.d.ts']);
     });
 
     it('should continue without error when abortOnError is false', async () => {
@@ -610,6 +644,46 @@ describe('archiveHandler', () => {
         expect(readFailures()).toHaveLength(1);
         expect(errorLogger).toHaveBeenCalledTimes(1);
         expect(nativeFetchMock).not.toHaveBeenCalled();
+      });
+
+      it('preserves existing declarations when extracting a valid archive fails', async () => {
+        writeFileSync(join(archivePath, 'old.d.ts'), 'old content');
+        const zip = new AdmZip();
+        zip.addFile('new.d.ts', Buffer.from('new content'));
+        zip.addFile(
+          `${'x'.repeat(300)}.d.ts`,
+          Buffer.from('cannot be written'),
+        );
+        zip.writeZip(archiveFile);
+
+        await expect(
+          downloadTypesArchive(hostOptions)([
+            destinationFolder,
+            { path: archiveFile },
+          ]),
+        ).rejects.toThrow();
+
+        expect(readdirSync(archivePath)).toEqual(['old.d.ts']);
+        expect(readFileSync(join(archivePath, 'old.d.ts'), 'utf-8')).toBe(
+          'old content',
+        );
+      });
+
+      it('restores the previous declarations when installing the staged directory fails', async () => {
+        writeFileSync(join(archivePath, 'old.d.ts'), 'old content');
+        const originalContents = readdirSync(tmpDir).sort();
+
+        await expect(
+          downloadTypesArchive(hostOptions, async (stagingPath) => {
+            expect(readTree(stagingPath)).toEqual(expectedTree);
+            rmSync(stagingPath, { recursive: true });
+          })([destinationFolder, { path: archiveFile }]),
+        ).rejects.toThrow(/ENOENT/);
+
+        expect(readFileSync(join(archivePath, 'old.d.ts'), 'utf-8')).toBe(
+          'old content',
+        );
+        expect(readdirSync(tmpDir).sort()).toEqual(originalContents);
       });
     });
   });

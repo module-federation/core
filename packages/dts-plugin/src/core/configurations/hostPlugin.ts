@@ -36,12 +36,7 @@ const buildZipUrl = (hostOptions: Required<HostOptions>, url: string) => {
   return remoteUrl.protocol === 'file:' ? remoteUrl.pathname : remoteUrl.href;
 };
 
-const buildApiTypeUrl = (zipUrl?: string) => {
-  if (!zipUrl) {
-    return undefined;
-  }
-  return zipUrl.replace('.zip', '.d.ts');
-};
+const buildApiTypeUrl = (zipUrl: string) => zipUrl.replace('.zip', '.d.ts');
 
 export const retrieveRemoteInfo = (options: {
   hostOptions: Required<HostOptions>;
@@ -102,17 +97,16 @@ export const retrieveRemoteInfo = (options: {
 };
 
 const resolveRemotes = (hostOptions: Required<HostOptions>) => {
-  const parsedOptions = utils.parseOptions(
-    hostOptions.moduleFederationConfig.remotes || {},
-    (item, key) => ({
-      remote: Array.isArray(item) ? item[0] : item,
-      key,
-    }),
-    (item, key) => ({
-      remote: Array.isArray(item.external) ? item.external[0] : item.external,
-      key,
-    }),
-  );
+  const configuredRemotes = utils
+    .parseOptions(
+      hostOptions.moduleFederationConfig.remotes || {},
+      (item) => (Array.isArray(item) ? item[0] : item),
+      (item) =>
+        Array.isArray(item.external) ? item.external[0] : item.external,
+    )
+    .map(([remoteAlias, remote]) =>
+      retrieveRemoteInfo({ hostOptions, remoteAlias, remote }),
+    );
 
   const remoteTypeUrls = hostOptions.remoteTypeUrls ?? {};
   if (typeof remoteTypeUrls !== 'object') {
@@ -121,38 +115,35 @@ const resolveRemotes = (hostOptions: Required<HostOptions>) => {
   const remoteInfos = Object.keys(remoteTypeUrls).reduce(
     (sum, remoteName) => {
       const { zip, api, alias } = remoteTypeUrls[remoteName];
-      sum[alias] = {
+      if (!alias && configuredRemotes.some(({ name }) => name === remoteName)) {
+        return sum;
+      }
+      const remoteAlias = alias || remoteName;
+      sum[remoteAlias] = {
         name: remoteName,
         url: '',
         zipUrl: zip,
         apiTypeUrl: api,
-        alias: alias || remoteName,
+        alias: remoteAlias,
       };
       return sum;
     },
     {} as Record<string, RemoteInfo>,
   );
 
-  return parsedOptions.reduce((accumulator, item) => {
-    const { key, remote } = item[1];
-    const res = retrieveRemoteInfo({
-      hostOptions,
-      remoteAlias: key,
-      remote,
-    });
-
-    if (accumulator[key]) {
-      accumulator[key] = {
-        ...accumulator[key],
-        url: res.url,
-        apiTypeUrl: accumulator[key].apiTypeUrl || res.apiTypeUrl,
-      };
-      return accumulator;
-    }
-
-    accumulator[key] = res;
+  return configuredRemotes.reduce((accumulator, remote) => {
+    const { alias } = remote;
+    const override = accumulator[alias];
+    accumulator[alias] = override
+      ? {
+          ...override,
+          url: remote.url,
+          zipUrl: override.zipUrl || remote.zipUrl,
+          apiTypeUrl: override.apiTypeUrl || remote.apiTypeUrl,
+        }
+      : remote;
     return accumulator;
-  }, remoteInfos) as Record<string, RemoteInfo>;
+  }, remoteInfos);
 };
 
 export const retrieveHostConfig = (options: HostOptions) => {

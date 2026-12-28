@@ -6,6 +6,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  unlinkSync,
   writeFileSync,
 } from 'fs';
 import { tmpdir } from 'os';
@@ -24,9 +25,18 @@ import { DTSManager } from './DTSManager';
 import { UpdateMode } from '../../server/constant';
 import { REMOTE_ALIAS_IDENTIFIER } from '../constant';
 import { HostOptions } from '../interfaces/HostOptions';
+import { retrieveRemoteConfig } from '../configurations/remotePlugin';
 import * as utils from './utils';
 
 const TEST_DIT_DIR = 'dist-test';
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}
 
 describe('DTSManager', () => {
   const projectRoot = join(__dirname, '../../..');
@@ -509,6 +519,41 @@ describe('DTSManager', () => {
           });
       };
 
+      it('copies published remote types without including archive staging files when generating types', async () => {
+        const manager = createManager(`remote@${manifestUrl}`);
+        const types = join(context, 'types');
+        const published = join(types, 'remote');
+        const workspace = join(types, '.mf-types-stage-xY1234', 'types');
+        mkdirSync(published, { recursive: true });
+        mkdirSync(workspace, { recursive: true });
+        writeFileSync(join(published, 'index.d.ts'), declaration);
+        writeFileSync(join(workspace, 'index.d.ts'), previousDeclaration);
+        const generated = join(context, 'generated');
+
+        const config = retrieveRemoteConfig({
+          ...remoteOptions,
+          extractRemoteTypes: true,
+          moduleFederationConfig: {
+            ...remoteOptions.moduleFederationConfig,
+            remotes: { remote: `remote@${manifestUrl}` },
+          },
+        });
+        await manager.extractRemoteTypes({
+          ...config,
+          remoteOptions: { ...config.remoteOptions, context },
+          tsConfig: {
+            ...config.tsConfig,
+            compilerOptions: { outDir: join(generated, 'compiled-types') },
+          },
+        });
+
+        const copied = join(generated, 'node_modules');
+        expect(
+          readFileSync(join(copied, 'remote', 'index.d.ts'), 'utf-8'),
+        ).toBe(declaration);
+        expect(existsSync(join(copied, '.mf-types-stage-xY1234'))).toBe(false);
+      });
+
       it('uses HTTPS for protocol-relative archive and API URLs', async () => {
         mockDownloads(httpZip, httpApi);
 
@@ -619,6 +664,246 @@ describe('DTSManager', () => {
         expect(readFileSync(join(output, 'index.d.ts'), 'utf-8')).toBe(
           declaration,
         );
+      });
+
+      it.each([true, false])(
+        'preserves the previous archive and API types when the configured API file is missing with abortOnError=%s',
+        async (abortOnError) => {
+          const manager = createManager(`remote@${manifestUrl}`, {
+            abortOnError,
+            remoteTypeUrls: {
+              remote: { alias: 'remote', zip: zipPath, api: apiPath },
+            },
+          });
+          await manager.consumeTypes();
+          const previousArchive = readFileSync(
+            join(output, 'index.d.ts'),
+            'utf-8',
+          );
+          const previousAPI = readFileSync(join(output, 'apis.d.ts'), 'utf-8');
+          const hostIndexPath = join(context, 'types', 'index.d.ts');
+          const previousIndex = readFileSync(hostIndexPath, 'utf-8');
+          const replacement = new AdmZip();
+          replacement.addFile('index.d.ts', Buffer.from(previousDeclaration));
+          replacement.writeZip(zipPath);
+          unlinkSync(apiPath);
+
+          const refresh = manager.consumeTypes();
+          if (abortOnError) {
+            await expect(refresh).rejects.toThrow('ENOENT');
+          } else {
+            await expect(refresh).resolves.toBeUndefined();
+          }
+          expect(readFileSync(join(output, 'index.d.ts'), 'utf-8')).toBe(
+            previousArchive,
+          );
+          expect(readFileSync(join(output, 'apis.d.ts'), 'utf-8')).toBe(
+            previousAPI,
+          );
+          expect(readFileSync(hostIndexPath, 'utf-8')).toBe(previousIndex);
+        },
+      );
+
+      it('rejects a missing configured HTTP API without retrying the archive', async () => {
+        const downloads = mockDownloads(httpZip, httpApi);
+        const manager = createManager(`remote@${manifestUrl}`, {
+          maxRetries: 3,
+          remoteTypeUrls: {
+            remote: { alias: 'remote', zip: httpZip, api: httpApi },
+          },
+        });
+        await manager.consumeTypes();
+        const archiveOutput = join(output, 'index.d.ts');
+        const previousArchive = readFileSync(archiveOutput, 'utf-8');
+        downloads.mockClear();
+        downloads.mockImplementation(async (url) => {
+          if (url === httpApi) throw new Error('Configured API is missing');
+          return { data: archive.toBuffer(), headers: {}, status: 200 };
+        });
+
+        await expect(manager.consumeTypes()).rejects.toThrow(
+          'Configured API is missing',
+        );
+        expect(downloads.mock.calls.map(([url]) => url)).toEqual([
+          httpZip,
+          httpApi,
+        ]);
+        expect(readFileSync(archiveOutput, 'utf-8')).toBe(previousArchive);
+        expect(readFileSync(join(output, 'apis.d.ts'), 'utf-8')).toContain(
+          'remote/http',
+        );
+      });
+
+      it('drops an unavailable optional API import while keeping another remote in the index', async () => {
+        const downloads = mockDownloads(httpZip, httpApi);
+        const manager = createManager(`remote@${manifestUrl}`, {
+          remoteTypeUrls: {
+            another: { alias: 'another', zip: zipPath, api: apiPath },
+          },
+        });
+        await manager.consumeTypes();
+        const hostIndex = join(context, 'types', 'index.d.ts');
+        expect(readFileSync(hostIndex, 'utf-8')).toContain(
+          './remote/apis.d.ts',
+        );
+        expect(readFileSync(hostIndex, 'utf-8')).toContain(
+          './another/apis.d.ts',
+        );
+        downloads.mockImplementation(async (url) => {
+          if (url === httpApi) throw new Error('Optional API is unavailable');
+          return { data: archive.toBuffer(), headers: {}, status: 200 };
+        });
+
+        await manager.consumeTypes();
+
+        expect(existsSync(join(output, 'apis.d.ts'))).toBe(false);
+        expect(readFileSync(hostIndex, 'utf-8')).not.toContain(
+          './remote/apis.d.ts',
+        );
+        expect(readFileSync(hostIndex, 'utf-8')).toContain(
+          './another/apis.d.ts',
+        );
+        expect(readFileSync(join(output, 'index.d.ts'), 'utf-8')).toBe(
+          declaration,
+        );
+      });
+
+      it('keeps the newer live update when an older archive download is held', async () => {
+        const oldUrl = 'https://foo.it/old.zip';
+        const newUrl = 'https://foo.it/new.zip';
+        const oldArchive = new AdmZip();
+        oldArchive.addFile('index.d.ts', Buffer.from(previousDeclaration));
+        const oldDownloadStarted = deferred<void>();
+        const oldDownload = deferred<utils.FetchResponseLike>();
+        const fetchTypes = rs
+          .spyOn(utils, 'nativeFetch')
+          .mockImplementation(async (url) => {
+            if (url === oldUrl) {
+              oldDownloadStarted.resolve();
+              return oldDownload.promise;
+            }
+            if (url === newUrl)
+              return { data: archive.toBuffer(), headers: {}, status: 200 };
+            throw new Error(`Unexpected URL: ${url}`);
+          });
+        const manager = createManager(`remote@${manifestUrl}`, {
+          consumeAPITypes: false,
+          remoteTypeUrls: {
+            remote: { alias: 'remote', zip: zipPath, api: '' },
+          },
+        });
+        const update = (remoteTarPath: string) =>
+          manager.updateTypes({
+            remoteName: 'remote',
+            remoteTarPath,
+            updateMode: UpdateMode.PASSIVE,
+          });
+        const older = update(oldUrl);
+        await oldDownloadStarted.promise;
+        const newer = update(newUrl);
+        // Let an overlapping download finish first on implementations that allow it.
+        if (fetchTypes.mock.calls.some(([url]) => url === newUrl)) {
+          await newer;
+        }
+        oldDownload.resolve({
+          data: oldArchive.toBuffer(),
+          headers: {},
+          status: 200,
+        });
+        await Promise.all([older, newer]);
+
+        expect(readFileSync(join(output, 'index.d.ts'), 'utf-8')).toBe(
+          declaration,
+        );
+        expect(fetchTypes.mock.calls.map(([url]) => url)).toEqual([
+          oldUrl,
+          newUrl,
+        ]);
+      });
+
+      it('retries a manifest on the next consume after a transient manifest failure', async () => {
+        const downloads = mockDownloads(httpZip, httpApi);
+        downloads.mockRejectedValueOnce(
+          new Error('Manifest is temporarily unavailable'),
+        );
+        const manager = createManager(`remote@${manifestUrl}`);
+
+        await manager.consumeTypes();
+        expect(existsSync(join(output, 'index.d.ts'))).toBe(false);
+        await manager.consumeTypes();
+
+        expect(
+          downloads.mock.calls.filter(([url]) => url === manifestUrl),
+        ).toHaveLength(2);
+        expect(readFileSync(join(output, 'index.d.ts'), 'utf-8')).toBe(
+          'export type Network = true;',
+        );
+      });
+
+      it.each([undefined, true])(
+        'downloads a dynamic remote once on its first live update with once=%s',
+        async (once) => {
+          const downloads = mockDownloads(httpZip, httpApi);
+          const manager = createManager(`remote@${manifestUrl}`);
+          const update = {
+            updateMode: UpdateMode.PASSIVE,
+            remoteInfo: { name: 'dynamic', alias: 'dynamic', url: manifestUrl },
+            once,
+          };
+          await manager.updateTypes(update);
+          if (once) await manager.updateTypes(update);
+
+          expect(downloads.mock.calls.map(([url]) => url)).toEqual([
+            manifestUrl,
+            httpZip,
+            httpApi,
+          ]);
+          expect(
+            readFileSync(join(context, 'types', 'index.d.ts'), 'utf-8'),
+          ).toContain('./dynamic/apis.d.ts');
+        },
+      );
+
+      it('retries a dynamic once update and keeps identical names under independent aliases', async () => {
+        const downloads = mockDownloads(httpZip, httpApi);
+        const fetchSuccessful = downloads.getMockImplementation();
+        if (!fetchSuccessful)
+          throw new Error('Missing mocked manifest response');
+        let failArchive = true;
+        downloads.mockImplementation(async (url, config) => {
+          if (url === httpZip && failArchive) {
+            failArchive = false;
+            throw new Error('Archive is temporarily unavailable');
+          }
+          return fetchSuccessful(url, config);
+        });
+        const manager = createManager(`remote@${manifestUrl}`);
+        const update = (alias: string) =>
+          manager.updateTypes({
+            updateMode: UpdateMode.PASSIVE,
+            remoteInfo: { name: 'dynamic', alias, url: manifestUrl },
+            once: true,
+          });
+
+        await update('first');
+        expect(existsSync(join(context, 'types', 'first', 'index.d.ts'))).toBe(
+          false,
+        );
+        await update('first');
+        await update('second');
+
+        expect(
+          readFileSync(join(context, 'types', 'first', 'index.d.ts'), 'utf-8'),
+        ).toBe('export type Network = true;');
+        expect(
+          readFileSync(join(context, 'types', 'second', 'index.d.ts'), 'utf-8'),
+        ).toBe('export type Network = true;');
+        const index = readFileSync(
+          join(context, 'types', 'index.d.ts'),
+          'utf-8',
+        );
+        expect(index).toContain('./first/apis.d.ts');
+        expect(index).toContain('./second/apis.d.ts');
       });
 
       it.each([true, false])(

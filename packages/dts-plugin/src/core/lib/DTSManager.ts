@@ -12,7 +12,9 @@ import { retrieveRemoteConfig } from '../configurations/remotePlugin';
 import {
   createTypesArchive,
   downloadTypesArchive,
+  isTypesArchiveWorkspace,
   LocalTypesArchiveError,
+  TypesArchivePreparationError,
 } from './archiveHandler';
 import {
   compileTs,
@@ -58,6 +60,7 @@ class DTSManager {
   loadedRemoteAPIAlias: Set<string>;
   extraOptions: Record<string, any>;
   updatedRemoteInfos: Record<string, Required<RemoteInfo>>;
+  private readonly pendingTypeRefreshes = new Map<string, Promise<unknown>>();
 
   constructor(options: DTSManagerOptions) {
     this.options = cloneDeepOptions(options);
@@ -128,6 +131,8 @@ class DTSManager {
           await cp(remoteTypesFolder, targetFolder, {
             recursive: true,
             force: true,
+            filter: (source) =>
+              source === remoteTypesFolder || !isTypesArchiveWorkspace(source),
           });
         }
       } catch (err) {
@@ -232,7 +237,7 @@ class DTSManager {
       if (remoteInfo.zipUrl) {
         return remoteInfo as Required<RemoteInfo>;
       }
-      const url = remoteInfo.url;
+      const url = withDefaultProtocol(remoteInfo.url);
       const res = await nativeFetch(url, {
         timeout: hostOptions.timeout,
         family: hostOptions.family,
@@ -256,7 +261,7 @@ class DTSManager {
       }
 
       if (publicPath === 'auto') {
-        publicPath = inferAutoPublicPath(remoteInfo.url);
+        publicPath = inferAutoPublicPath(url);
       }
 
       const base = withDefaultProtocol(publicPath);
@@ -266,6 +271,9 @@ class DTSManager {
         manifestJson.metaData.types.zip,
         normalizedPublicPath,
       ).href;
+      if (remoteInfo.apiTypeUrl) {
+        return remoteInfo as Required<RemoteInfo>;
+      }
       if (!manifestJson.metaData.types.api) {
         console.warn(`Can not get ${remoteInfo.name}'s api types url!`);
         remoteInfo.apiTypeUrl = '';
@@ -289,11 +297,12 @@ class DTSManager {
   async consumeTargetRemotes(
     hostOptions: Required<HostOptions>,
     remoteInfo: Required<RemoteInfo>,
+    prepareTypes?: (stagingPath: string) => Promise<void>,
   ) {
     if (!remoteInfo.zipUrl) {
       throw new Error(`Can not get ${remoteInfo.name}'s types archive url!`);
     }
-    const typesDownloader = downloadTypesArchive(hostOptions);
+    const typesDownloader = downloadTypesArchive(hostOptions, prepareTypes);
     return typesDownloader([
       remoteInfo.alias,
       getTypesSource(hostOptions, remoteInfo.name, 'zip', remoteInfo.zipUrl),
@@ -304,73 +313,120 @@ class DTSManager {
     remoteInfo: Required<RemoteInfo>,
     destinationPath: string,
     hostOptions: Required<HostOptions>,
+    staging = false,
   ) {
     const { apiTypeUrl } = remoteInfo;
     if (!apiTypeUrl) {
       return;
     }
-    try {
-      const source = getTypesSource(
-        hostOptions,
-        remoteInfo.name,
-        'api',
-        apiTypeUrl,
-      );
-      let apiTypeFile: string;
-      if (typeof source !== 'string') {
-        apiTypeFile = await readFile(
-          resolveLocalTypesPath(source.path, hostOptions.context),
-          'utf-8',
-        );
-      } else {
-        const res = await nativeFetch(source, {
-          timeout: hostOptions.timeout,
-          family: hostOptions.family,
-        });
-        apiTypeFile = res.data as string;
-      }
-      apiTypeFile = apiTypeFile.replaceAll(
-        REMOTE_ALIAS_IDENTIFIER,
-        remoteInfo.alias,
-      );
-      const filePath = path.join(destinationPath, REMOTE_API_TYPES_FILE_NAME);
-      fs.writeFileSync(filePath, apiTypeFile);
-      const existed = this.loadedRemoteAPIAlias.has(remoteInfo.alias);
-      this.loadedRemoteAPIAlias.add(remoteInfo.alias);
-      fileLog(`success`, 'downloadAPITypes', 'info');
-      return existed;
-    } catch (err) {
+    const logFailure = (error: unknown) => {
       fileLog(
-        `Unable to download "${remoteInfo.name}" api types, ${err}`,
+        `Unable to download "${remoteInfo.name}" api types, ${error}`,
         'downloadAPITypes',
         'error',
       );
+    };
+    let apiTypes: string;
+    try {
+      apiTypes = await this.fetchAPITypes(remoteInfo, hostOptions);
+    } catch (error) {
+      logFailure(error);
+      const remoteTypeUrls = hostOptions?.remoteTypeUrls;
+      if (
+        staging &&
+        typeof remoteTypeUrls === 'object' &&
+        remoteTypeUrls?.[remoteInfo.name]?.api === apiTypeUrl
+      ) {
+        throw error;
+      }
+      return;
+    }
+    try {
+      const filePath = path.join(destinationPath, REMOTE_API_TYPES_FILE_NAME);
+      if (staging) {
+        fs.rmSync(filePath, { force: true });
+        fs.writeFileSync(filePath, apiTypes, { flag: 'wx' });
+      } else {
+        fs.writeFileSync(filePath, apiTypes);
+      }
+      const existed = this.loadedRemoteAPIAlias.has(remoteInfo.alias);
+      if (!staging) {
+        this.loadedRemoteAPIAlias.add(remoteInfo.alias);
+      }
+      fileLog(`success`, 'downloadAPITypes', 'info');
+      return existed;
+    } catch (error) {
+      logFailure(error);
+      if (staging) {
+        throw error;
+      }
     }
   }
 
+  private async fetchAPITypes(
+    remoteInfo: Required<RemoteInfo>,
+    hostOptions: Required<HostOptions>,
+  ) {
+    const source = getTypesSource(
+      hostOptions,
+      remoteInfo.name,
+      'api',
+      remoteInfo.apiTypeUrl,
+    );
+    let apiTypes: string;
+    if (typeof source === 'string') {
+      const response = await nativeFetch(source, {
+        timeout: hostOptions.timeout,
+        family: hostOptions.family,
+      });
+      apiTypes = response.data as string;
+    } else {
+      apiTypes = await readFile(
+        resolveLocalTypesPath(source.path, hostOptions.context),
+        'utf-8',
+      );
+    }
+    return apiTypes.replaceAll(REMOTE_ALIAS_IDENTIFIER, remoteInfo.alias);
+  }
+
   consumeAPITypes(hostOptions: Required<HostOptions>) {
-    const apiTypeFileName = path.join(
+    const typesPath = path.resolve(
       hostOptions.context,
       hostOptions.typesFolder,
-      HOST_API_TYPES_FILE_NAME,
     );
+    const apiTypeFileName = path.join(typesPath, HOST_API_TYPES_FILE_NAME);
+    const apiImportSuffix = `/${REMOTE_API_TYPES_FILE_NAME}`;
+    let hasGeneratedImports = false;
     try {
       const existedFile = fs.readFileSync(apiTypeFileName, 'utf-8');
       const existedImports = new ThirdPartyExtractor({
         destDir: '',
       }).collectTypeImports(existedFile);
       existedImports.forEach((existedImport) => {
-        const alias = existedImport
-          .split('./')
-          .slice(1)
-          .join('./')
-          .replace('/apis.d.ts', '');
-        this.loadedRemoteAPIAlias.add(alias);
+        if (
+          existedImport.startsWith('./') &&
+          existedImport.endsWith(apiImportSuffix)
+        ) {
+          hasGeneratedImports = true;
+          this.loadedRemoteAPIAlias.add(
+            existedImport.slice(2, -apiImportSuffix.length),
+          );
+        }
       });
     } catch (err) {
       //noop
     }
+    for (const alias of this.loadedRemoteAPIAlias) {
+      if (
+        !fs.existsSync(path.join(typesPath, alias, REMOTE_API_TYPES_FILE_NAME))
+      ) {
+        this.loadedRemoteAPIAlias.delete(alias);
+      }
+    }
     if (!this.loadedRemoteAPIAlias.size) {
+      if (hasGeneratedImports) {
+        fs.rmSync(apiTypeFileName, { force: true });
+      }
       return;
     }
     const packageTypes: string[] = [];
@@ -412,35 +468,94 @@ class DTSManager {
     ${pkgsDeclareStr}
     `;
 
-    fs.writeFileSync(
-      path.join(
-        hostOptions.context,
-        hostOptions.typesFolder,
-        HOST_API_TYPES_FILE_NAME,
-      ),
-      fileStr,
-    );
+    fs.writeFileSync(apiTypeFileName, fileStr);
   }
 
-  async consumeArchiveTypes(options: HostOptions) {
+  private queueTypeRefresh<T>(
+    hostOptions: Required<HostOptions>,
+    alias: string,
+    refresh: () => Promise<T>,
+  ): Promise<T> {
+    const destination = path.resolve(
+      hostOptions.context,
+      hostOptions.typesFolder,
+      alias,
+    );
+    const previous = this.pendingTypeRefreshes.get(destination);
+    const current = (
+      previous ? previous.catch(() => undefined) : Promise.resolve()
+    ).then(refresh);
+    this.pendingTypeRefreshes.set(destination, current);
+    return current.finally(() => {
+      if (this.pendingTypeRefreshes.get(destination) === current) {
+        this.pendingTypeRefreshes.delete(destination);
+      }
+    });
+  }
+
+  private async resolveConfiguredRemote(
+    remoteInfo: RemoteInfo,
+    hostOptions: Required<HostOptions>,
+  ) {
+    const cached = this.remoteAliasMap[remoteInfo.alias];
+    if (cached?.zipUrl) {
+      return cached;
+    }
+    const resolved = await this.requestRemoteManifest(remoteInfo, hostOptions);
+    if (resolved.zipUrl) {
+      this.remoteAliasMap[remoteInfo.alias] = resolved;
+    }
+    return resolved;
+  }
+
+  private async refreshRemoteTypes(
+    hostOptions: Required<HostOptions>,
+    remoteInfo: Required<RemoteInfo>,
+    consumeAPI: boolean,
+    remoteTarPath?: string,
+  ) {
+    let preparedAPI = false;
+    const prepareTypes =
+      consumeAPI && remoteInfo.apiTypeUrl
+        ? async (stagingPath: string) => {
+            const existed = await this.downloadAPITypes(
+              remoteInfo,
+              stagingPath,
+              hostOptions,
+              true,
+            );
+            preparedAPI = existed !== undefined;
+          }
+        : undefined;
+
+    const result = remoteTarPath
+      ? await downloadTypesArchive(
+          hostOptions,
+          prepareTypes,
+        )([remoteInfo.alias, remoteTarPath])
+      : await this.consumeTargetRemotes(hostOptions, remoteInfo, prepareTypes);
+    if (result && preparedAPI) {
+      this.loadedRemoteAPIAlias.add(remoteInfo.alias);
+    }
+    return result;
+  }
+
+  async consumeArchiveTypes(options: HostOptions, includeAPI = false) {
     const { hostOptions, mapRemotesToDownload } = retrieveHostConfig(options);
 
-    const downloadPromises = Object.entries(mapRemotesToDownload).map(
-      async (item) => {
-        const remoteInfo = item[1] as RemoteInfo;
-        if (!this.remoteAliasMap[remoteInfo.alias]) {
-          const requiredRemoteInfo = await this.requestRemoteManifest(
+    const downloadPromises = Object.values(mapRemotesToDownload).map(
+      (remoteInfo) =>
+        this.queueTypeRefresh(hostOptions, remoteInfo.alias, async () => {
+          const resolved = await this.resolveConfiguredRemote(
             remoteInfo,
             hostOptions,
           );
-          this.remoteAliasMap[remoteInfo.alias] = requiredRemoteInfo;
-        }
-
-        return this.consumeTargetRemotes(
-          hostOptions,
-          this.remoteAliasMap[remoteInfo.alias],
-        );
-      },
+          return this.refreshRemoteTypes(
+            hostOptions,
+            resolved,
+            includeAPI && hostOptions.consumeAPITypes,
+          );
+        }),
     );
 
     const downloadPromisesResult = await Promise.allSettled(downloadPromises);
@@ -461,35 +576,17 @@ class DTSManager {
         return;
       }
       const { downloadPromisesResult, hostOptions } =
-        await this.consumeArchiveTypes(options.host);
+        await this.consumeArchiveTypes(options.host, true);
 
-      // download apiTypes
       if (hostOptions.consumeAPITypes) {
-        await Promise.all(
-          downloadPromisesResult.map(async (item) => {
-            if (item.status === 'rejected' || !item.value) {
-              return;
-            }
-            const [alias, destinationPath] = item.value;
-            const remoteInfo = this.remoteAliasMap[alias];
-            if (!remoteInfo) {
-              return;
-            }
-
-            await this.downloadAPITypes(
-              remoteInfo,
-              destinationPath,
-              hostOptions,
-            );
-          }),
-        );
         this.consumeAPITypes(hostOptions);
       }
 
       for (const result of downloadPromisesResult) {
         if (
           result.status === 'rejected' &&
-          result.reason instanceof LocalTypesArchiveError
+          (result.reason instanceof LocalTypesArchiveError ||
+            result.reason instanceof TypesArchivePreparationError)
         ) {
           throw result.reason.originalError;
         }
@@ -528,104 +625,71 @@ class DTSManager {
           return;
         }
         await this.generateTypes();
-      } else {
-        const { remoteAliasMap } = this;
-        if (!this.options.host) {
-          return;
+        return;
+      }
+      if (!this.options.host) {
+        return;
+      }
+      const { hostOptions, mapRemotesToDownload } = retrieveHostConfig(
+        this.options.host,
+      );
+      const refresh = async (remoteInfo: Required<RemoteInfo>) => {
+        if (!remoteInfo.zipUrl) {
+          throw new Error(
+            `Can not get ${remoteInfo.name}'s types archive url!`,
+          );
         }
-        const { hostOptions, mapRemotesToDownload } = retrieveHostConfig(
-          this.options.host,
+        const result = await this.refreshRemoteTypes(
+          hostOptions,
+          remoteInfo,
+          hostOptions.consumeAPITypes,
+          remoteTarPath,
         );
+        if (result && hostOptions.consumeAPITypes) {
+          this.consumeAPITypes(hostOptions);
+        }
+        return result;
+      };
 
-        const loadedRemoteInfo = Object.values(remoteAliasMap).find(
-          (i) => i.name === remoteName,
+      const remoteInfo =
+        Object.values(this.remoteAliasMap).find(
+          (info) => info.name === remoteName,
+        ) ??
+        Object.values(mapRemotesToDownload).find(
+          (info) => info.name === remoteName,
         );
-
-        const consumeTypes = async (
-          requiredRemoteInfo: Required<RemoteInfo>,
-        ) => {
-          fileLog(`consumeTypes start`, 'updateTypes', 'info');
-          if (!requiredRemoteInfo.zipUrl) {
-            throw new Error(
-              `Can not get ${requiredRemoteInfo.name}'s types archive url!`,
-            );
-          }
-          const result = remoteTarPath
-            ? await downloadTypesArchive(hostOptions)([
-                requiredRemoteInfo.alias,
-                remoteTarPath,
-              ])
-            : await this.consumeTargetRemotes(hostOptions, requiredRemoteInfo);
-          if (!result) return;
-          const [, destinationPath] = result;
-          const addNew = await this.downloadAPITypes(
-            requiredRemoteInfo,
-            destinationPath,
+      if (remoteInfo) {
+        await this.queueTypeRefresh(hostOptions, remoteInfo.alias, async () => {
+          await refresh(
+            await this.resolveConfiguredRemote(remoteInfo, hostOptions),
+          );
+        });
+      } else if (updatedRemoteInfo) {
+        const { name, url } = updatedRemoteInfo;
+        const alias = updatedRemoteInfo.alias || name;
+        await this.queueTypeRefresh(hostOptions, alias, async () => {
+          const parsed = retrieveRemoteInfo({
             hostOptions,
-          );
-          if (addNew) {
-            this.consumeAPITypes(hostOptions);
+            remoteAlias: alias,
+            remote: url,
+          });
+          const cached = this.updatedRemoteInfos[alias];
+          const installed =
+            cached?.alias === alias &&
+            cached.name === parsed.name &&
+            cached.url === parsed.url
+              ? cached
+              : undefined;
+          if (installed && once) {
+            return;
           }
-          fileLog(`consumeTypes end`, 'updateTypes', 'info');
-        };
-        fileLog(
-          `loadedRemoteInfo: ${JSON.stringify(loadedRemoteInfo, null, 2)}`,
-          'updateTypes',
-          'info',
-        );
-        if (!loadedRemoteInfo) {
-          const remoteInfo = Object.values(mapRemotesToDownload).find(
-            (item) => {
-              return (item as RemoteInfo).name === remoteName;
-            },
-          ) as RemoteInfo | undefined;
-          fileLog(
-            `remoteInfo: ${JSON.stringify(remoteInfo, null, 2)}`,
-            'updateTypes',
-            'info',
-          );
-          if (remoteInfo) {
-            if (!this.remoteAliasMap[remoteInfo.alias]) {
-              const requiredRemoteInfo = await this.requestRemoteManifest(
-                remoteInfo,
-                hostOptions,
-              );
-              this.remoteAliasMap[remoteInfo.alias] = requiredRemoteInfo;
-            }
-            await consumeTypes(this.remoteAliasMap[remoteInfo.alias]);
-          } else if (updatedRemoteInfo) {
-            const consumeDynamicRemoteTypes = async () => {
-              await consumeTypes(
-                this.updatedRemoteInfos[updatedRemoteInfo.name],
-              );
-            };
-            if (!this.updatedRemoteInfos[updatedRemoteInfo.name]) {
-              const parsedRemoteInfo = retrieveRemoteInfo({
-                hostOptions: hostOptions,
-                remoteAlias: updatedRemoteInfo.alias || updatedRemoteInfo.name,
-                remote: updatedRemoteInfo.url,
-              });
-              fileLog(`start request manifest`, 'consumeTypes', 'info');
-              this.updatedRemoteInfos[updatedRemoteInfo.name] =
-                await this.requestRemoteManifest(parsedRemoteInfo, hostOptions);
-              fileLog(
-                `end request manifest, this.updatedRemoteInfos[updatedRemoteInfo.name]: ${JSON.stringify(
-                  this.updatedRemoteInfos[updatedRemoteInfo.name],
-                  null,
-                  2,
-                )}`,
-                'updateTypes',
-                'info',
-              );
-              await consumeDynamicRemoteTypes();
-            }
-            if (!once && this.updatedRemoteInfos[updatedRemoteInfo.name]) {
-              await consumeDynamicRemoteTypes();
-            }
+          const resolved =
+            installed ??
+            (await this.requestRemoteManifest(parsed, hostOptions));
+          if (await refresh(resolved)) {
+            this.updatedRemoteInfos[alias] = resolved;
           }
-        } else {
-          await consumeTypes(loadedRemoteInfo);
-        }
+        });
       }
     } catch (err) {
       fileLog(`updateTypes fail, ${err}`, 'updateTypes', 'error');
