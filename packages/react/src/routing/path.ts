@@ -175,13 +175,18 @@ export function sliceRawPathnameBase(
           .join('/')}`;
         const targetDecodedLower = targetDecodedBySeg.toLowerCase();
 
-        // Pass 1: exact raw or decoded segment-boundary match
+        // Pass 1: exact raw or decoded segment-boundary match (including
+        // routers that double-encode `%2F` as `%252F` in `pathnameBase`).
         for (let k = 1; k <= rawSegs.length; k += 1) {
           const prefixSegs = rawSegs.slice(0, k);
           const rawPrefix = `/${prefixSegs.join('/')}`;
           if (/[?#\\]/.test(rawPrefix)) continue;
           const decodedPrefix = `/${prefixSegs.map(safeDecodeURIComponent).join('/')}`;
-          if (rawPrefix === target || decodedPrefix === target) {
+          if (
+            rawPrefix === target ||
+            decodedPrefix === target ||
+            rawPrefix === targetDecodedBySeg
+          ) {
             return rawPrefix;
           }
         }
@@ -194,6 +199,7 @@ export function sliceRawPathnameBase(
           if (
             rawPrefix.toLowerCase() === targetLower ||
             decodedPrefix.toLowerCase() === targetLower ||
+            rawPrefix.toLowerCase() === targetDecodedLower ||
             decodedPrefix === targetDecodedBySeg ||
             decodedPrefix.toLowerCase() === targetDecodedLower
           ) {

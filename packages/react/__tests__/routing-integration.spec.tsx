@@ -73,6 +73,9 @@ describe('@module-federation/react universal routing primitives', () => {
     expect(sliceRawPathnameBase('/shop/a%2Fb/details', '/shop/a%2Fb')).toBe(
       '/shop/a%2Fb',
     );
+    expect(sliceRawPathnameBase('/shop/a%2Fb/details', '/shop/a%252Fb')).toBe(
+      '/shop/a%2Fb',
+    );
     expect(sliceRawPathnameBase('/shop/%2F/details', '/shop//')).toBe(
       '/shop/%2F',
     );
