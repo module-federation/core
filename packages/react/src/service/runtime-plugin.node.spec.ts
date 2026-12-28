@@ -264,4 +264,61 @@ describe('bridgeServicePlugin custom fetch and resolveFetch', () => {
       },
     ]);
   });
+
+  it('scopes module descriptor cache per FederationHost instance via WeakMap', async () => {
+    const svcA = createProducerFetch('host-a');
+    const svcB = createProducerFetch('host-b');
+    let currentFetch = svcA.customFetch;
+    const sharedPlugin = bridgeServicePlugin(() => ({
+      'weather/App': { fetch: currentFetch },
+    }));
+
+    const runtimeA = createInstance({
+      name: 'host_weakmap_a',
+      remotes: [
+        {
+          name: 'weather',
+          entry: 'https://weather.internal/mf-manifest.json',
+        },
+      ],
+      shareStrategy: 'loaded-first',
+      plugins: [
+        createSnapshotPlugin('weather', [
+          { name: 'App', path: './App', servicePath: '_modern/mf/service/App' },
+        ]),
+        sharedPlugin,
+      ],
+    });
+    const runtimeB = createInstance({
+      name: 'host_weakmap_b',
+      remotes: [
+        {
+          name: 'weather',
+          entry: 'https://weather.internal/mf-manifest.json',
+        },
+      ],
+      shareStrategy: 'loaded-first',
+      plugins: [
+        createSnapshotPlugin('weather', [
+          { name: 'App', path: './App', servicePath: '_modern/mf/service/App' },
+        ]),
+        sharedPlugin,
+      ],
+    });
+
+    const msgA = await renderMessages(runtimeA, 'weather/App', 'Seoul');
+    expect(msgA).toContainEqual({
+      type: 'html',
+      html: '<div>host-a:Seoul</div>',
+    });
+
+    currentFetch = svcB.customFetch;
+    const msgB = await renderMessages(runtimeB, 'weather/App', 'Busan');
+    expect(msgB).toContainEqual({
+      type: 'html',
+      html: '<div>host-b:Busan</div>',
+    });
+    expect(svcA.customFetch).toHaveBeenCalledTimes(1);
+    expect(svcB.customFetch).toHaveBeenCalledTimes(1);
+  });
 });

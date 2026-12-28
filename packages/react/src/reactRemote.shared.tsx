@@ -1,4 +1,11 @@
-import React, { Suspense, useCallback, useMemo, useRef, useState } from 'react';
+import React, {
+  Suspense,
+  useCallback,
+  useContext,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import {
   getInstance,
   loadRemote,
@@ -359,75 +366,123 @@ function createBoundPrefetch<P extends object>(
   };
 }
 
+interface InternalHostRouterBinding {
+  useHostRouter: NonNullable<CreateReactRemoteFactoryConfig['useHostRouter']>;
+  inferBasename: boolean;
+  isServer: boolean;
+}
+
+const InternalFactoryHostRouterContext =
+  /* @__PURE__ */ React.createContext<InternalHostRouterBinding | null>(null);
+
+function BridgeRemoteMount<P extends object>({
+  getOptions,
+  RemoteApp,
+  id,
+  instance,
+  instanceId,
+  loadProvider,
+  serverProvider,
+  pluginMount,
+  loadPluginMount,
+  activePlugins,
+  businessProps,
+  isServer,
+}: {
+  getOptions: () => CreateReactRemoteOptions;
+  RemoteApp: React.ComponentType<RemoteAppWrapperProps>;
+  id: string;
+  instance: ModuleFederation | undefined;
+  instanceId: string | undefined;
+  loadProvider: NonNullable<RemoteAppWrapperProps['loadProvider']>;
+  serverProvider: BridgeProviderInstance | undefined;
+  pluginMount: ReactRemoteResolvedPluginMount | undefined;
+  loadPluginMount: RemoteAppWrapperProps['loadPluginMount'];
+  activePlugins: readonly ReactRemotePlugin[];
+  businessProps: P;
+  isServer: boolean;
+}) {
+  const latestOptions = getOptions();
+  const hasMemoryRoute = Boolean(latestOptions.memoryRoute);
+  const hostBinding = useContext(InternalFactoryHostRouterContext);
+  const rawFactoryHostResult = hostBinding?.useHostRouter({
+    explicitBasename: latestOptions.basename,
+    inferBasename: hostBinding.inferBasename,
+    hasMemoryRoute,
+    isServer: hostBinding.isServer,
+  });
+  const factoryHostState: BridgeHostRouterState | undefined =
+    !rawFactoryHostResult
+      ? undefined
+      : isDirectHostRouterInput(rawFactoryHostResult)
+        ? { router: rawFactoryHostResult }
+        : rawFactoryHostResult;
+
+  const contextHostRouter = useHostBridgeRouter();
+  const propHostRouter = useResolvedHostRouter(
+    latestOptions.router !== undefined
+      ? latestOptions.router
+      : factoryHostState?.router,
+  );
+  const activeHostRouter: ResolvedHostBridgeRouter | null =
+    propHostRouter ?? contextHostRouter;
+
+  const browserFallbackNavigationRef = useRef<
+    ReturnType<typeof createBrowserNavigation> | undefined
+  >(undefined);
+
+  const basename =
+    latestOptions.basename !== undefined
+      ? normalizeBasename(latestOptions.basename)
+      : hasMemoryRoute
+        ? undefined
+        : (factoryHostState?.basename ?? activeHostRouter?.basename);
+  const resolvedNavigation = hasMemoryRoute
+    ? undefined
+    : (latestOptions.navigation ??
+      factoryHostState?.navigation ??
+      activeHostRouter?.navigation ??
+      (!isServer && basename !== undefined
+        ? (browserFallbackNavigationRef.current ??= createBrowserNavigation())
+        : undefined));
+  const navigation = hostBinding
+    ? !isServer && basename !== undefined && !hasMemoryRoute
+      ? resolvedNavigation
+      : latestOptions.navigation
+    : resolvedNavigation;
+
+  return (
+    <RemoteApp
+      key={hostBinding ? basename : undefined}
+      loadProvider={loadProvider}
+      instance={instance ?? factoryHostState?.instance ?? undefined}
+      moduleName={id}
+      ssrInstanceId={instanceId}
+      ssrProvider={serverProvider}
+      pluginMount={pluginMount}
+      loadPluginMount={loadPluginMount}
+      plugins={activePlugins}
+      loading={latestOptions.loading}
+      hasFallback={Boolean(latestOptions.fallback)}
+      ssrFallback={latestOptions.ssrFallback}
+      onSSRFallback={latestOptions.onSSRFallback}
+      remoteProps={businessProps as Record<string, unknown>}
+      routing={{
+        basename,
+        memoryRoute: latestOptions.memoryRoute,
+        navigation,
+      }}
+    />
+  );
+}
+
 function createConsumer<P extends object>(
   getOptions: () => CreateReactRemoteOptions,
   RemoteApp: React.ComponentType<RemoteAppWrapperProps>,
   useEnvironment: UseRemoteEnvironment,
 ) {
   return function RemoteConsumer(props: P) {
-    const rawOptions = getOptions();
-    const contextHostRouter = useHostBridgeRouter();
-    const propHostRouter = useResolvedHostRouter(rawOptions.router);
-    const activeHostRouter: ResolvedHostBridgeRouter | null =
-      propHostRouter ?? contextHostRouter;
-
-    const browserFallbackNavigationRef = useRef<
-      ReturnType<typeof createBrowserNavigation> | undefined
-    >(undefined);
-    const getBrowserFallbackNavigation = useCallback(() => {
-      if (typeof window === 'undefined') return undefined;
-      return (browserFallbackNavigationRef.current ??=
-        createBrowserNavigation());
-    }, []);
-
-    const activeHostRouterRef = useRef<ResolvedHostBridgeRouter | null>(
-      activeHostRouter,
-    );
-    activeHostRouterRef.current = activeHostRouter;
-
-    const resolveEffectiveRouting = (
-      currentOptions: CreateReactRemoteOptions,
-      forBridge: boolean,
-    ) => {
-      const hostRouter = activeHostRouterRef.current;
-      const hasMemoryRoute = Boolean(currentOptions.memoryRoute);
-      const basename =
-        currentOptions.basename !== undefined
-          ? normalizeBasename(currentOptions.basename)
-          : hasMemoryRoute
-            ? undefined
-            : hostRouter?.basename;
-      const navigation =
-        !forBridge || hasMemoryRoute
-          ? undefined
-          : (currentOptions.navigation ??
-            hostRouter?.navigation ??
-            (basename !== undefined
-              ? getBrowserFallbackNavigation()
-              : undefined));
-      return {
-        basename,
-        memoryRoute: currentOptions.memoryRoute,
-        navigation,
-      };
-    };
-
-    const getEffectiveOptions = useCallback(
-      (forBridge = false): CreateReactRemoteOptions => {
-        const current = getOptions();
-        const routing = resolveEffectiveRouting(current, forBridge);
-        return {
-          ...current,
-          basename: routing.basename,
-          memoryRoute: routing.memoryRoute,
-          navigation: routing.navigation,
-        };
-      },
-      // eslint-disable-next-line react-hooks/exhaustive-deps
-      [getBrowserFallbackNavigation],
-    );
-
-    const options = getEffectiveOptions(false);
+    const options = getOptions();
     const noSSR = isOptionNoSSR(options);
     const instance =
       options.instance || resolveDefaultFederationInstance() || undefined;
@@ -437,11 +492,7 @@ function createConsumer<P extends object>(
     );
     const [attempt, setAttempt] = useState(0);
     const retry = useCallback(() => setAttempt((value) => value + 1), []);
-    const environment = useEnvironment(
-      () => getEffectiveOptions(false),
-      attempt,
-      instance,
-    );
+    const environment = useEnvironment(getOptions, attempt, instance);
     const { instanceId, serverBridge, ClientOnlyRemote } = environment;
 
     const resource = useMemo(() => {
@@ -453,31 +504,22 @@ function createConsumer<P extends object>(
           pluginMount?: ReactRemoteResolvedPluginMount,
           loadPluginMount?: RemoteAppWrapperProps['loadPluginMount'],
         ) =>
-        (businessProps: P) => {
-          const latestOptions = getEffectiveOptions(true);
-          return (
-            <RemoteApp
-              loadProvider={loadProvider}
-              instance={instance}
-              moduleName={id}
-              ssrInstanceId={instanceId}
-              ssrProvider={serverProvider}
-              pluginMount={pluginMount}
-              loadPluginMount={loadPluginMount}
-              plugins={activePlugins}
-              loading={latestOptions.loading}
-              hasFallback={Boolean(latestOptions.fallback)}
-              ssrFallback={latestOptions.ssrFallback}
-              onSSRFallback={latestOptions.onSSRFallback}
-              remoteProps={businessProps as Record<string, unknown>}
-              routing={{
-                basename: latestOptions.basename,
-                memoryRoute: latestOptions.memoryRoute,
-                navigation: latestOptions.navigation,
-              }}
-            />
-          );
-        };
+        (businessProps: P) => (
+          <BridgeRemoteMount
+            getOptions={getOptions}
+            RemoteApp={RemoteApp}
+            id={id}
+            instance={instance}
+            instanceId={instanceId}
+            loadProvider={loadProvider}
+            serverProvider={serverProvider}
+            pluginMount={pluginMount}
+            loadPluginMount={loadPluginMount}
+            activePlugins={activePlugins}
+            businessProps={businessProps}
+            isServer={environment.target === 'server'}
+          />
+        );
       let prepared: Promise<PreparedRemote<P>> | undefined;
       const prepare = (): Promise<PreparedRemote<P>> =>
         (prepared ||= (() => {
@@ -617,7 +659,7 @@ function createConsumer<P extends object>(
             environment.target === 'server' ? environment.wait(work) : work
           ).catch((error) => {
             if (environment.target === 'server') environment.fail(error);
-            const fallback = getEffectiveOptions(false).fallback;
+            const fallback = getOptions().fallback;
             if (environment.target === 'server' && fallback) {
               return {
                 Component: () => fallback({ error: asError(error), retry }),
@@ -665,7 +707,6 @@ function createConsumer<P extends object>(
       environment,
       instanceId,
       serverBridge,
-      getEffectiveOptions,
     ]);
     return (
       <RemoteBoundary
@@ -887,87 +928,41 @@ export function createPublicReactRemoteFactory(
 
     function DirectFactoryRemote({
       injectInstance = true,
+      injectRouter = false,
+      inferBasename = false,
       ...input
     }: InternalInput) {
       const resolved = useResolvedRemoteInput(input, injectInstance);
-      return React.createElement(
+      const isServer = isServerEntry || typeof window === 'undefined';
+      const hostBinding = useMemo<InternalHostRouterBinding | null>(() => {
+        if (!injectRouter || !config.useHostRouter) return null;
+        return {
+          useHostRouter: config.useHostRouter,
+          inferBasename,
+          isServer,
+        };
+      }, [injectRouter, inferBasename, isServer]);
+
+      const element = React.createElement(
         BaseReactRemote as React.ComponentType<ReactRemoteProps>,
         resolved,
       );
-    }
-
-    function HostRoutedFactoryRemote({
-      inferBasename = false,
-      injectInstance = true,
-      ...input
-    }: InternalInput) {
-      const isServer = isServerEntry || typeof window === 'undefined';
-      const hasMemoryRoute = Boolean(input.memoryRoute);
-      const rawHostResult = config.useHostRouter?.({
-        explicitBasename: input.basename,
-        inferBasename,
-        hasMemoryRoute,
-        isServer,
-      });
-
-      const hostState: BridgeHostRouterState | undefined = !rawHostResult
-        ? undefined
-        : isDirectHostRouterInput(rawHostResult)
-          ? { router: rawHostResult }
-          : rawHostResult;
-
-      const resolvedRouter = useResolvedHostRouter(hostState?.router);
-      const resolved = useResolvedRemoteInput(
-        input,
-        injectInstance,
-        hostState?.instance,
-      );
-
-      const browserFallbackNavigationRef = useRef<
-        ReturnType<typeof createBrowserNavigation> | undefined
-      >(undefined);
-
-      const basename =
-        resolved.basename !== undefined
-          ? normalizeBasename(resolved.basename)
-          : hasMemoryRoute
-            ? undefined
-            : (hostState?.basename ?? resolvedRouter?.basename);
-      const navigation = hasMemoryRoute
-        ? undefined
-        : (resolved.navigation ??
-          hostState?.navigation ??
-          resolvedRouter?.navigation ??
-          (!isServer && basename !== undefined
-            ? (browserFallbackNavigationRef.current ??=
-                createBrowserNavigation())
-            : undefined));
-
-      return React.createElement(
-        BaseReactRemote as React.ComponentType<ReactRemoteProps>,
-        {
-          key: basename,
-          ...resolved,
-          basename,
-          navigation:
-            !isServer && basename !== undefined && !hasMemoryRoute
-              ? navigation
-              : resolved.navigation,
-        },
+      return (
+        <InternalFactoryHostRouterContext.Provider value={hostBinding}>
+          {element}
+        </InternalFactoryHostRouterContext.Provider>
       );
     }
 
     const FactoryReactRemote = function FactoryReactRemote(
       input: ReactRemoteProps | FactoryReactRemoteByIdProps,
     ) {
-      if (!config.useHostRouter) {
-        return <DirectFactoryRemote {...input} injectInstance />;
-      }
       return (
-        <HostRoutedFactoryRemote
+        <DirectFactoryRemote
           {...input}
-          inferBasename={false}
           injectInstance
+          injectRouter={Boolean(config.useHostRouter)}
+          inferBasename={false}
         />
       );
     } as FactoryReactRemoteComponent;
@@ -994,38 +989,15 @@ export function createPublicReactRemoteFactory(
         props: Record<string, unknown>,
       ) {
         const isServer = isServerEntry || typeof window === 'undefined';
-        if (isServer && (!inject.ssr || !inject.router)) {
-          return (
-            <DirectFactoryRemote
-              {...(coreOptions as ReactRemoteProps)}
-              props={props}
-              injectInstance={inject.instance}
-            />
-          );
-        }
-        if (!isServer && !inject.router) {
-          return (
-            <DirectFactoryRemote
-              {...(coreOptions as ReactRemoteProps)}
-              props={props}
-              injectInstance={inject.instance}
-            />
-          );
-        }
-        if (!config.useHostRouter) {
-          return (
-            <DirectFactoryRemote
-              {...(coreOptions as ReactRemoteProps)}
-              props={props}
-              injectInstance={inject.instance}
-            />
-          );
-        }
+        const enableHostRouter = Boolean(
+          config.useHostRouter && inject.router && (!isServer || inject.ssr),
+        );
         return (
-          <HostRoutedFactoryRemote
+          <DirectFactoryRemote
             {...(coreOptions as ReactRemoteProps)}
             props={props}
             injectInstance={inject.instance}
+            injectRouter={enableHostRouter}
             inferBasename={defaultInferBasename}
           />
         );

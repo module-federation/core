@@ -271,9 +271,7 @@ function createServiceLazyModule(
 export default function bridgeServicePlugin(
   options: BrowserBridgeServiceOptions = {},
 ): ModuleFederationRuntimePlugin {
-  const resolvedSnapshots = new Map<string, ModuleInfo>();
   let configuredInstances: WeakSet<ModuleFederation> | undefined;
-  let reactPlugin: ReturnType<typeof serviceApp> | undefined;
   const setupInstance = (instance: ModuleFederation) => {
     configuredInstances ??= new WeakSet<ModuleFederation>();
     if (configuredInstances.has(instance)) return;
@@ -296,8 +294,7 @@ export default function bridgeServicePlugin(
     if (typeof options.ingressPath === 'string' && options.ingressPath) {
       registerBridgeServiceIngress(instance, options.ingressPath);
     }
-    reactPlugin ??= serviceApp(options);
-    attachReactRemotePlugin(instance, reactPlugin);
+    attachReactRemotePlugin(instance, serviceApp(options));
   };
   const loadRemoteSnapshot: ModuleFederationRuntimePlugin['loadRemoteSnapshot'] =
     (args) => {
@@ -305,9 +302,6 @@ export default function bridgeServicePlugin(
         args.remoteSnapshot,
         args.manifestJson,
       );
-      if (args.moduleInfo?.name && enriched) {
-        resolvedSnapshots.set(args.moduleInfo.name, enriched);
-      }
       return enriched === args.remoteSnapshot
         ? args
         : { ...args, remoteSnapshot: enriched };
@@ -367,7 +361,21 @@ export default function bridgeServicePlugin(
       // Intercept Service exposes via `loadEntry` / `getModuleFactory` so
       // `loadRemote(id)` resolves immediately from manifest metadata without
       // downloading `remoteEntry.js` or sync JS/CSS chunks ahead of Service POST.
+      const resolvedSnapshots = new Map<string, ModuleInfo>();
       const pendingExposes = new Map<string, string>();
+      const applyLoadRemoteSnapshot: ModuleFederationRuntimePlugin['loadRemoteSnapshot'] =
+        (args) => {
+          const enriched = enrichSnapshotFromManifest(
+            args.remoteSnapshot,
+            args.manifestJson,
+          );
+          if (args.moduleInfo?.name && enriched) {
+            resolvedSnapshots.set(args.moduleInfo.name, enriched);
+          }
+          return enriched === args.remoteSnapshot
+            ? args
+            : { ...args, remoteSnapshot: enriched };
+        };
       const lookupSnapshot = (remoteInfo: {
         name: string;
         version?: string;
@@ -378,7 +386,7 @@ export default function bridgeServicePlugin(
           ?.remoteSnapshot as ModuleInfo | undefined);
 
       return {
-        loadRemoteSnapshot,
+        loadRemoteSnapshot: applyLoadRemoteSnapshot,
         generatePreloadAssets,
         afterResolve(match) {
           if (match.remote?.name) {

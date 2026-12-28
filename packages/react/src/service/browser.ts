@@ -21,6 +21,9 @@ import { bridgeErrorFrame } from '../ssr-stream/protocol';
 const DEFAULT_PREFETCH_TTL_MS = 15_000;
 const MAX_PREFETCH_ENTRIES = 16;
 const EARLY_PREFETCH_GLOBAL_KEY = '__MF_BRIDGE_PREFETCH__';
+const INSTANCE_PREFETCH_STORE_SYMBOL = Symbol.for(
+  'module-federation/bridge-service-prefetch-store',
+);
 
 let sequence = 0;
 
@@ -143,6 +146,41 @@ export function createServicePrefetchStore(): ServicePrefetchStore {
       entries.clear();
     },
   };
+}
+
+type InstanceWithServicePrefetchStore = {
+  [INSTANCE_PREFETCH_STORE_SYMBOL]?: ServicePrefetchStore;
+};
+
+/**
+ * Retrieve (or lazily initialize) the browser-only Service prefetch store
+ * attached directly as a non-enumerable `Symbol.for(...)` slot on the
+ * `FederationHost` instance so `./service/plugin` and explicit `serviceApp()`
+ * share in-flight prefetches even across dual module copies (e.g. `earlyRuntime`)
+ * while naturally GC'ing with the instance.
+ */
+export function getInstanceServicePrefetchStore(
+  instance: object | null | undefined,
+): ServicePrefetchStore | undefined {
+  if (
+    typeof window === 'undefined' ||
+    !instance ||
+    typeof instance !== 'object'
+  ) {
+    return undefined;
+  }
+  const host = instance as InstanceWithServicePrefetchStore;
+  let store = host[INSTANCE_PREFETCH_STORE_SYMBOL];
+  if (!store) {
+    store = createServicePrefetchStore();
+    Object.defineProperty(host, INSTANCE_PREFETCH_STORE_SYMBOL, {
+      value: store,
+      enumerable: false,
+      configurable: true,
+      writable: true,
+    });
+  }
+  return store;
 }
 
 let defaultPrefetchStore: ServicePrefetchStore | undefined;

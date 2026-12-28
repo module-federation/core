@@ -1,4 +1,7 @@
-import type { ModuleFederationRuntimePlugin } from '@module-federation/enhanced/runtime';
+import type {
+  ModuleFederation,
+  ModuleFederationRuntimePlugin,
+} from '@module-federation/enhanced/runtime';
 import type { BridgeProviderInstance } from '../types';
 import { getServiceUrl } from '@module-federation/sdk';
 import { installBridgeProvenance } from '../remote/provenance';
@@ -89,7 +92,23 @@ export default function bridgeServicePlugin(
     | BridgeServicePluginOptions = {},
 ): ModuleFederationRuntimePlugin {
   const { services, defaults } = normalizePluginOptions(servicesOrOptions);
-  const modules = new Map<string, { default: () => BridgeProviderInstance }>();
+  type CachedServiceModule = { default: () => BridgeProviderInstance };
+  const hostModules = new WeakMap<
+    ModuleFederation,
+    Map<string, CachedServiceModule>
+  >();
+  let fallbackModules: Map<string, CachedServiceModule> | undefined;
+  const getModulesMap = (origin?: ModuleFederation) => {
+    if (!origin) {
+      return (fallbackModules ??= new Map<string, CachedServiceModule>());
+    }
+    let map = hostModules.get(origin);
+    if (!map) {
+      map = new Map<string, CachedServiceModule>();
+      hostModules.set(origin, map);
+    }
+    return map;
+  };
   const fnIds = new WeakMap<(...args: any[]) => any, number>();
   let nextFnId = 1;
   const getFnId = (fn: (...args: any[]) => any) => {
@@ -194,6 +213,7 @@ export default function bridgeServicePlugin(
         (_k, value) =>
           typeof value === 'function' ? `__fn_${getFnId(value)}` : value,
       );
+      const modules = getModulesMap(origin);
       let module = modules.get(key);
       if (!module) {
         module = {

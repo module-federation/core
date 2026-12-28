@@ -1,8 +1,10 @@
 import { getServiceUrl, type ModuleInfo } from '@module-federation/sdk';
+import type { ModuleFederation } from '@module-federation/enhanced/runtime';
 import type { ReactRemotePlugin } from '../remote/plugin-types';
 import {
   clearPrefetchedBridgeServices,
   createServicePrefetchStore,
+  getInstanceServicePrefetchStore,
   prefetchBridgeService,
   receiveBridgeService,
   type ServicePrefetchStore,
@@ -75,8 +77,26 @@ function findServiceMetadata(
 export function serviceApp(
   options?: ServiceAppPluginOptions,
 ): ReactRemotePlugin {
-  let store: ServicePrefetchStore | undefined;
-  const getStore = () => (store ??= createServicePrefetchStore());
+  let closureStore: ServicePrefetchStore | undefined;
+  let trackedHostStores: WeakSet<ServicePrefetchStore> | undefined;
+  let hostStoreRefs: Set<WeakRef<ServicePrefetchStore>> | undefined;
+  const resolveStore = (
+    instance?: ModuleFederation | null,
+  ): ServicePrefetchStore => {
+    const hostStore = getInstanceServicePrefetchStore(instance);
+    if (hostStore) {
+      if (typeof WeakRef === 'function') {
+        trackedHostStores ??= new WeakSet();
+        if (!trackedHostStores.has(hostStore)) {
+          trackedHostStores.add(hostStore);
+          hostStoreRefs ??= new Set();
+          hostStoreRefs.add(new WeakRef(hostStore));
+        }
+      }
+      return hostStore;
+    }
+    return (closureStore ??= createServicePrefetchStore());
+  };
   const override = options && Object.keys(options).length ? options : undefined;
 
   return {
@@ -130,13 +150,13 @@ export function serviceApp(
     },
 
     bridgeMount: {
-      receive({ element, instanceId, request, payload }) {
+      receive({ element, instanceId, instance, request, payload }) {
         return receiveBridgeService(
           element,
           instanceId,
           request,
           payload as BrowserServiceRequest,
-          getStore(),
+          resolveStore(instance),
         );
       },
       loadClient({ client, instance }) {
@@ -215,14 +235,24 @@ export function serviceApp(
             ...(context.props !== undefined ? { props: context.props } : {}),
           },
         },
-        getStore(),
+        resolveStore(context.instance),
       );
       return { handled: true, result: handle };
     },
 
     clearPrefetchCache(reason) {
-      if (store) {
-        clearPrefetchedBridgeServices(reason, store);
+      if (closureStore) {
+        clearPrefetchedBridgeServices(reason, closureStore);
+      }
+      if (hostStoreRefs) {
+        for (const ref of hostStoreRefs) {
+          const target = ref.deref();
+          if (target) {
+            clearPrefetchedBridgeServices(reason, target);
+          }
+        }
+        hostStoreRefs.clear();
+        trackedHostStores = undefined;
       }
     },
   };

@@ -325,8 +325,18 @@ export const RemoteAppWrapper = /* @__PURE__ */ forwardRef<
         operation: 'destroy',
         reason: 'unmount',
       };
-      instance?.bridgeHook?.lifecycle.beforeBridgeDestroy.emit(info, context);
       try {
+        try {
+          instance?.bridgeHook?.lifecycle.beforeBridgeDestroy.emit(
+            info,
+            context,
+          );
+        } catch (hookError) {
+          LoggerInstance.warn(
+            `Bridge '${moduleName}' beforeBridgeDestroy hook threw an error:`,
+            hookError,
+          );
+        }
         await target.destroy({ moduleName, dom: element });
       } finally {
         releaseClientScope();
@@ -457,6 +467,7 @@ export const RemoteAppWrapper = /* @__PURE__ */ forwardRef<
           receivedStream = bridgeMountHook.receive({
             element,
             instanceId,
+            instance,
             request: {
               moduleName,
               url: new URL(

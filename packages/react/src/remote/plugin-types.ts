@@ -50,6 +50,7 @@ export interface ReactRemoteBridgeMountHook {
   receive(params: {
     element: HTMLElement;
     instanceId: string;
+    instance?: ModuleFederation | null;
     request: Omit<BridgeSSRRequest, 'identifierPrefix' | 'instanceId'>;
     payload: unknown;
   }): ReactRemoteReceivedStream;

@@ -161,6 +161,22 @@ export type ReactRemoteBoundComponent<Props = Record<string, unknown>> =
     ) => Promise<unknown>;
   };
 
+/** Require `exportName` when the remote module type is known to omit `default`. */
+type ExportNameRequirement<
+  Source extends RemoteSource,
+  Export extends string,
+> = [Extract<'default', RemoteExportName<Source>>] extends [never]
+  ? { exportName: Export }
+  : { exportName?: Export };
+
+type ShorthandCreateReactRemoteArgs<
+  Source extends RemoteSource,
+  Export extends string,
+  Options extends CreateReactRemoteOptions<Source, Export>,
+> = [Extract<'default', RemoteExportName<Source>>] extends [never]
+  ? [options: Omit<Options, 'remote' | 'exportName'> & { exportName: Export }]
+  : [options?: Omit<Options, 'remote'>];
+
 /** Shared callable contract for Core and framework adapters. Supports both `(options)` and `(loader, options?)`. */
 export interface CreateReactRemote {
   <
@@ -168,7 +184,8 @@ export interface CreateReactRemote {
     Source extends RemoteSource = RemoteSource,
     Export extends RemoteExportName<Source> = DefaultRemoteExport<Source>,
   >(
-    options: CreateReactRemoteOptions<Source, Export>,
+    options: CreateReactRemoteOptions<Source, Export> &
+      ExportNameRequirement<Source, Export>,
   ): ReactRemoteBoundComponent<ConsumerProps<Props, Source, Export>>;
   <
     Props extends object = Record<string, unknown>,
@@ -176,7 +193,11 @@ export interface CreateReactRemote {
     Export extends RemoteExportName<Source> = DefaultRemoteExport<Source>,
   >(
     remote: Source,
-    options?: Omit<CreateReactRemoteOptions<Source, Export>, 'remote'>,
+    ...args: ShorthandCreateReactRemoteArgs<
+      Source,
+      Export,
+      CreateReactRemoteOptions<Source, Export>
+    >
   ): ReactRemoteBoundComponent<ConsumerProps<Props, Source, Export>>;
 }
 
@@ -187,6 +208,7 @@ export interface ReactRemoteComponent {
     Export extends RemoteExportName<Source> = DefaultRemoteExport<Source>,
   >(
     options: CreateReactRemoteOptions<Source, Export> &
+      ExportNameRequirement<Source, Export> &
       PropsField<ConsumerProps<NoInference<Props>, Source, Export>>,
   ): React.ReactElement | null;
 }
@@ -278,7 +300,8 @@ export interface FactoryCreateReactRemote {
     Source extends RemoteSource = RemoteSource,
     Export extends RemoteExportName<Source> = DefaultRemoteExport<Source>,
   >(
-    options: FactoryCreateReactRemoteOptions<Source, Export>,
+    options: FactoryCreateReactRemoteOptions<Source, Export> &
+      ExportNameRequirement<Source, Export>,
   ): ReactRemoteBoundComponent<ConsumerProps<Props, Source, Export>>;
   <
     Props extends object = Record<string, unknown>,
@@ -286,7 +309,11 @@ export interface FactoryCreateReactRemote {
     Export extends RemoteExportName<Source> = DefaultRemoteExport<Source>,
   >(
     remote: Source,
-    options?: Omit<FactoryCreateReactRemoteOptions<Source, Export>, 'remote'>,
+    ...args: ShorthandCreateReactRemoteArgs<
+      Source,
+      Export,
+      FactoryCreateReactRemoteOptions<Source, Export>
+    >
   ): ReactRemoteBoundComponent<ConsumerProps<Props, Source, Export>>;
 }
 

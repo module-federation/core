@@ -138,32 +138,79 @@ export function joinBasename(url: string, basename?: string): string {
  * Preserve the raw URL pathname segments matching a resolved `pathnameBase`.
  *
  * Routers often decode percent-encoded segments (`%23` -> `#`, `%2F` -> `/`)
- * inside route match metadata. Slicing the corresponding segment prefix from
- * the original raw pathname keeps `basename` aligned with `location.pathname`.
+ * inside route match metadata. Matching prefix boundaries segment-by-segment
+ * against the original raw pathname keeps `basename` aligned with
+ * `location.pathname` without swallowing trailing segments when a raw segment
+ * contains `%2F`.
  */
 export function sliceRawPathnameBase(
   rawRelPathname: string | undefined,
   matchedPathnameBase: string,
 ): string {
   if (!matchedPathnameBase || matchedPathnameBase === '/') return '/';
-  const baseSegs = matchedPathnameBase
-    .replace(/^\/+/, '')
-    .replace(/\/+$/, '')
-    .split('/');
-  if (!baseSegs.length || (baseSegs.length === 1 && baseSegs[0] === '')) {
-    return '/';
-  }
+  const rawTarget = matchedPathnameBase.startsWith('/')
+    ? matchedPathnameBase
+    : `/${matchedPathnameBase}`;
+  if (rawTarget === '/') return '/';
+
   if (typeof rawRelPathname === 'string' && rawRelPathname) {
-    const rawSegs = rawRelPathname.replace(/^\/+/, '').split('/');
-    const slicedSegs = rawSegs.slice(0, baseSegs.length);
-    if (slicedSegs.length === baseSegs.length && slicedSegs.every(Boolean)) {
-      const candidate = `/${slicedSegs.join('/')}`;
-      if (!/[?#\\]/.test(candidate)) {
-        return candidate;
+    const rawPathOnly = rawRelPathname.split(/[?#]/, 1)[0] || '/';
+    const strippedRaw = rawPathOnly.replace(/^\/+|\/+$/g, '');
+    if (strippedRaw) {
+      const rawSegs = strippedRaw.split('/');
+      const targets = [rawTarget];
+      if (rawTarget.length > 1 && rawTarget.endsWith('/')) {
+        const trimmedTarget = rawTarget.replace(/\/+$/, '');
+        if (trimmedTarget && trimmedTarget !== rawTarget) {
+          targets.push(trimmedTarget);
+        }
+      }
+
+      const findMatch = (target: string): string | undefined => {
+        const targetLower = target.toLowerCase();
+        const targetDecodedBySeg = `/${target
+          .replace(/^\/+/, '')
+          .split('/')
+          .map(safeDecodeURIComponent)
+          .join('/')}`;
+        const targetDecodedLower = targetDecodedBySeg.toLowerCase();
+
+        // Pass 1: exact raw or decoded segment-boundary match
+        for (let k = 1; k <= rawSegs.length; k += 1) {
+          const prefixSegs = rawSegs.slice(0, k);
+          const rawPrefix = `/${prefixSegs.join('/')}`;
+          if (/[?#\\]/.test(rawPrefix)) continue;
+          const decodedPrefix = `/${prefixSegs.map(safeDecodeURIComponent).join('/')}`;
+          if (rawPrefix === target || decodedPrefix === target) {
+            return rawPrefix;
+          }
+        }
+        // Pass 2: percent-case or case-insensitive route match
+        for (let k = 1; k <= rawSegs.length; k += 1) {
+          const prefixSegs = rawSegs.slice(0, k);
+          const rawPrefix = `/${prefixSegs.join('/')}`;
+          if (/[?#\\]/.test(rawPrefix)) continue;
+          const decodedPrefix = `/${prefixSegs.map(safeDecodeURIComponent).join('/')}`;
+          if (
+            rawPrefix.toLowerCase() === targetLower ||
+            decodedPrefix.toLowerCase() === targetLower ||
+            decodedPrefix === targetDecodedBySeg ||
+            decodedPrefix.toLowerCase() === targetDecodedLower
+          ) {
+            return rawPrefix;
+          }
+        }
+        return undefined;
+      };
+
+      for (const target of targets) {
+        const matched = findMatch(target);
+        if (matched !== undefined) return matched;
       }
     }
   }
-  return matchedPathnameBase
+  const fallback = rawTarget.replace(/\/+$/, '') || '/';
+  return fallback
     .replace(/\?/g, '%3F')
     .replace(/#/g, '%23')
     .replace(/\\/g, '%5C');
@@ -174,7 +221,7 @@ export function sliceRawPathnameBase(
  * and a wildcard splat parameter (e.g. React Router `useParams()['*']` for
  * `path="/shop/*"` or TanStack Router `useParams()._splat` for `path="/shop/$"`).
  *
- * Preserves percent-encoded segments in the returned mount prefix.
+ * Preserves percent-encoded segments (including `%2F`) in the returned mount prefix.
  */
 export function inferBasenameFromSplat(
   pathname: string,
@@ -184,27 +231,44 @@ export function inferBasenameFromSplat(
   const normalizedPath = normalizeBasename(
     pathOnly.startsWith('/') ? pathOnly : `/${pathOnly}`,
   );
-  if (splat === undefined) return normalizedPath;
-  const cleanSplat = splat.replace(/^\/+|\/+$/g, '');
-  if (!cleanSplat) return normalizedPath;
+  if (splat === undefined || splat === '') return normalizedPath;
 
   const pathSegs = normalizedPath
     .replace(/^\/+/, '')
     .split('/')
     .filter(Boolean);
-  const decodedSplat = safeDecodeURIComponent(cleanSplat);
+  if (!pathSegs.length) return normalizedPath;
 
-  for (let i = pathSegs.length - 1; i >= 0; i -= 1) {
-    const tailSegs = pathSegs.slice(i);
-    const tailRaw = tailSegs.join('/');
-    const tailDecoded = tailSegs.map(safeDecodeURIComponent).join('/');
-    if (
-      tailRaw === cleanSplat ||
-      tailDecoded === cleanSplat ||
-      safeDecodeURIComponent(tailRaw) === decodedSplat ||
-      tailDecoded === decodedSplat
-    ) {
-      return i === 0 ? '/' : `/${pathSegs.slice(0, i).join('/')}`;
+  const candidates: string[] = [];
+  const pushCandidate = (value: string) => {
+    if (value && !candidates.includes(value)) candidates.push(value);
+  };
+  pushCandidate(splat);
+  if (splat.length > 1 && splat.endsWith('/')) {
+    pushCandidate(splat.slice(0, -1));
+  }
+  if (splat.length > 1 && splat.startsWith('/')) {
+    pushCandidate(splat.slice(1));
+  }
+  const trimmed = splat.replace(/^\/+|\/+$/g, '');
+  if (trimmed) pushCandidate(trimmed);
+
+  for (const candidate of candidates) {
+    const candidateDecodedBySeg = candidate
+      .split('/')
+      .map(safeDecodeURIComponent)
+      .join('/');
+    for (let i = pathSegs.length - 1; i >= 0; i -= 1) {
+      const tailSegs = pathSegs.slice(i);
+      const tailRaw = tailSegs.join('/');
+      const tailDecoded = tailSegs.map(safeDecodeURIComponent).join('/');
+      if (
+        tailRaw === candidate ||
+        tailDecoded === candidate ||
+        tailDecoded === candidateDecodedBySeg
+      ) {
+        return i === 0 ? '/' : `/${pathSegs.slice(0, i).join('/')}`;
+      }
     }
   }
 

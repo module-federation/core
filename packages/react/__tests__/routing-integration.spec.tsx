@@ -68,7 +68,13 @@ describe('@module-federation/react universal routing primitives', () => {
     expect(joinBasename('/items', '/')).toBe('/items');
 
     expect(sliceRawPathnameBase('/shop/a%2Fb/details', '/shop/a/b')).toBe(
-      '/shop/a%2Fb/details',
+      '/shop/a%2Fb',
+    );
+    expect(sliceRawPathnameBase('/shop/a%2Fb/details', '/shop/a%2Fb')).toBe(
+      '/shop/a%2Fb',
+    );
+    expect(sliceRawPathnameBase('/shop/%2F/details', '/shop//')).toBe(
+      '/shop/%2F',
     );
     expect(sliceRawPathnameBase('/org/my%20team/shop', '/org/my team')).toBe(
       '/org/my%20team',
@@ -85,6 +91,14 @@ describe('@module-federation/react universal routing primitives', () => {
       inferBasenameFromSplat('/shop/items/a%20b/view', 'items/a b/view'),
     ).toBe('/shop');
     expect(inferBasenameFromSplat('/shop/a%2Fb', 'a/b')).toBe('/shop');
+    expect(inferBasenameFromSplat('/shop/a%2Fb/details', 'details')).toBe(
+      '/shop/a%2Fb',
+    );
+    expect(inferBasenameFromSplat('/shop/%2F', '/')).toBe('/shop');
+    expect(inferBasenameFromSplat('/shop/%2F/details', '//details')).toBe(
+      '/shop',
+    );
+    expect(inferBasenameFromSplat('/shop/', '/')).toBe('/shop');
     expect(inferBasenameFromSplat('/products/42', 'products/42')).toBe('/');
     expect(inferBasenameFromSplat('/app/shop/cart?tab=1', 'cart')).toBe(
       '/app/shop',
@@ -619,5 +633,80 @@ describe('4 integration modes: plain component, bare React+React Router, TanStac
     expect(res.protocol).toBe('module-federation/bridge-ssr/producer/v1');
     expect(observedSSR).toBe(true);
     expect(observedRelative).toBe('/items/9?view=full');
+  });
+
+  it('keeps plain remote React components at zero router subscriptions and preserves state across basename/route changes', async () => {
+    const subscribeSpy = rs.fn(() => () => {});
+    const useHostRouterSpy = rs.fn();
+    let mountCount = 0;
+
+    function StatefulPlainCard({ label }: { label: string }) {
+      const [clicks, setClicks] = React.useState(0);
+      useEffect(() => {
+        mountCount += 1;
+      }, []);
+      return (
+        <button
+          data-testid="plain-counter"
+          onClick={() => setClicks((c) => c + 1)}
+        >
+          {label}:{clicks}
+        </button>
+      );
+    }
+
+    const plainRt = remoteRuntime({ default: StatefulPlainCard });
+    const routerWithSubscribe = {
+      location: { pathname: '/shop/a', search: '', hash: '' },
+      navigate: rs.fn(),
+      subscribe: subscribeSpy,
+    };
+
+    // 1. Direct createReactRemote with explicit router.subscribe
+    const DirectPlain = createReactRemote<{ label: string }>(
+      () => plainRt.remote(),
+      {
+        instance: plainRt.instance,
+        router: routerWithSubscribe,
+      },
+    );
+    const directView = render(<DirectPlain label="direct" />);
+    const directBtn = await directView.findByTestId('plain-counter');
+    fireEvent.click(directBtn);
+    expect(directBtn).toHaveTextContent('direct:1');
+    expect(subscribeSpy).not.toHaveBeenCalled();
+    expect(mountCount).toBe(1);
+    directView.unmount();
+
+    // 2. Factory createReactRemote with useHostRouter + changing basename
+    mountCount = 0;
+    let currentBase = '/shop/100';
+    const { createReactRemote: createFactoryRemote } = createReactRemoteFactory(
+      {
+        getInstance: () => plainRt.instance,
+        useHostRouter: () => {
+          useHostRouterSpy();
+          return {
+            basename: currentBase,
+            router: routerWithSubscribe,
+          };
+        },
+      },
+    );
+    const FactoryPlain = createFactoryRemote<{ label: string }>(() =>
+      plainRt.remote(),
+    );
+    const factoryView = render(<FactoryPlain label="v1" />);
+    const factoryBtn = await factoryView.findByTestId('plain-counter');
+    fireEvent.click(factoryBtn);
+    expect(factoryBtn).toHaveTextContent('v1:1');
+
+    currentBase = '/shop/200';
+    factoryView.rerender(<FactoryPlain label="v2" />);
+    expect(factoryView.getByTestId('plain-counter')).toHaveTextContent('v2:1');
+    expect(mountCount).toBe(1);
+    expect(subscribeSpy).not.toHaveBeenCalled();
+    expect(useHostRouterSpy).not.toHaveBeenCalled();
+    factoryView.unmount();
   });
 });

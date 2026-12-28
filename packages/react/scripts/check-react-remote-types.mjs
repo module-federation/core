@@ -110,6 +110,7 @@ import bridgePlugin from '@module-federation/react/plugin';
 import { createBridgeRscServerComponent } from '@module-federation/react/rsc-server';
 import { createBridgeRscClientComponent } from '@module-federation/react/rsc-client';
 import Shop, * as namespace from './remote.js';
+import * as namedOnly from './named-only.js';
 
 bridgePlugin();
 prefetchPlugin();
@@ -213,6 +214,33 @@ const checkHost = (
   </BridgeRouterProvider>
 );
 
+const NamedOnlyOptions = createReactRemote({
+  remote: () => Promise.resolve(namedOnly),
+  exportName: 'Badge',
+});
+const NamedOnlyShorthand = createReactRemote(
+  () => Promise.resolve(namedOnly),
+  { exportName: 'Badge' },
+);
+const NamedOnlyFactory = factory.createReactRemote({
+  remote: () => Promise.resolve(namedOnly),
+  exportName: 'Badge',
+});
+const NamedOnlyPlain: React.ComponentType<{ text: string }> = NamedOnlyOptions;
+const NamedOnlyShorthandPlain: React.ComponentType<{ text: string }> =
+  NamedOnlyShorthand;
+const NamedOnlyFactoryPlain: React.ComponentType<{ text: string }> =
+  NamedOnlyFactory;
+
+// @ts-expect-error named-only remote module without default export requires exportName
+const badNamedOnlyOptions = createReactRemote({ remote: () => Promise.resolve(namedOnly) });
+// @ts-expect-error named-only remote module without default export requires exportName in shorthand form
+const badNamedOnlyShorthand = createReactRemote(() => Promise.resolve(namedOnly));
+// @ts-expect-error named-only remote module without default export requires exportName in factory
+const badNamedOnlyFactory = factory.createReactRemote({ remote: () => Promise.resolve(namedOnly) });
+// @ts-expect-error named-only remote module without default export requires exportName in ReactRemote
+const badNamedOnlyElement = React.createElement(ReactRemote, { remote: () => Promise.resolve(namedOnly), props: { text: 'missing-export' } });
+
 // @ts-expect-error missing required prop count
 const badDirect = React.createElement(DirectOptions, {});
 // @ts-expect-error missing required prop count on shorthand
@@ -239,6 +267,13 @@ void [
   badDirect,
   badShorthand,
   badNamed,
+  NamedOnlyPlain,
+  NamedOnlyShorthandPlain,
+  NamedOnlyFactoryPlain,
+  badNamedOnlyOptions,
+  badNamedOnlyShorthand,
+  badNamedOnlyFactory,
+  badNamedOnlyElement,
   useHostBridgeRouter,
   connectBridgeRouter,
   prefetchBridgeService,
@@ -276,6 +311,12 @@ export declare const Card: React.FC<{ label: string }>;
 export default Shop;
 `,
   );
+  writeFileSync(
+    join(fixture, 'named-only.d.ts'),
+    `import type * as React from 'react';
+export declare const Badge: React.FC<{ text: string }>;
+`,
+  );
   writeFileSync(join(fixture, 'index.tsx'), source);
 
   const configs = [
@@ -310,7 +351,7 @@ export default Shop;
             esModuleInterop: true,
             ...cfg.compilerOptions,
           },
-          include: ['index.tsx', 'remote.d.ts'],
+          include: ['index.tsx', 'remote.d.ts', 'named-only.d.ts'],
         },
         null,
         2,

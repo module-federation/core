@@ -249,6 +249,7 @@ describe('prefetch', () => {
         const received = svcPlugin.bridgeMount!.receive({
           element: el,
           instanceId: 'mount-1',
+          instance: mockInstance,
           request: {
             moduleName: resolved.moduleName,
             url: targetUrl,
@@ -387,6 +388,7 @@ describe('prefetch', () => {
         const received = svcPlugin.bridgeMount!.receive({
           element: el,
           instanceId: 'mount-early',
+          instance: mockInstance,
           request: {
             moduleName: resolved.moduleName,
             url: targetUrl,

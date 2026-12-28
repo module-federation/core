@@ -7,6 +7,7 @@ import {
   createReactRemote,
   createReactRemoteFactory,
 } from '../src';
+import { prefetch } from '../src/prefetch';
 import { serviceApp } from '../src/service';
 import bridgeServicePlugin from '../src/service/runtime-plugin';
 import { BRIDGE_PRODUCER_PROTOCOL } from '../src/service/protocol';
@@ -287,5 +288,185 @@ describe('pure-memory serviceApp() & unified Component+Bridge kernel', () => {
     expect(attached[0].name).toBe('service-app');
     expect(typeof attached[0].resolveMount).toBe('function');
     expect(typeof attached[0].prefetch).toBe('function');
+  });
+
+  it('shares in-flight FederationHost slot prefetch between ./service/plugin and explicit serviceApp(localOpts), consumes once, and isolates distinct hosts', async () => {
+    let releaseFirstFetch!: () => void;
+    const firstFetchGate = new Promise<void>((resolve) => {
+      releaseFirstFetch = resolve;
+    });
+    let fetchCount = 0;
+    const fetchSpy = rs.fn(async (_url: string, init?: RequestInit) => {
+      fetchCount += 1;
+      const seq = fetchCount;
+      const body = JSON.parse(String(init?.body || '{}'));
+      if (seq === 1) {
+        await firstFetchGate;
+      }
+      return makeServiceResponse(
+        `req-${seq}:${String(body.request.props.label ?? '')}`,
+        body.request.identifierPrefix,
+      );
+    });
+
+    let rootA1: Root | undefined;
+    const providerA1: BridgeProviderInstance = {
+      hydrate: rs.fn((info) => {
+        rootA1 = hydrateRoot(
+          info.dom,
+          <button>req-1:{String(info.label)}</button>,
+        );
+      }),
+      render: rs.fn(),
+      destroy: rs.fn(() => rootA1?.unmount()),
+    };
+    let rootA2: Root | undefined;
+    const providerA2: BridgeProviderInstance = {
+      hydrate: rs.fn((info) => {
+        rootA2 = hydrateRoot(
+          info.dom,
+          <button>req-3:{String(info.label)}</button>,
+        );
+      }),
+      render: rs.fn(),
+      destroy: rs.fn(() => rootA2?.unmount()),
+    };
+    let rootB: Root | undefined;
+    const providerB: BridgeProviderInstance = {
+      hydrate: rs.fn((info) => {
+        rootB = hydrateRoot(
+          info.dom,
+          <button>req-2:{String(info.label)}</button>,
+        );
+      }),
+      render: rs.fn(),
+      destroy: rs.fn(() => rootB?.unmount()),
+    };
+
+    const rtA = remoteRuntime({ default: () => providerA1 }, 'bridge', true);
+    const rtB = remoteRuntime({ default: () => providerB }, 'bridge', true);
+    for (const rt of [rtA, rtB]) {
+      rt.instance.snapshotHandler = {
+        loadRemoteSnapshotInfo: rs.fn(async () => ({
+          remoteSnapshot: {
+            modules: [
+              { modulePath: './Card', render: 'bridge', servicePath: 'render' },
+            ],
+          },
+          globalSnapshot: {},
+        })),
+      } as any;
+    }
+
+    // Attach the SAME bridgeServicePlugin() instance to TWO different FederationHosts
+    const sharedRuntimePlugin = bridgeServicePlugin({
+      ingressPath: '/_modern/mf/service',
+      fetch: fetchSpy as unknown as typeof fetch,
+    });
+    sharedRuntimePlugin.init?.({ origin: rtA.instance } as any);
+    sharedRuntimePlugin.init?.({ origin: rtB.instance } as any);
+
+    // 1. Start an IN-FLIGHT prefetch on rtA via ./service/plugin + prefetch({ id, instance })
+    const prefetchHandle = await prefetch({
+      id: 'shop/Card',
+      instance: rtA.instance,
+      basename: '/shop',
+      props: { label: 'rain' },
+    });
+    expect(prefetchHandle).toBeDefined();
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+
+    // 2. Mount component on rtA with EXPLICIT plugins: [serviceApp(localOpts)]
+    //    (timeoutMs override only; must claim the same in-flight request from rtA's slot!)
+    rs.mocked(loadServiceClient).mockResolvedValueOnce({
+      factory: () => providerA1,
+      release: rs.fn(),
+    });
+    const localPluginA = serviceApp({ timeoutMs: 8000 });
+    const AppA = createReactRemote<{ label: string }>(() => rtA.remote(), {
+      instance: rtA.instance,
+      basename: '/shop',
+      plugins: [localPluginA],
+    });
+    const viewA1 = render(<AppA label="rain" />);
+    // Still 1 upstream fetch while the in-flight request is claimed
+    await waitFor(() => expect(fetchSpy).toHaveBeenCalledTimes(1));
+
+    // Release the in-flight fetch and confirm rtA hydrates from that single request
+    releaseFirstFetch();
+    await waitFor(() => expect(providerA1.hydrate).toHaveBeenCalledTimes(1));
+    expect(viewA1.container.querySelector('button')?.textContent).toBe(
+      'req-1:rain',
+    );
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+
+    // 3. Mounting on a DIFFERENT FederationHost (rtB) must NOT share rtA's slot
+    rs.mocked(loadServiceClient).mockResolvedValueOnce({
+      factory: () => providerB,
+      release: rs.fn(),
+    });
+    const AppB = createReactRemote<{ label: string }>(() => rtB.remote(), {
+      instance: rtB.instance,
+      basename: '/shop',
+      plugins: [serviceApp({ timeoutMs: 8000 })],
+    });
+    const viewB = render(<AppB label="rain" />);
+    await waitFor(() => expect(providerB.hydrate).toHaveBeenCalledTimes(1));
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
+    expect(viewB.container.querySelector('button')?.textContent).toBe(
+      'req-2:rain',
+    );
+
+    // 4. Consume-once: a second mount on rtA triggers a fresh upstream fetch
+    await act(async () => viewA1.unmount());
+    rs.mocked(loadServiceClient).mockResolvedValueOnce({
+      factory: () => providerA2,
+      release: rs.fn(),
+    });
+    const viewA2 = render(<AppA label="rain" />);
+    await waitFor(() => expect(providerA2.hydrate).toHaveBeenCalledTimes(1));
+    expect(fetchSpy).toHaveBeenCalledTimes(3);
+
+    await act(async () => {
+      viewA2.unmount();
+      viewB.unmount();
+    });
+    localPluginA.clearPrefetchCache?.();
+  });
+
+  it('still calls provider.destroy() and releases client scope when beforeBridgeDestroy throws synchronously', async () => {
+    const warnSpy = rs.spyOn(console, 'warn').mockImplementation(() => {});
+    const destroySpy = rs.fn();
+    const provider: BridgeProviderInstance = {
+      render: rs.fn((info) => {
+        info.dom.textContent = 'mounted-bridge';
+      }),
+      destroy: destroySpy,
+    };
+    const rt = remoteRuntime({ default: () => provider }, 'bridge');
+    const throwingBeforeDestroy = rs.fn(() => {
+      throw new Error('beforeBridgeDestroy boom');
+    });
+    const afterDestroy = rs.fn();
+    (rt.instance as any).bridgeHook = {
+      lifecycle: {
+        beforeBridgeRender: { emit: rs.fn() },
+        afterBridgeRender: { emit: rs.fn() },
+        beforeBridgeDestroy: { emit: throwingBeforeDestroy },
+        afterBridgeDestroy: { emit: afterDestroy },
+      },
+    };
+
+    const RemoteApp = createReactRemote(() => rt.remote(), {
+      instance: rt.instance,
+    });
+    const view = render(<RemoteApp />);
+    await screen.findByText('mounted-bridge');
+
+    await act(async () => view.unmount());
+    await waitFor(() => expect(destroySpy).toHaveBeenCalledTimes(1));
+    expect(throwingBeforeDestroy).toHaveBeenCalledTimes(1);
+    expect(afterDestroy).toHaveBeenCalledTimes(1);
+    warnSpy.mockRestore();
   });
 });
