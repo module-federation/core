@@ -15,12 +15,12 @@ function buildMinifiedBootstrapSource(): string {
     path.resolve(__dirname, 'src/ssr-stream/bootstrap.ts'),
     'utf8',
   );
-  const withoutExports = raw.replace(
-    /\bexport\s+function\s+bridgeStreamBootstrap\b/,
-    'function bridgeStreamBootstrap',
-  );
+  const withoutModuleSyntax = raw
+    .replace(/^import\s+type\s+[\s\S]*?;\s*/gm, '')
+    .replace(/\bexport\s+(?=(?:interface|type|function)\b)/g, '');
   const code = swc
-    .transformSync(withoutExports, {
+    .transformSync(withoutModuleSyntax, {
+      isModule: false,
       jsc: {
         parser: { syntax: 'typescript' },
         target: 'es2020',
@@ -39,6 +39,9 @@ function buildMinifiedBootstrapSource(): string {
       'Failed to pre-minify bridgeStreamBootstrap for SSR inline.',
     );
   }
+  // Verify the pre-minified bootstrap parses cleanly as a classic inline script expression
+  // (no stray ESM `export{}` tokens from stripped TypeScript exports).
+  new Function(`return (${code});`);
   return code;
 }
 

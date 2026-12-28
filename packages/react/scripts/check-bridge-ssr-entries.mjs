@@ -121,6 +121,17 @@ async function runProbe({
     'Producer completion helper was not isolated',
   );
   assert.match(html, /"type":"done"/);
+  const scripts = [
+    ...html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/g),
+  ].map((m) => m[1]);
+  assert(
+    scripts.length > 0,
+    `${label} emitted no inline bootstrap/transport scripts`,
+  );
+  for (const script of scripts) {
+    // Every emitted inline classic <script> must parse cleanly in non-module script mode.
+    new Function(script);
+  }
 }
 
 for (const mode of modes) {
