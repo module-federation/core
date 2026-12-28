@@ -10,7 +10,7 @@ let sequence = 0;
 function fixture(modules: Record<string, unknown>) {
   const name = `loaded_info_${++sequence}`;
   let version = 'v1';
-  const afterResolve = jest.fn((args) => ({
+  const afterResolve = rs.fn((args) => ({
     ...args,
     remoteSnapshot: {
       version,
@@ -210,10 +210,10 @@ describe('loaded remote provenance', () => {
   );
 
   it('does not evaluate arbitrary getters or replace a module with a failing default getter', async () => {
-    const named = jest.fn(() => {
+    const named = rs.fn(() => {
       throw new Error('named getter');
     });
-    const defaultGetter = jest.fn(() => {
+    const defaultGetter = rs.fn(() => {
       throw new Error('default getter');
     });
     const raw = Object.freeze(
@@ -261,7 +261,7 @@ describe('loaded remote provenance', () => {
       const raw = { default: Original };
       const decorated = Object.freeze({ default: Decorated });
       const { instance, afterResolve } = fixture({ './Card': raw });
-      const finalFactory = jest.fn(function (
+      const finalFactory = rs.fn(function (
         this: { tag: string },
         argument: string,
       ) {
@@ -322,7 +322,7 @@ describe('loaded remote provenance', () => {
     'returns a synchronous namespace with a business then export unchanged (spoofed tag: %s)',
     async (spoofedTag) => {
       const Component = () => null;
-      const then = jest.fn();
+      const then = rs.fn();
       const raw = Object.freeze({
         default: Component,
         then,
@@ -344,17 +344,12 @@ describe('loaded remote provenance', () => {
   );
 
   it('shares provenance across distinct isolated module copies via public APIs and clears on dispose', async () => {
-    let copyA!: typeof import('../src/remote/provenance');
-    let copyB!: typeof import('../src/remote/provenance');
-    let servicePluginCopyA!: typeof import('../src/service/runtime-plugin.node').default;
-    jest.isolateModules(() => {
-      copyA = require('../src/remote/provenance');
-      servicePluginCopyA =
-        require('../src/service/runtime-plugin.node').default;
-    });
-    jest.isolateModules(() => {
-      copyB = require('../src/remote/provenance');
-    });
+    rs.resetModules();
+    const copyA = await import('../src/remote/provenance');
+    const { default: servicePluginCopyA } =
+      await import('../src/service/runtime-plugin.node');
+    rs.resetModules();
+    const copyB = await import('../src/remote/provenance');
     expect(copyA).not.toBe(copyB);
     expect(copyA.getBridgeLoadedRemoteInfo).not.toBe(
       copyB.getBridgeLoadedRemoteInfo,

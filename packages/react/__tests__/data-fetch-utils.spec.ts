@@ -14,7 +14,7 @@ const setDataFetchItem = (
   dataFetchFn: DataFetch<unknown>,
   dataPromise?: Promise<unknown>,
 ) => {
-  const getDataFetchFn = jest.fn().mockResolvedValue(dataFetchFn);
+  const getDataFetchFn = rs.fn().mockResolvedValue(dataFetchFn);
   globalThis.__MF_DATA_FETCH_MAP__ = {
     [dataFetchId]: [
       [
@@ -41,7 +41,7 @@ describe('data fetch result lifecycle', () => {
   });
 
   it('consumes injected data once without clearing the DataLoader function', async () => {
-    const dataFetchFn = jest.fn().mockResolvedValue('fresh data');
+    const dataFetchFn = rs.fn().mockResolvedValue('fresh data');
     const dataFetchFnPromise = Promise.resolve(dataFetchFn);
     const injectedDataPromise = Promise.resolve('injected data');
     setDataFetchItem(dataFetchFn, injectedDataPromise);
@@ -65,7 +65,7 @@ describe('data fetch result lifecycle', () => {
   });
 
   it('keeps explicit DataLoader cache entries after resetting transport data', async () => {
-    const request = jest.fn().mockResolvedValue('cached data');
+    const request = rs.fn().mockResolvedValue('cached data');
     const cachedDataFetch = cache(request);
     setDataFetchItem(cachedDataFetch);
 
@@ -95,7 +95,7 @@ describe('data fetch result lifecycle', () => {
     expect(keyB).toBe('remote/Card.data:host:1.0.0:{"id":"b"}');
     expect(keyA).not.toBe(keyB);
 
-    const fn = jest.fn(async (params: { id?: string }) => `res:${params.id}`);
+    const fn = rs.fn(async (params: { id?: string }) => `res:${params.id}`);
     globalThis.__MF_DATA_FETCH_MAP__ = {
       [baseKey]: [
         [async () => fn, MF_DATA_FETCH_TYPE.FETCH_CLIENT, Promise.resolve(fn)],

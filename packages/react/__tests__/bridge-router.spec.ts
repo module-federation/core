@@ -29,8 +29,8 @@ function fixture(initial?: Partial<BridgeRouterSnapshot>) {
   const routerListeners = new Set<() => void>();
   const hostListeners = new Set<() => void>();
   const navigation = {
-    getLocation: jest.fn(() => hostLocation),
-    subscribe: jest.fn((listener: () => void) => {
+    getLocation: rs.fn(() => hostLocation),
+    subscribe: rs.fn((listener: () => void) => {
       hostListeners.add(listener);
       return () => hostListeners.delete(listener);
     }),
@@ -39,17 +39,17 @@ function fixture(initial?: Partial<BridgeRouterSnapshot>) {
     for (const listener of routerListeners) listener();
   };
   const adapter: BridgeRouterAdapter = {
-    getSnapshot: jest.fn(() => snapshot),
-    subscribe: jest.fn((listener) => {
+    getSnapshot: rs.fn(() => snapshot),
+    subscribe: rs.fn((listener) => {
       routerListeners.add(listener);
       return () => routerListeners.delete(listener);
     }),
-    getHistoryLocation: jest.fn(() => history),
-    syncFromHistory: jest.fn(() => {
+    getHistoryLocation: rs.fn(() => history),
+    syncFromHistory: rs.fn(() => {
       snapshot = { ...snapshot, pendingLocation: { ...history } };
       publishRouter();
     }),
-    notifyPeers: jest.fn(publishRouter),
+    notifyPeers: rs.fn(publishRouter),
   };
   return {
     adapter,
@@ -75,7 +75,7 @@ function fixture(initial?: Partial<BridgeRouterSnapshot>) {
 describe('shared Bridge Router connector', () => {
   it('attaches without synchronously reading or notifying a Router', async () => {
     const value = fixture();
-    const connector = createBridgeRouterConnector({ onError: jest.fn() });
+    const connector = createBridgeRouterConnector({ onError: rs.fn() });
     connector.attach(value.adapter);
     expect(value.adapter.getSnapshot).not.toHaveBeenCalled();
     expect(value.adapter.notifyPeers).not.toHaveBeenCalled();
@@ -92,7 +92,7 @@ describe('shared Bridge Router connector', () => {
       if (host === 'stale') value.hostMove('/inventory/start');
       const connector = createBridgeRouterConnector({
         navigation: host === 'none' ? undefined : value.navigation,
-        onError: jest.fn(),
+        onError: rs.fn(),
       });
       connector.attach(value.adapter);
       await tick();
@@ -113,7 +113,7 @@ describe('shared Bridge Router connector', () => {
       });
       const connector = createBridgeRouterConnector({
         navigation: value.navigation,
-        onError: jest.fn(),
+        onError: rs.fn(),
       });
       connector.attach(value.adapter);
       await tick();
@@ -125,7 +125,7 @@ describe('shared Bridge Router connector', () => {
 
   it('notifies peers once for a completed push or same-URL replace', async () => {
     const value = fixture();
-    const connector = createBridgeRouterConnector({ onError: jest.fn() });
+    const connector = createBridgeRouterConnector({ onError: rs.fn() });
     connector.attach(value.adapter);
     await tick();
     for (const action of ['PUSH', 'REPLACE'] as const) {
@@ -145,7 +145,7 @@ describe('shared Bridge Router connector', () => {
       const value = fixture();
       const connector = createBridgeRouterConnector({
         navigation: host === 'none' ? undefined : value.navigation,
-        onError: jest.fn(),
+        onError: rs.fn(),
       });
       connector.attach(value.adapter);
       await tick();
@@ -172,7 +172,7 @@ describe('shared Bridge Router connector', () => {
     const value = fixture();
     const connector = createBridgeRouterConnector({
       navigation: value.navigation,
-      onError: jest.fn(),
+      onError: rs.fn(),
     });
     connector.attach(value.adapter);
     await tick();
@@ -194,7 +194,7 @@ describe('shared Bridge Router connector', () => {
       const value = fixture();
       const connector = createBridgeRouterConnector({
         navigation: value.navigation,
-        onError: jest.fn(),
+        onError: rs.fn(),
       });
       connector.attach(value.adapter);
       await tick();
@@ -213,7 +213,7 @@ describe('shared Bridge Router connector', () => {
 
   it('resumes history synchronization when a consumed navigation becomes idle elsewhere', async () => {
     const value = fixture();
-    const connector = createBridgeRouterConnector({ onError: jest.fn() });
+    const connector = createBridgeRouterConnector({ onError: rs.fn() });
     connector.attach(value.adapter);
     await tick();
     const back = { url: '/inventory/previous', key: 'previous' };
@@ -231,7 +231,7 @@ describe('shared Bridge Router connector', () => {
 
   it('does not carry a consumed history entry into a replacement Router adapter', async () => {
     const previous = fixture();
-    const connector = createBridgeRouterConnector({ onError: jest.fn() });
+    const connector = createBridgeRouterConnector({ onError: rs.fn() });
     connector.attach(previous.adapter);
     await tick();
 
@@ -252,7 +252,7 @@ describe('shared Bridge Router connector', () => {
     const value = fixture();
     const connector = createBridgeRouterConnector({
       navigation: value.navigation,
-      onError: jest.fn(),
+      onError: rs.fn(),
     });
     connector.attach(value.adapter);
     await tick();
@@ -271,7 +271,7 @@ describe('shared Bridge Router connector', () => {
     const value = fixture();
     const connector = createBridgeRouterConnector({
       navigation: value.navigation,
-      onError: jest.fn(),
+      onError: rs.fn(),
     });
     connector.attach(value.adapter);
     await tick();
@@ -289,11 +289,11 @@ describe('shared Bridge Router connector', () => {
     const value = fixture();
     const connector = createBridgeRouterConnector({
       navigation: value.navigation,
-      onError: jest.fn(),
+      onError: rs.fn(),
     });
     connector.attach(value.adapter);
     await tick();
-    const reads = jest.mocked(value.adapter.getSnapshot).mock.calls.length;
+    const reads = rs.mocked(value.adapter.getSnapshot).mock.calls.length;
     connector.setNavigation(value.navigation);
     await tick();
     expect(value.adapter.getSnapshot).toHaveBeenCalledTimes(reads);
@@ -312,13 +312,13 @@ describe('shared Bridge Router connector', () => {
     });
     const oldConnection = createBridgeRouterConnector({
       navigation: previous.navigation,
-      onError: jest.fn(),
+      onError: rs.fn(),
     });
     oldConnection.attach(previous.adapter);
     oldConnection.dispose();
     const connection = createBridgeRouterConnector({
       navigation: next.navigation,
-      onError: jest.fn(),
+      onError: rs.fn(),
     });
     connection.attach(next.adapter);
     await tick();
@@ -336,7 +336,7 @@ describe('shared Bridge Router connector', () => {
     const value = fixture();
     const connector = createBridgeRouterConnector({
       navigation: value.navigation,
-      onError: jest.fn(),
+      onError: rs.fn(),
     });
     connector.attach(value.adapter);
     await tick();
@@ -356,7 +356,7 @@ describe('shared Bridge Router connector', () => {
     const next = fixture();
     const connector = createBridgeRouterConnector({
       navigation: value.navigation,
-      onError: jest.fn(),
+      onError: rs.fn(),
     });
     connector.attach(value.adapter);
     await tick();
@@ -380,11 +380,11 @@ describe('shared Bridge Router connector', () => {
     const second = fixture({ action: 'PUSH' });
     const a = createBridgeRouterConnector({
       navigation: first.navigation,
-      onError: jest.fn(),
+      onError: rs.fn(),
     });
     const b = createBridgeRouterConnector({
       navigation: second.navigation,
-      onError: jest.fn(),
+      onError: rs.fn(),
     });
     a.attach(first.adapter);
     b.attach(second.adapter);
@@ -401,7 +401,7 @@ describe('shared Bridge Router connector', () => {
   it('replaces the Router subscription and uses only the latest snapshot', async () => {
     const first = fixture({ action: 'PUSH' });
     const second = fixture({ action: 'REPLACE' });
-    const connector = createBridgeRouterConnector({ onError: jest.fn() });
+    const connector = createBridgeRouterConnector({ onError: rs.fn() });
     connector.attach(first.adapter);
     connector.attach(second.adapter);
     await tick();
@@ -417,7 +417,7 @@ describe('shared Bridge Router connector', () => {
     value.navigation.getLocation.mockImplementation(() => {
       throw error;
     });
-    const onError = jest.fn();
+    const onError = rs.fn();
     const connector = createBridgeRouterConnector({
       navigation: value.navigation,
       onError,
@@ -447,8 +447,8 @@ function redirectFixture(variant: (typeof redirectVariants)[number]) {
       : `${window.location.pathname}${window.location.search}${window.location.hash}`;
   window.history.replaceState({ idx: 0 }, '', href('/start'));
   const pending: { signal: AbortSignal; resolve: () => void }[] = [];
-  const start = jest.fn(() => redirect('/detail?from=redirect#summary'));
-  const detail = jest.fn(({ request }: { request: Request }) => {
+  const start = rs.fn(() => redirect('/detail?from=redirect#summary'));
+  const detail = rs.fn(({ request }: { request: Request }) => {
     if (!new URL(request.url).searchParams.has('from')) return null;
     return new Promise<null>((resolve) => {
       pending.push({ signal: request.signal, resolve: () => resolve(null) });
@@ -463,10 +463,10 @@ function redirectFixture(variant: (typeof redirectVariants)[number]) {
     { window, hydrationData: { loaderData: { start: null } } },
   );
   const hostListeners = new Set<() => void>();
-  const onError = jest.fn();
-  const notifyPeers = jest.fn();
+  const onError = rs.fn();
+  const notifyPeers = rs.fn();
   let connector!: BridgeRouterConnector;
-  const syncFromHistory = jest.fn(() => {
+  const syncFromHistory = rs.fn(() => {
     if (syncFromHistory.mock.calls.length === 5) {
       connector.dispose();
       return;

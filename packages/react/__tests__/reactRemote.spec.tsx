@@ -1,3 +1,4 @@
+import type { Mock } from '@rstest/core';
 import React, { StrictMode, createContext, useContext } from 'react';
 import {
   act,
@@ -51,7 +52,7 @@ describe('unified React remote consumption', () => {
       expect(container.textContent).toBe('connecting');
       expect(loadRemote).not.toHaveBeenCalled();
       document.body.appendChild(container);
-      const onRecoverableError = jest.fn();
+      const onRecoverableError = rs.fn();
       let root: ReturnType<typeof hydrateRoot>;
       try {
         act(() => {
@@ -106,7 +107,7 @@ describe('unified React remote consumption', () => {
   });
 
   it('retries failed noSSR preparation without retaining the previous rejection', async () => {
-    const errors = jest.spyOn(console, 'error').mockImplementation(() => {});
+    const errors = rs.spyOn(console, 'error').mockImplementation(() => {});
     const runtime = remoteRuntime({ default: () => <p>client recovered</p> });
     runtime.loadRemote.mockRejectedValueOnce(new Error('client offline'));
     try {
@@ -224,13 +225,13 @@ describe('unified React remote consumption', () => {
   });
 
   it('selects Bridge from metadata, keeps each provider isolated and destroys each instance', async () => {
-    const providers: { render: jest.Mock; destroy: jest.Mock }[] = [];
-    const factory = jest.fn(() => {
+    const providers: { render: Mock; destroy: Mock }[] = [];
+    const factory = rs.fn(() => {
       const provider = {
-        render: jest.fn(({ dom, value }) => {
+        render: rs.fn(({ dom, value }) => {
           dom.textContent = value;
         }),
-        destroy: jest.fn(({ dom }) => {
+        destroy: rs.fn(({ dom }) => {
           dom.textContent = '';
         }),
       };
@@ -268,7 +269,7 @@ describe('unified React remote consumption', () => {
   });
 
   it('supports an explicit legacy Bridge hint', async () => {
-    const factory = jest.fn(() => ({
+    const factory = rs.fn(() => ({
       render: ({ dom }: { dom: HTMLElement }) => {
         dom.textContent = 'legacy';
       },
@@ -297,9 +298,9 @@ describe('unified React remote consumption', () => {
   ])(
     'reports %s after loading without invoking the export',
     async (_name, protocol, service, hint, message) => {
-      const errors = jest.spyOn(console, 'error').mockImplementation(() => {});
+      const errors = rs.spyOn(console, 'error').mockImplementation(() => {});
       try {
-        const exported = jest.fn(() => null);
+        const exported = rs.fn(() => null);
         const { instance, loadRemote, errorLoadRemote } = remoteRuntime(
           { default: exported },
           protocol,
@@ -324,8 +325,8 @@ describe('unified React remote consumption', () => {
   );
 
   it('retries a failed lazy loader instead of reusing its rejection', async () => {
-    const errors = jest.spyOn(console, 'error').mockImplementation(() => {});
-    const warnings = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    const errors = rs.spyOn(console, 'error').mockImplementation(() => {});
+    const warnings = rs.spyOn(console, 'warn').mockImplementation(() => {});
     try {
       const runtime = remoteRuntime({ default: () => <span>recovered</span> });
       runtime.loadRemote.mockRejectedValueOnce(new Error('offline'));
@@ -350,7 +351,7 @@ describe('unified React remote consumption', () => {
 
   it('does not instantiate a provider after its container unmounts', async () => {
     let complete!: (value: any) => void;
-    const factory = jest.fn(() => ({ render() {}, destroy() {} }));
+    const factory = rs.fn(() => ({ render() {}, destroy() {} }));
     const runtime = remoteRuntime({ default: factory }, 'bridge');
     runtime.loadRemote.mockImplementation(
       () =>
@@ -390,17 +391,17 @@ describe('Bridge routing controls', () => {
       );
     }
     const producer = createBridgeComponent({ rootComponent: App });
-    const factory = jest.fn(() => producer());
+    const factory = rs.fn(() => producer());
     const { instance } = remoteRuntime({ default: factory }, 'bridge');
     const first = {
       getLocation: () => '/inventory/detail/42?tab=stock#summary',
       subscribe: () => () => {},
-      navigate: jest.fn(),
+      navigate: rs.fn(),
     };
     const second = {
       getLocation: () => '/warehouse/detail/99',
       subscribe: () => () => {},
-      navigate: jest.fn(),
+      navigate: rs.fn(),
     };
     const view = render(
       <>
@@ -438,8 +439,8 @@ describe('Bridge routing controls', () => {
   it.each(['factory', 'declarative'] as const)(
     'preserves legacy routing props in the %s API when top-level controls are omitted',
     async (api) => {
-      const provider = { render: jest.fn(), destroy: jest.fn() };
-      const factory = jest.fn(() => provider);
+      const provider = { render: rs.fn(), destroy: rs.fn() };
+      const factory = rs.fn(() => provider);
       const { instance } = remoteRuntime({ default: factory }, 'bridge');
       const options = {
         remote: () => instance.loadRemote('shop/Card'),
@@ -475,7 +476,7 @@ describe('Bridge routing controls', () => {
   );
 
   it('gives explicit top-level controls precedence over legacy routing props', async () => {
-    const provider = { render: jest.fn(), destroy: jest.fn() };
+    const provider = { render: rs.fn(), destroy: rs.fn() };
     const { instance } = remoteRuntime({ default: () => provider }, 'bridge');
     const memoryRoute = { entryPath: '/product/detail/42' };
     const view = render(
@@ -499,10 +500,10 @@ describe('Bridge routing controls', () => {
   it('updates basename and the navigation channel without recreating a provider or leaking controls into business props', async () => {
     const received: any[] = [];
     const providers: any[] = [];
-    const factory = jest.fn(() => {
+    const factory = rs.fn(() => {
       const provider = {
-        render: jest.fn((info) => received.push(info)),
-        destroy: jest.fn(),
+        render: rs.fn((info) => received.push(info)),
+        destroy: rs.fn(),
       };
       providers.push(provider);
       return provider;
@@ -514,7 +515,7 @@ describe('Bridge routing controls', () => {
     const first = {
       getLocation: () => '/stores/100/app/product',
       subscribe: () => () => {},
-      navigate: jest.fn(),
+      navigate: rs.fn(),
     };
     const second = { ...first, getLocation: () => '/stores/200/app/product' };
     const view = render(
@@ -580,14 +581,14 @@ describe('remote environment hooks & runtime contract', () => {
       const reservation = {
         signal: new AbortController().signal,
         wait: <T,>(promise: Promise<T>) => promise,
-        skip: jest.fn(),
-        fail: jest.fn(),
-        activate: jest.fn(),
+        skip: rs.fn(),
+        fail: rs.fn(),
+        activate: rs.fn(),
       };
       const context: BridgeSSRContextValue = {
-        reserve: jest.fn(() => reservation),
-        register: jest.fn(),
-        registerStyles: jest.fn(),
+        reserve: rs.fn(() => reservation),
+        register: rs.fn(),
+        registerStyles: rs.fn(),
       };
       function Probe({ noSSR }: { noSSR: boolean }) {
         const environment = useEnvironment(
@@ -634,7 +635,7 @@ describe('remote environment hooks & runtime contract', () => {
 
   it('commits a client mount after preparation without suspending its ancestor', async () => {
     let resolve!: (value: any) => void;
-    const prepare = jest.fn(() => new Promise<any>((done) => (resolve = done)));
+    const prepare = rs.fn(() => new Promise<any>((done) => (resolve = done)));
     const Lazy = React.lazy(() => new Promise<any>(() => {}));
     const resource = { prepare, Lazy };
     function Probe() {

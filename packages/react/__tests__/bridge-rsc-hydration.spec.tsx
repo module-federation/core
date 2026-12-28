@@ -110,7 +110,7 @@ function decodeMockRscFlight(stream: ReadableStream<Uint8Array>) {
 function createMockRscService(
   delayForCategory: (category: string) => number | undefined = () => undefined,
 ) {
-  const htmlRenderCalls = jest.fn();
+  const htmlRenderCalls = rs.fn();
   const serverProvider = createBridgeRscServerComponent({
     renderRscStream(info) {
       const category = String(info.props.category);
@@ -164,13 +164,13 @@ describe('Bridge RSC Server + Client hydration & Flight-only refresh', () => {
       const dom = document.createElement('div');
       const info = { dom, moduleName: 'catalog/List' };
       const error = new Error('Invalid Flight payload');
-      const abort = jest.fn();
-      const cancel = jest.fn();
+      const abort = rs.fn();
+      const cancel = rs.fn();
       const failed = new ReadableStream<Uint8Array>({ cancel });
       const provider = createBridgeRscClientComponent({
         createRoot,
         hydrateRoot,
-        fetchFlight: jest
+        fetchFlight: rs
           .fn()
           .mockResolvedValueOnce({ flight: failed, abort })
           .mockResolvedValueOnce({ flight: encodeMockRscFlight('retry') }),
@@ -202,7 +202,7 @@ describe('Bridge RSC Server + Client hydration & Flight-only refresh', () => {
       dom: document.createElement('div'),
       moduleName: 'catalog/List',
     };
-    const abort = jest.fn();
+    const abort = rs.fn();
     let started!: () => void;
     const decoding = new Promise<void>((resolve) => {
       started = resolve;
@@ -414,8 +414,8 @@ describe('Bridge RSC Server + Client hydration & Flight-only refresh', () => {
   });
 
   it('queues concurrent render() during delayed hydrate() without creating a conflicting root, and cancels hydrate() cleanly on concurrent destroy()', async () => {
-    const hydrateRootSpy = jest.fn(hydrateRoot);
-    const createRootSpy = jest.fn(createRoot);
+    const hydrateRootSpy = rs.fn(hydrateRoot);
+    const createRootSpy = rs.fn(createRoot);
 
     const createDeferredFlight = () => {
       let controller!: ReadableStreamDefaultController<Uint8Array>;

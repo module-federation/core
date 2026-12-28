@@ -9,8 +9,6 @@ export type {
 
 export { createLazyComponent, collectSSRAssets } from './createLazyComponent';
 
-// export { wrapNoSSR } from './wrapNoSSR';
-
 export {
   injectDataFetch,
   callDataFetch,

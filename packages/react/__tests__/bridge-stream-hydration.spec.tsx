@@ -13,9 +13,7 @@ import type { BridgeStreamBrowserRuntime } from '../src/ssr-stream/protocol';
 import type { BridgeProviderInstance, BridgeSSRRequest } from '../src/types';
 import { tick } from './helpers';
 
-const { renderToPipeableStream } = jest.requireActual<
-  typeof import('react-dom/server')
->('react-dom/server.node');
+import { renderToPipeableStream } from 'react-dom/server.node';
 
 const roots: Root[] = [];
 afterEach(async () => {
@@ -92,11 +90,11 @@ async function setup(
     while (!(await reader.read()).done) {}
     reader.releaseLock();
   }
-  const hydrate = jest.fn();
-  const render = jest.fn();
-  const destroy = jest.fn();
-  const updateErrors = jest.fn();
-  const factory = jest.fn((): BridgeProviderInstance => {
+  const hydrate = rs.fn();
+  const render = rs.fn();
+  const destroy = rs.fn();
+  const updateErrors = rs.fn();
+  const factory = rs.fn((): BridgeProviderInstance => {
     const provider = makeProvider();
     return {
       ...provider,
@@ -263,11 +261,11 @@ it('does not hydrate or insert late output after unmounting a pending session', 
 it('falls back in-place to CSR when the claimed provider rejects hydration, and escalates to document recovery when CSR fallback is disabled or also fails', async () => {
   const failure = new Error('Cannot restore the remote loader snapshot');
   const live = await setup('failed-remote', failure);
-  const fallback = jest
+  const fallback = rs
     .spyOn(live.runtime, 'fallback')
     .mockImplementation(() => {});
-  const consoleWarn = jest.spyOn(console, 'warn').mockImplementation(() => {});
-  const onSSRFallback = jest.fn();
+  const consoleWarn = rs.spyOn(console, 'warn').mockImplementation(() => {});
+  const onSSRFallback = rs.fn();
   try {
     live.sendHTML();
     await act(async () => {
@@ -320,12 +318,10 @@ it('falls back in-place to CSR when the claimed provider rejects hydration, and 
 it('requests document recovery when ssrFallback="error" and the claimed provider rejects hydration', async () => {
   const failure = new Error('Cannot restore the remote loader snapshot');
   const live = await setup('failed-remote-error-mode', failure);
-  const fallback = jest
+  const fallback = rs
     .spyOn(live.runtime, 'fallback')
     .mockImplementation(() => {});
-  const consoleError = jest
-    .spyOn(console, 'error')
-    .mockImplementation(() => {});
+  const consoleError = rs.spyOn(console, 'error').mockImplementation(() => {});
   try {
     live.host
       .querySelector(`#${live.id}`)!
@@ -368,14 +364,12 @@ it('escalates to document recovery once when CSR fallback itself fails on a non-
   const failure = new Error('Hydration crashed');
   const csrFailure = new Error('CSR render also failed');
   const live = await setup('failed-both-ssr-csr', failure);
-  const fallback = jest
+  const fallback = rs
     .spyOn(live.runtime, 'fallback')
     .mockImplementation(() => {});
-  const consoleWarn = jest.spyOn(console, 'warn').mockImplementation(() => {});
-  const consoleError = jest
-    .spyOn(console, 'error')
-    .mockImplementation(() => {});
-  const loadProvider = jest
+  const consoleWarn = rs.spyOn(console, 'warn').mockImplementation(() => {});
+  const consoleError = rs.spyOn(console, 'error').mockImplementation(() => {});
+  const loadProvider = rs
     .fn()
     .mockResolvedValueOnce(live.factory)
     .mockRejectedValueOnce(csrFailure);
@@ -414,7 +408,7 @@ it('escalates to document recovery once when CSR fallback itself fails on a non-
 
 it('does not recover the document when releasing a mounted session rejects a pending hydration update', async () => {
   const live = await setup('unmounted-stream', undefined, true);
-  const fallback = jest
+  const fallback = rs
     .spyOn(live.runtime, 'fallback')
     .mockImplementation(() => {});
   try {
@@ -467,16 +461,14 @@ it.each(['before-ready', 'after-ready'] as const)(
   'recovers a Bridge SSR stream error (%s) in-place via CSR without calling runtime.fallback (with and without hasFallback)',
   async (phase) => {
     const live = await setup(`csr-recover-${phase}`);
-    const fallbackSpy = jest
+    const fallbackSpy = rs
       .spyOn(live.runtime, 'fallback')
       .mockImplementation(() => {});
-    const consoleWarn = jest
-      .spyOn(console, 'warn')
-      .mockImplementation(() => {});
-    const consoleError = jest
+    const consoleWarn = rs.spyOn(console, 'warn').mockImplementation(() => {});
+    const consoleError = rs
       .spyOn(console, 'error')
       .mockImplementation(() => {});
-    const onSSRFallback = jest.fn();
+    const onSSRFallback = rs.fn();
     try {
       if (phase === 'before-ready') {
         live.runtime.accept(live.id, {
@@ -551,10 +543,10 @@ it.each(['before-ready', 'after-ready'] as const)(
   'isolates a fallback-owned RemoteAppWrapper SSR failure (%s) locally without calling runtime.fallback when ssrFallback="error"',
   async (phase) => {
     const live = await setup(`local-${phase}`);
-    const fallbackSpy = jest
+    const fallbackSpy = rs
       .spyOn(live.runtime, 'fallback')
       .mockImplementation(() => {});
-    const consoleError = jest
+    const consoleError = rs
       .spyOn(console, 'error')
       .mockImplementation(() => {});
     try {
@@ -615,13 +607,11 @@ it.each(['before-ready', 'after-ready'] as const)(
 
 it('does not fall back to CSR for HTTP 409 conflict frames in Bridge SSR', async () => {
   const live = await setup('bridge-conflict-409');
-  const fallbackSpy = jest
+  const fallbackSpy = rs
     .spyOn(live.runtime, 'fallback')
     .mockImplementation(() => {});
-  const consoleError = jest
-    .spyOn(console, 'error')
-    .mockImplementation(() => {});
-  const onSSRFallback = jest.fn();
+  const consoleError = rs.spyOn(console, 'error').mockImplementation(() => {});
+  const onSSRFallback = rs.fn();
   try {
     live.runtime.accept(live.id, {
       type: 'error',
@@ -662,13 +652,13 @@ it('does not fall back to CSR for HTTP 409 conflict frames in Bridge SSR', async
 
 it('does not instantiate or destroy an orphan SSR provider when session.done rejects while async loadProvider is pending', async () => {
   const live = await setup('bridge-async-load-race');
-  const fallbackSpy = jest
+  const fallbackSpy = rs
     .spyOn(live.runtime, 'fallback')
     .mockImplementation(() => {});
-  const consoleWarn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+  const consoleWarn = rs.spyOn(console, 'warn').mockImplementation(() => {});
   let resolveInitialLoad!: (factory: () => BridgeProviderInstance) => void;
   let loadCalls = 0;
-  const loadProvider = jest.fn(() => {
+  const loadProvider = rs.fn(() => {
     loadCalls++;
     if (loadCalls === 1) {
       return new Promise<() => BridgeProviderInstance>((resolve) => {
@@ -730,9 +720,9 @@ it('does not instantiate or destroy an orphan SSR provider when session.done rej
 });
 
 it('skips redundant provider.render() after SSR hydration when Host re-renders with shallowly equal remoteProps and routing', async () => {
-  const hydrateSpy = jest.fn(async () => {});
-  const renderSpy = jest.fn(async () => {});
-  const destroySpy = jest.fn(async () => {});
+  const hydrateSpy = rs.fn(async () => {});
+  const renderSpy = rs.fn(async () => {});
+  const destroySpy = rs.fn(async () => {});
   const providerFactory = () => ({
     hydrate: hydrateSpy,
     render: renderSpy,
@@ -823,7 +813,8 @@ it('skips redundant provider.render() after SSR hydration when Host re-renders w
 });
 
 it('preserves application scripts through progressive hydration and executes them once alongside React completion scripts', async () => {
-  const globals = window as typeof window & {
+  const globals = (Reflect.get(Document.prototype, 'defaultView', document) ??
+    window) as typeof window & {
     initialScriptRuns?: number;
     lateScriptRuns?: number;
   };
@@ -929,7 +920,7 @@ it('preserves application scripts through progressive hydration and executes the
     const main = container.querySelector('main');
     const initialScript = container.querySelector('#initial-script');
     expect(globals.initialScriptRuns).toBe(1);
-    const onRecoverableError = jest.fn();
+    const onRecoverableError = rs.fn();
     await act(async () => {
       root = hydrateRoot(container, <App />, {
         identifierPrefix: 'script-',

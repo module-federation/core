@@ -70,6 +70,10 @@ export function withAbort<T>(
 
 declare const __BRIDGE_STREAM_BOOTSTRAP_SOURCE__: string | undefined;
 
+function resolveBootstrapSource(inlined: string | undefined): string {
+  return inlined || bridgeStreamBootstrap.toString();
+}
+
 export function createHostPieceWriter(
   session: { createHostIsolator(): (html: string) => string },
   shellEndMarker: string,
@@ -276,11 +280,11 @@ export function createBridgeSSRSession(
           `<link rel="stylesheet" href="${escapeHTMLAttribute(href)}"${attribute}>`,
       )
       .join('');
-    const bootstrapSource =
-      typeof __BRIDGE_STREAM_BOOTSTRAP_SOURCE__ === 'string' &&
-      __BRIDGE_STREAM_BOOTSTRAP_SOURCE__
+    const bootstrapSource = resolveBootstrapSource(
+      typeof __BRIDGE_STREAM_BOOTSTRAP_SOURCE__ === 'string'
         ? __BRIDGE_STREAM_BOOTSTRAP_SOURCE__
-        : bridgeStreamBootstrap.toString();
+        : undefined,
+    );
     // Bundlers such as Wrangler/esbuild with keepNames:true inject __name(...)
     // into serialized functions; supply a local no-op helper when present.
     const invoke = /\b__name\s*\(/.test(bootstrapSource)

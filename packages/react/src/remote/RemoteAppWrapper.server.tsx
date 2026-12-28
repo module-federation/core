@@ -1,5 +1,5 @@
 import React, { forwardRef, useContext } from 'react';
-import { BridgeSSRContext } from '../ssr';
+import { BridgeSSRContext } from '../ssr-context';
 import { getBridgeContainerAttrs } from '../utils';
 import type { RemoteAppWrapperProps } from './RemoteAppWrapper';
 export const RemoteAppWrapper = forwardRef<

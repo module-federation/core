@@ -374,7 +374,7 @@ describe('4 integration modes: plain component, bare React+React Router, TanStac
     const hostNav: BridgeNavigation = {
       getLocation: () => '/host-section/page',
       subscribe: () => () => {},
-      navigate: jest.fn(),
+      navigate: rs.fn(),
     };
 
     render(
@@ -492,7 +492,7 @@ describe('4 integration modes: plain component, bare React+React Router, TanStac
 
   it('Mode 4: createReactRemoteFactory supports autoInject, explicit overrides, and browser fallback outside router', async () => {
     window.history.replaceState(null, '', '/fallback/hello');
-    const navigateSpy = jest.fn();
+    const navigateSpy = rs.fn();
     let inRouterContext = true;
 
     const captured: Array<{

@@ -1,4 +1,3 @@
-/** @jest-environment node */
 import { createInstance, helpers } from '@module-federation/enhanced/runtime';
 import bridgeServicePlugin from '../src/service/runtime-plugin.node';
 import { getBridgeLoadedRemoteInfo } from '../src/remote/provenance';
@@ -11,8 +10,8 @@ import type { BridgeProviderInstance } from '../src/types';
 
 beforeEach(() => helpers.global.resetFederationGlobalInfo());
 it('loads only a reusable Service description, preserves deferred factories and never fetches a Node entry or SSR result', async () => {
-  const requests = jest.spyOn(global, 'fetch');
-  const entry = jest.fn(() => {
+  const requests = rs.spyOn(global, 'fetch');
+  const entry = rs.fn(() => {
     throw Error('blocked Node entry');
   });
   const snapshot = {
@@ -132,7 +131,7 @@ it('loads only a reusable Service description, preserves deferred factories and 
   }
 });
 it('diagnoses Service sharing from supplied Snapshot without requiring Host policy and preserves ordinary version-first', async () => {
-  const entry = jest.fn(() => ({
+  const entry = rs.fn(() => ({
     init() {},
     get: async () => () => ({ default: 'ordinary' }),
   }));
@@ -263,7 +262,7 @@ async function renderService(module: {
 it.each(['weather/App', 'forecast/App'])(
   'reads lazy private policies only for a resolved Service expose, keyed by %s',
   async (policyId) => {
-    const resolveServices = jest.fn(() => ({
+    const resolveServices = rs.fn(() => ({
       [policyId]: {
         forwardHeaders: ['cookie'],
         allowForwardHeaders: ['cookie'],
@@ -271,11 +270,11 @@ it.each(['weather/App', 'forecast/App'])(
         timeoutMs: 15000,
       },
     }));
-    const entry = jest.fn(() => ({
+    const entry = rs.fn(() => ({
       init() {},
       get: () => () => ({ default: 'ordinary Card' }),
     }));
-    const requests = jest
+    const requests = rs
       .spyOn(global, 'fetch')
       .mockImplementation(async (url, init) => {
         if (String(url).endsWith('mf-manifest.json'))
@@ -335,15 +334,15 @@ it.each(['weather/App', 'forecast/App'])(
   },
 );
 it('reports a missing private context only when consuming Service and leaves ordinary exposes usable', async () => {
-  const resolveServices = jest.fn(() => {
+  const resolveServices = rs.fn(() => {
     throw Error('Service runtime weather has no server configuration');
   });
-  const requests = jest
+  const requests = rs
     .spyOn(global, 'fetch')
     .mockImplementation(
       async () => new Response(JSON.stringify(manifestFixture())),
     );
-  const entry = jest.fn(() => ({
+  const entry = rs.fn(() => ({
     init() {},
     get: () => () => ({ default: 'ordinary Card' }),
   }));
@@ -380,13 +379,13 @@ it.each(['service-first', 'ordinary-first', 'concurrent'])(
   'discovers the manifest endpoint without Host policy and keeps mixed exposes independent: %s',
   async (order) => {
     const manifest = manifestFixture();
-    const factory = jest.fn(() => ({ default: 'ordinary Card' }));
-    const get = jest.fn((expose: string) => {
+    const factory = rs.fn(() => ({ default: 'ordinary Card' }));
+    const get = rs.fn((expose: string) => {
       expect(expose).toBe('./Card');
       return factory;
     });
-    const entry = jest.fn(() => ({ init() {}, get }));
-    const requests = jest
+    const entry = rs.fn(() => ({ init() {}, get }));
+    const requests = rs
       .spyOn(global, 'fetch')
       .mockImplementation(async (url, init) => {
         if (String(url).endsWith('mf-manifest.json'))
@@ -453,10 +452,10 @@ it.each(['service-first', 'ordinary-first', 'concurrent'])(
 );
 it('uses a final platform-supplied Snapshot endpoint instead of the original manifest deployment', async () => {
   const manifest = manifestFixture();
-  const entry = jest.fn(() => {
+  const entry = rs.fn(() => {
     throw Error('Node entry must not load');
   });
-  const requests = jest
+  const requests = rs
     .spyOn(global, 'fetch')
     .mockImplementation(async (url, init) => {
       if (String(url).endsWith('mf-manifest.json'))
@@ -517,7 +516,7 @@ it.each([
 ])(
   'rejects invalid supplied Service discovery before entry loading: %p',
   async ({ serviceBaseUrl, servicePath }) => {
-    const entry = jest.fn();
+    const entry = rs.fn();
     const instance = createInstance({
       name: `invalid-${String(servicePath)}`,
       shareStrategy: 'loaded-first',
@@ -553,8 +552,8 @@ it.each([
   },
 );
 it('diagnoses manifest-discovered Service in version-first sharing with no configured policy', async () => {
-  const entry = jest.fn();
-  const fetch = jest
+  const entry = rs.fn();
+  const fetch = rs
     .spyOn(global, 'fetch')
     .mockResolvedValue(new Response(JSON.stringify(manifestFixture())));
   try {
@@ -594,10 +593,10 @@ it.each([
         servicePath: 'services/root',
       },
     ];
-    const entry = jest.fn(() => {
+    const entry = rs.fn(() => {
       throw Error('Root Service must not load Node entry');
     });
-    const requests = jest
+    const requests = rs
       .spyOn(global, 'fetch')
       .mockImplementation(async (url, init) => {
         if (String(url).endsWith('mf-manifest.json'))

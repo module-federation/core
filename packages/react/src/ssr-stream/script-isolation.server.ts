@@ -1,5 +1,5 @@
 import { parse } from 'acorn';
-import { Parser } from 'htmlparser2';
+import { Parser } from './html-parser';
 import type { HTMLScript } from './frames.server';
 import { encodeHex } from './utf8';
 

@@ -20,7 +20,7 @@ describe('HydratedStylesheetAssets', () => {
     document.body.append(container);
     expect(container.querySelector('link')?.href).toBe(href);
 
-    const onRecoverableError = jest.fn();
+    const onRecoverableError = rs.fn();
     let root: ReturnType<typeof hydrateRoot>;
     await act(async () => {
       root = hydrateRoot(
@@ -117,7 +117,7 @@ describe('HydratedStylesheetAssets', () => {
   });
 
   it('disconnects the document observer after the last group unmounts', async () => {
-    const disconnect = jest.spyOn(MutationObserver.prototype, 'disconnect');
+    const disconnect = rs.spyOn(MutationObserver.prototype, 'disconnect');
     try {
       const rendered = render(<HydratedStylesheetAssets hrefs={[href]} />);
       await waitFor(() =>

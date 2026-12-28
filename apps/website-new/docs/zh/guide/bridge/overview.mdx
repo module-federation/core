@@ -52,14 +52,14 @@ export default function createProvider() {
 
 ### React
 
-> NPM 包：`@module-federation/bridge-react`
+> NPM 包：`@module-federation/react`（React 18 / 19 零路由耦合新包）｜`@module-federation/bridge-react`（兼容存量 React 16–19 与构建期路由代理）
 
-支持 React 16–19，既面向普通 React 项目，也提供元框架底层接入协议：
+既面向普通 React 项目，也提供元框架底层接入协议：
 
 - **导出组件与应用**：使用 `createBridgeComponent` 将单个 React 组件或带路由的应用包装为独立 Root 模块。
 - **统一消费 API**：使用 `createReactRemote` / `<ReactRemote>` 统一加载普通远程组件与 Bridge 模块，根据 Manifest 元信息自动选择渲染方式。
-- **双路由模式**：支持 React Router v5 / v6 / v7 宿主联动路由（`basename`）与不改浏览器地址栏的独立内存路由（`memoryRoute`）。
-- **元框架扩展协议**：提供无路由别名依赖的 `/base` 与 `/server` 入口、流式 SSR 合流及 Service App 协议。
+- **多路由协同模式**：支持 React Router、TanStack Router 等宿主联动路由（`basename`）与不改浏览器地址栏的独立内存路由（`memoryRoute`）。
+- **元框架扩展协议**：提供流式 SSR 合流（`/ssr`、`/server`）、WinterTC Service App（`/service`）及 RSC Service App（`/rsc-server`、`/rsc-client`）协议。
 
 阅读指南：
 
@@ -67,6 +67,7 @@ export default function createProvider() {
 - [加载模块与路由](/guide/bridge/react/load-app.html)
 - [懒加载与预取组件](/guide/bridge/react/load-component.html)
 - [API](/guide/bridge/react/api.html)
+- [从 bridge-react 迁移](/guide/bridge/react/migration.html)
 - [元框架适配指南](/guide/bridge/react/framework-adapter/overview.html)（含流式 SSR 与 Service App 搭建）
 
 :::tip 在 Modern.js 中开箱即用

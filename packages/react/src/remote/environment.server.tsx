@@ -1,5 +1,5 @@
 import React, { useContext, useMemo } from 'react';
-import { BridgeSSRContext } from '../ssr';
+import { BridgeSSRContext } from '../ssr-context';
 import { collectSSRAssetDescriptors } from '../lazy/createLazyComponent';
 import { DelayedLoading } from '../lazy/AwaitDataFetch';
 import type { UseRemoteEnvironment } from '../reactRemote.shared';

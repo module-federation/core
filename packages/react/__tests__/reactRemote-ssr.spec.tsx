@@ -1,4 +1,3 @@
-/** @jest-environment node */
 import React from 'react';
 import { Writable } from 'node:stream';
 import { renderToPipeableStream } from 'react-dom/server.node';
@@ -13,7 +12,7 @@ import {
 } from './helpers';
 
 function bridgeStreamProvider() {
-  const renderStream = jest.fn(async (info: BridgeSSRRequest) => ({
+  const renderStream = rs.fn(async (info: BridgeSSRRequest) => ({
     stream: new ReadableStream<Uint8Array>({
       start(target) {
         target.enqueue(
@@ -23,11 +22,11 @@ function bridgeStreamProvider() {
       },
     }),
     snapshot: Promise.resolve({ loaderData: { title: info.props.title } }),
-    abort: jest.fn(),
+    abort: rs.fn(),
   }));
-  const factory = jest.fn(() => ({
-    render: jest.fn(),
-    destroy: jest.fn(),
+  const factory = rs.fn(() => ({
+    render: rs.fn(),
+    destroy: rs.fn(),
     renderStream,
   }));
   return { factory, renderStream };
@@ -74,7 +73,7 @@ describe('React remote SSR protocol selection', () => {
   });
 
   it('outputs a Bridge placeholder after loading its Node expose without invoking the provider', async () => {
-    const factory = jest.fn();
+    const factory = rs.fn();
     const { instance, loadRemote, snapshotHandler } = remoteRuntime(
       { default: factory },
       'bridge',
@@ -109,7 +108,7 @@ describe('React remote SSR with platform snapshots', () => {
   it.each([false, true])(
     'selects Bridge after loading its Node expose (pure entry: %s)',
     async (pureEntry) => {
-      const provider = jest.fn();
+      const provider = rs.fn();
       const runtime = snapshotRuntime({
         module: { default: provider },
         render: 'bridge',
@@ -217,7 +216,7 @@ describe('remote callback SSR', () => {
         kind === 'loadRemote'
           ? undefined
           : await runtime.instance.loadRemote<typeof raw>('alias/Card');
-      const loader = jest.fn(() => {
+      const loader = rs.fn(() => {
         if (kind === 'loadRemote')
           return runtime.instance.loadRemote('alias/Card');
         if (kind === 'namespace') return preloaded;
@@ -242,12 +241,12 @@ describe('remote callback SSR', () => {
   it.each([false, true])(
     'keeps Bridge callbacks as server placeholders (default: %s)',
     async (individual) => {
-      const provider = jest.fn();
+      const provider = rs.fn();
       const runtime = snapshotRuntime({
         module: { default: provider },
         render: 'bridge',
       });
-      const loader = jest.fn(async () => {
+      const loader = rs.fn(async () => {
         const value = await runtime.instance.loadRemote<{
           default: typeof provider;
         }>('alias/Card');
@@ -268,7 +267,7 @@ describe('remote callback SSR', () => {
 
   it('does not invoke noSSR callbacks or resolve their metadata on the server', async () => {
     const runtime = snapshotRuntime({ module: { default: () => null } });
-    const loader = jest.fn(() => {
+    const loader = rs.fn(() => {
       throw new Error('must not execute on the server');
     });
     const Remote = createReactRemote({
@@ -284,7 +283,7 @@ describe('remote callback SSR', () => {
 
   it('uses the final preloaded snapshot for SSR data and assets without replaying the component request', async () => {
     globalThis.__MF_DATA_FETCH_MAP__ = undefined;
-    const dataFetch = jest.fn(async () => ({ weather: 'sunny on server' }));
+    const dataFetch = rs.fn(async () => ({ weather: 'sunny on server' }));
     const raw = {
       default: ({ mfData }: { mfData?: { weather: string } }) => (
         <strong>{mfData?.weather}</strong>
@@ -316,7 +315,7 @@ describe('remote callback SSR', () => {
     const preloaded =
       await runtime.instance.loadRemote<typeof raw>('alias/Card');
     expect(globalThis.__MF_DATA_FETCH_MAP__).toBeUndefined();
-    const loader = jest.fn(() => preloaded!.default);
+    const loader = rs.fn(() => preloaded!.default);
     const Remote = createReactRemote({
       remote: loader,
       instance: runtime.instance,
@@ -343,7 +342,7 @@ describe('remote callback SSR', () => {
 
   it('keeps distinct SSR dataFetchParams mounts isolated without key collisions', async () => {
     globalThis.__MF_DATA_FETCH_MAP__ = undefined;
-    const dataFetch = jest.fn(async (params: { city?: string }) => ({
+    const dataFetch = rs.fn(async (params: { city?: string }) => ({
       weather: `forecast:${params.city}`,
     }));
     const raw = {
@@ -391,7 +390,7 @@ describe('remote callback SSR', () => {
   it('keeps cached data local to each unified consumer SSR request', async () => {
     globalThis.__MF_DATA_FETCH_MAP__ = undefined;
     let request = 'first request';
-    const dataFetch = jest.fn(async () => ({ request }));
+    const dataFetch = rs.fn(async () => ({ request }));
     const raw = {
       default: ({ mfData }: { mfData?: { request: string } }) => (
         <strong>{mfData?.request}</strong>
@@ -418,7 +417,7 @@ describe('remote callback SSR', () => {
     const gate = new Promise<void>((resolve) => {
       release = resolve;
     });
-    const loader = jest.fn(async () => {
+    const loader = rs.fn(async () => {
       await gate;
       return runtime.instance.loadRemote('alias/Card');
     });
@@ -670,7 +669,7 @@ describe('Bridge streaming SSR host integration', () => {
   });
 
   it('preserves CSR-only providers and noSSR without starting an application stream', async () => {
-    const factory = jest.fn(() => ({ render: jest.fn(), destroy: jest.fn() }));
+    const factory = rs.fn(() => ({ render: rs.fn(), destroy: rs.fn() }));
     const runtime = snapshotRuntime({
       module: { default: factory },
       render: 'bridge',

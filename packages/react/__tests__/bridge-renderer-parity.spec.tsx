@@ -39,7 +39,7 @@ describe('@module-federation/react Bridge renderer', () => {
     const navigation = {
       getLocation: () => '/app',
       subscribe: () => () => {},
-      navigate: jest.fn(),
+      navigate: rs.fn(),
     };
     const businessNavigation = { screen: 'details' };
     function App(props: any) {
@@ -51,7 +51,7 @@ describe('@module-federation/react Bridge renderer', () => {
         </button>
       );
     }
-    const provider = jest.fn(createBridgeComponent({ rootComponent: App }));
+    const provider = rs.fn(createBridgeComponent({ rootComponent: App }));
     const { Remote } = consumer(provider, navigation);
     const view = render(
       <Remote label="first" navigation={businessNavigation} />,
@@ -71,7 +71,7 @@ describe('@module-federation/react Bridge renderer', () => {
     const navigation = {
       getLocation: () => '/app',
       subscribe: () => () => {},
-      navigate: jest.fn(),
+      navigate: rs.fn(),
     };
     const legacyCompiledProducer = () => ({
       render(info: any) {
@@ -121,10 +121,10 @@ describe('@module-federation/react Bridge renderer', () => {
   });
 
   it('retries asynchronous render failures with a fresh provider and disposes the failed one', async () => {
-    const errors = jest.spyOn(console, 'error').mockImplementation(() => {});
-    const destroy = jest.fn();
+    const errors = rs.spyOn(console, 'error').mockImplementation(() => {});
+    const destroy = rs.fn();
     let attempts = 0;
-    const factory = jest.fn(() => {
+    const factory = rs.fn(() => {
       const attempt = ++attempts;
       return {
         render: async ({ dom }: any) => {
@@ -153,8 +153,8 @@ describe('@module-federation/react Bridge renderer', () => {
 
   it('disposes a provider that resolves after unmount without rendering it', async () => {
     let resolve!: (provider: any) => void;
-    const provider = { render: jest.fn(), destroy: jest.fn() };
-    const factory = jest.fn(
+    const provider = { render: rs.fn(), destroy: rs.fn() };
+    const factory = rs.fn(
       () =>
         new Promise((done) => {
           resolve = done;
@@ -173,13 +173,13 @@ describe('@module-federation/react Bridge renderer', () => {
     let resolve!: (provider: any) => void;
     const seen: string[] = [];
     const provider = {
-      render: jest.fn(({ dom }: any) => {
+      render: rs.fn(({ dom }: any) => {
         seen.push(dom.textContent);
         dom.textContent = 'producer content';
       }),
-      destroy: jest.fn(),
+      destroy: rs.fn(),
     };
-    const factory = jest.fn(
+    const factory = rs.fn(
       () =>
         new Promise((done) => {
           resolve = done;
@@ -209,17 +209,17 @@ describe('@module-federation/react Bridge renderer', () => {
   });
 
   it('preserves render metadata in consumer destroy lifecycle hooks', async () => {
-    const destroy = jest.fn();
+    const destroy = rs.fn();
     const { Remote, runtime } = consumer(() => ({
       render() {},
       destroy,
     }));
-    const before = jest.fn();
-    const after = jest.fn();
+    const before = rs.fn();
+    const after = rs.fn();
     (runtime.instance as any).bridgeHook = {
       lifecycle: {
-        beforeBridgeRender: { emit: jest.fn() },
-        afterBridgeRender: { emit: jest.fn() },
+        beforeBridgeRender: { emit: rs.fn() },
+        afterBridgeRender: { emit: rs.fn() },
         beforeBridgeDestroy: { emit: before },
         afterBridgeDestroy: { emit: after },
       },
@@ -248,8 +248,8 @@ describe('@module-federation/react Bridge renderer', () => {
   });
 
   it('keeps one live provider through StrictMode replay', async () => {
-    const destroy = jest.fn();
-    const provider = jest.fn(() => ({
+    const destroy = rs.fn();
+    const provider = rs.fn(() => ({
       render: ({ dom }: any) => {
         dom.textContent = 'strict';
       },
@@ -274,7 +274,7 @@ describe('BridgeRouterProvider dynamic splat basename', () => {
     'infers the local boundary from splat and updates when dynamic route params change (basename=%s)',
     async (basename) => {
       const values: any[] = [];
-      const provider = jest.fn(() => ({
+      const provider = rs.fn(() => ({
         render: (info: any) => values.push(info),
         destroy() {},
       }));
@@ -337,12 +337,12 @@ it('keeps the Root when navigation integration is enabled and disabled', async (
     const [count, setCount] = React.useState(0);
     return <button onClick={() => setCount(count + 1)}>count:{count}</button>;
   }
-  const provider = jest.fn(createBridgeComponent({ rootComponent: App }));
+  const provider = rs.fn(createBridgeComponent({ rootComponent: App }));
   const runtime = remoteRuntime({ default: provider }, 'bridge');
   const navigation = {
     getLocation: () => '/app',
     subscribe: () => () => {},
-    navigate: jest.fn(),
+    navigate: rs.fn(),
   };
   const element = (adapter?: BridgeNavigation) => (
     <ReactRemote
@@ -367,7 +367,7 @@ describe('React Bridge operation lifecycle', () => {
     const events: Array<{ lifecycle: string; payload: Record<string, any> }> =
       [];
     const eventHook = (lifecycle: string, result?: Record<string, any>) => ({
-      emit: jest.fn(
+      emit: rs.fn(
         (
           payload: Record<string, any>,
           detail?: Record<string, any>,
@@ -525,7 +525,7 @@ describe('React Bridge operation lifecycle', () => {
     const bridge = createBridgeComponent({
       rootComponent: () => <div />,
       createRoot: () => ({
-        render: jest.fn(),
+        render: rs.fn(),
         unmount: () => {
           throw new Error('destroy failed');
         },
@@ -552,12 +552,12 @@ describe('React Bridge operation lifecycle', () => {
   });
 
   it('does not render host fallback inside the remote root', async () => {
-    const consoleError = jest
+    const consoleError = rs
       .spyOn(console, 'error')
       .mockImplementation(() => {});
     const containerInfo = createContainer();
     try {
-      const HostFallback = jest.fn(() => <div>host fallback</div>);
+      const HostFallback = rs.fn(() => <div>host fallback</div>);
       const lifeCycle = createBridgeComponent({
         rootComponent: () => {
           throw new Error('remote render failed');

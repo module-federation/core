@@ -14,7 +14,6 @@
   },
   "files": [
     "dist/",
-    "!dist/build-modules.*.json",
     "README.md",
     "SERVICE-APPS.md"
   ],
@@ -318,11 +317,10 @@
     }
   },
   "scripts": {
-    "dev": "vite",
-    "build": "vite build && tsc -p tsconfig.json && node scripts/write-dts-entrypoints.mjs",
-    "test": "pnpm run test:jest && pnpm run test:rstest && pnpm run test:types && pnpm run test:ssr-entries && pnpm run test:boundaries",
-    "test:jest": "pnpm exec jest --config jest.config.js --passWithNoTests",
-    "test:rstest": "pnpm exec rstest --passWithNoTests && pnpm exec rstest --config rstest.ssr.config.ts",
+    "dev": "rslib build --watch",
+    "build": "rslib build",
+    "test": "pnpm run test:rstest && pnpm run test:types && pnpm run test:ssr-entries && pnpm run test:boundaries",
+    "test:rstest": "pnpm exec rstest run",
     "test:types": "node scripts/check-react-remote-types.mjs",
     "test:ssr-entries": "node scripts/check-bridge-ssr-entries.mjs",
     "test:boundaries": "node scripts/check-runtime-boundaries.mjs"
@@ -343,23 +341,24 @@
     }
   },
   "devDependencies": {
+    "@module-federation/enhanced": "workspace:*",
     "@rsbuild/plugin-react": "2.1.0",
+    "@rslib/core": "^1.0.2",
     "@rstest/core": "^0.10.6",
-    "@testing-library/react": "15.0.7",
+    "@swc/core": "1.7.26",
     "@testing-library/jest-dom": "6.6.3",
+    "@testing-library/react": "15.0.7",
+    "@types/jsdom": "20.0.1",
     "@types/react": "18.2.79",
     "@types/react-dom": "18.3.0",
-    "@vitejs/plugin-react": "^4.3.3",
+    "hono": "4.13.5",
+    "htmlparser2": "10.0.0",
+    "jsdom": "20.0.3",
     "react": "18.3.1",
     "react-dom": "18.3.1",
     "react-router": "7.18.2",
     "react-router-dom": "6.30.3",
-    "typescript": "7.0.2",
-    "vite": "^5.4.21",
-    "hono": "4.13.5",
-    "@module-federation/enhanced": "workspace:*",
-    "jsdom": "20.0.3",
-    "@types/jsdom": "20.0.1",
-    "htmlparser2": "10.0.0"
+    "rsbuild-plugin-publint": "^0.2.1",
+    "typescript": "7.0.2"
   }
 }

@@ -52,14 +52,14 @@ In real projects you do not write this glue code yourself—use the official Bri
 
 ### React
 
-> Package: `@module-federation/bridge-react`
+> Packages: `@module-federation/react` (router-agnostic React 18 / 19 package) | `@module-federation/bridge-react` (legacy compatibility for React 16–19 and build-time router aliasing)
 
-Supports React 16–19 for both standard React apps and custom meta-frameworks:
+Designed for both standard React apps and custom meta-frameworks:
 
 - **Export components or apps**: Wrap any React component or routed application into an isolated Root module with `createBridgeComponent`.
 - **Unified consumer API**: Load both ordinary remote components and Bridge modules through `createReactRemote` / `<ReactRemote>`, selecting the right renderer from manifest metadata automatically.
-- **Dual routing modes**: Supports React Router v5 / v6 / v7 host-linked routing (`basename`) and URL-independent memory routing (`memoryRoute`).
-- **Meta-framework primitives**: Router-free `/base` and `/server` entries, streaming SSR composition, and HTTP Service App protocols.
+- **Router-agnostic routing modes**: Supports React Router, TanStack Router, and custom host-linked routing (`basename`) alongside URL-independent memory routing (`memoryRoute`).
+- **Meta-framework primitives**: Streaming SSR composition (`/ssr`, `/server`), WinterTC Service Apps (`/service`), and RSC Service Apps (`/rsc-server`, `/rsc-client`).
 
 Guides:
 
@@ -67,6 +67,7 @@ Guides:
 - [Loading Modules & Routing](/guide/bridge/react/load-app.html)
 - [Lazy Load & Prefetch Components](/guide/bridge/react/load-component.html)
 - [API](/guide/bridge/react/api.html)
+- [Migrate from bridge-react](/guide/bridge/react/migration.html)
 - [Meta-Framework Adapter Guide](/guide/bridge/react/framework-adapter/overview.html) (including Streaming SSR & Service Apps)
 
 :::tip Built in Out of the Box in Modern.js

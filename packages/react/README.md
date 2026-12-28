@@ -199,3 +199,19 @@ export const { createReactRemote, ReactRemote } = createReactRemoteFactory({
   },
 });
 ```
+
+---
+
+## Migrating from `@module-federation/bridge-react`
+
+- **Stable `bridge-react` 2.9.x users**: `@module-federation/bridge-react` remains maintained for React 16 / 17, React Router v5, and existing CSR setups relying on build-time `bridge.enableBridgeRouter` alias rewriting. Migrate when upgrading to React 18 / 19 and adopting unified `createReactRemote` consumption, router-agnostic routing (TanStack Router, explicit React Router v6/v7 wiring), Streaming SSR, or Service Apps.
+- **Integration-branch preview users**: Experimental unified consumer, `/base`, `/ssr`, `/server*`, `/service*`, and `/rsc-*` surfaces previously previewed on `bridge-react` have moved permanently to `@module-federation/react`.
+- **Key non-trivial changes beyond import paths**:
+  1. Remove build-time `bridge.enableBridgeRouter` alias expectations and enable `manifest: { collectBridgeMetadata: true }` on producers so `mf-manifest.json` marks `render: 'bridge'`.
+  2. In routed producers, read `useBridgeRouter()` explicitly to forward `routerBasename`, switch to `MemoryRouter` when `normalizedMemoryRoute` is present, and mount `<BridgeRouterSync>` or `connectBridgeRouter`.
+  3. In routed hosts without a meta-framework wrapper, wrap the mount route in `<BridgeRouterProvider>` (or pass `basename` directly to `createReactRemote`), and update `createRemoteAppComponent` options (`loader` -> `remote`, `export` -> `exportName`, `fallback` -> `({ error, retry }) => ReactNode`).
+
+See the full bilingual migration guide in the official documentation:
+
+- English: [`apps/website-new/docs/en/guide/bridge/react/migration.mdx`](../../apps/website-new/docs/en/guide/bridge/react/migration.mdx) (`https://module-federation.io/guide/bridge/react/migration.html`)
+- 简体中文: [`apps/website-new/docs/zh/guide/bridge/react/migration.mdx`](../../apps/website-new/docs/zh/guide/bridge/react/migration.mdx) (`https://module-federation.io/zh/guide/bridge/react/migration.html`)

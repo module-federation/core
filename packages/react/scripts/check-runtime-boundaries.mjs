@@ -27,6 +27,66 @@ for (const section of ['dependencies', 'peerDependencies']) {
 }
 assert.equal(pkg.peerDependencies.react, '^18.0.0 || ^19.0.0');
 assert.equal(pkg.peerDependencies['react-dom'], '^18.0.0 || ^19.0.0');
+const EXPECTED_SUBPATHS = [
+  '.',
+  './ssr',
+  './server',
+  './service',
+  './service/edge',
+  './service/plugin',
+  './rsc-server',
+  './rsc-client',
+  './data-loader',
+  './prefetch',
+  './plugin',
+  './package.json',
+];
+assert.deepEqual(
+  Object.keys(pkg.exports).sort(),
+  [...EXPECTED_SUBPATHS].sort(),
+  'package.json exports subpaths mismatch expected contract',
+);
+function verifyExportLeafFiles(node, trail) {
+  if (typeof node === 'string') {
+    if (node === './package.json') return;
+    const resolved = resolve(directory, node);
+    const content = readFileSync(resolved, 'utf8');
+    assert(content.length > 0, `Empty built artifact at ${trail} -> ${node}`);
+    if (node.endsWith('.mjs') || node.endsWith('.cjs')) {
+      const head = content.slice(0, 256);
+      assert(
+        !/^\s*['"]use (?:client|server(?:-entry)?)['"]\s*;?/m.test(head),
+        `Unexpected RSC module directive in ${node} (${trail})`,
+      );
+    }
+    return;
+  }
+  for (const [cond, child] of Object.entries(node)) {
+    verifyExportLeafFiles(child, `${trail}.${cond}`);
+  }
+}
+for (const [subpath, target] of Object.entries(pkg.exports)) {
+  verifyExportLeafFiles(target, `exports[${subpath}]`);
+}
+for (const [subpathKey, targets] of Object.entries(pkg.typesVersions['*'])) {
+  for (const rel of targets) {
+    const content = readFileSync(resolve(directory, rel), 'utf8');
+    assert(
+      content.length > 0,
+      `Empty typesVersions declaration ${subpathKey} -> ${rel}`,
+    );
+  }
+}
+// Verify dist/ssr-context.{mjs,cjs} keeps a direct ./ssr.{mjs,cjs} edge in dist/
+// for bundler multi-copy BridgeSSRContext deduplication plugins.
+assert.match(
+  readFileSync(resolve(directory, 'dist/ssr-context.mjs'), 'utf8'),
+  /from\s+['"]\.\/ssr\.mjs['"]/,
+);
+assert.match(
+  readFileSync(resolve(directory, 'dist/ssr-context.cjs'), 'utf8'),
+  /require\(['"]\.\/ssr\.cjs['"]\)/,
+);
 for (const forbiddenSubpath of [
   './v18',
   './v19',
@@ -253,27 +313,39 @@ for (const check of checks) {
   console.log(check.label);
 }
 
-for (const format of ['es', 'cjs']) {
-  const graph = JSON.parse(
-    readFileSync(
-      resolve(directory, `dist/build-modules.${format}.json`),
-      'utf8',
-    ),
+for (const format of ['esm', 'cjs']) {
+  const ext = format === 'esm' ? 'mjs' : 'cjs';
+  const parserEntry = resolve(directory, `dist/ssr-stream/html-parser.${ext}`);
+  const { text, imports } = await bundle({
+    entry: 'ssr-stream/html-parser',
+    format,
+    platform: 'neutral',
+  });
+  assert.deepEqual(
+    imports,
+    [],
+    `ssr-stream/html-parser.${ext} must inline Parser without external imports, found: ${imports.join(', ')}`,
   );
-  const modules = Object.values(graph).flatMap((chunk) => Object.keys(chunk));
-  assert.equal(
-    modules.filter((id) => /htmlparser2.*\/Parser\.js$/.test(id)).length,
-    1,
+  const raw = readFileSync(parserEntry, 'utf8');
+  assert(
+    /class Parser\b/.test(raw) && /htmlDecodeTree/.test(raw),
+    `ssr-stream/html-parser.${ext} lost inlined Parser or HTML entity decoder`,
   );
   assert(
-    modules.some((id) => /entities@6.*decode-data-html/.test(id)),
-    'Parser lost its entity decoder',
+    !/domhandler|domutils|dom-serializer/.test(text),
+    `ssr-stream/html-parser.${ext} retained unused DOM utilities`,
   );
-  assert(
-    !modules.some((id) =>
-      /domhandler|domutils|dom-serializer|entities@4/.test(id),
-    ),
-    'Parser retained unused DOM utilities',
-  );
+  const mod =
+    format === 'esm' ? await import(parserEntry) : workspace(parserEntry);
+  assert.equal(typeof mod.Parser, 'function');
+  let parsedText = '';
+  const parser = new mod.Parser({
+    ontext(chunk) {
+      parsedText += chunk;
+    },
+  });
+  parser.write('<p>A &amp; B &copy;</p>');
+  parser.end();
+  assert.equal(parsedText, 'A & B ©');
   console.log(`${format}: public Parser dependency boundary passed`);
 }

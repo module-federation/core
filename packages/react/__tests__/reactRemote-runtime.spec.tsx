@@ -11,7 +11,7 @@ import { BRIDGE_PRODUCER_PROTOCOL } from '../src/service/protocol';
 import { loadServiceClient } from '../src/service/client';
 import { remoteRuntime, snapshotRuntime } from './helpers';
 
-jest.mock('../src/service/client', () => ({ loadServiceClient: jest.fn() }));
+rs.mock('../src/service/client', () => ({ loadServiceClient: rs.fn() }));
 
 const provider = () => ({
   default: () => ({
@@ -139,7 +139,7 @@ describe('React remote runtime snapshot resolution', () => {
   );
 
   it('rejects Service metadata without a matching Bridge capability from a late platform hook', async () => {
-    const errors = jest.spyOn(console, 'error').mockImplementation(() => {});
+    const errors = rs.spyOn(console, 'error').mockImplementation(() => {});
     const runtime = snapshotRuntime({
       module: provider(),
       pureEntry: true,
@@ -172,7 +172,7 @@ describe('React remote runtime snapshot resolution', () => {
   it('runs final runtime recovery and diagnostics once when resolution fails', async () => {
     const runtime = snapshotRuntime({ module: provider() });
     const error = new Error('platform resolution unavailable');
-    const recover = jest.fn(() => ({ default: () => <p>runtime recovery</p> }));
+    const recover = rs.fn(() => ({ default: () => <p>runtime recovery</p> }));
     runtime.instance.registerPlugins([
       {
         name: 'resolution-recovery',
@@ -182,7 +182,7 @@ describe('React remote runtime snapshot resolution', () => {
         errorLoadRemote: recover,
       },
     ]);
-    const warnings = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    const warnings = rs.spyOn(console, 'warn').mockImplementation(() => {});
     try {
       render(
         <ReactRemote
@@ -222,8 +222,8 @@ describe('React remote runtime snapshot resolution', () => {
         },
       },
     ]);
-    const warnings = jest.spyOn(console, 'warn').mockImplementation(() => {});
-    const errors = jest.spyOn(console, 'error').mockImplementation(() => {});
+    const warnings = rs.spyOn(console, 'warn').mockImplementation(() => {});
+    const errors = rs.spyOn(console, 'error').mockImplementation(() => {});
     try {
       render(
         <ReactRemote
@@ -290,11 +290,11 @@ describe('React remote runtime snapshot resolution', () => {
     'discovers Service without a Host policy and sends only to same-origin ingress (%s)',
     async (mode) => {
       delete window.__MF_BRIDGE_SSR__;
-      const hydrate = jest.fn(({ dom }: { dom: HTMLElement }) => {
+      const hydrate = rs.fn(({ dom }: { dom: HTMLElement }) => {
         dom.dataset.hydrated = 'true';
       });
-      const destroy = jest.fn();
-      const localRender = jest.fn();
+      const destroy = rs.fn();
+      const localRender = rs.fn();
       const runtime = snapshotRuntime({
         module: { default: () => ({ hydrate, destroy, render: localRender }) },
         render: 'bridge',
@@ -308,12 +308,12 @@ describe('React remote runtime snapshot resolution', () => {
         expose: './Card',
         snapshot: { ...runtime.snapshot, buildVersion: 'response-build' },
       };
-      jest.mocked(loadServiceClient).mockResolvedValue({
+      rs.mocked(loadServiceClient).mockResolvedValue({
         factory: () => ({ hydrate, destroy, render: localRender }),
-        release: jest.fn(),
+        release: rs.fn(),
       });
       const originalFetch = global.fetch;
-      const fetcher = jest.fn(async (url, init) => {
+      const fetcher = rs.fn(async (url, init) => {
         expect(String(url)).toBe(
           `${location.origin}/_modern/mf/service/alias%2FCard`,
         );
@@ -384,11 +384,11 @@ describe('React remote runtime snapshot resolution', () => {
   it('forwards credentials, merged headers, and custom fetch in direct: true mode and preloads client chunks in parallel', async () => {
     delete window.__MF_BRIDGE_SSR__;
     document.head.innerHTML = '';
-    const hydrate = jest.fn(({ dom }: { dom: HTMLElement }) => {
+    const hydrate = rs.fn(({ dom }: { dom: HTMLElement }) => {
       dom.dataset.hydrated = 'true';
     });
-    const destroy = jest.fn();
-    const localRender = jest.fn();
+    const destroy = rs.fn();
+    const localRender = rs.fn();
     const runtime = snapshotRuntime({
       module: { default: () => ({ hydrate, destroy, render: localRender }) },
       render: 'bridge',
@@ -403,7 +403,7 @@ describe('React remote runtime snapshot resolution', () => {
       },
       css: { sync: ['static/css/Card.css'], async: [] },
     };
-    const customFetch = jest.fn(
+    const customFetch = rs.fn(
       async (url: RequestInfo | URL, init?: RequestInit) => {
         expect(String(url)).toBe(
           'https://service.test/_modern/mf/service/Card',
@@ -477,9 +477,9 @@ describe('React remote runtime snapshot resolution', () => {
         },
       }),
     ]);
-    jest.mocked(loadServiceClient).mockResolvedValue({
+    rs.mocked(loadServiceClient).mockResolvedValue({
       factory: () => ({ hydrate, destroy, render: localRender }),
-      release: jest.fn(),
+      release: rs.fn(),
     });
     try {
       const view = render(
@@ -502,9 +502,9 @@ describe('React remote runtime snapshot resolution', () => {
 
   it('intercepts Service loadRemote without downloading remoteEntry even on legacy MF 2.x Host runtimes lacking beforeLoadRemote', async () => {
     delete window.__MF_BRIDGE_SSR__;
-    const hydrate = jest.fn();
-    const destroy = jest.fn();
-    const localRender = jest.fn();
+    const hydrate = rs.fn();
+    const destroy = rs.fn();
+    const localRender = rs.fn();
     const runtime = snapshotRuntime({
       module: { default: () => ({ hydrate, destroy, render: localRender }) },
       render: 'bridge',
@@ -528,7 +528,7 @@ describe('React remote runtime snapshot resolution', () => {
     (runtime.instance.remoteHandler.hooks.lifecycle as any).beforeLoadRemote = {
       emit: async () => undefined,
     };
-    const customFetch = jest.fn(
+    const customFetch = rs.fn(
       async (_url: RequestInfo | URL, init?: RequestInit) => {
         expect(init?.credentials).toBe('include');
         const body = JSON.parse(init!.body as string);
@@ -571,9 +571,9 @@ describe('React remote runtime snapshot resolution', () => {
     );
     const originalFetch = global.fetch;
     global.fetch = customFetch as unknown as typeof fetch;
-    jest.mocked(loadServiceClient).mockResolvedValue({
+    rs.mocked(loadServiceClient).mockResolvedValue({
       factory: () => ({ hydrate, destroy, render: localRender }),
-      release: jest.fn(),
+      release: rs.fn(),
     });
     try {
       const view = render(
@@ -597,9 +597,9 @@ describe('React remote runtime snapshot resolution', () => {
 
   it('supports MF 2.x / Vmok v1 runtimes lacking afterLoadRemote and beforeLoadRemote with mixed Service (./App) and ordinary (.) exposes', async () => {
     delete window.__MF_BRIDGE_SSR__;
-    const hydrate = jest.fn();
-    const destroy = jest.fn();
-    const localRender = jest.fn();
+    const hydrate = rs.fn();
+    const destroy = rs.fn();
+    const localRender = rs.fn();
     const runtime = snapshotRuntime({
       module: { default: () => ({ hydrate, destroy, render: localRender }) },
       render: 'bridge',
@@ -650,19 +650,19 @@ describe('React remote runtime snapshot resolution', () => {
       emit: async () => undefined,
     };
 
-    const loadScriptSpy = jest
+    const loadScriptSpy = rs
       .spyOn(require('@module-federation/sdk'), 'loadScript')
       .mockImplementation(async () => {
         (globalThis as any)[runtime.name] = {
-          init: jest.fn(),
-          get: jest.fn(async (expose: string) => {
+          init: rs.fn(),
+          get: rs.fn(async (expose: string) => {
             expect(expose).toBe('.');
             return () => ({ descriptor: 'root-descriptor' });
           }),
         };
       });
 
-    const customFetch = jest.fn(
+    const customFetch = rs.fn(
       async (url: RequestInfo | URL, init?: RequestInit) => {
         expect(String(url)).toBe('https://service.test/_modern/mf/service/App');
         expect(init?.credentials).toBe('include');
@@ -706,9 +706,9 @@ describe('React remote runtime snapshot resolution', () => {
     );
     const originalFetch = global.fetch;
     global.fetch = customFetch as unknown as typeof fetch;
-    jest.mocked(loadServiceClient).mockResolvedValue({
+    rs.mocked(loadServiceClient).mockResolvedValue({
       factory: () => ({ hydrate, destroy, render: localRender }),
-      release: jest.fn(),
+      release: rs.fn(),
     });
     try {
       // 1. Service expose `./App` on mixed remote must NOT download remoteEntry.js
@@ -752,7 +752,7 @@ describe('React remote runtime snapshot resolution', () => {
         servicePath: '',
       });
       const originalFetch = global.fetch;
-      const fetcher = jest.fn();
+      const fetcher = rs.fn();
       global.fetch = fetcher;
       const originalLocation = location.href;
       if (mode === 'csr-recovery') history.replaceState(null, '', '?csr=1');
@@ -791,7 +791,7 @@ describe('remote callback inputs', () => {
       const runtime = snapshotRuntime({ module: raw, render: 'component' });
       const preloaded =
         await runtime.instance.loadRemote<typeof raw>('alias/Card');
-      const loader = jest.fn(() =>
+      const loader = rs.fn(() =>
         kind === 'namespace' ? preloaded : preloaded!.default,
       );
       const Remote = createReactRemote<{ label: string }>({
@@ -816,8 +816,8 @@ describe('remote callback inputs', () => {
     const second = snapshotRuntime({
       module: { default: () => <p>second</p> },
     });
-    const a = jest.fn(() => first.instance.loadRemote('alias/Card'));
-    const b = jest.fn(
+    const a = rs.fn(() => first.instance.loadRemote('alias/Card'));
+    const b = rs.fn(
       async () =>
         (await second.instance.loadRemote<{ default: React.ComponentType }>(
           'alias/Card',
@@ -838,12 +838,12 @@ describe('remote callback inputs', () => {
   });
 
   it('retries a rejected callback once with a fresh attempt', async () => {
-    const errors = jest.spyOn(console, 'error').mockImplementation(() => {});
+    const errors = rs.spyOn(console, 'error').mockImplementation(() => {});
     try {
       const runtime = snapshotRuntime({
         module: { default: () => <p>recovered callback</p> },
       });
-      const loader = jest
+      const loader = rs
         .fn()
         .mockRejectedValueOnce(new Error('callback failed'))
         .mockImplementation(() => runtime.instance.loadRemote('alias/Card'));
@@ -869,7 +869,7 @@ describe('remote callback inputs', () => {
   });
 
   it('rejects a preloaded object belonging only to another runtime instance', async () => {
-    const errors = jest.spyOn(console, 'error').mockImplementation(() => {});
+    const errors = rs.spyOn(console, 'error').mockImplementation(() => {});
     try {
       const first = snapshotRuntime({
         module: { default: () => <p>wrong source</p> },
@@ -906,7 +906,7 @@ describe('remote callback inputs', () => {
       },
     );
     await runtime.loadRemote('shop/Card');
-    const loader = jest.fn(() => raw);
+    const loader = rs.fn(() => raw);
     render(<ReactRemote remote={loader} instance={runtime.instance} />);
     await screen.findByText('legacy namespace');
     expect(loader).toHaveBeenCalledTimes(1);
@@ -916,7 +916,7 @@ describe('remote callback inputs', () => {
 
   it('initializes data fetching for a truly preloaded component without replaying its load', async () => {
     globalThis.__MF_DATA_FETCH_MAP__ = undefined;
-    const dataFetch = jest.fn(async () => ({ weather: 'sunny' }));
+    const dataFetch = rs.fn(async () => ({ weather: 'sunny' }));
     const raw = {
       default: ({ mfData }: { mfData?: { weather: string } }) => (
         <p>{mfData?.weather}</p>
@@ -926,7 +926,7 @@ describe('remote callback inputs', () => {
     const preloaded =
       await runtime.instance.loadRemote<typeof raw>('alias/Card');
     expect(globalThis.__MF_DATA_FETCH_MAP__).toBeUndefined();
-    const loader = jest.fn(() => preloaded!.default);
+    const loader = rs.fn(() => preloaded!.default);
     render(<ReactRemote remote={loader} instance={runtime.instance} />);
     await screen.findByText('sunny');
     expect(dataFetch).toHaveBeenCalledTimes(1);
@@ -963,7 +963,7 @@ describe('remote callback inputs', () => {
         { loadFactory: false },
       );
       const preloaded = factory!();
-      const loader = jest.fn(() =>
+      const loader = rs.fn(() =>
         kind === 'namespace' ? preloaded : preloaded.default,
       );
       render(<ReactRemote remote={loader} instance={runtime.instance} />);
@@ -1016,7 +1016,7 @@ describe('remote callback inputs', () => {
           lifecycle === 'onLoad' ? fallback : undefined,
       },
     ]);
-    const loader = jest.fn(() => runtime.instance.loadRemote('missing/Card'));
+    const loader = rs.fn(() => runtime.instance.loadRemote('missing/Card'));
     render(<ReactRemote remote={loader} instance={runtime.instance} />);
     await screen.findByText('runtime callback recovery');
     expect(loader).toHaveBeenCalledTimes(1);

@@ -1,4 +1,3 @@
-/** @jest-environment node */
 import React from 'react';
 import { PassThrough, Readable } from 'node:stream';
 import { JSDOM } from 'jsdom';
@@ -12,7 +11,7 @@ import { BridgeSSRContext, createBridgeSSRController } from '../src/ssr';
 import { remoteRuntime, tick } from './helpers';
 import { loadServiceClient } from '../src/service/client';
 import { registerBridgeServiceIngress } from '../src/service/config';
-jest.mock('../src/service/client', () => ({ loadServiceClient: jest.fn() }));
+rs.mock('../src/service/client', () => ({ loadServiceClient: rs.fn() }));
 
 it.each([false, true])(
   'keeps the streamed Bridge subtree while a parent updates before the browser provider loads (Service=%s)',
@@ -92,7 +91,7 @@ it.each([false, true])(
       }, [title]);
       return <Remote title={title} />;
     }
-    const serverErrors = jest.fn();
+    const serverErrors = rs.fn();
     const controller = createBridgeSSRController({
       request: new Request('https://host.test/inventory'),
       identifierPrefix: 'host-',
@@ -142,9 +141,9 @@ it.each([false, true])(
       const originalButton = container.querySelector('button')!;
       const originalScript = originalMount!.querySelector('script');
       expect(originalButton.textContent).toBe('initial: 0');
-      const errors = jest.fn();
+      const errors = rs.fn();
       dom.window.__MF_BRIDGE_SSR__!.fallback = errors;
-      const stale = jest.fn(() => {
+      const stale = rs.fn(() => {
         throw Error('Stale Host client must not hydrate Service HTML');
       });
       const clientRuntime = remoteRuntime(
@@ -157,9 +156,10 @@ it.each([false, true])(
           clientRuntime.instance,
           '/_modern/mf/service/',
         );
-      jest
-        .mocked(loadServiceClient)
-        .mockResolvedValue({ factory: provider, release: jest.fn() });
+      rs.mocked(loadServiceClient).mockResolvedValue({
+        factory: provider,
+        release: rs.fn(),
+      });
       let release!: () => void;
       const pending = new Promise<void>((resolve) => (release = resolve));
       const ClientRemote = createReactRemote({
@@ -264,7 +264,7 @@ it('hydrates ordinary remote DOM and state instead of replacing it with client l
       },
       loading: <p>loading</p>,
     });
-    const errors = jest.fn();
+    const errors = rs.fn();
     root = hydrateRoot(container, <Client />, { onRecoverableError: errors });
     await tick();
     expect(container.querySelector('button')).toBe(button);

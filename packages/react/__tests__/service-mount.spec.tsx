@@ -1,3 +1,4 @@
+import type { Mock } from '@rstest/core';
 import React from 'react';
 import { act, render, waitFor, fireEvent } from '@testing-library/react';
 import { renderToString } from 'react-dom/server';
@@ -14,7 +15,7 @@ import type { BridgeProviderInstance } from '../src/types';
 import { loadServiceClient } from '../src/service/client';
 import type { BridgeServiceClient } from '../src/service/protocol';
 
-jest.mock('../src/service/client', () => ({ loadServiceClient: jest.fn() }));
+rs.mock('../src/service/client', () => ({ loadServiceClient: rs.fn() }));
 const client = {
   name: 'weather',
   expose: './App',
@@ -27,7 +28,9 @@ const client = {
 } as BridgeServiceClient;
 const instance =
   {} as import('@module-federation/enhanced/runtime').ModuleFederation;
-beforeEach(() => jest.mocked(loadServiceClient).mockReset());
+beforeEach(() => {
+  rs.mocked(loadServiceClient).mockReset();
+});
 
 function Counter({ label }: { label: string }) {
   const [count, setCount] = React.useState(0);
@@ -45,18 +48,18 @@ it('hands off an empty container, hydrates once before done, and retains the net
   });
   let root: Root;
   const provider: BridgeProviderInstance = {
-    hydrate: jest.fn((info) => {
+    hydrate: rs.fn((info) => {
       root = hydrateRoot(info.dom, <Counter label={info.label as string} />);
     }),
-    render: jest.fn((info) => {
+    render: rs.fn((info) => {
       root.render(<Counter label={info.label as string} />);
     }),
-    destroy: jest.fn(() => {
+    destroy: rs.fn(() => {
       root.unmount();
     }),
   };
   const originalFetch = global.fetch;
-  const fetcher = jest.fn(async (_url, init) => {
+  const fetcher = rs.fn(async (_url, init) => {
     const input = JSON.parse(init.body);
     const encoder = new TextEncoder();
     return {
@@ -88,17 +91,17 @@ it('hands off an empty container, hydrates once before done, and retains the net
   });
   global.fetch = fetcher;
   let load!: (value: () => BridgeProviderInstance) => void;
-  const loadSelectedProvider = jest.fn(
+  const loadSelectedProvider = rs.fn(
     () =>
       new Promise<() => BridgeProviderInstance>((resolve) => {
         load = resolve;
       }),
   );
-  const loadProvider = jest.fn(() => {
+  const loadProvider = rs.fn(() => {
     throw Error('stale Host provider');
   });
-  const release = jest.fn();
-  jest.mocked(loadServiceClient).mockImplementation(async () => ({
+  const release = rs.fn();
+  rs.mocked(loadServiceClient).mockImplementation(async () => ({
     factory: await loadSelectedProvider(),
     release,
   }));
@@ -173,13 +176,13 @@ it.each([true, false])(
     delete window.__MF_BRIDGE_SSR__;
     const originalFetch = global.fetch;
     const snapshots: unknown[] = [];
-    const responses: Array<{ cancel: jest.Mock }> = [];
+    const responses: Array<{ cancel: Mock }> = [];
     const encoder = new TextEncoder();
-    global.fetch = jest.fn(async (_url, init) => {
+    global.fetch = rs.fn(async (_url, init) => {
       const input = JSON.parse(init!.body as string);
       const snapshot = { data: `mount-${snapshots.length}` };
       snapshots.push(snapshot);
-      const cancel = jest.fn();
+      const cancel = rs.fn();
       responses.push({ cancel });
       return {
         status: 200,
@@ -217,22 +220,23 @@ it.each([true, false])(
       for (let mount = 0; mount < 3; mount++) {
         let root: Root;
         const provider: BridgeProviderInstance = {
-          hydrate: jest.fn((info) => {
+          hydrate: rs.fn((info) => {
             expect(info.snapshot).toEqual(snapshots[mount]);
             root = hydrateRoot(
               info.dom,
               <Counter label={info.label as string} />,
             );
           }),
-          render: jest.fn((info) =>
+          render: rs.fn((info) =>
             root.render(<Counter label={info.label as string} />),
           ),
-          destroy: jest.fn(() => root.unmount()),
+          destroy: rs.fn(() => root.unmount()),
         };
-        const release = jest.fn();
-        jest
-          .mocked(loadServiceClient)
-          .mockResolvedValue({ factory: () => provider, release });
+        const release = rs.fn();
+        rs.mocked(loadServiceClient).mockResolvedValue({
+          factory: () => provider,
+          release,
+        });
         const view = render(
           <React.StrictMode>
             <RemoteAppWrapper
@@ -307,22 +311,22 @@ it('starts loadServiceClient immediately on meta in parallel with HTML/ready and
   });
   let root: Root;
   const provider: BridgeProviderInstance = {
-    hydrate: jest.fn((info) => {
+    hydrate: rs.fn((info) => {
       root = hydrateRoot(info.dom, <Counter label={info.label as string} />);
     }),
-    render: jest.fn((info) => {
+    render: rs.fn((info) => {
       root.render(<Counter label={info.label as string} />);
     }),
-    destroy: jest.fn(() => {
+    destroy: rs.fn(() => {
       root.unmount();
     }),
   };
-  const release = jest.fn();
-  jest.mocked(loadServiceClient).mockResolvedValue({
+  const release = rs.fn();
+  rs.mocked(loadServiceClient).mockResolvedValue({
     factory: () => provider,
     release,
   });
-  global.fetch = jest.fn(async (_url, init) => {
+  global.fetch = rs.fn(async (_url, init) => {
     const input = JSON.parse(init!.body as string);
     const encoder = new TextEncoder();
     return {
@@ -433,7 +437,7 @@ describe('prefetchBridgeService & early CSR route claim', () => {
         version: 'https://cdn.weather.test/vmok-manifest.json',
       } as any,
     };
-    const fetcher = jest.fn(async (_url, init) => {
+    const fetcher = rs.fn(async (_url, init) => {
       expect(init?.credentials).toBe('include');
       expect(init?.headers).toMatchObject({
         'x-early-token': 'prefetched-1',
@@ -473,19 +477,19 @@ describe('prefetchBridgeService & early CSR route claim', () => {
 
     let root: Root;
     const provider: BridgeProviderInstance = {
-      hydrate: jest.fn((info) => {
+      hydrate: rs.fn((info) => {
         expect(info.snapshot).toEqual({ prefetched: true });
         root = hydrateRoot(info.dom, <Counter label={info.label as string} />);
       }),
-      render: jest.fn((info) => {
+      render: rs.fn((info) => {
         root.render(<Counter label={info.label as string} />);
       }),
-      destroy: jest.fn(() => {
+      destroy: rs.fn(() => {
         root.unmount();
       }),
     };
-    const release = jest.fn();
-    jest.mocked(loadServiceClient).mockResolvedValue({
+    const release = rs.fn();
+    rs.mocked(loadServiceClient).mockResolvedValue({
       factory: () => provider,
       release,
     });
@@ -562,7 +566,7 @@ describe('prefetchBridgeService & early CSR route claim', () => {
   it('falls back to a fresh POST when a prefetch expires past ttlMs or is aborted via AbortController', async () => {
     const originalFetch = global.fetch;
     let calls = 0;
-    global.fetch = jest.fn(async (_url, init) => {
+    global.fetch = rs.fn(async (_url, init) => {
       const callIndex = ++calls;
       const input = JSON.parse(init!.body as string);
       const encoder = new TextEncoder();
@@ -595,18 +599,18 @@ describe('prefetchBridgeService & early CSR route claim', () => {
 
     let root: Root;
     const provider: BridgeProviderInstance = {
-      hydrate: jest.fn((info) => {
+      hydrate: rs.fn((info) => {
         root = hydrateRoot(
           info.dom,
           <Counter label={`call-${(info.snapshot as any).callIndex}`} />,
         );
       }),
-      render: jest.fn(),
-      destroy: jest.fn(() => root.unmount()),
+      render: rs.fn(),
+      destroy: rs.fn(() => root.unmount()),
     };
-    jest.mocked(loadServiceClient).mockResolvedValue({
+    rs.mocked(loadServiceClient).mockResolvedValue({
       factory: () => provider,
-      release: jest.fn(),
+      release: rs.fn(),
     });
 
     try {
@@ -657,7 +661,7 @@ describe('prefetchBridgeService & early CSR route claim', () => {
     const controller = new AbortController();
     const encoder = new TextEncoder();
 
-    const fetcher = jest.fn(async () => {
+    const fetcher = rs.fn(async () => {
       return {
         status: 200,
         headers: { get: () => 'application/x-ndjson' },
@@ -701,19 +705,19 @@ describe('prefetchBridgeService & early CSR route claim', () => {
 
     let root: Root;
     const provider: BridgeProviderInstance = {
-      hydrate: jest.fn((info) => {
+      hydrate: rs.fn((info) => {
         expect(info.snapshot).toEqual({ fromHead: true });
         expect(info.rootOptions?.identifierPrefix).toBe(identifierPrefix);
         root = hydrateRoot(info.dom, <Counter label="head-early" />, {
           identifierPrefix,
         });
       }),
-      render: jest.fn(),
-      destroy: jest.fn(() => root.unmount()),
+      render: rs.fn(),
+      destroy: rs.fn(() => root.unmount()),
     };
-    jest.mocked(loadServiceClient).mockResolvedValue({
+    rs.mocked(loadServiceClient).mockResolvedValue({
       factory: () => provider,
-      release: jest.fn(),
+      release: rs.fn(),
     });
 
     try {
@@ -759,17 +763,17 @@ describe('Service App SSR automatic in-place CSR fallback', () => {
   }
 
   function createCsrProvider(
-    renderSpy = jest.fn(),
-    destroySpy = jest.fn(),
+    renderSpy = rs.fn(),
+    destroySpy = rs.fn(),
   ): BridgeProviderInstance {
     let csrRoot: Root | undefined;
     return {
-      render: jest.fn((info) => {
+      render: rs.fn((info) => {
         renderSpy(info);
         if (!csrRoot) csrRoot = createRoot(info.dom);
         csrRoot.render(<Counter label={`csr-${info.label as string}`} />);
       }),
-      destroy: jest.fn((info) => {
+      destroy: rs.fn((info) => {
         destroySpy(info);
         csrRoot?.unmount();
         csrRoot = undefined;
@@ -898,24 +902,24 @@ describe('Service App SSR automatic in-place CSR fallback', () => {
     'automatically falls back to in-place CSR on %s',
     async (_label, fetchImpl) => {
       const originalFetch = global.fetch;
-      const consoleWarn = jest
+      const consoleWarn = rs
         .spyOn(console, 'warn')
         .mockImplementation(() => {});
-      global.fetch = jest.fn(fetchImpl as any);
-      const selectedRelease = jest.fn();
-      jest.mocked(loadServiceClient).mockResolvedValue({
+      global.fetch = rs.fn(fetchImpl as any);
+      const selectedRelease = rs.fn();
+      rs.mocked(loadServiceClient).mockResolvedValue({
         factory: () => ({
-          hydrate: jest.fn(),
-          render: jest.fn(),
-          destroy: jest.fn(),
+          hydrate: rs.fn(),
+          render: rs.fn(),
+          destroy: rs.fn(),
         }),
         release: selectedRelease,
       });
-      const renderSpy = jest.fn();
-      const destroySpy = jest.fn();
+      const renderSpy = rs.fn();
+      const destroySpy = rs.fn();
       const csrProvider = createCsrProvider(renderSpy, destroySpy);
-      const loadProvider = jest.fn(async () => () => csrProvider);
-      const onSSRFallback = jest.fn();
+      const loadProvider = rs.fn(async () => () => csrProvider);
+      const onSSRFallback = rs.fn();
       const service = { moduleName: 'weather/App', url: '/render' };
       try {
         const view = render(
@@ -992,17 +996,17 @@ describe('Service App SSR automatic in-place CSR fallback', () => {
     for (const failureMode of ['hydrate-throws', 'post-ready-error'] as const) {
       delete window.__MF_BRIDGE_SSR__;
       const originalFetch = global.fetch;
-      const consoleWarn = jest
+      const consoleWarn = rs
         .spyOn(console, 'warn')
         .mockImplementation(() => {});
-      const consoleError = jest
+      const consoleError = rs
         .spyOn(console, 'error')
         .mockImplementation(() => {});
       let triggerLateError!: () => void;
       const lateGate = new Promise<void>((resolve) => {
         triggerLateError = resolve;
       });
-      global.fetch = jest.fn(async (_url, init) => {
+      global.fetch = rs.fn(async (_url, init) => {
         const input = JSON.parse(init!.body as string);
         const encoder = new TextEncoder();
         return {
@@ -1048,7 +1052,7 @@ describe('Service App SSR automatic in-place CSR fallback', () => {
       const events: string[] = [];
       let ssrRoot: Root | undefined;
       const ssrProvider: BridgeProviderInstance = {
-        hydrate: jest.fn((info) => {
+        hydrate: rs.fn((info) => {
           events.push('ssr-hydrate');
           ssrRoot = hydrateRoot(
             info.dom,
@@ -1058,17 +1062,17 @@ describe('Service App SSR automatic in-place CSR fallback', () => {
             throw new Error('hydrateRemoteRoot exploded');
           }
         }),
-        render: jest.fn(),
-        destroy: jest.fn(() => {
+        render: rs.fn(),
+        destroy: rs.fn(() => {
           events.push('ssr-destroy');
           ssrRoot?.unmount();
           ssrRoot = undefined;
         }),
       };
-      const ssrClientRelease = jest.fn(() => {
+      const ssrClientRelease = rs.fn(() => {
         events.push('ssr-client-release');
       });
-      jest.mocked(loadServiceClient).mockResolvedValue({
+      rs.mocked(loadServiceClient).mockResolvedValue({
         factory: () => ssrProvider,
         release: ssrClientRelease,
       });
@@ -1077,7 +1081,7 @@ describe('Service App SSR automatic in-place CSR fallback', () => {
         () => events.push('csr-render'),
         () => events.push('csr-destroy'),
       );
-      const loadProvider = jest.fn(async () => () => csrProvider);
+      const loadProvider = rs.fn(async () => () => csrProvider);
 
       try {
         const view = render(
@@ -1137,28 +1141,28 @@ describe('Service App SSR automatic in-place CSR fallback', () => {
     for (const csrFailStage of ['loadProvider', 'render'] as const) {
       delete window.__MF_BRIDGE_SSR__;
       const originalFetch = global.fetch;
-      const consoleWarn = jest
+      const consoleWarn = rs
         .spyOn(console, 'warn')
         .mockImplementation(() => {});
-      const consoleError = jest
+      const consoleError = rs
         .spyOn(console, 'error')
         .mockImplementation(() => {});
-      global.fetch = jest.fn(async () => {
+      global.fetch = rs.fn(async () => {
         throw new TypeError('Failed to fetch');
       });
-      const renderSpy = jest.fn(() => {
+      const renderSpy = rs.fn(() => {
         throw new Error('CSR render failed');
       });
       const loadProvider =
         csrFailStage === 'loadProvider'
-          ? jest.fn(async () => {
+          ? rs.fn(async () => {
               throw new Error('CSR bundle 404');
             })
-          : jest.fn(async () => () => ({
+          : rs.fn(async () => () => ({
               render: renderSpy,
-              destroy: jest.fn(),
+              destroy: rs.fn(),
             }));
-      const onSSRFallback = jest.fn();
+      const onSSRFallback = rs.fn();
       try {
         const view = render(
           <ErrorBoundary>
@@ -1200,10 +1204,10 @@ describe('Service App SSR automatic in-place CSR fallback', () => {
 
   it('does not fall back to CSR on HTTP 409 conflict and propagates 409 directly to ErrorBoundary', async () => {
     const originalFetch = global.fetch;
-    const consoleError = jest
+    const consoleError = rs
       .spyOn(console, 'error')
       .mockImplementation(() => {});
-    global.fetch = jest.fn(
+    global.fetch = rs.fn(
       async () =>
         ({
           status: 409,
@@ -1211,8 +1215,8 @@ describe('Service App SSR automatic in-place CSR fallback', () => {
           body: null,
         }) as unknown as Response,
     );
-    const loadProvider = jest.fn(async () => () => createCsrProvider());
-    const onSSRFallback = jest.fn();
+    const loadProvider = rs.fn(async () => () => createCsrProvider());
+    const onSSRFallback = rs.fn();
     try {
       const view = render(
         <ErrorBoundary>
@@ -1246,7 +1250,7 @@ describe('Service App SSR automatic in-place CSR fallback', () => {
     const originalFetch = global.fetch;
     let rejectFetch!: (reason: unknown) => void;
     const fetchStarted = new Promise<void>((resolve) => {
-      global.fetch = jest.fn((_url, init) => {
+      global.fetch = rs.fn((_url, init) => {
         resolve();
         return new Promise((_res, reject) => {
           rejectFetch = reject;
@@ -1258,8 +1262,8 @@ describe('Service App SSR automatic in-place CSR fallback', () => {
         });
       });
     });
-    const loadProvider = jest.fn(async () => () => createCsrProvider());
-    const onSSRFallback = jest.fn();
+    const loadProvider = rs.fn(async () => () => createCsrProvider());
+    const onSSRFallback = rs.fn();
     try {
       const view = render(
         <ErrorBoundary>
@@ -1287,10 +1291,8 @@ describe('Service App SSR automatic in-place CSR fallback', () => {
 
   it('falls back to CSR when loadServiceClient fails on the server-selected client version', async () => {
     const originalFetch = global.fetch;
-    const consoleWarn = jest
-      .spyOn(console, 'warn')
-      .mockImplementation(() => {});
-    global.fetch = jest.fn(async (_url, init) => {
+    const consoleWarn = rs.spyOn(console, 'warn').mockImplementation(() => {});
+    global.fetch = rs.fn(async (_url, init) => {
       const input = JSON.parse(init!.body as string);
       const encoder = new TextEncoder();
       return {
@@ -1316,12 +1318,12 @@ describe('Service App SSR automatic in-place CSR fallback', () => {
         }),
       } as unknown as Response;
     });
-    jest
-      .mocked(loadServiceClient)
-      .mockRejectedValueOnce(new Error('selected client entry 404'));
+    rs.mocked(loadServiceClient).mockRejectedValueOnce(
+      new Error('selected client entry 404'),
+    );
     const csrProvider = createCsrProvider();
-    const loadProvider = jest.fn(async () => () => csrProvider);
-    const onSSRFallback = jest.fn();
+    const loadProvider = rs.fn(async () => () => csrProvider);
+    const onSSRFallback = rs.fn();
     try {
       const view = render(
         <ErrorBoundary>
@@ -1357,14 +1359,14 @@ describe('Service App SSR automatic in-place CSR fallback', () => {
 
   it('respects ssrFallback="error" opt-out in Service App SSR', async () => {
     const originalFetch = global.fetch;
-    const consoleError = jest
+    const consoleError = rs
       .spyOn(console, 'error')
       .mockImplementation(() => {});
-    global.fetch = jest.fn(async () => {
+    global.fetch = rs.fn(async () => {
       throw new TypeError('Failed to fetch');
     });
-    const loadProvider = jest.fn(async () => () => createCsrProvider());
-    const onSSRFallback = jest.fn();
+    const loadProvider = rs.fn(async () => () => createCsrProvider());
+    const onSSRFallback = rs.fn();
     try {
       const view = render(
         <ErrorBoundary>
@@ -1450,7 +1452,7 @@ describe('Service App SSR automatic in-place CSR fallback', () => {
       } as unknown as Response;
     };
 
-    global.fetch = jest.fn(async (_input, init) => {
+    global.fetch = rs.fn(async (_input, init) => {
       const headers = (init?.headers || {}) as Record<string, string>;
       const parsed = JSON.parse(String(init?.body || '{}'));
       seenHeaders.push(headers);
@@ -1511,11 +1513,11 @@ describe('Service App SSR automatic in-place CSR fallback', () => {
           authorization: 'Bearer secret-token',
         },
       });
-      const customFetchA = jest.fn(async (_input: any, init: any) => {
+      const customFetchA = rs.fn(async (_input: any, init: any) => {
         const parsed = JSON.parse(String(init?.body || '{}'));
         return makeStreamResponse('custom-a', parsed.request.identifierPrefix);
       });
-      const customFetchB = jest.fn(async (_input: any, init: any) => {
+      const customFetchB = rs.fn(async (_input: any, init: any) => {
         const parsed = JSON.parse(String(init?.body || '{}'));
         return makeStreamResponse('custom-b', parsed.request.identifierPrefix);
       });
@@ -1563,13 +1565,11 @@ describe('Service App SSR automatic in-place CSR fallback', () => {
 
   it('keeps the hydrated remote root alive on React onRecoverableError without destroying or falling back to CSR', async () => {
     const originalFetch = global.fetch;
-    const consoleWarn = jest
-      .spyOn(console, 'warn')
-      .mockImplementation(() => {});
+    const consoleWarn = rs.spyOn(console, 'warn').mockImplementation(() => {});
     const encoder = new TextEncoder();
     const html =
       '<div data-testid="keep"><input value="typed" /><span>server</span></div>';
-    global.fetch = jest.fn(async (_input, init) => {
+    global.fetch = rs.fn(async (_input, init) => {
       const parsed = JSON.parse(String(init?.body || '{}'));
       return {
         status: 200,
@@ -1601,21 +1601,21 @@ describe('Service App SSR automatic in-place CSR fallback', () => {
     });
 
     const provider = {
-      hydrate: jest.fn((info: any) => {
+      hydrate: rs.fn((info: any) => {
         info.rootOptions?.onRecoverableError?.(
           new Error('Minor hydration text mismatch'),
         );
       }),
-      render: jest.fn(),
-      destroy: jest.fn(),
+      render: rs.fn(),
+      destroy: rs.fn(),
     };
-    const release = jest.fn();
-    jest.mocked(loadServiceClient).mockResolvedValue({
+    const release = rs.fn();
+    rs.mocked(loadServiceClient).mockResolvedValue({
       factory: () => provider,
       release,
     });
-    const loadProvider = jest.fn(async () => () => createCsrProvider());
-    const onSSRFallback = jest.fn();
+    const loadProvider = rs.fn(async () => () => createCsrProvider());
+    const onSSRFallback = rs.fn();
 
     try {
       const view = render(

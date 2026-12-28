@@ -112,7 +112,7 @@ describe('AwaitDataFetch', () => {
   });
 
   it('tracks rejected promises without repeating console warnings on rerender', async () => {
-    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    const warn = rs.spyOn(console, 'warn').mockImplementation(() => {});
     try {
       const promise = Promise.reject(new Error('boom'));
       let triggerRerender!: () => void;

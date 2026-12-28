@@ -1,4 +1,4 @@
-import { Parser } from 'htmlparser2';
+import { Parser } from './html-parser';
 import { utf8ByteLength } from './utf8';
 
 const VOID_ELEMENTS = new Set([

@@ -4,12 +4,10 @@ import {
   ModuleFederation,
 } from '@module-federation/enhanced/runtime';
 import * as sdk from '@module-federation/sdk';
+import type { Mock } from '@rstest/core';
 import { loadServiceClient } from '../src/service/client';
 import type { BridgeServiceClient } from '../src/service/protocol';
-jest.mock('@module-federation/sdk', () => ({
-  ...jest.requireActual('@module-federation/sdk'),
-  loadScript: jest.fn(),
-}));
+rs.mock('@module-federation/sdk', { spy: true });
 
 const name = 'service_client_fixture';
 const snapshot = (buildVersion: string) => ({
@@ -24,7 +22,7 @@ const snapshot = (buildVersion: string) => ({
   shared: [],
 });
 afterEach(() => {
-  jest.restoreAllMocks();
+  rs.restoreAllMocks();
   helpers.global.resetFederationGlobalInfo();
   delete (globalThis as any)[name];
 });
@@ -38,7 +36,7 @@ it('releases mount snapshots, plugins and entry promises after the last user unm
   };
   let producer!: ModuleFederation;
   const factory = () => ({ render() {}, destroy() {} });
-  const loading = jest.mocked(sdk.loadScript).mockImplementation(async () => {
+  const loading = rs.mocked(sdk.loadScript).mockImplementation(async () => {
     (globalThis as any)[name] = {
       init() {
         producer ||= createInstance({ name, id: `${name}:v2`, remotes: [] });
@@ -87,7 +85,7 @@ it('selects a late dependency even when its producer registers an older configur
     snapshot: snapshot('v1'),
   };
   let producer!: ModuleFederation;
-  jest.mocked(sdk.loadScript).mockImplementation(async () => {
+  rs.mocked(sdk.loadScript).mockImplementation(async () => {
     (globalThis as any)[name] = {
       init() {
         producer = createInstance({ name, id: `${name}:v1`, remotes: [] });
@@ -116,12 +114,12 @@ it('selects a late dependency even when its producer registers an older configur
 it('supports root expose "." without trailing slash and produces order-independent compact view keys', async () => {
   const parent = createInstance({ name: 'parent-root', shared: {} });
   const factory = () => ({ render() {}, destroy() {} });
-  const get = jest.fn(async (expose: string) => {
+  const get = rs.fn(async (expose: string) => {
     expect(expose).toBe('.');
     return () => ({ default: factory });
   });
   const loadedUrls: string[] = [];
-  jest.mocked(sdk.loadScript).mockImplementation(async (url) => {
+  rs.mocked(sdk.loadScript).mockImplementation(async (url) => {
     loadedUrls.push(url);
     (globalThis as any)[name] = {
       init() {},
@@ -172,7 +170,7 @@ it('reuses an already-loaded Host container for the same buildVersion without re
   const hostFactory = () => ({ render() {}, destroy() {} });
   const hostContainer = {
     init() {},
-    get: jest.fn(async () => () => ({ default: hostFactory })),
+    get: rs.fn(async () => () => ({ default: hostFactory })),
   };
   const unhashedSnapshot = (buildVersion: string) => ({
     ...snapshot(buildVersion),
@@ -192,7 +190,7 @@ it('reuses an already-loaded Host container for the same buildVersion without re
 
   const loadedUrls: string[] = [];
   const nextFactory = () => ({ render() {}, destroy() {} });
-  jest.mocked(sdk.loadScript).mockImplementation(async (url) => {
+  rs.mocked(sdk.loadScript).mockImplementation(async (url) => {
     loadedUrls.push(url);
     (globalThis as any)[name] = {
       init() {},
@@ -236,7 +234,7 @@ it('reuses an already-loaded Host container for the same buildVersion without re
 it('releases loadServiceClient scope in browser runtime plugin when selected.factory() throws', async () => {
   const { default: bridgeServicePlugin } =
     await import('../src/service/runtime-plugin');
-  jest.mocked(sdk.loadScript).mockImplementation(async () => {
+  rs.mocked(sdk.loadScript).mockImplementation(async () => {
     (globalThis as any)[name] = {
       init() {},
       get: async () => () => ({
@@ -390,7 +388,7 @@ describe('legacy MF 2.x / Vmok v1 global ModuleFederation constructor compatibil
       let producer!: ModuleFederation;
       const factory = () => ({ render() {}, destroy() {} });
       const loadedUrls: string[] = [];
-      jest.mocked(sdk.loadScript).mockImplementation(async (url) => {
+      rs.mocked(sdk.loadScript).mockImplementation(async (url) => {
         loadedUrls.push(url);
         (globalThis as any).vmok_app_global = {
           init() {
@@ -474,7 +472,7 @@ describe('legacy MF 2.x / Vmok v1 global ModuleFederation constructor compatibil
           remoteEntry: 'vmok-remote-entry.js',
         },
       };
-      jest.mocked(sdk.loadScript).mockImplementation(async () => {
+      rs.mocked(sdk.loadScript).mockImplementation(async () => {
         (globalThis as any)[name] = {
           init() {},
           get: async () => {
@@ -506,9 +504,9 @@ describe('bridgeServicePlugin CSR fallback (createServiceLazyModule) stylesheet 
   it('injects remote sync CSS stylesheets on CSR fallback via beforeLoadRemote (MF 3.x) even when preload links exist, without duplicating active stylesheets', async () => {
     const { default: bridgeServicePlugin } =
       await import('../src/service/runtime-plugin');
-    const render = jest.fn();
-    const destroy = jest.fn();
-    jest.mocked(sdk.loadScript).mockImplementation(async () => {
+    const render = rs.fn();
+    const destroy = rs.fn();
+    rs.mocked(sdk.loadScript).mockImplementation(async () => {
       (globalThis as any)[name] = {
         init() {},
         get: async () => () => ({
@@ -555,7 +553,7 @@ describe('bridgeServicePlugin CSR fallback (createServiceLazyModule) stylesheet 
       ],
     });
     const mod = await host.loadRemote<{
-      default: () => Promise<{ render: jest.Mock; destroy: jest.Mock }>;
+      default: () => Promise<{ render: Mock; destroy: Mock }>;
     }>(`${name}/App`);
     const provider = await mod!.default();
     expect(typeof provider.render).toBe('function');
@@ -625,9 +623,9 @@ describe('bridgeServicePlugin CSR fallback (createServiceLazyModule) stylesheet 
   it('injects remote sync CSS stylesheets on CSR fallback in legacy MF 2.x loadEntry path (no beforeLoadRemote)', async () => {
     const { default: bridgeServicePlugin } =
       await import('../src/service/runtime-plugin');
-    const render = jest.fn();
-    const destroy = jest.fn();
-    jest.mocked(sdk.loadScript).mockImplementation(async () => {
+    const render = rs.fn();
+    const destroy = rs.fn();
+    rs.mocked(sdk.loadScript).mockImplementation(async () => {
       (globalThis as any)[name] = {
         init() {},
         get: async () => () => ({

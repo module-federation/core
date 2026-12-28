@@ -13,9 +13,7 @@ import type {
   RenderParams,
 } from '../src/types';
 
-const { renderToPipeableStream } = jest.requireActual<
-  typeof import('react-dom/server')
->('react-dom/server.node');
+import { renderToPipeableStream } from 'react-dom/server.node';
 
 const request = (props: Record<string, unknown> = {}): BridgeSSRRequest => ({
   moduleName: 'inventory/App',
@@ -51,7 +49,7 @@ it('hydrates exactly the streamed producer tree and keeps its root through updat
     },
   } as any;
   const roots = new Map<HTMLElement, Root>();
-  const render = jest.fn(
+  const render = rs.fn(
     async (
       app: React.ReactElement,
       container?: HTMLElement | string,
@@ -67,13 +65,13 @@ it('hydrates exactly the streamed producer tree and keeps its root through updat
       return root;
     },
   );
-  const hydrate = jest.fn(async (app, dom, info) => {
+  const hydrate = rs.fn(async (app, dom, info) => {
     const root = hydrateRoot(dom, app, info.rootOptions);
     roots.set(dom, root);
     return root;
   });
   let html = '';
-  const renderStream = jest.fn(async (app, info): Promise<BridgeSSRResult> => {
+  const renderStream = rs.fn(async (app, info): Promise<BridgeSSRResult> => {
     html = renderToString(app, { identifierPrefix: info.identifierPrefix });
     return {
       stream: new ReadableStream({
@@ -112,7 +110,7 @@ it('hydrates exactly the streamed producer tree and keeps its root through updat
   dom.innerHTML = html;
   document.body.appendChild(dom);
   const serverButton = dom.firstChild;
-  const recover = jest.fn();
+  const recover = rs.fn();
   const hydrationInfo = {
     dom,
     basename: '/inventory',
@@ -159,8 +157,8 @@ it('hydrates exactly the streamed producer tree and keeps its root through updat
 });
 
 it('continues calling the custom renderer on every render and forwards its context', async () => {
-  const root = { render: jest.fn(), unmount: jest.fn() };
-  const render = jest.fn(() => root);
+  const root = { render: rs.fn(), unmount: rs.fn() };
+  const render = rs.fn(() => root);
   const provider = createBridgeComponent({
     rootComponent: () => <div />,
     render,
@@ -185,15 +183,18 @@ it('continues calling the custom renderer on every render and forwards its conte
 });
 
 describe('server provider stream normalization', () => {
-  it('never evaluates react-dom/client when loading the server entry', () => {
-    jest.isolateModules(() => {
-      jest.doMock('react-dom/client', () => {
-        throw new Error('The Node provider imported react-dom/client');
-      });
-      // eslint-disable-next-line @typescript-eslint/no-var-requires
-      const serverEntry = require('../src/server');
-      expect(typeof serverEntry.createBridgeComponent).toBe('function');
+  it('never evaluates react-dom/client when loading the server entry', async () => {
+    rs.resetModules();
+    rs.doMock('react-dom/client', () => {
+      throw new Error('The Node provider imported react-dom/client');
     });
+    try {
+      const serverEntry = await import('../src/server');
+      expect(typeof serverEntry.createBridgeComponent).toBe('function');
+    } finally {
+      rs.doUnmock('react-dom/client');
+      rs.resetModules();
+    }
   });
 
   it('renders the supplied root as a real stream without a DOM and retains the framework protocol', async () => {
@@ -223,10 +224,10 @@ describe('server provider stream normalization', () => {
         </Suspense>
       </main>
     );
-    const before = jest.fn(() => ({
+    const before = rs.fn(() => ({
       extraProps: { injected: ' from plugin' },
     }));
-    const after = jest.fn();
+    const after = rs.fn();
     federationRuntime.instance = {
       bridgeHook: {
         lifecycle: {
@@ -237,23 +238,21 @@ describe('server provider stream normalization', () => {
     } as any;
 
     const snapshot = pending.then(() => ({ loaderData: 'complete' }));
-    const renderStream = jest.fn(
-      async (app, info): Promise<BridgeSSRResult> => {
-        const output = new PassThrough();
-        const react = renderToPipeableStream(app, {
-          identifierPrefix: info.identifierPrefix,
-          onShellReady() {
-            react.pipe(output);
-          },
-        });
-        return {
-          stream: Readable.toWeb(output) as ReadableStream<Uint8Array>,
-          snapshot,
-          abort: react.abort,
-          stylesheets: ['/inventory.css'],
-        };
-      },
-    );
+    const renderStream = rs.fn(async (app, info): Promise<BridgeSSRResult> => {
+      const output = new PassThrough();
+      const react = renderToPipeableStream(app, {
+        identifierPrefix: info.identifierPrefix,
+        onShellReady() {
+          react.pipe(output);
+        },
+      });
+      return {
+        stream: Readable.toWeb(output) as ReadableStream<Uint8Array>,
+        snapshot,
+        abort: react.abort,
+        stylesheets: ['/inventory.css'],
+      };
+    });
     const provider = createServerBridgeComponent({
       rootComponent: RootComp,
       renderStream,
@@ -306,7 +305,7 @@ describe('server provider stream normalization', () => {
   });
 
   it('does not start rendering an already cancelled request', async () => {
-    const renderStream = jest.fn();
+    const renderStream = rs.fn();
     const provider = createServerBridgeComponent({
       rootComponent: () => <div />,
       renderStream,
@@ -321,7 +320,7 @@ describe('server provider stream normalization', () => {
   });
 
   it('propagates a renderer failure without a completion event', async () => {
-    const after = jest.fn();
+    const after = rs.fn();
     federationRuntime.instance = {
       bridgeHook: { lifecycle: { afterBridgeRender: { emit: after } } },
     } as any;

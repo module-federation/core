@@ -127,7 +127,7 @@ export function remoteRuntime(
   };
   const moduleCache = new Map();
   const idToRemoteMap: Record<string, { name: string; expose: string }> = {};
-  const loadRemote = jest.fn(async (id: string) => {
+  const loadRemote = rs.fn(async (id: string) => {
     idToRemoteMap[id] = { name: 'shop', expose: './Card' };
     moduleCache.set('shop', {
       remoteInfo: {
@@ -140,11 +140,11 @@ export function remoteRuntime(
     return module;
   });
   const snapshotHandler = {
-    loadRemoteSnapshotInfo: jest.fn(async () => ({ remoteSnapshot: snapshot })),
-    getGlobalRemoteInfo: jest.fn(() => ({ remoteSnapshot: snapshot })),
+    loadRemoteSnapshotInfo: rs.fn(async () => ({ remoteSnapshot: snapshot })),
+    getGlobalRemoteInfo: rs.fn(() => ({ remoteSnapshot: snapshot })),
   };
-  const errorLoadRemote = jest.fn();
-  const getRemoteModuleAndOptions = jest.fn(async ({ id }: { id: string }) => ({
+  const errorLoadRemote = rs.fn();
+  const getRemoteModuleAndOptions = rs.fn(async ({ id }: { id: string }) => ({
     remoteMatchInfo: {
       id,
       expose: './Card',
@@ -188,7 +188,7 @@ export function remoteRuntime(
         },
       ],
     },
-    registerPlugins: jest.fn(),
+    registerPlugins: rs.fn(),
     loadRemote: consume,
     moduleCache,
     remoteHandler: {
@@ -255,25 +255,25 @@ export function snapshotRuntime({
     });
   }
   const events: string[] = [];
-  const factory = jest.fn(() => {
+  const factory = rs.fn(() => {
     events.push('factory');
     return module;
   });
-  const get = jest.fn((expose: string) =>
+  const get = rs.fn((expose: string) =>
     expose === './Card.data' ? () => ({ fetchData: dataFetch }) : factory,
   );
-  const loadEntry = jest.fn(() => ({ init() {}, get }));
-  const beforeRequest = jest.fn((args) => args);
-  const loadSnapshot = jest.fn((args) => ({
+  const loadEntry = rs.fn(() => ({ init() {}, get }));
+  const beforeRequest = rs.fn((args) => args);
+  const loadSnapshot = rs.fn((args) => ({
     ...args,
     remoteSnapshot: globalSnapshot ? args.remoteSnapshot : snapshot,
   }));
-  const afterResolve = jest.fn((args) => {
+  const afterResolve = rs.fn((args) => {
     events.push('afterResolve');
     return args;
   });
-  const onLoad = jest.fn();
-  const afterLoadRemote = jest.fn();
+  const onLoad = rs.fn();
+  const afterLoadRemote = rs.fn();
   const instance = new ModuleFederation({
     name: `${name}_host`,
     inBrowser: false,

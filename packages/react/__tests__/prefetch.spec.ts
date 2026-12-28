@@ -7,19 +7,20 @@ import {
   registerBridgeServices,
   resolveBrowserService,
 } from '../src/service/config';
+import type { Mock } from '@rstest/core';
 import {
   clearPrefetchedBridgeServices,
   receiveBridgeService,
 } from '../src/service/browser';
 
 // Mock dependencies
-jest.mock('../src/lazy/logger');
-jest.mock('../src/lazy/utils');
-jest.mock('@module-federation/enhanced/runtime', () => ({
+rs.mock('../src/lazy/logger', { mock: true });
+rs.mock('../src/lazy/utils', { mock: true });
+rs.mock('@module-federation/enhanced/runtime', () => ({
   helpers: {
     utils: {
-      matchRemoteWithNameAndExpose: jest.fn(),
-      getRemoteInfo: jest.fn(),
+      matchRemoteWithNameAndExpose: rs.fn(),
+      getRemoteInfo: rs.fn(),
     },
   },
 }));
@@ -28,7 +29,7 @@ describe('prefetch', () => {
   let mockInstance: any;
 
   beforeEach(() => {
-    jest.clearAllMocks();
+    rs.clearAllMocks();
     mockInstance = {
       name: 'host',
       options: {
@@ -42,13 +43,13 @@ describe('prefetch', () => {
         ],
       },
       snapshotHandler: {
-        loadRemoteSnapshotInfo: jest.fn(),
+        loadRemoteSnapshotInfo: rs.fn(),
       },
       remoteHandler: {
         hooks: {
           lifecycle: {
             generatePreloadAssets: {
-              emit: jest.fn(),
+              emit: rs.fn(),
             },
           },
         },
@@ -71,7 +72,7 @@ describe('prefetch', () => {
   });
 
   it('should log an error if remote is not found', async () => {
-    (helpers.utils.matchRemoteWithNameAndExpose as jest.Mock).mockReturnValue(
+    (helpers.utils.matchRemoteWithNameAndExpose as Mock).mockReturnValue(
       undefined,
     );
     await prefetch({ id: 'nonexistent/component', instance: mockInstance });
@@ -85,33 +86,33 @@ describe('prefetch', () => {
       remote: { name: 'remote1', alias: 'remote1_alias' },
       expose: './component1',
     };
-    (helpers.utils.matchRemoteWithNameAndExpose as jest.Mock).mockReturnValue(
+    (helpers.utils.matchRemoteWithNameAndExpose as Mock).mockReturnValue(
       mockRemoteInfo,
     );
     (
-      mockInstance.snapshotHandler.loadRemoteSnapshotInfo as jest.Mock
+      mockInstance.snapshotHandler.loadRemoteSnapshotInfo as Mock
     ).mockResolvedValue({
       remoteSnapshot: {},
       globalSnapshot: {},
     });
-    (helpers.utils.getRemoteInfo as jest.Mock).mockReturnValue({});
+    (helpers.utils.getRemoteInfo as Mock).mockReturnValue({});
 
-    const mockDataFetchFn = jest
+    const mockDataFetchFn = rs
       .fn()
       .mockResolvedValue({ data: 'prefetched data' });
-    const mockGetDataFetchGetter = jest.fn().mockResolvedValue(mockDataFetchFn);
+    const mockGetDataFetchGetter = rs.fn().mockResolvedValue(mockDataFetchFn);
     const mockDataFetchMap = {
       'remote1_alias@remote1/component1': [
         [mockGetDataFetchGetter, 'GET', undefined],
       ],
     };
-    (utils.getDataFetchMap as jest.Mock).mockReturnValue(mockDataFetchMap);
-    (utils.getDataFetchInfo as jest.Mock).mockReturnValue({
+    (utils.getDataFetchMap as Mock).mockReturnValue(mockDataFetchMap);
+    (utils.getDataFetchInfo as Mock).mockReturnValue({
       name: 'remote1',
       alias: 'remote1_alias',
       id: 'remote1/component1',
     });
-    (utils.getDataFetchMapKey as jest.Mock).mockReturnValue(
+    (utils.getDataFetchMapKey as Mock).mockReturnValue(
       'remote1_alias@remote1/component1',
     );
 
@@ -143,18 +144,18 @@ describe('prefetch', () => {
       remote: { name: 'remote1', alias: 'remote1_alias' },
       expose: './component1',
     };
-    (helpers.utils.matchRemoteWithNameAndExpose as jest.Mock).mockReturnValue(
+    (helpers.utils.matchRemoteWithNameAndExpose as Mock).mockReturnValue(
       mockRemoteInfo,
     );
     (
-      mockInstance.snapshotHandler.loadRemoteSnapshotInfo as jest.Mock
+      mockInstance.snapshotHandler.loadRemoteSnapshotInfo as Mock
     ).mockResolvedValue({
       remoteSnapshot: {},
       globalSnapshot: {},
     });
-    (utils.getDataFetchMap as jest.Mock).mockReturnValue(undefined);
-    (utils.getDataFetchInfo as jest.Mock).mockReturnValue(undefined);
-    (utils.getDataFetchMapKey as jest.Mock).mockReturnValue(undefined);
+    (utils.getDataFetchMap as Mock).mockReturnValue(undefined);
+    (utils.getDataFetchInfo as Mock).mockReturnValue(undefined);
+    (utils.getDataFetchMapKey as Mock).mockReturnValue(undefined);
 
     await prefetch({
       id: 'remote1/component1',
@@ -169,11 +170,11 @@ describe('prefetch', () => {
       remote: { name: 'cms', alias: 'cms' },
       expose: './App',
     };
-    (helpers.utils.matchRemoteWithNameAndExpose as jest.Mock).mockReturnValue(
+    (helpers.utils.matchRemoteWithNameAndExpose as Mock).mockReturnValue(
       mockRemoteInfo,
     );
     (
-      mockInstance.snapshotHandler.loadRemoteSnapshotInfo as jest.Mock
+      mockInstance.snapshotHandler.loadRemoteSnapshotInfo as Mock
     ).mockResolvedValue({
       remoteSnapshot: {
         modules: [
@@ -183,21 +184,21 @@ describe('prefetch', () => {
       },
       globalSnapshot: {},
     });
-    (helpers.utils.getRemoteInfo as jest.Mock).mockReturnValue({});
-    const fetchDataSpy = jest.fn().mockResolvedValue({ ok: true });
-    const initSpy = jest.fn();
-    const getEntrySpy = jest.fn().mockResolvedValue({
+    (helpers.utils.getRemoteInfo as Mock).mockReturnValue({});
+    const fetchDataSpy = rs.fn().mockResolvedValue({ ok: true });
+    const initSpy = rs.fn();
+    const getEntrySpy = rs.fn().mockResolvedValue({
       init: initSpy,
-      get: jest.fn().mockResolvedValue(() => ({ fetchData: fetchDataSpy })),
+      get: rs.fn().mockResolvedValue(() => ({ fetchData: fetchDataSpy })),
     });
-    mockInstance.remoteHandler.getRemoteModuleAndOptions = jest
+    mockInstance.remoteHandler.getRemoteModuleAndOptions = rs
       .fn()
       .mockResolvedValue({
         module: { getEntry: getEntrySpy },
       });
-    (utils.getDataFetchMap as jest.Mock).mockReturnValue({});
-    (utils.getDataFetchInfo as jest.Mock).mockReturnValue(undefined);
-    (utils.getDataFetchMapKey as jest.Mock).mockReturnValue(undefined);
+    (utils.getDataFetchMap as Mock).mockReturnValue({});
+    (utils.getDataFetchInfo as Mock).mockReturnValue(undefined);
+    (utils.getDataFetchMapKey as Mock).mockReturnValue(undefined);
 
     const res = await prefetch({
       id: 'cms/App',
@@ -272,22 +273,20 @@ describe('prefetch', () => {
           entry: 'https://cdn.example/orders/mf-manifest.json',
         },
       ];
-      (helpers.utils.matchRemoteWithNameAndExpose as jest.Mock).mockReturnValue(
-        {
-          remote: mockInstance.options.remotes[0],
-          expose: './App',
-        },
-      );
+      (helpers.utils.matchRemoteWithNameAndExpose as Mock).mockReturnValue({
+        remote: mockInstance.options.remotes[0],
+        expose: './App',
+      });
       (
-        mockInstance.snapshotHandler.loadRemoteSnapshotInfo as jest.Mock
+        mockInstance.snapshotHandler.loadRemoteSnapshotInfo as Mock
       ).mockResolvedValue({
         remoteSnapshot: serviceSnapshot,
         globalSnapshot: {},
       });
-      (helpers.utils.getRemoteInfo as jest.Mock).mockReturnValue({});
-      (utils.getDataFetchMap as jest.Mock).mockReturnValue(undefined);
-      (utils.getDataFetchInfo as jest.Mock).mockReturnValue(undefined);
-      (utils.getDataFetchMapKey as jest.Mock).mockReturnValue(undefined);
+      (helpers.utils.getRemoteInfo as Mock).mockReturnValue({});
+      (utils.getDataFetchMap as Mock).mockReturnValue(undefined);
+      (utils.getDataFetchInfo as Mock).mockReturnValue(undefined);
+      (utils.getDataFetchMapKey as Mock).mockReturnValue(undefined);
     });
 
     afterEach(() => {
@@ -295,7 +294,7 @@ describe('prefetch', () => {
     });
 
     it('starts a Service App stream prefetch that receiveBridgeService claims with 1 fetch', async () => {
-      const fetchSpy = jest.fn(async (_url: string, init?: RequestInit) => {
+      const fetchSpy = rs.fn(async (_url: string, init?: RequestInit) => {
         const body = JSON.parse(String(init?.body || '{}'));
         return makeNdjsonResponse(body.request.identifierPrefix);
       });
@@ -358,7 +357,7 @@ describe('prefetch', () => {
     });
 
     it('coalesces with an existing early <head> __MF_BRIDGE_PREFETCH__ record without issuing a duplicate fetch', async () => {
-      const fetchSpy = jest.fn(async () =>
+      const fetchSpy = rs.fn(async () =>
         makeNdjsonResponse('mf-client-early-'),
       );
       registerBridgeServiceIngress(mockInstance, '/_modern/mf/service');
@@ -404,7 +403,7 @@ describe('prefetch', () => {
     });
 
     it('skips Service stream prefetch when noSSR is true or url has ?csr=1, and returns cleanly when no ingress/direct is configured', async () => {
-      const fetchSpy = jest.fn();
+      const fetchSpy = rs.fn();
       registerBridgeServiceIngress(mockInstance, '/_modern/mf/service');
       registerBridgeServices(mockInstance, {
         orders: { fetch: fetchSpy as unknown as typeof fetch },
@@ -441,7 +440,7 @@ describe('prefetch', () => {
       delete (window as unknown as Record<string, unknown>)
         .__MF_BRIDGE_PREFETCH__;
       try {
-        const fetchSpy = jest.fn(async (_url: string, init?: RequestInit) => {
+        const fetchSpy = rs.fn(async (_url: string, init?: RequestInit) => {
           const body = JSON.parse(String(init?.body || '{}'));
           return makeNdjsonResponse(body.request.identifierPrefix);
         });
@@ -514,7 +513,7 @@ describe('prefetch', () => {
       delete win.__MF_BRIDGE_PREFETCH__;
       try {
         // 1. Already-aborted signal does not call fetch
-        const neverFetch = jest.fn();
+        const neverFetch = rs.fn();
         registerBridgeServiceIngress(mockInstance, '/_modern/mf/service');
         registerBridgeServices(mockInstance, {
           orders: { fetch: neverFetch as unknown as typeof fetch },
@@ -531,7 +530,7 @@ describe('prefetch', () => {
         expect(neverFetch).not.toHaveBeenCalled();
 
         // 2. handle.abort() removes record and aborts its controller
-        const pendingFetch = jest.fn(() => new Promise<Response>(() => {}));
+        const pendingFetch = rs.fn(() => new Promise<Response>(() => {}));
         registerBridgeServices(mockInstance, {
           orders: { fetch: pendingFetch as unknown as typeof fetch },
         });
@@ -547,7 +546,7 @@ describe('prefetch', () => {
         expect(win.__MF_BRIDGE_PREFETCH__).toHaveLength(0);
 
         // 3. Non-2xx and rejected fetches silently evict
-        const failFetch = jest.fn(
+        const failFetch = rs.fn(
           async () => new Response('err', { status: 500 }),
         );
         registerBridgeServices(mockInstance, {
@@ -562,7 +561,7 @@ describe('prefetch', () => {
         await Promise.resolve();
         expect(win.__MF_BRIDGE_PREFETCH__).toHaveLength(0);
 
-        const rejectFetch = jest.fn(() => Promise.reject(new Error('net')));
+        const rejectFetch = rs.fn(() => Promise.reject(new Error('net')));
         registerBridgeServices(mockInstance, {
           orders: { fetch: rejectFetch as unknown as typeof fetch },
         });
@@ -587,7 +586,7 @@ describe('prefetch', () => {
       delete win.__MF_BRIDGE_PREFETCH__;
       try {
         const sentOrders: number[] = [];
-        const fetchSpy = jest.fn(async (_url: string, init?: RequestInit) => {
+        const fetchSpy = rs.fn(async (_url: string, init?: RequestInit) => {
           const body = JSON.parse(String(init?.body || '{}'));
           const orderNum = body.request.props.order;
           sentOrders.push(orderNum);
@@ -687,7 +686,7 @@ describe('prefetch', () => {
       delete win.__MF_BRIDGE_PREFETCH__;
       try {
         const transportSignals: AbortSignal[] = [];
-        const openBodyFetch = jest.fn(
+        const openBodyFetch = rs.fn(
           async (_url: string, init?: RequestInit) => {
             if (init?.signal) transportSignals.push(init.signal);
             const stream = new ReadableStream<Uint8Array>({
@@ -768,7 +767,7 @@ describe('prefetch', () => {
 
         // 1) Hanging headers abort & evict after timeoutMs (15ms)
         let pendingSignal: AbortSignal | undefined;
-        const hangingFetch = jest.fn(
+        const hangingFetch = rs.fn(
           (_url: string, init?: RequestInit) =>
             new Promise<Response>(() => {
               pendingSignal = init?.signal ?? undefined;
@@ -792,7 +791,7 @@ describe('prefetch', () => {
 
         // 2) Fast headers + hanging body also abort & evict after timeoutMs (15ms)
         let openBodySignal: AbortSignal | undefined;
-        const hangingBodyFetch = jest.fn(
+        const hangingBodyFetch = rs.fn(
           async (_url: string, init?: RequestInit) => {
             openBodySignal = init?.signal ?? undefined;
             return new Response(new ReadableStream({ start() {} }), {
@@ -818,7 +817,7 @@ describe('prefetch', () => {
 
         // 3) Fast completed response stays cached past timeoutMs (25ms) for the unconsumed cache TTL
         let fastSignal: AbortSignal | undefined;
-        const fastFetch = jest.fn(async (_url: string, init?: RequestInit) => {
+        const fastFetch = rs.fn(async (_url: string, init?: RequestInit) => {
           fastSignal = init?.signal ?? undefined;
           const body = JSON.parse(String(init?.body || '{}'));
           return makeNdjsonResponse(body.request.identifierPrefix);

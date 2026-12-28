@@ -20,6 +20,11 @@
     "label": "API"
   },
   {
+    "type": "file",
+    "name": "migration",
+    "label": "Migrate from bridge-react"
+  },
+  {
     "type": "dir",
     "name": "framework-adapter",
     "label": "Meta-Framework Adapter",

@@ -7,19 +7,17 @@ import {
 } from '../src/lazy/createLazyComponent';
 import { ERROR_TYPE } from '../src/lazy/constant';
 import * as runtime from '@module-federation/enhanced/runtime';
+import type { Mock } from '@rstest/core';
 import * as utils from '../src/lazy/utils';
 
-jest.mock('@module-federation/enhanced/runtime', () => ({
-  ...jest.requireActual('@module-federation/enhanced/runtime'),
-  getInstance: jest.fn(),
-}));
-jest.mock('../src/lazy/utils');
+rs.mock('@module-federation/enhanced/runtime', { spy: true });
+rs.mock('../src/lazy/utils', { mock: true });
 
-const mockGetInstance = runtime.getInstance as jest.Mock;
-const mockGetLoadedRemoteInfos = utils.getLoadedRemoteInfos as jest.Mock;
-const mockGetDataFetchMapKey = utils.getDataFetchMapKey as jest.Mock;
-const mockFetchData = utils.fetchData as jest.Mock;
-const mockResetDataFetchResult = utils.resetDataFetchResult as jest.Mock;
+const mockGetInstance = runtime.getInstance as Mock;
+const mockGetLoadedRemoteInfos = utils.getLoadedRemoteInfos as Mock;
+const mockGetDataFetchMapKey = utils.getDataFetchMapKey as Mock;
+const mockFetchData = utils.fetchData as Mock;
+const mockResetDataFetchResult = utils.resetDataFetchResult as Mock;
 
 const MockComponent = () => <div>Mock Component</div>;
 const DataMessageComponent = (props: { mfData: { message: string } }) => (
@@ -66,7 +64,7 @@ describe('createLazyComponent', () => {
   ) => {
     const loader =
       overrides.loader ||
-      jest.fn().mockResolvedValue(moduleWith(DataMessageComponent));
+      rs.fn().mockResolvedValue(moduleWith(DataMessageComponent));
     const LazyComponent = createLazyComponent({
       loader,
       instance: mockInstance,
@@ -88,11 +86,11 @@ describe('createLazyComponent', () => {
   };
 
   beforeEach(() => {
-    jest.clearAllMocks();
+    rs.clearAllMocks();
     mockInstance = {
       name: 'host-app',
       options: { version: '1.0.0' },
-      getModuleInfo: jest.fn(),
+      getModuleInfo: rs.fn(),
     };
     mockGetInstance.mockReturnValue(mockInstance);
     mockGetLoadedRemoteInfos.mockReturnValue({
@@ -120,7 +118,7 @@ describe('createLazyComponent', () => {
 
   it('should render loading component then the actual component', async () => {
     const LazyComponent = createLazyComponent({
-      loader: jest.fn().mockResolvedValue(moduleWith()),
+      loader: rs.fn().mockResolvedValue(moduleWith()),
       instance: mockInstance,
       loading: <LoadingComponent />,
       fallback: <ErrorComponent />,
@@ -140,7 +138,7 @@ describe('createLazyComponent', () => {
 
   it('should load a CSR component without a data loader once', async () => {
     mockGetDataFetchMapKey.mockReturnValue(undefined);
-    const loader = jest.fn().mockResolvedValue(moduleWith());
+    const loader = rs.fn().mockResolvedValue(moduleWith());
     renderNoSSRLazy({ loader });
 
     await waitFor(() =>
@@ -153,14 +151,14 @@ describe('createLazyComponent', () => {
   it('should keep one delayed loading instance while loading module and data', async () => {
     const moduleDeferred = createDeferred<any>();
     const dataDeferred = createDeferred<{ message: string }>();
-    const loadingMounted = jest.fn();
+    const loadingMounted = rs.fn();
     const Loading = () => {
       React.useEffect(() => {
         loadingMounted();
       }, []);
       return <div>Loading continuously...</div>;
     };
-    const loader = jest.fn(() => moduleDeferred.promise);
+    const loader = rs.fn(() => moduleDeferred.promise);
     mockFetchData.mockReturnValue(dataDeferred.promise);
 
     renderNoSSRLazy({
@@ -258,13 +256,13 @@ describe('createLazyComponent', () => {
   });
 
   it('should preserve load error details in a CSR fallback', async () => {
-    const fallback = jest.fn(({ error, errorType }) => (
+    const fallback = rs.fn(({ error, errorType }) => (
       <div>
         {errorType}: {error.message}
       </div>
     ));
     renderNoSSRLazy({
-      loader: jest.fn().mockRejectedValue(new Error('Remote unavailable')),
+      loader: rs.fn().mockRejectedValue(new Error('Remote unavailable')),
       fallback,
     });
 
@@ -283,7 +281,7 @@ describe('createLazyComponent', () => {
   it('should render fallback component on data fetch error', async () => {
     mockFetchData.mockRejectedValue(new Error('Data fetch failed'));
     const LazyComponent = createLazyComponent({
-      loader: jest.fn().mockResolvedValue(moduleWith()),
+      loader: rs.fn().mockResolvedValue(moduleWith()),
       instance: mockInstance,
       loading: <LoadingComponent />,
       fallback: <ErrorComponent />,
@@ -297,7 +295,7 @@ describe('createLazyComponent', () => {
     const mockData = { message: 'Hello' };
     mockFetchData.mockResolvedValue(mockData);
     const LazyComponent = createLazyComponent({
-      loader: jest
+      loader: rs
         .fn()
         .mockResolvedValue(
           moduleWith((props: { mfData: any }) => (
@@ -346,7 +344,7 @@ describe('createLazyComponent', () => {
     });
 
     const LazyComponent = createLazyComponent({
-      loader: jest.fn().mockResolvedValue(moduleWith()),
+      loader: rs.fn().mockResolvedValue(moduleWith()),
       instance: mockInstance,
       loading: <LoadingComponent />,
       fallback: <ErrorComponent />,
@@ -394,7 +392,7 @@ describe('collectSSRAssets', () => {
   };
 
   beforeEach(() => {
-    jest.clearAllMocks();
+    rs.clearAllMocks();
     document.head.innerHTML = '';
     document.body.innerHTML = '';
     mockInstance = { name: 'host-app', options: { version: '1.0.0' } };
