@@ -1,5 +1,8 @@
-import { Link, useLocation, useParams } from 'react-router-dom';
-import { createReactRemote } from '@module-federation/bridge-react';
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
+import {
+  BridgeRouterProvider,
+  createReactRemote,
+} from '@module-federation/react';
 import { loadRemote } from '@module-federation/enhanced/runtime';
 
 const loading = <p data-testid="parity-loading">Loading remote</p>;
@@ -16,30 +19,33 @@ const ExplicitLoaderRemote = createReactRemote({
 });
 
 export default function BridgeParity() {
-  const { variant } = useParams();
+  const { variant, '*': splat } = useParams();
   const location = useLocation();
+  const navigate = useNavigate();
   const basename = `/router-parity/${variant}`;
   return (
-    <section data-testid="router-parity">
-      <output data-testid="parity-host-location">
-        {location.pathname + location.search + location.hash}
-      </output>
-      <nav>
-        <Link
-          data-testid="parity-host-detail"
-          to={`${basename}/detail?from=host#first`}
-        >
-          Host detail
-        </Link>
-        <Link
-          data-testid="parity-host-query"
-          to={`${basename}/detail?from=host-query#second`}
-        >
-          Host query and hash
-        </Link>
-      </nav>
-      {variant === 'loader-auto' && <LoaderRemote />}
-      {variant === 'loader-explicit' && <ExplicitLoaderRemote />}
-    </section>
+    <BridgeRouterProvider value={{ location, navigate, splat }}>
+      <section data-testid="router-parity">
+        <output data-testid="parity-host-location">
+          {location.pathname + location.search + location.hash}
+        </output>
+        <nav>
+          <Link
+            data-testid="parity-host-detail"
+            to={`${basename}/detail?from=host#first`}
+          >
+            Host detail
+          </Link>
+          <Link
+            data-testid="parity-host-query"
+            to={`${basename}/detail?from=host-query#second`}
+          >
+            Host query and hash
+          </Link>
+        </nav>
+        {variant === 'loader-auto' && <LoaderRemote />}
+        {variant === 'loader-explicit' && <ExplicitLoaderRemote />}
+      </section>
+    </BridgeRouterProvider>
   );
 }
