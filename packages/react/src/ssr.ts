@@ -25,8 +25,30 @@ export interface BridgeSSRContextValue {
   ): void;
 }
 
-export const BridgeSSRContext =
-  /* @__PURE__ */ React.createContext<BridgeSSRContextValue | null>(null);
+function getOrCreateBridgeSSRContext(): React.Context<BridgeSSRContextValue | null> {
+  const key = Symbol.for('module-federation/bridge-ssr-context');
+  const carrier = React as unknown as Record<
+    symbol,
+    React.Context<BridgeSSRContextValue | null> | undefined
+  >;
+  const existing = carrier[key];
+  if (existing) {
+    return existing;
+  }
+  const created = React.createContext<BridgeSSRContextValue | null>(null);
+  try {
+    Object.defineProperty(carrier, key, {
+      value: created,
+      configurable: true,
+    });
+  } catch {
+    // Fallback gracefully if React exports are frozen or non-extensible.
+  }
+  return created;
+}
+
+export const BridgeSSRContext: React.Context<BridgeSSRContextValue | null> =
+  /*#__PURE__*/ getOrCreateBridgeSSRContext();
 
 export type {
   BridgeBrowserSnapshot as BridgeSSRBrowserSnapshot,

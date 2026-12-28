@@ -318,14 +318,36 @@ export const RemoteAppWrapper = /* @__PURE__ */ forwardRef<
       }
       destroyed = true;
       const target = owner.provider;
-      const info = getRenderInfo();
       const context: BridgeOperationContext = {
         side: 'consumer',
         framework: 'react',
         operation: 'destroy',
         reason: 'unmount',
       };
+      let info: RenderParams;
       try {
+        try {
+          info = getRenderInfo();
+        } catch (metaError) {
+          LoggerInstance.warn(
+            `Bridge '${moduleName}' failed to resolve render metadata during destroy:`,
+            metaError,
+          );
+          const { remoteProps, routing, fallback } = latest.current;
+          info = defineNonEnumerableRenderMeta(
+            {
+              ...remoteProps,
+              moduleName,
+              dom: element,
+            },
+            controller.signal,
+          );
+          if (fallback) info.fallback = fallback;
+          if (routing?.basename !== undefined) info.basename = routing.basename;
+          if (routing?.memoryRoute !== undefined)
+            info.memoryRoute = routing.memoryRoute;
+          if (routing?.navigation !== undefined) info[BRIDGE_ROUTING] = routing;
+        }
         try {
           instance?.bridgeHook?.lifecycle.beforeBridgeDestroy.emit(
             info,

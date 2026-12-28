@@ -35,8 +35,9 @@ import {
   type BridgeNavigation,
 } from '../src';
 import { sliceRawPathnameBase } from '../src/routing/path';
+import { createReactRemoteFactory as createServerReactRemoteFactory } from '../src/index.node';
 import { createBridgeComponent as createServerBridgeComponent } from '../src/server';
-import { remoteRuntime } from './helpers';
+import { remoteRuntime, streamHost } from './helpers';
 
 function createMockBridgeRemote(
   _id: string,
@@ -711,5 +712,141 @@ describe('4 integration modes: plain component, bare React+React Router, TanStac
     expect(subscribeSpy).not.toHaveBeenCalled();
     expect(useHostRouterSpy).not.toHaveBeenCalled();
     factoryView.unmount();
+  });
+
+  it('supports getInstance: () => null + useHostRouter providing instance in CSR & SSR while keeping plain components unsubscribed and unremounted', async () => {
+    const subscribeSpy = rs.fn(() => () => {});
+    const routerWithSubscribe = {
+      location: { pathname: '/shop/a', search: '', hash: '' },
+      navigate: rs.fn(),
+      subscribe: subscribeSpy,
+    };
+
+    // 1. CSR plain component: loads via useHostRouter().instance, 0 router.subscribe, 0 remount on basename change
+    let mountCount = 0;
+    function StatefulPlainCard({ label }: { label: string }) {
+      const [clicks, setClicks] = React.useState(0);
+      useEffect(() => {
+        mountCount += 1;
+      }, []);
+      return (
+        <button
+          data-testid="router-inst-plain"
+          onClick={() => setClicks((c) => c + 1)}
+        >
+          {label}:{clicks}
+        </button>
+      );
+    }
+
+    const plainRt = remoteRuntime({ default: StatefulPlainCard });
+    let currentBase = '/shop/100';
+    const csrPlainFactory = createReactRemoteFactory({
+      getInstance: () => null,
+      useHostRouter: () => ({
+        instance: plainRt.instance,
+        basename: currentBase,
+        router: routerWithSubscribe,
+      }),
+    });
+    const FactoryPlain = csrPlainFactory.createReactRemote<{ label: string }>(
+      () => plainRt.remote(),
+    );
+    const plainView = render(<FactoryPlain label="v1" />);
+    const plainBtn = await plainView.findByTestId('router-inst-plain');
+    fireEvent.click(plainBtn);
+    expect(plainBtn).toHaveTextContent('v1:1');
+
+    currentBase = '/shop/200';
+    plainView.rerender(<FactoryPlain label="v2" />);
+    expect(plainView.getByTestId('router-inst-plain')).toHaveTextContent(
+      'v2:1',
+    );
+    expect(mountCount).toBe(1);
+    expect(subscribeSpy).not.toHaveBeenCalled();
+    plainView.unmount();
+
+    // 2. CSR Bridge component: loads via useHostRouter().instance and receives basename
+    const BridgeApp = () => {
+      const bridge = useBridgeRouter();
+      return (
+        <div data-testid="router-inst-bridge">{bridge?.routerBasename}</div>
+      );
+    };
+    const bridgeProvider = createBridgeComponent({ rootComponent: BridgeApp });
+    const bridgeRt = createMockBridgeRemote('shop/App', bridgeProvider);
+    const csrBridgeFactory = createReactRemoteFactory({
+      getInstance: () => null,
+      useHostRouter: () => ({
+        instance: bridgeRt.instance,
+        basename: '/shop/bridge',
+        router: routerWithSubscribe,
+      }),
+    });
+    const FactoryBridge = csrBridgeFactory.createReactRemote(() =>
+      bridgeRt.remote(),
+    );
+    const bridgeView = render(<FactoryBridge />);
+    expect(
+      await bridgeView.findByTestId('router-inst-bridge'),
+    ).toHaveTextContent('/shop/bridge');
+    bridgeView.unmount();
+
+    // 3. SSR plain component: loads via useHostRouter().instance without throwing, 0 router.subscribe
+    subscribeSpy.mockClear();
+    const ssrPlainRt = remoteRuntime({
+      default: ({ label }: { label: string }) => (
+        <span data-testid="ssr-plain">{label}</span>
+      ),
+    });
+    const ssrPlainFactory = createServerReactRemoteFactory({
+      getInstance: () => null,
+      useHostRouter: () => ({
+        instance: ssrPlainRt.instance,
+        basename: '/shop',
+        router: routerWithSubscribe,
+      }),
+    });
+    const SsrPlain = ssrPlainFactory.createReactRemote<{ label: string }>(() =>
+      ssrPlainRt.remote(),
+    );
+    const plainSsrHtml = await streamHost(<SsrPlain label="ssr-ok" />).result;
+    expect(plainSsrHtml).toContain('ssr-ok');
+    expect(subscribeSpy).not.toHaveBeenCalled();
+
+    // 4. SSR Bridge component: loads via useHostRouter().instance and streams remote HTML with basename
+    const encoder = new TextEncoder();
+    let capturedBasename: string | undefined;
+    const ssrBridgeProvider = createServerBridgeComponent({
+      rootComponent: () => null,
+      async renderStream(_app, info) {
+        capturedBasename = info.basename;
+        return {
+          stream: new ReadableStream({
+            start(controller) {
+              controller.enqueue(encoder.encode('<p>ssr-bridge-body</p>'));
+              controller.close();
+            },
+          }),
+          snapshot: Promise.resolve({}),
+          abort() {},
+        };
+      },
+    });
+    const ssrBridgeRt = remoteRuntime({ default: ssrBridgeProvider }, 'bridge');
+    const ssrBridgeFactory = createServerReactRemoteFactory({
+      getInstance: () => null,
+      useHostRouter: () => ({
+        instance: ssrBridgeRt.instance,
+        basename: '/inventory',
+        router: routerWithSubscribe,
+      }),
+    });
+    const SsrBridge = ssrBridgeFactory.createReactRemote(() =>
+      ssrBridgeRt.remote(),
+    );
+    const bridgeSsrHtml = await streamHost(<SsrBridge />).result;
+    expect(bridgeSsrHtml).toContain('ssr-bridge-body');
+    expect(capturedBasename).toBe('/inventory');
   });
 });

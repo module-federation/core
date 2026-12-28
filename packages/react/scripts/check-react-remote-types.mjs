@@ -88,20 +88,21 @@ import {
 } from '@module-federation/react/ssr';
 import {
   serviceApp,
-  createBridgeServiceHandler,
-  createBridgeServiceProxyHandler,
-  fetchBridgeService,
   bridgeServicePlugin,
   prefetchBridgeService,
   clearPrefetchedBridgeServices,
+  adoptEarlyBridgeServicePrefetches,
   type ServiceAppPluginOptions,
-  type BridgeServiceCacheOptions,
-  type BridgeServices,
+  type BridgeServicePrefetchOptions,
 } from '@module-federation/react/service';
 import {
   serviceApp as edgeServiceApp,
   createBridgeServiceHandler as createEdgeServiceHandler,
+  createBridgeServiceProxyHandler as createEdgeServiceProxyHandler,
   fetchBridgeService as fetchEdgeService,
+  prefetchBridgeService as prefetchEdgeService,
+  clearPrefetchedBridgeServices as clearEdgePrefetches,
+  adoptEarlyBridgeServicePrefetches as adoptEdgePrefetches,
 } from '@module-federation/react/service/edge';
 import serviceRuntimePlugin from '@module-federation/react/service/plugin';
 import { defineDataLoader } from '@module-federation/react/data-loader';
@@ -278,15 +279,17 @@ void [
   connectBridgeRouter,
   prefetchBridgeService,
   clearPrefetchedBridgeServices,
+  adoptEarlyBridgeServicePrefetches,
   BridgeSSRContext,
   createBridgeSSRController,
   normalizeBridgeSSR,
-  createBridgeServiceHandler,
-  createBridgeServiceProxyHandler,
-  fetchBridgeService,
   bridgeServicePlugin,
   createEdgeServiceHandler,
+  createEdgeServiceProxyHandler,
   fetchEdgeService,
+  prefetchEdgeService,
+  clearEdgePrefetches,
+  adoptEdgePrefetches,
   prefetch,
   createBridgeRscServerComponent,
   createBridgeRscClientComponent,
@@ -294,12 +297,106 @@ void [
 type _UnusedTypes = [
   CreateReactRemoteOptions,
   ServiceAppPluginOptions,
+  BridgeServicePrefetchOptions,
   BridgeSSRResult,
   BridgeRouterAdapter,
   BridgeRouterLocation,
+];
+`;
+
+  const nodeServiceSource = `
+import {
+  serviceApp,
+  bridgeServicePlugin,
+  createBridgeServiceHandler,
+  createBridgeServiceProxyHandler,
+  fetchBridgeService,
+  prefetchBridgeService,
+  clearPrefetchedBridgeServices,
+  adoptEarlyBridgeServicePrefetches,
+  type ServiceAppPluginOptions,
+  type BridgeServiceCacheOptions,
+  type BridgeServices,
+  type BridgeServicePrefetchOptions,
+} from '@module-federation/react/service';
+
+const prefetchResult: Promise<false> = prefetchBridgeService({
+  url: '/_modern/mf/service',
+  moduleName: 'shop/Card',
+});
+clearPrefetchedBridgeServices();
+adoptEarlyBridgeServicePrefetches();
+void [
+  serviceApp,
+  bridgeServicePlugin,
+  createBridgeServiceHandler,
+  createBridgeServiceProxyHandler,
+  fetchBridgeService,
+  prefetchResult,
+];
+type _NodeServiceTypes = [
+  ServiceAppPluginOptions,
   BridgeServiceCacheOptions,
   BridgeServices,
+  BridgeServicePrefetchOptions,
 ];
+`;
+
+  const browserServiceBoundarySource = `
+import {
+  serviceApp,
+  bridgeServicePlugin,
+  prefetchBridgeService,
+  clearPrefetchedBridgeServices,
+  adoptEarlyBridgeServicePrefetches,
+  // @ts-expect-error browser ./service entry must not declare server-only createBridgeServiceProxyHandler
+  createBridgeServiceProxyHandler,
+  // @ts-expect-error browser ./service entry must not declare server-only createBridgeServiceHandler
+  createBridgeServiceHandler,
+} from '@module-federation/react/service';
+
+void [
+  serviceApp,
+  bridgeServicePlugin,
+  prefetchBridgeService,
+  clearPrefetchedBridgeServices,
+  adoptEarlyBridgeServicePrefetches,
+  createBridgeServiceProxyHandler,
+  createBridgeServiceHandler,
+];
+`;
+
+  const nodeEsmRuntimeProbe = `
+import assert from 'node:assert/strict';
+import {
+  serviceApp,
+  bridgeServicePlugin,
+  createBridgeServiceHandler,
+  createBridgeServiceProxyHandler,
+  fetchBridgeService,
+  prefetchBridgeService,
+  clearPrefetchedBridgeServices,
+  adoptEarlyBridgeServicePrefetches,
+} from '@module-federation/react/service';
+
+for (const [name, value] of Object.entries({
+  serviceApp,
+  bridgeServicePlugin,
+  createBridgeServiceHandler,
+  createBridgeServiceProxyHandler,
+  fetchBridgeService,
+  prefetchBridgeService,
+  clearPrefetchedBridgeServices,
+  adoptEarlyBridgeServicePrefetches,
+})) {
+  assert.equal(typeof value, 'function', \`Expected \${name} to be a function\`);
+}
+assert.equal(
+  await prefetchBridgeService({ url: '/_modern/mf/service', moduleName: 'shop/Card' }),
+  false,
+);
+clearPrefetchedBridgeServices();
+adoptEarlyBridgeServicePrefetches();
 `;
 
   writeFileSync(
@@ -318,10 +415,25 @@ export declare const Badge: React.FC<{ text: string }>;
 `,
   );
   writeFileSync(join(fixture, 'index.tsx'), source);
+  writeFileSync(join(fixture, 'node-service.ts'), nodeServiceSource);
+  writeFileSync(
+    join(fixture, 'browser-service-boundary.ts'),
+    browserServiceBoundarySource,
+  );
+  writeFileSync(
+    join(fixture, 'node-esm-service-probe.mjs'),
+    nodeEsmRuntimeProbe,
+  );
 
   const configs = [
     {
       name: 'nodenext',
+      include: [
+        'index.tsx',
+        'node-service.ts',
+        'remote.d.ts',
+        'named-only.d.ts',
+      ],
       compilerOptions: {
         module: 'nodenext',
         moduleResolution: 'nodenext',
@@ -329,9 +441,29 @@ export declare const Badge: React.FC<{ text: string }>;
     },
     {
       name: 'bundler',
+      include: [
+        'index.tsx',
+        'browser-service-boundary.ts',
+        'remote.d.ts',
+        'named-only.d.ts',
+      ],
       compilerOptions: {
         module: 'esnext',
         moduleResolution: 'bundler',
+      },
+    },
+    {
+      name: 'bundler-node',
+      include: [
+        'index.tsx',
+        'node-service.ts',
+        'remote.d.ts',
+        'named-only.d.ts',
+      ],
+      compilerOptions: {
+        module: 'esnext',
+        moduleResolution: 'bundler',
+        customConditions: ['node'],
       },
     },
   ];
@@ -351,7 +483,7 @@ export declare const Badge: React.FC<{ text: string }>;
             esModuleInterop: true,
             ...cfg.compilerOptions,
           },
-          include: ['index.tsx', 'remote.d.ts', 'named-only.d.ts'],
+          include: cfg.include,
         },
         null,
         2,
@@ -368,6 +500,20 @@ export declare const Badge: React.FC<{ text: string }>;
     }
     console.log(`Type check passed (${cfg.name})`);
   }
+
+  const esmProbe = spawnSync(
+    process.execPath,
+    [join(fixture, 'node-esm-service-probe.mjs')],
+    { encoding: 'utf8', cwd: fixture },
+  );
+  if (esmProbe.status !== 0) {
+    throw new Error(
+      `Node ESM named-import check for @module-federation/react/service failed:\n${esmProbe.stdout}\n${esmProbe.stderr}`,
+    );
+  }
+  console.log(
+    'Node ESM named-import check passed (@module-federation/react/service)',
+  );
 } finally {
   rmSync(fixture, { recursive: true, force: true });
 }

@@ -125,11 +125,11 @@
       },
       "node": {
         "import": {
-          "types": "./dist/service.types.d.mts",
+          "types": "./dist/service.node.d.mts",
           "default": "./dist/service.node.mjs"
         },
         "require": {
-          "types": "./dist/service.types.d.ts",
+          "types": "./dist/service.node.d.ts",
           "default": "./dist/service.node.cjs"
         }
       },
@@ -144,15 +144,15 @@
         }
       },
       "module": {
-        "types": "./dist/service.types.d.mts",
+        "types": "./dist/service.d.mts",
         "default": "./dist/service.mjs"
       },
       "import": {
-        "types": "./dist/service.types.d.mts",
+        "types": "./dist/service.d.mts",
         "default": "./dist/service.mjs"
       },
       "require": {
-        "types": "./dist/service.types.d.ts",
+        "types": "./dist/service.d.ts",
         "default": "./dist/service.cjs"
       }
     },

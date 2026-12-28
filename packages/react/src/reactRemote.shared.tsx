@@ -954,11 +954,73 @@ export function createPublicReactRemoteFactory(
       );
     }
 
+    function DirectFactoryRemoteWithRouterInstance({
+      injectInstance = true,
+      injectRouter = false,
+      inferBasename = false,
+      ...input
+    }: InternalInput) {
+      const isServer = isServerEntry || typeof window === 'undefined';
+      const rawHostResult = config.useHostRouter!({
+        explicitBasename: input.basename,
+        inferBasename,
+        hasMemoryRoute: Boolean(input.memoryRoute),
+        isServer,
+      });
+      const hostState: BridgeHostRouterState | undefined = !rawHostResult
+        ? undefined
+        : isDirectHostRouterInput(rawHostResult)
+          ? { router: rawHostResult }
+          : rawHostResult;
+      const resolved = useResolvedRemoteInput(
+        input,
+        injectInstance,
+        hostState?.instance,
+      );
+      const hostBinding = useMemo<InternalHostRouterBinding | null>(() => {
+        if (!injectRouter || !config.useHostRouter) return null;
+        return {
+          useHostRouter: config.useHostRouter,
+          inferBasename,
+          isServer,
+        };
+      }, [injectRouter, inferBasename, isServer]);
+
+      const element = React.createElement(
+        BaseReactRemote as React.ComponentType<ReactRemoteProps>,
+        resolved,
+      );
+      return (
+        <InternalFactoryHostRouterContext.Provider value={hostBinding}>
+          {element}
+        </InternalFactoryHostRouterContext.Provider>
+      );
+    }
+
+    function FactoryRemoteDispatcher(props: InternalInput) {
+      const { injectInstance = true } = props;
+      const hasExplicitInstance = props.instance !== undefined;
+      const staticInstance = hasExplicitInstance
+        ? props.instance
+        : injectInstance
+          ? (resolveInstance() ?? null)
+          : null;
+      if (
+        injectInstance &&
+        !hasExplicitInstance &&
+        !staticInstance &&
+        config.useHostRouter
+      ) {
+        return <DirectFactoryRemoteWithRouterInstance {...props} />;
+      }
+      return <DirectFactoryRemote {...props} />;
+    }
+
     const FactoryReactRemote = function FactoryReactRemote(
       input: ReactRemoteProps | FactoryReactRemoteByIdProps,
     ) {
       return (
-        <DirectFactoryRemote
+        <FactoryRemoteDispatcher
           {...input}
           injectInstance
           injectRouter={Boolean(config.useHostRouter)}
@@ -993,7 +1055,7 @@ export function createPublicReactRemoteFactory(
           config.useHostRouter && inject.router && (!isServer || inject.ssr),
         );
         return (
-          <DirectFactoryRemote
+          <FactoryRemoteDispatcher
             {...(coreOptions as ReactRemoteProps)}
             props={props}
             injectInstance={inject.instance}

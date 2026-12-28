@@ -18,6 +18,15 @@ export {
   type BridgeServiceProxyOptions,
 } from './service/proxy';
 export { default as bridgeServicePlugin } from './service/runtime-plugin.node';
+export {
+  prefetchBridgeService,
+  clearPrefetchedBridgeServices,
+  adoptEarlyBridgeServicePrefetches,
+  type BridgeServicePrefetchRequest,
+  type BridgeServicePrefetchOptions,
+  type BridgeServicePrefetchHandle,
+  type EarlyBridgeServicePrefetchRecord,
+} from './service/prefetch.server';
 export type {
   BridgeServiceBinding,
   BridgeServiceFetchContext,
