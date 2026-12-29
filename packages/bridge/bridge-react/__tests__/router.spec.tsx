@@ -14,6 +14,7 @@ import {
 } from 'react-router-dom';
 import {
   createBrowserRouter as createV7BrowserRouter,
+  createMemoryRouter as createV7MemoryRouter,
   Outlet as V7Outlet,
   RouterProvider as RawV7RouterProvider,
   useLocation as useV7Location,
@@ -23,10 +24,16 @@ import {
   BridgeRouterProvider,
   useHostBridgeRouter,
 } from '../../../react/src/routing/host-context';
-import { createHostRouterInstanceAdapter } from '../../../react/src/routing/navigation';
+import {
+  createBrowserNavigation,
+  createHostRouterInstanceAdapter,
+} from '../../../react/src/routing/navigation';
 import { BrowserRouter, RouterProvider } from '../src/router/default';
 import { RouterProvider as V7RouterProvider } from '../src/router/v7';
-import { BridgeBrowserRouterV5Sync } from '../src/router/navigation-sync';
+import {
+  BridgeBrowserRouterV5Sync,
+  readHostHistoryState,
+} from '../src/router/navigation-sync';
 import { RouterContext } from '../src/provider/context';
 import { createBridgeComponent } from '../src/provider/versions/v18';
 import type { BridgeNavigation } from '../src/types';
@@ -1271,5 +1278,436 @@ describe('react router proxy', () => {
     mountEl.remove();
     hooksHostView.unmount();
     window.history.replaceState(null, '', '/');
+  });
+
+  it('syncs same-URL state changes from a non-window createMemoryRouter host via BridgeNavigation.getSnapshot', async () => {
+    const basename = '/shop';
+    window.history.replaceState(null, '', '/');
+
+    const hostMemRouter = createV7MemoryRouter(
+      [{ path: '/shop/*', element: <div>mem-host</div> }],
+      {
+        initialEntries: [{ pathname: '/shop/a', state: { n: 1 } }],
+      },
+    );
+    const hostAdapter = createHostRouterInstanceAdapter(hostMemRouter, {
+      basename,
+    });
+
+    // 1. v7 Data Router child
+    function MemChildDr() {
+      const loc = useV7Location();
+      const nav = useV7Navigate();
+      return (
+        <div>
+          <output data-testid="mem-dr-loc">{loc.pathname}</output>
+          <output data-testid="mem-dr-state">
+            {JSON.stringify(loc.state ?? null)}
+          </output>
+          <button
+            data-testid="mem-dr-push-3"
+            onClick={() => nav('/a', { state: { n: 3 } })}
+          >
+            Push 3
+          </button>
+          <V7Outlet />
+        </div>
+      );
+    }
+    const childDr = createV7BrowserRouter([
+      {
+        path: '/',
+        element: <MemChildDr />,
+        children: [{ path: 'a', element: <div>mem-dr-a</div> }],
+      },
+    ]);
+    const drView = render(
+      <RouterContext.Provider
+        value={{
+          basename: hostAdapter.getBasename(),
+          navigation: hostAdapter.navigation,
+        }}
+      >
+        <V7RouterProvider router={childDr} />
+      </RouterContext.Provider>,
+    );
+
+    await waitFor(() => {
+      expect(drView.getByTestId('mem-dr-loc').textContent).toBe('/a');
+      expect(drView.getByTestId('mem-dr-state').textContent).toBe(
+        JSON.stringify({ n: 1 }),
+      );
+    });
+
+    await act(async () => {
+      await hostMemRouter.navigate('/shop/a', {
+        replace: true,
+        state: { n: 2 },
+      });
+    });
+    await waitFor(() => {
+      expect(drView.getByTestId('mem-dr-state').textContent).toBe(
+        JSON.stringify({ n: 2 }),
+      );
+    });
+
+    await act(async () => {
+      fireEvent.click(drView.getByTestId('mem-dr-push-3'));
+    });
+    await waitFor(() => {
+      expect(hostMemRouter.state.location.state).toEqual({ n: 3 });
+      expect(drView.getByTestId('mem-dr-state').textContent).toBe(
+        JSON.stringify({ n: 3 }),
+      );
+    });
+
+    await act(async () => {
+      await hostMemRouter.navigate('/shop/a', {
+        replace: true,
+        state: { idx: 17, n: 4 },
+      });
+    });
+    await waitFor(() => {
+      expect(drView.getByTestId('mem-dr-state').textContent).toBe(
+        JSON.stringify({ idx: 17, n: 4 }),
+      );
+    });
+    drView.unmount();
+
+    // 2. Declarative BrowserRouter child against the same in-memory host
+    function MemChildV6() {
+      const loc = useLocation();
+      return (
+        <output data-testid="mem-v6-state">
+          {JSON.stringify(loc.state ?? null)}
+        </output>
+      );
+    }
+    const v6View = render(
+      <RouterContext.Provider
+        value={{
+          basename: hostAdapter.getBasename(),
+          navigation: hostAdapter.navigation,
+        }}
+      >
+        <BrowserRouter basename="/">
+          <MemChildV6 />
+          <Routes>
+            <Route path="/a" element={<div>mem-v6-a</div>} />
+          </Routes>
+        </BrowserRouter>
+      </RouterContext.Provider>,
+    );
+    expect(v6View.getByTestId('mem-v6-state').textContent).toBe(
+      JSON.stringify({ idx: 17, n: 4 }),
+    );
+    await act(async () => {
+      await hostMemRouter.navigate('/shop/a', {
+        replace: true,
+        state: { n: 5 },
+      });
+    });
+    await waitFor(() => {
+      expect(v6View.getByTestId('mem-v6-state').textContent).toBe(
+        JSON.stringify({ n: 5 }),
+      );
+    });
+
+    v6View.unmount();
+    hostMemRouter.dispose();
+    window.history.replaceState(null, '', '/');
+  });
+
+  it('preserves { idx: 17, n: 4 } business state while suppressing isolated initial { idx: 0 } in createBrowserNavigation and fallback reads', async () => {
+    const basename = '/shop';
+    window.history.replaceState({ idx: 0 }, '', `${basename}/a`);
+
+    // Direct fallback helper checks
+    expect(readHostHistoryState(window)).toBeUndefined();
+    window.history.replaceState(
+      { usr: { from: 'rr' }, key: 'k1', idx: 1 },
+      '',
+      `${basename}/a`,
+    );
+    expect(readHostHistoryState(window)).toEqual({ from: 'rr' });
+    window.history.replaceState({ idx: 17, n: 4 }, '', `${basename}/a`);
+    expect(readHostHistoryState(window)).toEqual({ idx: 17, n: 4 });
+
+    // End-to-end with createBrowserNavigation() + bridge-react child
+    window.history.replaceState({ idx: 0 }, '', `${basename}/a`);
+    const browserNav = createBrowserNavigation();
+
+    function BrowserStateChild() {
+      const loc = useLocation();
+      return (
+        <output data-testid="browser-idx-state">
+          {JSON.stringify(loc.state ?? null)}
+        </output>
+      );
+    }
+    const view = render(
+      <RouterContext.Provider value={{ basename, navigation: browserNav }}>
+        <BrowserRouter basename="/">
+          <BrowserStateChild />
+          <Routes>
+            <Route path="/a" element={<div>idx-a</div>} />
+          </Routes>
+        </BrowserRouter>
+      </RouterContext.Provider>,
+    );
+    // Initial isolated { idx: 0 } stub must not leak to child
+    expect(view.getByTestId('browser-idx-state').textContent).toBe('null');
+
+    // Same-URL REPLACE with { idx: 17, n: 4 } must be preserved verbatim
+    await act(async () => {
+      browserNav.navigate(`${basename}/a`, {
+        replace: true,
+        state: { idx: 17, n: 4 },
+      });
+    });
+    await waitFor(() => {
+      expect(window.history.state).toEqual({ idx: 17, n: 4 });
+      expect(view.getByTestId('browser-idx-state').textContent).toBe(
+        JSON.stringify({ idx: 17, n: 4 }),
+      );
+    });
+
+    view.unmount();
+    window.history.replaceState(null, '', '/');
+  });
+
+  it('delegates first-mount useEffect and useLayoutEffect navigate(-1) / goBack() to Host across v7, v6, declarative BrowserRouter, and v5 adapters', async () => {
+    const basename = '/shop';
+
+    // 1. v7 Data Router: child calls navigate(-1) in first-mount useEffect AND useLayoutEffect
+    for (const hookMode of ['useEffect', 'useLayoutEffect'] as const) {
+      const hostMem = createV7MemoryRouter(
+        [{ path: '/shop/*', element: <div>host</div> }],
+        {
+          initialEntries: ['/shop/a', '/shop/b'],
+          initialIndex: 1,
+        },
+      );
+      const hostAdapter = createHostRouterInstanceAdapter(hostMem, {
+        basename,
+      });
+
+      function FirstMountV7Back() {
+        const nav = useV7Navigate();
+        const effectHook =
+          hookMode === 'useLayoutEffect'
+            ? React.useLayoutEffect
+            : React.useEffect;
+        effectHook(() => {
+          nav(-1);
+        }, [nav]);
+        return <div>v7-b-redirect</div>;
+      }
+      function V7Layout() {
+        const loc = useV7Location();
+        return (
+          <div>
+            <output data-testid={`first-v7-${hookMode}`}>{loc.pathname}</output>
+            <V7Outlet />
+          </div>
+        );
+      }
+      const childV7 = createV7BrowserRouter([
+        {
+          path: '/',
+          element: <V7Layout />,
+          children: [
+            { path: 'a', element: <div>v7-a</div> },
+            { path: 'b', element: <FirstMountV7Back /> },
+          ],
+        },
+      ]);
+
+      const view = render(
+        <RouterContext.Provider
+          value={{
+            basename: hostAdapter.getBasename(),
+            navigation: hostAdapter.navigation,
+          }}
+        >
+          <V7RouterProvider router={childV7} />
+        </RouterContext.Provider>,
+      );
+
+      await waitFor(() => {
+        expect(hostMem.state.location.pathname).toBe('/shop/a');
+        expect(view.getByTestId(`first-v7-${hookMode}`).textContent).toBe('/a');
+      });
+      view.unmount();
+      hostMem.dispose();
+    }
+
+    // 2. v6/default Data Router: child calls navigate(-1) in first-mount useEffect
+    {
+      const hostMem = createV7MemoryRouter(
+        [{ path: '/shop/*', element: <div>host</div> }],
+        {
+          initialEntries: ['/shop/a', '/shop/b'],
+          initialIndex: 1,
+        },
+      );
+      const hostAdapter = createHostRouterInstanceAdapter(hostMem, {
+        basename,
+      });
+
+      function FirstMountV6DrBack() {
+        const nav = useNavigate();
+        React.useEffect(() => {
+          nav(-1);
+        }, [nav]);
+        return <div>v6-dr-b-redirect</div>;
+      }
+      function V6DrLayout() {
+        const loc = useLocation();
+        return (
+          <div>
+            <output data-testid="first-v6-dr">{loc.pathname}</output>
+            <Outlet />
+          </div>
+        );
+      }
+      const childV6Dr = createBrowserRouter([
+        {
+          path: '/',
+          element: <V6DrLayout />,
+          children: [
+            { path: 'a', element: <div>v6-dr-a</div> },
+            { path: 'b', element: <FirstMountV6DrBack /> },
+          ],
+        },
+      ]);
+      const view = render(
+        <RouterContext.Provider
+          value={{
+            basename: hostAdapter.getBasename(),
+            navigation: hostAdapter.navigation,
+          }}
+        >
+          <RouterProvider router={childV6Dr} />
+        </RouterContext.Provider>,
+      );
+      await waitFor(() => {
+        expect(hostMem.state.location.pathname).toBe('/shop/a');
+        expect(view.getByTestId('first-v6-dr').textContent).toBe('/a');
+      });
+      view.unmount();
+      hostMem.dispose();
+    }
+
+    // 3. Declarative BrowserRouter: child calls navigate(-1) in first-mount useLayoutEffect and useEffect
+    for (const hookMode of ['useEffect', 'useLayoutEffect'] as const) {
+      const hostMem = createV7MemoryRouter(
+        [{ path: '/shop/*', element: <div>host</div> }],
+        {
+          initialEntries: ['/shop/a', '/shop/b'],
+          initialIndex: 1,
+        },
+      );
+      const hostAdapter = createHostRouterInstanceAdapter(hostMem, {
+        basename,
+      });
+
+      function DeclBack() {
+        const nav = useNavigate();
+        const effectHook =
+          hookMode === 'useLayoutEffect'
+            ? React.useLayoutEffect
+            : React.useEffect;
+        effectHook(() => {
+          nav(-1);
+        }, [nav]);
+        return <div>decl-b</div>;
+      }
+      function DeclLoc() {
+        const loc = useLocation();
+        return (
+          <output data-testid={`first-decl-${hookMode}`}>{loc.pathname}</output>
+        );
+      }
+      const view = render(
+        <RouterContext.Provider
+          value={{
+            basename: hostAdapter.getBasename(),
+            navigation: hostAdapter.navigation,
+          }}
+        >
+          <BrowserRouter basename="/">
+            <DeclLoc />
+            <Routes>
+              <Route path="/a" element={<div>decl-a</div>} />
+              <Route path="/b" element={<DeclBack />} />
+            </Routes>
+          </BrowserRouter>
+        </RouterContext.Provider>,
+      );
+      await waitFor(() => {
+        expect(hostMem.state.location.pathname).toBe('/shop/a');
+        expect(view.getByTestId(`first-decl-${hookMode}`).textContent).toBe(
+          '/a',
+        );
+      });
+      view.unmount();
+      hostMem.dispose();
+    }
+
+    // 4. v5 adapter: sibling child calls history.goBack() in first-mount useLayoutEffect before BridgeBrowserRouterV5Sync's useEffect runs
+    {
+      const hostMem = createV7MemoryRouter(
+        [{ path: '/shop/*', element: <div>host</div> }],
+        {
+          initialEntries: ['/shop/a', '/shop/b'],
+          initialIndex: 1,
+        },
+      );
+      const hostAdapter = createHostRouterInstanceAdapter(hostMem, {
+        basename,
+      });
+
+      let v5Loc = {
+        pathname: '/b',
+        search: '',
+        hash: '',
+        state: undefined as unknown,
+        key: 'v5-first-b',
+      };
+      const v5History = {
+        action: 'POP',
+        replace: jest.fn((to: string, state?: unknown) => {
+          v5History.action = 'REPLACE';
+          v5Loc = { pathname: to, search: '', hash: '', state, key: `r-${to}` };
+        }),
+        go: jest.fn(),
+        goBack: jest.fn(),
+        goForward: jest.fn(),
+      };
+      function V5FirstMountChild() {
+        React.useLayoutEffect(() => {
+          v5History.goBack();
+        }, []);
+        return null;
+      }
+      const view = render(
+        <>
+          <BridgeBrowserRouterV5Sync
+            navigation={hostAdapter.navigation}
+            basename={basename}
+            useLocation={() => v5Loc}
+            useHistory={() => v5History}
+          />
+          <V5FirstMountChild />
+        </>,
+      );
+      await waitFor(() => {
+        expect(hostMem.state.location.pathname).toBe('/shop/a');
+        expect(v5History.replace).toHaveBeenCalledWith('/a', null);
+      });
+      view.unmount();
+      hostMem.dispose();
+    }
   });
 });

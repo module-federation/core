@@ -27,8 +27,15 @@ export interface Root {
  */
 export type RootType = HTMLElement | Root;
 
+export interface BridgeNavigationSnapshot {
+  url: string;
+  state?: unknown;
+  key?: string;
+}
+
 export interface BridgeNavigation {
   getLocation: () => string;
+  getSnapshot?: () => BridgeNavigationSnapshot;
   subscribe: (listener: () => void) => () => void;
   navigate: (
     to: string | number,

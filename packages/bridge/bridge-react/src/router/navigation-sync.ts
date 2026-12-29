@@ -91,6 +91,28 @@ export function joinBridgeBasename(
   return `${normalizedBase}${normalizedPath}${suffix}`;
 }
 
+function isReactRouterHistoryStateKey(key: string): boolean {
+  return key === 'usr' || key === 'key' || key === 'idx' || key === 'masked';
+}
+
+function isReactRouterHistoryWrapper(
+  raw: unknown,
+): raw is { usr?: unknown; key?: unknown; idx?: unknown } {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return false;
+  if (!Object.prototype.hasOwnProperty.call(raw, 'usr')) return false;
+  return Object.keys(raw).every(isReactRouterHistoryStateKey);
+}
+
+function isIsolatedInitialIdxStub(raw: unknown): boolean {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return false;
+  const keys = Object.keys(raw);
+  return (
+    keys.length === 1 &&
+    keys[0] === 'idx' &&
+    (raw as { idx?: unknown }).idx === 0
+  );
+}
+
 /**
  * Extract React Router user state (`history.state.usr`) or plain history state
  * from the host window without mutating `window.history`.
@@ -99,8 +121,11 @@ export function readHostHistoryState(win?: Window): unknown {
   const targetWindow =
     win ?? (typeof window !== 'undefined' ? window : undefined);
   const raw = targetWindow?.history?.state;
-  if (raw && typeof raw === 'object' && ('usr' in raw || 'idx' in raw)) {
-    return (raw as { usr?: unknown }).usr;
+  if (isReactRouterHistoryWrapper(raw)) {
+    return raw.usr ?? null;
+  }
+  if (isIsolatedInitialIdxStub(raw)) {
+    return undefined;
   }
   return raw ?? undefined;
 }
@@ -109,9 +134,8 @@ function readHostHistoryKey(win?: Window): string | undefined {
   const targetWindow =
     win ?? (typeof window !== 'undefined' ? window : undefined);
   const raw = targetWindow?.history?.state;
-  if (raw && typeof raw === 'object' && 'key' in raw) {
-    const key = (raw as { key?: unknown }).key;
-    return typeof key === 'string' ? key : undefined;
+  if (isReactRouterHistoryWrapper(raw) && typeof raw.key === 'string') {
+    return raw.key;
   }
   return undefined;
 }
@@ -142,6 +166,14 @@ function readHostSnapshot(
   navigation: BridgeNavigation,
   win?: Window,
 ): HostHistorySnapshot {
+  if (typeof navigation.getSnapshot === 'function') {
+    const snap = navigation.getSnapshot();
+    return {
+      url: snap.url,
+      state: snap.state,
+      key: snap.key,
+    };
+  }
   return {
     url: navigation.getLocation(),
     state: readHostHistoryState(win),
@@ -258,17 +290,14 @@ export function resolveInitialHostMemoryEntry(
   win?: Window,
 ): { pathname: string; search: string; hash: string; state?: unknown } {
   const normalizedBase = normalizeBasename(basename);
-  const rel = resolveRelativeBridgeLocation(
-    navigation.getLocation(),
-    normalizedBase,
-  );
+  const snap = readHostSnapshot(navigation, win);
+  const rel = resolveRelativeBridgeLocation(snap.url, normalizedBase);
   const fullPath =
     rel !== undefined
       ? joinBridgeBasename(rel, normalizedBase)
       : normalizedBase;
   const parts = parseLocationParts(fullPath);
-  const state = readHostHistoryState(win);
-  return state !== undefined ? { ...parts, state } : parts;
+  return snap.state !== undefined ? { ...parts, state: snap.state } : parts;
 }
 
 /**
@@ -280,11 +309,10 @@ export function resolveInitialHostV5MemoryEntry(
   basename?: string,
   win?: Window,
 ): { pathname: string; search: string; hash: string; state?: unknown } {
-  const rel =
-    resolveRelativeBridgeLocation(navigation.getLocation(), basename) ?? '/';
+  const snap = readHostSnapshot(navigation, win);
+  const rel = resolveRelativeBridgeLocation(snap.url, basename) ?? '/';
   const parts = parseLocationParts(rel);
-  const state = readHostHistoryState(win);
-  return state !== undefined ? { ...parts, state } : parts;
+  return snap.state !== undefined ? { ...parts, state: snap.state } : parts;
 }
 
 function formatLocationLike(loc: {
@@ -333,6 +361,11 @@ export interface DataRouterLike {
  *   the host channel with full path, `replace`, and `state`, and delegates
  *   numeric `navigate(delta)` calls to the host history without loops.
  */
+const originalDataRouterNavigateMap = new WeakMap<
+  DataRouterLike,
+  DataRouterLike['navigate']
+>();
+
 export function useBridgeDataRouterSync(
   routerInstance: DataRouterLike | null | undefined,
   navigation: BridgeNavigation | undefined,
@@ -340,6 +373,48 @@ export function useBridgeDataRouterSync(
   disabled: boolean,
   hostWindow?: Window,
 ): void {
+  const navigationRef = useRef(navigation);
+  navigationRef.current = navigation;
+  const hostWindowRef = useRef(hostWindow);
+  hostWindowRef.current = hostWindow;
+  const disabledRef = useRef(disabled);
+  disabledRef.current = disabled;
+
+  const ensureDeltaDelegate = (router: DataRouterLike) => {
+    if (
+      typeof router.navigate !== 'function' ||
+      originalDataRouterNavigateMap.has(router)
+    ) {
+      return;
+    }
+    const originalNavigate = router.navigate;
+    originalDataRouterNavigateMap.set(router, originalNavigate);
+    router.navigate = ((
+      to: string | number,
+      options?: { replace?: boolean; state?: unknown },
+    ) => {
+      if (
+        typeof to === 'number' &&
+        !disabledRef.current &&
+        navigationRef.current
+      ) {
+        return invokeHostHistoryGo(
+          navigationRef.current,
+          to,
+          hostWindowRef.current ?? router.window,
+        );
+      }
+      return originalNavigate.call(router, to, options);
+    }) as DataRouterLike['navigate'];
+  };
+
+  // Install numeric delta delegation synchronously before <RouterProvider>
+  // renders children so first-mount useLayoutEffect / useEffect navigate(-1)
+  // calls delegate to the host history immediately.
+  if (!disabled && navigation && routerInstance) {
+    ensureDeltaDelegate(routerInstance);
+  }
+
   useEffect(() => {
     if (disabled || !navigation || !routerInstance) return;
     let active = true;
@@ -350,23 +425,14 @@ export function useBridgeDataRouterSync(
     let forwardedByChild: ForwardedChildNavigation | undefined;
 
     const targetWindow = hostWindow ?? routerInstance.window;
-    const originalNavigate = routerInstance.navigate;
+    ensureDeltaDelegate(routerInstance);
+    const originalNavigate =
+      originalDataRouterNavigateMap.get(routerInstance) ??
+      routerInstance.navigate;
     const invokeChildNavigate = (
       to: string,
       options?: { replace?: boolean; state?: unknown },
     ) => originalNavigate.call(routerInstance, to, options);
-
-    if (typeof originalNavigate === 'function') {
-      routerInstance.navigate = ((
-        to: string | number,
-        options?: { replace?: boolean; state?: unknown },
-      ) => {
-        if (typeof to === 'number') {
-          return invokeHostHistoryGo(navigation, to, targetWindow);
-        }
-        return originalNavigate.call(routerInstance, to, options);
-      }) as DataRouterLike['navigate'];
-    }
 
     const getRelative = (
       loc: DataRouterLocationLike | undefined,
@@ -551,14 +617,16 @@ export function useBridgeDataRouterSync(
           })
         : undefined;
 
-    syncFromHost(true);
     const unsubscribeHost = navigation.subscribe(() => syncFromHost(false));
+    syncFromHost(true);
     return () => {
       active = false;
       unsubscribeHost();
       unsubscribeChild?.();
-      if (typeof originalNavigate === 'function') {
-        routerInstance.navigate = originalNavigate;
+      const restored = originalDataRouterNavigateMap.get(routerInstance);
+      if (restored) {
+        routerInstance.navigate = restored;
+        originalDataRouterNavigateMap.delete(routerInstance);
       }
     };
   }, [routerInstance, navigation, basename, disabled, hostWindow]);
@@ -659,8 +727,8 @@ export function BridgeBrowserRouterSync({
       }
       navigateRef.current(nextRelative, navOpts);
     };
-    syncFromHost(true);
     const unsubscribe = navigation.subscribe(() => syncFromHost(false));
+    syncFromHost(true);
     return () => {
       active = false;
       unsubscribe();
@@ -751,6 +819,17 @@ export function BridgeBrowserRouterSync({
  * Component mounted inside a legacy `bridge-react` `<BrowserRouter>` (v5)
  * to bidirectionally sync host `BridgeNavigation` updates via `useHistory()`.
  */
+interface SavedV5HistoryGoMethods {
+  hadGo: boolean;
+  hadGoBack: boolean;
+  hadGoForward: boolean;
+  originalGo?: (delta: number) => void;
+  originalGoBack?: () => void;
+  originalGoForward?: () => void;
+}
+
+const originalV5HistoryMap = new WeakMap<object, SavedV5HistoryGoMethods>();
+
 export function BridgeBrowserRouterV5Sync({
   navigation,
   basename,
@@ -782,6 +861,10 @@ export function BridgeBrowserRouterV5Sync({
   locationRef.current = location;
   const historyRef = useRef(history);
   historyRef.current = history;
+  const navigationRef = useRef(navigation);
+  navigationRef.current = navigation;
+  const hostWindowRef = useRef(hostWindow);
+  hostWindowRef.current = hostWindow;
   const pendingHostTargetRef = useRef<SyncTarget | undefined>(undefined);
   const lastObservedHostRef = useRef<HostHistorySnapshot | undefined>(
     undefined,
@@ -799,24 +882,38 @@ export function BridgeBrowserRouterV5Sync({
     key: location.key,
   });
 
-  useEffect(() => {
-    let active = true;
-    const targetHistory = historyRef.current;
-    const hadGo = 'go' in targetHistory;
-    const hadGoBack = 'goBack' in targetHistory;
-    const hadGoForward = 'goForward' in targetHistory;
-    const originalGo = targetHistory.go;
-    const originalGoBack = targetHistory.goBack;
-    const originalGoForward = targetHistory.goForward;
-
+  const ensureV5GoDelegate = (targetHistory: typeof history) => {
+    if (!targetHistory || originalV5HistoryMap.has(targetHistory)) return;
+    originalV5HistoryMap.set(targetHistory, {
+      hadGo: 'go' in targetHistory,
+      hadGoBack: 'goBack' in targetHistory,
+      hadGoForward: 'goForward' in targetHistory,
+      originalGo: targetHistory.go,
+      originalGoBack: targetHistory.goBack,
+      originalGoForward: targetHistory.goForward,
+    });
     const delegateGo = (delta: number) => {
       void Promise.resolve(
-        invokeHostHistoryGo(navigation, delta, hostWindow),
+        invokeHostHistoryGo(
+          navigationRef.current,
+          delta,
+          hostWindowRef.current,
+        ),
       ).catch(() => {});
     };
     targetHistory.go = delegateGo;
     targetHistory.goBack = () => delegateGo(-1);
     targetHistory.goForward = () => delegateGo(1);
+  };
+
+  // Install before sibling children render so first-mount useLayoutEffect /
+  // useEffect goBack() / go(-1) calls delegate to the host history immediately.
+  ensureV5GoDelegate(history);
+
+  useEffect(() => {
+    let active = true;
+    const targetHistory = historyRef.current;
+    ensureV5GoDelegate(targetHistory);
 
     const syncFromHost = (force = false) => {
       if (!active) return;
@@ -858,25 +955,29 @@ export function BridgeBrowserRouterV5Sync({
         historyRef.current.replace(nextRelative);
       }
     };
-    syncFromHost(true);
     const unsubscribe = navigation.subscribe(() => syncFromHost(false));
+    syncFromHost(true);
     return () => {
       active = false;
       unsubscribe();
-      if (hadGo) {
-        targetHistory.go = originalGo;
-      } else {
-        delete targetHistory.go;
-      }
-      if (hadGoBack) {
-        targetHistory.goBack = originalGoBack;
-      } else {
-        delete targetHistory.goBack;
-      }
-      if (hadGoForward) {
-        targetHistory.goForward = originalGoForward;
-      } else {
-        delete targetHistory.goForward;
+      const saved = originalV5HistoryMap.get(targetHistory);
+      if (saved) {
+        if (saved.hadGo) {
+          targetHistory.go = saved.originalGo;
+        } else {
+          delete targetHistory.go;
+        }
+        if (saved.hadGoBack) {
+          targetHistory.goBack = saved.originalGoBack;
+        } else {
+          delete targetHistory.goBack;
+        }
+        if (saved.hadGoForward) {
+          targetHistory.goForward = saved.originalGoForward;
+        } else {
+          delete targetHistory.goForward;
+        }
+        originalV5HistoryMap.delete(targetHistory);
       }
     };
   }, [navigation, basename, hostWindow]);
