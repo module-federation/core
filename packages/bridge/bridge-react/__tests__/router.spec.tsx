@@ -2027,4 +2027,377 @@ describe('react router proxy', () => {
       hostMem.dispose();
     }
   });
+
+  it('replaces the host entry on chained Data Router loader redirects (/old -> /mid -> /new) so a single back returns to /shop/a without re-running loaders', async () => {
+    const basename = '/shop';
+
+    // 1. Sync & async chained redirects (/old -> /mid -> /new?tab=2#end)
+    for (const mode of ['sync', 'async'] as const) {
+      let oldLoaderCalls = 0;
+      let midLoaderCalls = 0;
+      let newLoaderCalls = 0;
+
+      const hostMem = createV7MemoryRouter(
+        [{ path: '/shop/*', element: <div>host</div> }],
+        { initialEntries: ['/shop/a'] },
+      );
+      const hostAdapter = createHostRouterInstanceAdapter(hostMem, {
+        basename,
+      });
+
+      function ChainedRedirectLayout() {
+        const loc = useV7Location();
+        return (
+          <div>
+            <output data-testid={`chain-loc-${mode}`}>
+              {loc.pathname + loc.search + loc.hash}
+            </output>
+            <V7Outlet />
+          </div>
+        );
+      }
+
+      const childRouteTemplate = createV7MemoryRouter(
+        [
+          {
+            path: '/',
+            element: <ChainedRedirectLayout />,
+            children: [
+              { path: 'a', element: <div>page-a</div> },
+              {
+                path: 'old',
+                loader: async () => {
+                  oldLoaderCalls += 1;
+                  if (mode === 'async') {
+                    await new Promise((r) => setTimeout(r, 10));
+                  }
+                  return v7Redirect('/mid');
+                },
+                element: <div>page-old</div>,
+              },
+              {
+                path: 'mid',
+                loader: async () => {
+                  midLoaderCalls += 1;
+                  if (mode === 'async') {
+                    await new Promise((r) => setTimeout(r, 10));
+                  }
+                  return v7Redirect('/new?tab=2#end');
+                },
+                element: <div>page-mid</div>,
+              },
+              {
+                path: 'new',
+                loader: () => {
+                  newLoaderCalls += 1;
+                  return { ok: true };
+                },
+                element: <div>page-new</div>,
+              },
+            ],
+          },
+        ],
+        { initialEntries: ['/a'] },
+      );
+
+      const view = render(
+        <RouterContext.Provider
+          value={{
+            basename: hostAdapter.getBasename(),
+            navigation: hostAdapter.navigation,
+          }}
+        >
+          <V7RouterProvider router={childRouteTemplate} />
+        </RouterContext.Provider>,
+      );
+
+      await waitFor(() => {
+        expect(view.getByTestId(`chain-loc-${mode}`).textContent).toBe('/a');
+      });
+
+      // Single Host PUSH to /shop/old -> child chains /old -> /mid -> /new?tab=2#end
+      await act(async () => {
+        await hostMem.navigate('/shop/old');
+      });
+
+      await waitFor(() => {
+        expect(view.getByTestId(`chain-loc-${mode}`).textContent).toBe(
+          '/new?tab=2#end',
+        );
+        expect(
+          `${hostMem.state.location.pathname}${hostMem.state.location.search}${hostMem.state.location.hash}`,
+        ).toBe('/shop/new?tab=2#end');
+      });
+      await act(async () => {
+        await new Promise((r) => setTimeout(r, 30));
+      });
+      expect(oldLoaderCalls).toBe(1);
+      expect(midLoaderCalls).toBe(1);
+      expect(newLoaderCalls).toBe(1);
+      expect(hostMem.state.historyAction).toBe('REPLACE');
+
+      // Single browser back (POP -1) must land directly on /shop/a without re-entering /old or /mid
+      await act(async () => {
+        await hostMem.navigate(-1);
+      });
+      await waitFor(() => {
+        expect(hostMem.state.location.pathname).toBe('/shop/a');
+        expect(view.getByTestId(`chain-loc-${mode}`).textContent).toBe('/a');
+      });
+      await act(async () => {
+        await new Promise((r) => setTimeout(r, 30));
+      });
+      expect(hostMem.state.location.pathname).toBe('/shop/a');
+      expect(hostMem.state.historyAction).toBe('POP');
+      expect(oldLoaderCalls).toBe(1);
+      expect(midLoaderCalls).toBe(1);
+      expect(newLoaderCalls).toBe(1);
+
+      // Subsequent explicit Host navigation to /shop/old still triggers the chain cleanly
+      await act(async () => {
+        await hostMem.navigate('/shop/old');
+      });
+      await waitFor(() => {
+        expect(hostMem.state.location.pathname).toBe('/shop/new');
+        expect(view.getByTestId(`chain-loc-${mode}`).textContent).toBe(
+          '/new?tab=2#end',
+        );
+      });
+      expect(oldLoaderCalls).toBe(2);
+      expect(midLoaderCalls).toBe(2);
+      expect(newLoaderCalls).toBe(2);
+      expect(hostMem.state.historyAction).toBe('REPLACE');
+
+      // Single back returns to /shop/a again without re-running loaders
+      await act(async () => {
+        await hostMem.navigate(-1);
+      });
+      await waitFor(() => {
+        expect(hostMem.state.location.pathname).toBe('/shop/a');
+        expect(view.getByTestId(`chain-loc-${mode}`).textContent).toBe('/a');
+      });
+      expect(oldLoaderCalls).toBe(2);
+      expect(midLoaderCalls).toBe(2);
+
+      view.unmount();
+      childRouteTemplate.dispose();
+      hostMem.dispose();
+    }
+
+    // 2. Chained redirect back to starting point (/old -> /mid -> /a) replaces /shop/old cleanly
+    {
+      let oldCalls = 0;
+      let midCalls = 0;
+      const hostMem = createV7MemoryRouter(
+        [{ path: '/shop/*', element: <div>host</div> }],
+        { initialEntries: ['/shop/a'] },
+      );
+      const hostAdapter = createHostRouterInstanceAdapter(hostMem, {
+        basename,
+      });
+
+      function BackToStartLayout() {
+        const loc = useV7Location();
+        return (
+          <div>
+            <output data-testid="chain-back-start">{loc.pathname}</output>
+            <V7Outlet />
+          </div>
+        );
+      }
+      const childRouteTemplate = createV7MemoryRouter(
+        [
+          {
+            path: '/',
+            element: <BackToStartLayout />,
+            children: [
+              { path: 'a', element: <div>page-a</div> },
+              {
+                path: 'old',
+                loader: () => {
+                  oldCalls += 1;
+                  return v7Redirect('/mid');
+                },
+                element: <div>page-old</div>,
+              },
+              {
+                path: 'mid',
+                loader: () => {
+                  midCalls += 1;
+                  return v7Redirect('/a');
+                },
+                element: <div>page-mid</div>,
+              },
+            ],
+          },
+        ],
+        { initialEntries: ['/a'] },
+      );
+
+      const view = render(
+        <RouterContext.Provider
+          value={{
+            basename: hostAdapter.getBasename(),
+            navigation: hostAdapter.navigation,
+          }}
+        >
+          <V7RouterProvider router={childRouteTemplate} />
+        </RouterContext.Provider>,
+      );
+
+      await waitFor(() => {
+        expect(view.getByTestId('chain-back-start').textContent).toBe('/a');
+      });
+
+      await act(async () => {
+        await hostMem.navigate('/shop/old');
+      });
+      await waitFor(() => {
+        expect(hostMem.state.location.pathname).toBe('/shop/a');
+        expect(view.getByTestId('chain-back-start').textContent).toBe('/a');
+      });
+      expect(hostMem.state.historyAction).toBe('REPLACE');
+      expect(oldCalls).toBe(1);
+      expect(midCalls).toBe(1);
+
+      // Going back from replaced /shop/a must not revisit /shop/old
+      await act(async () => {
+        await hostMem.navigate(-1);
+      });
+      await waitFor(() => {
+        expect(hostMem.state.location.pathname).toBe('/shop/a');
+      });
+      expect(oldCalls).toBe(1);
+      expect(midCalls).toBe(1);
+
+      view.unmount();
+      childRouteTemplate.dispose();
+      hostMem.dispose();
+    }
+  });
+
+  it('does not pull host back from outside basename (/other) when a slow child redirect settles, and resumes bidirectional sync upon re-entering /shop/*', async () => {
+    const basename = '/shop';
+    let slowCalls = 0;
+    let resolveSlowRedirect!: (value: Response) => void;
+    let hostNavigateSpyCalls = 0;
+
+    const hostMem = createV7MemoryRouter(
+      [
+        { path: '/shop/*', element: <div>host-shop</div> },
+        { path: '/other', element: <div>host-other</div> },
+      ],
+      { initialEntries: ['/shop/a'] },
+    );
+    const hostAdapter = createHostRouterInstanceAdapter(hostMem, {
+      basename,
+    });
+    const trackedNavigation: BridgeNavigation = {
+      ...hostAdapter.navigation,
+      navigate: (to, options) => {
+        hostNavigateSpyCalls += 1;
+        return hostAdapter.navigation.navigate(to, options);
+      },
+    };
+
+    function OutsideGuardLayout() {
+      const loc = useV7Location();
+      const nav = useV7Navigate();
+      return (
+        <div>
+          <output data-testid="outside-child-loc">{loc.pathname}</output>
+          <button data-testid="outside-child-push-c" onClick={() => nav('/c')}>
+            Push C
+          </button>
+          <V7Outlet />
+        </div>
+      );
+    }
+
+    const childRouteTemplate = createV7MemoryRouter(
+      [
+        {
+          path: '/',
+          element: <OutsideGuardLayout />,
+          children: [
+            { path: 'a', element: <div>page-a</div> },
+            { path: 'b', element: <div>page-b</div> },
+            { path: 'c', element: <div>page-c</div> },
+            {
+              path: 'old',
+              loader: () => {
+                slowCalls += 1;
+                return new Promise<Response>((resolve) => {
+                  resolveSlowRedirect = resolve;
+                });
+              },
+              element: <div>page-old</div>,
+            },
+            { path: 'new', element: <div>page-new</div> },
+          ],
+        },
+      ],
+      { initialEntries: ['/a'] },
+    );
+
+    const view = render(
+      <RouterContext.Provider
+        value={{
+          basename: hostAdapter.getBasename(),
+          navigation: trackedNavigation,
+        }}
+      >
+        <V7RouterProvider router={childRouteTemplate} />
+      </RouterContext.Provider>,
+    );
+
+    await waitFor(() => {
+      expect(view.getByTestId('outside-child-loc').textContent).toBe('/a');
+    });
+
+    // Host navigates to /shop/old, triggering a slow loader that will later redirect to /new
+    await act(async () => {
+      await hostMem.navigate('/shop/old');
+    });
+    expect(slowCalls).toBe(1);
+    expect(hostMem.state.location.pathname).toBe('/shop/old');
+
+    // Before the slow loader resolves, Host leaves basename to /other while child remains mounted
+    await act(async () => {
+      await hostMem.navigate('/other');
+    });
+    expect(hostMem.state.location.pathname).toBe('/other');
+    // Child internal router must not have been navigated to /other (no 404 error state)
+    expect(view.getByTestId('outside-child-loc').textContent).toBe('/a');
+
+    // Late slow redirect resolves to /new while Host is at /other -> must NOT write back to Host
+    await act(async () => {
+      resolveSlowRedirect(v7Redirect('/new'));
+      await new Promise((r) => setTimeout(r, 30));
+    });
+    expect(hostMem.state.location.pathname).toBe('/other');
+    expect(hostNavigateSpyCalls).toBe(0);
+
+    // Re-entering /shop/b restores full Host -> Child and Child -> Host sync
+    await act(async () => {
+      await hostMem.navigate('/shop/b');
+    });
+    await waitFor(() => {
+      expect(hostMem.state.location.pathname).toBe('/shop/b');
+      expect(view.getByTestId('outside-child-loc').textContent).toBe('/b');
+    });
+
+    await act(async () => {
+      fireEvent.click(view.getByTestId('outside-child-push-c'));
+    });
+    await waitFor(() => {
+      expect(hostMem.state.location.pathname).toBe('/shop/c');
+      expect(view.getByTestId('outside-child-loc').textContent).toBe('/c');
+    });
+    expect(hostNavigateSpyCalls).toBe(1);
+
+    view.unmount();
+    childRouteTemplate.dispose();
+    hostMem.dispose();
+  });
 });
