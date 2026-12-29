@@ -1699,23 +1699,33 @@ describe('4 integration modes: plain component, bare React+React Router, TanStac
       state: { idx: 17, n: 4 },
     });
 
-    // Explicit replace via createBrowserNavigation preserves window.history.state shape and returns state verbatim
+    // Explicit replace via createBrowserNavigation stores per-entry { usr, key, idx } wrapper and returns state verbatim
     browserNav.navigate('/shop/a', {
       replace: true,
       state: { idx: 17, n: 4 },
     });
-    expect(window.history.state).toEqual({ idx: 17, n: 4 });
+    expect(window.history.state).toEqual({
+      usr: { idx: 17, n: 4 },
+      key: expect.any(String),
+      idx: 0,
+    });
     expect(browserNav.getSnapshot?.()).toEqual({
       url: '/shop/a',
       state: { idx: 17, n: 4 },
+      key: window.history.state.key,
     });
 
     // Even explicit own write of { idx: 0 } is returned verbatim
     browserNav.navigate('/shop/a', { replace: true, state: { idx: 0 } });
-    expect(window.history.state).toEqual({ idx: 0 });
+    expect(window.history.state).toEqual({
+      usr: { idx: 0 },
+      key: expect.any(String),
+      idx: 0,
+    });
     expect(browserNav.getSnapshot?.()).toEqual({
       url: '/shop/a',
       state: { idx: 0 },
+      key: window.history.state.key,
     });
 
     window.history.replaceState(null, '', '/');
@@ -1879,16 +1889,23 @@ describe('4 integration modes: plain component, bare React+React Router, TanStac
     });
 
     roundtripNav.navigate('/shop/a', { state: { idx: 0 } });
-    expect(window.history.state).toEqual({ idx: 0 });
+    const aEntryKey = window.history.state.key;
+    expect(window.history.state).toEqual({
+      usr: { idx: 0 },
+      key: expect.any(String),
+      idx: 1,
+    });
     expect(roundtripNav.getSnapshot?.()).toEqual({
       url: '/shop/a',
       state: { idx: 0 },
+      key: aEntryKey,
     });
 
     roundtripNav.navigate('/shop/b', { state: { step: 2 } });
     expect(roundtripNav.getSnapshot?.()).toEqual({
       url: '/shop/b',
       state: { step: 2 },
+      key: window.history.state.key,
     });
 
     const waitForPopstate = () =>
@@ -1900,10 +1917,15 @@ describe('4 integration modes: plain component, bare React+React Router, TanStac
     roundtripNav.go!(-1);
     await popToA;
     expect(window.location.pathname).toBe('/shop/a');
-    expect(window.history.state).toEqual({ idx: 0 });
+    expect(window.history.state).toEqual({
+      usr: { idx: 0 },
+      key: aEntryKey,
+      idx: 1,
+    });
     expect(roundtripNav.getSnapshot?.()).toEqual({
       url: '/shop/a',
       state: { idx: 0 },
+      key: aEntryKey,
     });
 
     const popToStart = waitForPopstate();
@@ -1924,9 +1946,11 @@ describe('4 integration modes: plain component, bare React+React Router, TanStac
       state: undefined,
     });
     replaceNav.navigate('/shop/a', { replace: true, state: { idx: 0 } });
+    const replacedAKey = window.history.state.key;
     expect(replaceNav.getSnapshot?.()).toEqual({
       url: '/shop/a',
       state: { idx: 0 },
+      key: replacedAKey,
     });
     replaceNav.navigate('/shop/b');
     const popBackA = waitForPopstate();
@@ -1936,6 +1960,7 @@ describe('4 integration modes: plain component, bare React+React Router, TanStac
     expect(replaceNav.getSnapshot?.()).toEqual({
       url: '/shop/a',
       state: { idx: 0 },
+      key: replacedAKey,
     });
 
     window.history.replaceState(null, '', '/');
@@ -1957,18 +1982,30 @@ describe('4 integration modes: plain component, bare React+React Router, TanStac
 
     // PUSH explicit { idx: 0 }
     nav.navigate('/shop/explicit-idx', { state: { idx: 0 } });
-    expect(window.history.state).toEqual({ idx: 0 });
+    const explicitIdxKey = window.history.state.key;
+    expect(window.history.state).toEqual({
+      usr: { idx: 0 },
+      key: explicitIdxKey,
+      idx: 1,
+    });
     expect(nav.getSnapshot?.()).toEqual({
       url: '/shop/explicit-idx',
       state: { idx: 0 },
+      key: explicitIdxKey,
     });
 
     // PUSH explicit state: null
     nav.navigate('/shop/clear', { state: null });
-    expect(window.history.state).toBeNull();
+    const clearKey = window.history.state.key;
+    expect(window.history.state).toEqual({
+      usr: null,
+      key: clearKey,
+      idx: 2,
+    });
     expect(nav.getSnapshot?.()).toEqual({
       url: '/shop/clear',
       state: null,
+      key: clearKey,
     });
 
     // PUSH another entry with business state, then POP back across explicit null -> explicit { idx: 0 } -> initial stub
@@ -1976,26 +2013,37 @@ describe('4 integration modes: plain component, bare React+React Router, TanStac
     expect(nav.getSnapshot?.()).toEqual({
       url: '/shop/other',
       state: { step: 2 },
+      key: window.history.state.key,
     });
 
     const popToClear = waitForPopstate();
     nav.go!(-1);
     await popToClear;
     expect(window.location.pathname).toBe('/shop/clear');
-    expect(window.history.state).toBeNull();
+    expect(window.history.state).toEqual({
+      usr: null,
+      key: clearKey,
+      idx: 2,
+    });
     expect(nav.getSnapshot?.()).toEqual({
       url: '/shop/clear',
       state: null,
+      key: clearKey,
     });
 
     const popToIdx = waitForPopstate();
     nav.go!(-1);
     await popToIdx;
     expect(window.location.pathname).toBe('/shop/explicit-idx');
-    expect(window.history.state).toEqual({ idx: 0 });
+    expect(window.history.state).toEqual({
+      usr: { idx: 0 },
+      key: explicitIdxKey,
+      idx: 1,
+    });
     expect(nav.getSnapshot?.()).toEqual({
       url: '/shop/explicit-idx',
       state: { idx: 0 },
+      key: explicitIdxKey,
     });
 
     const popToStub = waitForPopstate();
@@ -2017,36 +2065,57 @@ describe('4 integration modes: plain component, bare React+React Router, TanStac
     });
 
     replaceNav.navigate('/shop/replaced-null', { replace: true, state: null });
-    expect(window.history.state).toBeNull();
+    expect(window.history.state).toEqual({
+      usr: null,
+      key: expect.any(String),
+      idx: 0,
+    });
     expect(replaceNav.getSnapshot?.()).toEqual({
       url: '/shop/replaced-null',
       state: null,
+      key: window.history.state.key,
     });
 
     // REPLACE without state carries forward explicit null state
     replaceNav.navigate('/shop/replaced-null-carried', { replace: true });
-    expect(window.history.state).toBeNull();
+    const carriedNullKey = window.history.state.key;
+    expect(window.history.state).toEqual({
+      usr: null,
+      key: carriedNullKey,
+      idx: 0,
+    });
     expect(replaceNav.getSnapshot?.()).toEqual({
       url: '/shop/replaced-null-carried',
       state: null,
+      key: carriedNullKey,
     });
 
     // PUSH plain entry without state -> undefined, then POP back -> explicit null preserved
     replaceNav.navigate('/shop/no-state');
-    expect(window.history.state).toBeNull();
+    expect(window.history.state).toEqual({
+      usr: undefined,
+      key: expect.any(String),
+      idx: 1,
+    });
     expect(replaceNav.getSnapshot?.()).toEqual({
       url: '/shop/no-state',
       state: undefined,
+      key: window.history.state.key,
     });
 
     const popToReplacedNull = waitForPopstate();
     replaceNav.go!(-1);
     await popToReplacedNull;
     expect(window.location.pathname).toBe('/shop/replaced-null-carried');
-    expect(window.history.state).toBeNull();
+    expect(window.history.state).toEqual({
+      usr: null,
+      key: carriedNullKey,
+      idx: 0,
+    });
     expect(replaceNav.getSnapshot?.()).toEqual({
       url: '/shop/replaced-null-carried',
       state: null,
+      key: carriedNullKey,
     });
 
     // Explicit replace with state: undefined clears explicit null back to undefined
@@ -2057,6 +2126,114 @@ describe('4 integration modes: plain component, bare React+React Router, TanStac
     expect(replaceNav.getSnapshot?.()).toEqual({
       url: '/shop/replaced-null-carried',
       state: undefined,
+      key: window.history.state.key,
+    });
+
+    window.history.replaceState(null, '', '/');
+  });
+
+  it('isolates per-entry state across multiple history entries sharing the same URL on window.history.go(-2)', async () => {
+    const waitForPopstate = () =>
+      new Promise<void>((resolve) => {
+        window.addEventListener('popstate', () => resolve(), { once: true });
+      });
+
+    // 1. PUSH /a (state: null) -> PUSH /b -> PUSH /a (omitted state) -> go(-2) => null
+    window.history.replaceState(null, '', '/same-url-start-1');
+    const nav1 = createBrowserNavigation();
+    nav1.navigate('/a', { state: null });
+    const firstNullKey = window.history.state.key;
+    expect(nav1.getSnapshot?.()).toEqual({
+      url: '/a',
+      state: null,
+      key: firstNullKey,
+    });
+    nav1.navigate('/b');
+    nav1.navigate('/a');
+    expect(nav1.getSnapshot?.()).toEqual({
+      url: '/a',
+      state: undefined,
+      key: window.history.state.key,
+    });
+    const pop1 = waitForPopstate();
+    window.history.go(-2);
+    await pop1;
+    expect(window.location.pathname).toBe('/a');
+    expect(nav1.getSnapshot?.()).toEqual({
+      url: '/a',
+      state: null,
+      key: firstNullKey,
+    });
+
+    // 2. Initial /a (untouched null) -> PUSH /b -> PUSH /a (state: null) -> go(-2) => undefined
+    window.history.replaceState(null, '', '/a');
+    const nav2 = createBrowserNavigation();
+    expect(nav2.getSnapshot?.()).toEqual({
+      url: '/a',
+      state: undefined,
+    });
+    nav2.navigate('/b');
+    nav2.navigate('/a', { state: null });
+    expect(nav2.getSnapshot?.()).toEqual({
+      url: '/a',
+      state: null,
+      key: window.history.state.key,
+    });
+    const pop2 = waitForPopstate();
+    window.history.go(-2);
+    await pop2;
+    expect(window.location.pathname).toBe('/a');
+    expect(window.history.state).toBeNull();
+    expect(nav2.getSnapshot?.()).toEqual({
+      url: '/a',
+      state: undefined,
+    });
+
+    // 2b. Initial /a (untouched { idx: 0 } stub) -> PUSH /b -> PUSH /a (state: { idx: 0 }) -> go(-2) => undefined
+    window.history.replaceState({ idx: 0 }, '', '/a');
+    const nav2b = createBrowserNavigation();
+    expect(nav2b.getSnapshot?.()).toEqual({
+      url: '/a',
+      state: undefined,
+    });
+    nav2b.navigate('/b');
+    nav2b.navigate('/a', { state: { idx: 0 } });
+    expect(nav2b.getSnapshot?.()).toEqual({
+      url: '/a',
+      state: { idx: 0 },
+      key: window.history.state.key,
+    });
+    const pop2b = waitForPopstate();
+    window.history.go(-2);
+    await pop2b;
+    expect(window.location.pathname).toBe('/a');
+    expect(window.history.state).toEqual({ idx: 0 });
+    expect(nav2b.getSnapshot?.()).toEqual({
+      url: '/a',
+      state: undefined,
+    });
+
+    // 3. PUSH /a (state: null) -> PUSH /b -> PUSH /a (state: null) -> REPLACE current /a ({ step: 2 }) -> go(-2) => null
+    window.history.replaceState(null, '', '/same-url-start-3');
+    const nav3 = createBrowserNavigation();
+    nav3.navigate('/a', { state: null });
+    const firstNullKey3 = window.history.state.key;
+    nav3.navigate('/b');
+    nav3.navigate('/a', { state: null });
+    nav3.navigate('/a', { replace: true, state: { step: 2 } });
+    expect(nav3.getSnapshot?.()).toEqual({
+      url: '/a',
+      state: { step: 2 },
+      key: window.history.state.key,
+    });
+    const pop3 = waitForPopstate();
+    window.history.go(-2);
+    await pop3;
+    expect(window.location.pathname).toBe('/a');
+    expect(nav3.getSnapshot?.()).toEqual({
+      url: '/a',
+      state: null,
+      key: firstNullKey3,
     });
 
     window.history.replaceState(null, '', '/');

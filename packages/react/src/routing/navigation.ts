@@ -237,7 +237,7 @@ function unwrapBrowserHistoryState(raw: unknown): {
 } {
   if (isReactRouterHistoryWrapper(raw)) {
     return {
-      state: raw.usr ?? null,
+      state: raw.usr,
       key: raw.key,
     };
   }
@@ -245,6 +245,15 @@ function unwrapBrowserHistoryState(raw: unknown): {
     return { state: undefined };
   }
   return { state: raw ?? undefined };
+}
+
+let browserHistoryEntrySeq = 0;
+
+function createBrowserHistoryEntryKey(): string {
+  browserHistoryEntrySeq += 1;
+  return `mf-${browserHistoryEntrySeq.toString(36)}-${Math.random()
+    .toString(36)
+    .slice(2, 8)}`;
 }
 
 /**
@@ -257,14 +266,6 @@ export function createBrowserNavigation(
   const hashRouter = Boolean(options.hashRouter);
   const getWindow = (): Window | undefined =>
     options.window ?? (typeof window !== 'undefined' ? window : undefined);
-  const ownWrittenStates = new WeakMap<object, unknown>();
-  const externalInitialStubs = new WeakSet<object>();
-  const explicitIdxZeroUrls = new Set<string>();
-  const explicitNullUrls = new Set<string>();
-  const initialWin = getWindow();
-  if (initialWin && isIsolatedInitialIdxStub(initialWin.history.state)) {
-    externalInitialStubs.add(initialWin.history.state as object);
-  }
 
   return {
     createHref(to: string): string {
@@ -280,29 +281,7 @@ export function createBrowserNavigation(
       const win = getWindow();
       if (!win) return { url: '/' };
       const url = readBrowserLogicalLocation(win.location, hashRouter);
-      const raw = win.history.state;
-      if (raw === null) {
-        return {
-          url,
-          state: explicitNullUrls.has(url) ? null : undefined,
-        };
-      }
-      if (raw && typeof raw === 'object') {
-        if (ownWrittenStates.has(raw)) {
-          return { url, state: ownWrittenStates.get(raw) };
-        }
-        if (externalInitialStubs.has(raw)) {
-          return { url, state: undefined };
-        }
-        if (isIsolatedInitialIdxStub(raw)) {
-          if (explicitIdxZeroUrls.has(url)) {
-            return { url, state: raw };
-          }
-          externalInitialStubs.add(raw);
-          return { url, state: undefined };
-        }
-      }
-      const unwrapped = unwrapBrowserHistoryState(raw);
+      const unwrapped = unwrapBrowserHistoryState(win.history.state);
       return {
         url,
         state: unwrapped.state,
@@ -343,81 +322,18 @@ export function createBrowserNavigation(
       if (current === to && !hasState) return;
       const targetHref = hashRouter ? `#${to}` : to;
       const prevRawState = win.history.state;
-      const prevWasOwnIdxZero =
-        Boolean(prevRawState && typeof prevRawState === 'object') &&
-        isIsolatedInitialIdxStub(prevRawState) &&
-        (ownWrittenStates.has(prevRawState as object) ||
-          (!externalInitialStubs.has(prevRawState as object) &&
-            explicitIdxZeroUrls.has(current)));
-      const prevWasExplicitNull =
-        prevRawState === null && explicitNullUrls.has(current);
+      const prevIdx = isReactRouterHistoryWrapper(prevRawState)
+        ? prevRawState.idx
+        : 0;
+      const key = createBrowserHistoryEntryKey();
       if (navOptions?.replace) {
-        const nextState = hasState ? navOptions!.state : prevRawState;
-        win.history.replaceState(nextState, '', targetHref);
-        const storedRaw = win.history.state;
-        if (hasState) {
-          if (storedRaw && typeof storedRaw === 'object') {
-            ownWrittenStates.set(storedRaw, nextState);
-          }
-          if (isIsolatedInitialIdxStub(nextState)) {
-            explicitIdxZeroUrls.add(to);
-          } else if (prevWasOwnIdxZero) {
-            explicitIdxZeroUrls.delete(current);
-          }
-          if (nextState === null) {
-            explicitNullUrls.add(to);
-          } else {
-            if (prevWasExplicitNull) {
-              explicitNullUrls.delete(current);
-            }
-            if (storedRaw === null) {
-              explicitNullUrls.delete(to);
-            }
-          }
-        } else if (prevRawState && typeof prevRawState === 'object') {
-          if (ownWrittenStates.has(prevRawState)) {
-            if (storedRaw && typeof storedRaw === 'object') {
-              ownWrittenStates.set(
-                storedRaw,
-                ownWrittenStates.get(prevRawState),
-              );
-            }
-            if (prevWasOwnIdxZero) {
-              explicitIdxZeroUrls.add(to);
-            }
-          } else if (
-            externalInitialStubs.has(prevRawState) ||
-            (isIsolatedInitialIdxStub(prevRawState) && !prevWasOwnIdxZero)
-          ) {
-            if (storedRaw && typeof storedRaw === 'object') {
-              externalInitialStubs.add(storedRaw);
-            }
-          }
-        } else if (prevRawState === null) {
-          if (prevWasExplicitNull) {
-            if (current !== to) {
-              explicitNullUrls.delete(current);
-            }
-            explicitNullUrls.add(to);
-          } else if (storedRaw === null) {
-            explicitNullUrls.delete(to);
-          }
-        }
+        const usr = hasState
+          ? navOptions!.state
+          : unwrapBrowserHistoryState(prevRawState).state;
+        win.history.replaceState({ usr, key, idx: prevIdx }, '', targetHref);
       } else {
-        const nextState = hasState ? navOptions!.state : null;
-        win.history.pushState(nextState, '', targetHref);
-        const storedRaw = win.history.state;
-        if (storedRaw && typeof storedRaw === 'object') {
-          ownWrittenStates.set(storedRaw, nextState);
-        }
-        if (hasState && isIsolatedInitialIdxStub(nextState)) {
-          explicitIdxZeroUrls.add(to);
-        }
-        if (hasState && nextState === null) {
-          explicitNullUrls.add(to);
-        } else if (storedRaw === null) {
-          explicitNullUrls.delete(to);
-        }
+        const usr = hasState ? navOptions!.state : undefined;
+        win.history.pushState({ usr, key, idx: prevIdx + 1 }, '', targetHref);
       }
       win.dispatchEvent(
         new PopStateEvent('popstate', { state: win.history.state }),
