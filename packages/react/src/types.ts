@@ -20,11 +20,19 @@ export type ErrorFallbackProps = {
   resetErrorBoundary: (...args: unknown[]) => void;
 };
 
+export interface BridgeNavigationSnapshot {
+  url: string;
+  state?: unknown;
+  key?: string;
+}
+
 /** A router-owned URL, including its basename, search and hash. */
 export interface BridgeNavigation {
   /** Format a full logical host location as a browser or hash href. */
   createHref?: (to: string) => string;
   getLocation: () => string;
+  /** Read the authoritative host location snapshot including `state` and `key`. */
+  getSnapshot?: () => BridgeNavigationSnapshot;
   subscribe: (listener: () => void) => () => void;
   navigate: (
     to: string | number,

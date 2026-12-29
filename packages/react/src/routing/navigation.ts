@@ -1,4 +1,4 @@
-import type { BridgeNavigation } from '../types';
+import type { BridgeNavigation, BridgeNavigationSnapshot } from '../types';
 import {
   formatBridgeLocation,
   inferBasenameFromSplat,
@@ -41,6 +41,7 @@ export interface BridgeHostDataRouterLike {
       pathname: string;
       search?: string;
       hash?: string;
+      state?: unknown;
       key?: string;
     };
     navigation?: {
@@ -48,6 +49,7 @@ export interface BridgeHostDataRouterLike {
         pathname: string;
         search?: string;
         hash?: string;
+        state?: unknown;
         key?: string;
       };
     };
@@ -114,6 +116,8 @@ export interface BridgeHostRouterHooksInput {
   navigate: BridgeNavigateFn;
   /** Optional relative history traversal handler (`navigator.go(delta)` / `router.navigate(delta)`). */
   go?: (delta: number) => void | Promise<void>;
+  /** Optional authoritative snapshot reader returning `{ url, state, key }`. */
+  getSnapshot?: () => BridgeNavigationSnapshot;
   /** Host router's own root basename/basepath (defaults to `'/'`). */
   routerBasename?: string;
   /** Explicit remote mount basename. Takes precedence over `splat`. */
@@ -158,6 +162,33 @@ export function readBrowserLogicalLocation(
   return value.startsWith('/') || value.startsWith('.') ? value : `/${value}`;
 }
 
+function isReactRouterHistoryStateKey(key: string): boolean {
+  return key === 'usr' || key === 'key' || key === 'idx' || key === 'masked';
+}
+
+function unwrapBrowserHistoryState(raw: unknown): {
+  state: unknown;
+  key?: string;
+} {
+  if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+    const record = raw as Record<string, unknown>;
+    const keys = Object.keys(record);
+    if (
+      Object.prototype.hasOwnProperty.call(record, 'usr') &&
+      keys.every(isReactRouterHistoryStateKey)
+    ) {
+      return {
+        state: record.usr ?? null,
+        key: typeof record.key === 'string' ? record.key : undefined,
+      };
+    }
+    if (keys.length === 1 && keys[0] === 'idx' && record.idx === 0) {
+      return { state: undefined };
+    }
+  }
+  return { state: raw ?? undefined };
+}
+
 /**
  * Zero-framework default `BridgeNavigation` backed by browser History API.
  * Safely degrades to a read-only stub when invoked during SSR.
@@ -168,6 +199,9 @@ export function createBrowserNavigation(
   const hashRouter = Boolean(options.hashRouter);
   const getWindow = (): Window | undefined =>
     options.window ?? (typeof window !== 'undefined' ? window : undefined);
+  let lastOwnWrite:
+    | { url: string; rawState: unknown; writtenState: unknown }
+    | undefined;
 
   return {
     createHref(to: string): string {
@@ -178,6 +212,25 @@ export function createBrowserNavigation(
       const win = getWindow();
       if (!win) return '/';
       return readBrowserLogicalLocation(win.location, hashRouter);
+    },
+    getSnapshot(): BridgeNavigationSnapshot {
+      const win = getWindow();
+      if (!win) return { url: '/' };
+      const url = readBrowserLogicalLocation(win.location, hashRouter);
+      const raw = win.history.state;
+      if (
+        lastOwnWrite &&
+        lastOwnWrite.url === url &&
+        Object.is(lastOwnWrite.rawState, raw)
+      ) {
+        return { url, state: lastOwnWrite.writtenState };
+      }
+      const unwrapped = unwrapBrowserHistoryState(raw);
+      return {
+        url,
+        state: unwrapped.state,
+        ...(unwrapped.key !== undefined ? { key: unwrapped.key } : {}),
+      };
     },
     subscribe(listener: () => void): () => void {
       const win = getWindow();
@@ -212,18 +265,39 @@ export function createBrowserNavigation(
       const hasState = Boolean(navOptions && 'state' in navOptions);
       if (current === to && !hasState) return;
       const targetHref = hashRouter ? `#${to}` : to;
+      const prevRawState = win.history.state;
       if (navOptions?.replace) {
         win.history.replaceState(
-          hasState ? navOptions!.state : win.history.state,
+          hasState ? navOptions!.state : prevRawState,
           '',
           targetHref,
         );
+        if (hasState) {
+          lastOwnWrite = {
+            url: to,
+            rawState: win.history.state,
+            writtenState: navOptions!.state,
+          };
+        } else if (
+          lastOwnWrite &&
+          Object.is(lastOwnWrite.rawState, prevRawState)
+        ) {
+          lastOwnWrite = {
+            url: to,
+            rawState: win.history.state,
+            writtenState: lastOwnWrite.writtenState,
+          };
+        } else {
+          lastOwnWrite = undefined;
+        }
       } else {
-        win.history.pushState(
-          hasState ? navOptions!.state : null,
-          '',
-          targetHref,
-        );
+        const nextState = hasState ? navOptions!.state : null;
+        win.history.pushState(nextState, '', targetHref);
+        lastOwnWrite = {
+          url: to,
+          rawState: win.history.state,
+          writtenState: nextState,
+        };
       }
       win.dispatchEvent(
         new PopStateEvent('popstate', { state: win.history.state }),
@@ -509,6 +583,19 @@ export function createHostRouterInstanceAdapter(
         ? (to: string) => router.history!.createHref!(to)
         : (to: string) => to,
       getLocation: getFullLocation,
+      getSnapshot(): BridgeNavigationSnapshot {
+        const loc = router.state.location;
+        const locState = loc.state ?? router.history?.location?.state;
+        const rawKey =
+          locState && typeof locState === 'object'
+            ? (locState.__TSR_key ?? locState.key)
+            : undefined;
+        return {
+          url: getFullLocation(),
+          state: locState,
+          ...(typeof rawKey === 'string' ? { key: rawKey } : {}),
+        };
+      },
       subscribe(listener: () => void): () => void {
         const unsubs: Array<() => void> = [];
         if (typeof router.subscribe === 'function') {
@@ -586,6 +673,14 @@ export function createHostRouterInstanceAdapter(
       ? (to: string) => router.createHref!(to)
       : undefined,
     getLocation: getFullLocation,
+    getSnapshot(): BridgeNavigationSnapshot {
+      const loc = router.state.location;
+      return {
+        url: getFullLocation(),
+        state: loc.state,
+        ...(loc.key !== undefined ? { key: loc.key } : {}),
+      };
+    },
     subscribe(listener: () => void): () => void {
       return router.subscribe(() => listener());
     },

@@ -23,6 +23,7 @@ import {
   connectBridgeRouter,
   createBridgeComponent,
   createBrowserNavigation,
+  createHostRouterInstanceAdapter,
   createReactRemote,
   createReactRemoteFactory,
   inferBasenameFromSplat,
@@ -32,6 +33,7 @@ import {
   stripBasename,
   useBridgeNavigationSync,
   useBridgeRouter,
+  useHostBridgeRouter,
   type BridgeHostTanStackRouterLike,
   type BridgeNavigation,
 } from '../src';
@@ -1543,5 +1545,179 @@ describe('4 integration modes: plain component, bare React+React Router, TanStac
     const ssrDrBridgeHtml = await streamHost(<SsrDrBridge />).result;
     expect(ssrDrBridgeHtml).toContain('ssr-direct-dr-bridge');
     expect(drCapturedBasename).toBe('/dr-ssr-bridge');
+  });
+
+  it('implements BridgeNavigation.getSnapshot across hooks, Data Router, TanStack Router, and createBrowserNavigation while preserving { idx } business state', () => {
+    // 1. Hooks host adapter (<BridgeRouterProvider>): returns { url, state, key } and notifies on same-URL state/key changes
+    let capturedHooksNav: BridgeNavigation | undefined;
+    function CaptureHooksNav() {
+      capturedHooksNav = useHostBridgeRouter()?.navigation;
+      return null;
+    }
+    const hooksNavigate = rs.fn();
+    const hooksView = render(
+      <BridgeRouterProvider
+        value={{
+          location: {
+            pathname: '/shop/a',
+            search: '?tab=1',
+            hash: '#top',
+            state: { idx: 17, n: 4 },
+            key: 'k1',
+          },
+          navigate: hooksNavigate,
+          basename: '/shop',
+        }}
+      >
+        <CaptureHooksNav />
+      </BridgeRouterProvider>,
+    );
+    expect(capturedHooksNav?.getSnapshot?.()).toEqual({
+      url: '/shop/a?tab=1#top',
+      state: { idx: 17, n: 4 },
+      key: 'k1',
+    });
+
+    const hooksListener = rs.fn();
+    const unsubHooks = capturedHooksNav!.subscribe(hooksListener);
+    hooksView.rerender(
+      <BridgeRouterProvider
+        value={{
+          location: {
+            pathname: '/shop/a',
+            search: '?tab=1',
+            hash: '#top',
+            state: { n: 2 },
+            key: 'k2',
+          },
+          navigate: hooksNavigate,
+          basename: '/shop',
+        }}
+      >
+        <CaptureHooksNav />
+      </BridgeRouterProvider>,
+    );
+    expect(hooksListener).toHaveBeenCalledTimes(1);
+    expect(capturedHooksNav?.getSnapshot?.()).toEqual({
+      url: '/shop/a?tab=1#top',
+      state: { n: 2 },
+      key: 'k2',
+    });
+
+    // Custom getSnapshot override on hooks input
+    let customSnap = {
+      url: '/shop/custom',
+      state: { from: 'sync' } as unknown,
+      key: 'ck1',
+    };
+    hooksView.rerender(
+      <BridgeRouterProvider
+        value={{
+          location: { pathname: '/shop/a', search: '', hash: '' },
+          navigate: hooksNavigate,
+          getSnapshot: () => customSnap,
+        }}
+      >
+        <CaptureHooksNav />
+      </BridgeRouterProvider>,
+    );
+    expect(capturedHooksNav?.getLocation()).toBe('/shop/custom');
+    expect(capturedHooksNav?.getSnapshot?.()).toEqual(customSnap);
+    unsubHooks();
+    hooksView.unmount();
+
+    // 2. Data Router adapter (in-memory, decoupled from window.history): reads router.state.location.state directly
+    window.history.replaceState(null, '', '/');
+    const drRouter = {
+      basename: '/admin',
+      state: {
+        location: {
+          pathname: '/shop/item',
+          search: '',
+          hash: '',
+          state: { idx: 17, n: 4 } as unknown,
+          key: 'dr-1',
+        },
+      },
+      subscribe: () => () => {},
+      navigate: rs.fn(),
+    };
+    const drAdapter = createHostRouterInstanceAdapter(drRouter, {
+      basename: '/admin/shop',
+    });
+    expect(drAdapter.navigation.getSnapshot?.()).toEqual({
+      url: '/admin/shop/item',
+      state: { idx: 17, n: 4 },
+      key: 'dr-1',
+    });
+
+    // 3. TanStack Router adapter: reads location.state and key
+    const tsRouter = {
+      basepath: '/app',
+      state: {
+        location: {
+          pathname: '/shop/cart',
+          searchStr: '',
+          hash: '',
+          state: { key: 'ts-1', __TSR_key: 'ts-k1' },
+        },
+      },
+      navigate: rs.fn(),
+      buildLocation: () => ({}),
+    };
+    const tsAdapter = createHostRouterInstanceAdapter(tsRouter);
+    expect(tsAdapter.navigation.getSnapshot?.()).toEqual({
+      url: '/app/shop/cart',
+      state: { key: 'ts-1', __TSR_key: 'ts-k1' },
+      key: 'ts-k1',
+    });
+
+    // 4. createBrowserNavigation(): unwraps React Router wrappers & suppresses isolated { idx: 0 }, preserves { idx: 17, n: 4 } and own writes verbatim
+    const browserNav = createBrowserNavigation();
+
+    window.history.replaceState({ idx: 0 }, '', '/shop/a');
+    expect(browserNav.getSnapshot?.()).toEqual({
+      url: '/shop/a',
+      state: undefined,
+    });
+
+    window.history.replaceState(
+      { usr: { from: 'rr' }, key: 'rr-k1', idx: 1, masked: undefined },
+      '',
+      '/shop/a',
+    );
+    expect(browserNav.getSnapshot?.()).toEqual({
+      url: '/shop/a',
+      state: { from: 'rr' },
+      key: 'rr-k1',
+    });
+
+    // Unmanaged pre-existing business state with idx is preserved verbatim
+    window.history.replaceState({ idx: 17, n: 4 }, '', '/shop/a');
+    expect(browserNav.getSnapshot?.()).toEqual({
+      url: '/shop/a',
+      state: { idx: 17, n: 4 },
+    });
+
+    // Explicit replace via createBrowserNavigation preserves window.history.state shape and returns state verbatim
+    browserNav.navigate('/shop/a', {
+      replace: true,
+      state: { idx: 17, n: 4 },
+    });
+    expect(window.history.state).toEqual({ idx: 17, n: 4 });
+    expect(browserNav.getSnapshot?.()).toEqual({
+      url: '/shop/a',
+      state: { idx: 17, n: 4 },
+    });
+
+    // Even explicit own write of { idx: 0 } is returned verbatim
+    browserNav.navigate('/shop/a', { replace: true, state: { idx: 0 } });
+    expect(window.history.state).toEqual({ idx: 0 });
+    expect(browserNav.getSnapshot?.()).toEqual({
+      url: '/shop/a',
+      state: { idx: 0 },
+    });
+
+    window.history.replaceState(null, '', '/');
   });
 });

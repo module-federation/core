@@ -7,6 +7,7 @@ export type {
   DestroyParams,
   RenderParams,
   BridgeNavigation,
+  BridgeNavigationSnapshot,
   BridgeMemoryRoute,
   BridgeMemoryRouteEntry,
   BridgeMemoryRouteOptions,

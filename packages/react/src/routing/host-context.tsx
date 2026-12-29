@@ -1,5 +1,5 @@
 import React, { useContext, useEffect, useMemo, useRef } from 'react';
-import type { BridgeNavigation } from '../types';
+import type { BridgeNavigation, BridgeNavigationSnapshot } from '../types';
 import {
   createHostRouterInstanceAdapter,
   invokeBridgeNavigate,
@@ -51,6 +51,9 @@ function useHooksHostRouterAdapter(
 
   const currentRef = useRef({
     fullLocation,
+    locationState,
+    locationKey,
+    getSnapshot: input?.getSnapshot,
     navigate: input?.navigate,
     go: input?.go,
     routerBase,
@@ -59,6 +62,9 @@ function useHooksHostRouterAdapter(
   });
   currentRef.current = {
     fullLocation,
+    locationState,
+    locationKey,
+    getSnapshot: input?.getSnapshot,
     navigate: input?.navigate,
     go: input?.go,
     routerBase,
@@ -71,7 +77,20 @@ function useHooksHostRouterAdapter(
     const adapter: BridgeNavigation = {
       createHref: (to: string) =>
         currentRef.current.createHref ? currentRef.current.createHref(to) : to,
-      getLocation: () => currentRef.current.fullLocation,
+      getLocation: () =>
+        currentRef.current.getSnapshot
+          ? currentRef.current.getSnapshot().url
+          : currentRef.current.fullLocation,
+      getSnapshot: (): BridgeNavigationSnapshot =>
+        currentRef.current.getSnapshot
+          ? currentRef.current.getSnapshot()
+          : {
+              url: currentRef.current.fullLocation,
+              state: currentRef.current.locationState,
+              ...(currentRef.current.locationKey !== undefined
+                ? { key: currentRef.current.locationKey }
+                : {}),
+            },
       subscribe: (listener: () => void) => {
         listeners.add(listener);
         return () => {
