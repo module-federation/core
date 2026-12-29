@@ -72,7 +72,6 @@ export function collectGraph(
   const sharedMap: Record<string, StatsShared> = {};
   const remotes: StatsRemote[] = [];
   const sharedKeys = new Map<Module, string>();
-  const entryNames = [...compilation.entrypoints.keys()];
 
   const dependencies = function* (block: DependenciesBlock): Generator<Module> {
     for (const dependency of block.dependencies) {
@@ -135,15 +134,12 @@ export function collectGraph(
       sharedMap[key] = row;
     }
     if (consume) {
+      // Only the chunks that hold the fallback. A named split chunk can sit in
+      // an expose's group, and that group's other chunks belong to the expose.
       const ids = new Set<string | number>();
       for (const fallback of dependencies(module)) {
         for (const chunk of chunkGraph.getModuleChunksIterable(fallback)) {
           if (chunk.id !== null) ids.add(chunk.id);
-          for (const group of chunk.groupsIterable) {
-            if (group.name && !entryNames.includes(group.name))
-              for (const sibling of group.chunks)
-                if (sibling.id !== null) ids.add(sibling.id);
-          }
         }
       }
       const assets = getAssetsByChunkIDs(compilation, { shared: ids }).shared;
