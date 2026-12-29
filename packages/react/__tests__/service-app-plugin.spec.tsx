@@ -534,4 +534,84 @@ describe('pure-memory serviceApp() & unified Component+Bridge kernel', () => {
     baseSvc.clearPrefetchCache?.();
     warnSpy.mockRestore();
   });
+
+  it('still calls provider.destroy() and releases client scope when plugin stream release() throws during unmount', async () => {
+    const warnSpy = rs.spyOn(console, 'warn').mockImplementation(() => {});
+    const releaseClientScopeSpy = rs.fn();
+    let root: Root | undefined;
+    const destroySpy = rs.fn(() => root?.unmount());
+    const provider: BridgeProviderInstance = {
+      hydrate: rs.fn((info) => {
+        root = hydrateRoot(info.dom, <button>stream-release-safe</button>);
+      }),
+      render: rs.fn((info) => {
+        root?.render(<button>stream-release-safe</button>);
+      }),
+      destroy: destroySpy,
+    };
+    rs.mocked(loadServiceClient).mockResolvedValueOnce({
+      factory: () => provider,
+      release: releaseClientScopeSpy,
+    });
+
+    const fetchSpy = rs.fn(async (_url: string, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body || '{}'));
+      return makeServiceResponse(
+        'stream-release-safe',
+        body.request.identifierPrefix,
+      );
+    });
+
+    const rt = remoteRuntime({ default: () => provider }, 'bridge', true);
+    const baseSvc = serviceApp({
+      ingressPath: '/_modern/mf/service',
+      fetch: fetchSpy as unknown as typeof fetch,
+    });
+    const streamReleaseSpy = rs.fn();
+    const throwingStreamPlugin = {
+      ...baseSvc,
+      bridgeMount: baseSvc.bridgeMount
+        ? {
+            ...baseSvc.bridgeMount,
+            receive: (
+              ctx: Parameters<
+                NonNullable<typeof baseSvc.bridgeMount>['receive']
+              >[0],
+            ) => {
+              const stream = baseSvc.bridgeMount!.receive(ctx);
+              const originalRelease = stream.release;
+              return {
+                ...stream,
+                release: () => {
+                  streamReleaseSpy();
+                  originalRelease();
+                  throw new Error('stream release boom on unmount');
+                },
+              };
+            },
+          }
+        : undefined,
+    };
+
+    const WeatherApp = createReactRemote(() => rt.remote(), {
+      instance: rt.instance,
+      basename: '/weather',
+      plugins: [throwingStreamPlugin],
+    });
+
+    const view = render(<WeatherApp />);
+    await waitFor(() => expect(provider.hydrate).toHaveBeenCalledTimes(1));
+    expect(view.container.querySelector('button')?.textContent).toBe(
+      'stream-release-safe',
+    );
+
+    await act(async () => view.unmount());
+    await waitFor(() => {
+      expect(streamReleaseSpy).toHaveBeenCalledTimes(1);
+      expect(destroySpy).toHaveBeenCalledTimes(1);
+      expect(releaseClientScopeSpy).toHaveBeenCalledTimes(1);
+    });
+    baseSvc.clearPrefetchCache?.();
+    warnSpy.mockRestore();
+  });
 });

@@ -849,4 +849,172 @@ describe('4 integration modes: plain component, bare React+React Router, TanStac
     expect(bridgeSsrHtml).toContain('ssr-bridge-body');
     expect(capturedBasename).toBe('/inventory');
   });
+
+  it('preserves instance when useHostRouter returns { instance, router: dataRouter, basename } in CSR & SSR', async () => {
+    const createMockDataRouter = (initialPath: string) => {
+      const listeners = new Set<() => void>();
+      const subscribe = rs.fn((listener: () => void) => {
+        listeners.add(listener);
+        return () => {
+          listeners.delete(listener);
+        };
+      });
+      const dataRouter = {
+        state: {
+          location: {
+            pathname: initialPath,
+            search: '',
+            hash: '',
+          },
+        },
+        subscribe,
+        navigate: rs.fn((to: string | number) => {
+          if (typeof to === 'string') {
+            const parsed = new URL(to, 'http://mf.test');
+            dataRouter.state.location = {
+              pathname: parsed.pathname,
+              search: parsed.search,
+              hash: parsed.hash,
+            };
+            for (const listener of listeners) listener();
+          }
+        }),
+      };
+      return { dataRouter, subscribe };
+    };
+
+    // 1. CSR plain component with real Data Router + scoped instance (no subscribe, no remount)
+    let mountCount = 0;
+    function StatefulPlainCard({ label }: { label: string }) {
+      const [clicks, setClicks] = React.useState(0);
+      useEffect(() => {
+        mountCount += 1;
+      }, []);
+      return (
+        <button
+          data-testid="data-router-plain"
+          onClick={() => setClicks((c) => c + 1)}
+        >
+          {label}:{clicks}
+        </button>
+      );
+    }
+
+    const plainRt = remoteRuntime({ default: StatefulPlainCard });
+    const plainRouter = createMockDataRouter('/shop/a');
+    let currentBase = '/shop/100';
+    const csrPlainFactory = createReactRemoteFactory({
+      getInstance: () => null,
+      useHostRouter: () => ({
+        instance: plainRt.instance,
+        router: plainRouter.dataRouter,
+        basename: currentBase,
+      }),
+    });
+    const FactoryPlain = csrPlainFactory.createReactRemote<{ label: string }>(
+      () => plainRt.remote(),
+    );
+    const plainView = render(<FactoryPlain label="v1" />);
+    const plainBtn = await plainView.findByTestId('data-router-plain');
+    fireEvent.click(plainBtn);
+    expect(plainBtn).toHaveTextContent('v1:1');
+
+    currentBase = '/shop/200';
+    plainView.rerender(<FactoryPlain label="v2" />);
+    expect(plainView.getByTestId('data-router-plain')).toHaveTextContent(
+      'v2:1',
+    );
+    expect(mountCount).toBe(1);
+    expect(plainRouter.subscribe).not.toHaveBeenCalled();
+    plainView.unmount();
+
+    // 2. CSR Bridge component with real Data Router + scoped instance
+    let observedLocation: string | undefined;
+    const BridgeApp = () => {
+      const bridge = useBridgeRouter();
+      observedLocation = bridge?.navigation?.getLocation();
+      return (
+        <div data-testid="data-router-bridge">{bridge?.routerBasename}</div>
+      );
+    };
+    const bridgeProvider = createBridgeComponent({ rootComponent: BridgeApp });
+    const bridgeRt = createMockBridgeRemote('shop/App', bridgeProvider);
+    const bridgeRouter = createMockDataRouter('/shop/bridge/items');
+    const csrBridgeFactory = createReactRemoteFactory({
+      getInstance: () => null,
+      useHostRouter: () => ({
+        instance: bridgeRt.instance,
+        router: bridgeRouter.dataRouter,
+        basename: '/shop/bridge',
+      }),
+    });
+    const FactoryBridge = csrBridgeFactory.createReactRemote(() =>
+      bridgeRt.remote(),
+    );
+    const bridgeView = render(<FactoryBridge />);
+    expect(
+      await bridgeView.findByTestId('data-router-bridge'),
+    ).toHaveTextContent('/shop/bridge');
+    expect(observedLocation).toBe('/shop/bridge/items');
+    bridgeView.unmount();
+
+    // 3. SSR plain component with real Data Router + scoped instance (no subscribe)
+    const ssrPlainRouter = createMockDataRouter('/shop/ssr');
+    const ssrPlainRt = remoteRuntime({
+      default: ({ label }: { label: string }) => (
+        <span data-testid="ssr-data-router-plain">{label}</span>
+      ),
+    });
+    const ssrPlainFactory = createServerReactRemoteFactory({
+      getInstance: () => null,
+      useHostRouter: () => ({
+        instance: ssrPlainRt.instance,
+        router: ssrPlainRouter.dataRouter,
+        basename: '/shop',
+      }),
+    });
+    const SsrPlain = ssrPlainFactory.createReactRemote<{ label: string }>(() =>
+      ssrPlainRt.remote(),
+    );
+    const plainSsrHtml = await streamHost(<SsrPlain label="ssr-dr-ok" />)
+      .result;
+    expect(plainSsrHtml).toContain('ssr-dr-ok');
+    expect(ssrPlainRouter.subscribe).not.toHaveBeenCalled();
+
+    // 4. SSR Bridge component with real Data Router + scoped instance
+    const ssrBridgeRouter = createMockDataRouter('/inventory/items');
+    const encoder = new TextEncoder();
+    let capturedBasename: string | undefined;
+    const ssrBridgeProvider = createServerBridgeComponent({
+      rootComponent: () => null,
+      async renderStream(_app, info) {
+        capturedBasename = info.basename;
+        return {
+          stream: new ReadableStream({
+            start(controller) {
+              controller.enqueue(encoder.encode('<p>ssr-dr-bridge-body</p>'));
+              controller.close();
+            },
+          }),
+          snapshot: Promise.resolve({}),
+          abort() {},
+        };
+      },
+    });
+    const ssrBridgeRt = remoteRuntime({ default: ssrBridgeProvider }, 'bridge');
+    const ssrBridgeFactory = createServerReactRemoteFactory({
+      getInstance: () => null,
+      useHostRouter: () => ({
+        instance: ssrBridgeRt.instance,
+        router: ssrBridgeRouter.dataRouter,
+        basename: '/inventory',
+      }),
+    });
+    const SsrBridge = ssrBridgeFactory.createReactRemote(() =>
+      ssrBridgeRt.remote(),
+    );
+    const bridgeSsrHtml = await streamHost(<SsrBridge />).result;
+    expect(bridgeSsrHtml).toContain('ssr-dr-bridge-body');
+    expect(capturedBasename).toBe('/inventory');
+  });
 });

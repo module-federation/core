@@ -411,12 +411,7 @@ function BridgeRemoteMount<P extends object>({
     hasMemoryRoute,
     isServer: hostBinding.isServer,
   });
-  const factoryHostState: BridgeHostRouterState | undefined =
-    !rawFactoryHostResult
-      ? undefined
-      : isDirectHostRouterInput(rawFactoryHostResult)
-        ? { router: rawFactoryHostResult }
-        : rawFactoryHostResult;
+  const factoryHostState = normalizeHostRouterResult(rawFactoryHostResult);
 
   const contextHostRouter = useHostBridgeRouter();
   const propHostRouter = useResolvedHostRouter(
@@ -436,7 +431,9 @@ function BridgeRemoteMount<P extends object>({
       ? normalizeBasename(latestOptions.basename)
       : hasMemoryRoute
         ? undefined
-        : (factoryHostState?.basename ?? activeHostRouter?.basename);
+        : factoryHostState?.basename !== undefined
+          ? normalizeBasename(factoryHostState.basename)
+          : activeHostRouter?.basename;
   const resolvedNavigation = hasMemoryRoute
     ? undefined
     : (latestOptions.navigation ??
@@ -804,17 +801,43 @@ export function resolveAutoInject(
   };
 }
 
-function isDirectHostRouterInput(
+function normalizeHostRouterResult(
   value: BridgeHostRouterState | BridgeHostRouterInput | null | undefined,
-): value is BridgeHostRouterInput {
-  if (!value) return false;
-  return (
+): BridgeHostRouterState | undefined {
+  if (!value) return undefined;
+  if (
     isBridgeNavigation(value) ||
     isHostRouterHooksInput(value) ||
     isDataRouterLike(value) ||
-    isTanStackRouterLike(value) ||
-    isHostRouterInstanceWrapper(value)
-  );
+    isTanStackRouterLike(value)
+  ) {
+    return { router: value };
+  }
+  if (isHostRouterInstanceWrapper(value)) {
+    const state = value as BridgeHostRouterState & {
+      router: BridgeHostRouterInput;
+      splat?: string;
+      routerBasename?: string;
+    };
+    const router =
+      state.splat !== undefined || state.routerBasename !== undefined
+        ? ({
+            router: state.router,
+            ...(state.basename !== undefined
+              ? { basename: state.basename }
+              : {}),
+            ...(state.splat !== undefined ? { splat: state.splat } : {}),
+            ...(state.routerBasename !== undefined
+              ? { routerBasename: state.routerBasename }
+              : {}),
+          } as BridgeHostRouterInput)
+        : state.router;
+    return {
+      ...state,
+      router,
+    };
+  }
+  return value;
 }
 
 /**
@@ -967,11 +990,7 @@ export function createPublicReactRemoteFactory(
         hasMemoryRoute: Boolean(input.memoryRoute),
         isServer,
       });
-      const hostState: BridgeHostRouterState | undefined = !rawHostResult
-        ? undefined
-        : isDirectHostRouterInput(rawHostResult)
-          ? { router: rawHostResult }
-          : rawHostResult;
+      const hostState = normalizeHostRouterResult(rawHostResult);
       const resolved = useResolvedRemoteInput(
         input,
         injectInstance,

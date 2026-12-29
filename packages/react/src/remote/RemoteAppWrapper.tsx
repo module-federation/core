@@ -159,26 +159,58 @@ export const RemoteAppWrapper = /* @__PURE__ */ forwardRef<
       clientRelease = undefined;
       try {
         release();
-      } catch {
-        // Best-effort client scope cleanup.
+      } catch (releaseError) {
+        LoggerInstance.warn(
+          `Bridge '${moduleName}' client scope release threw an error:`,
+          releaseError,
+        );
       }
     };
 
     const releaseSSRSession = () => {
       // Producer abort listeners may synchronously cancel hydration readers.
       // Release transport ownership first so cleanup cannot trigger recovery.
-      if (receivedStream) {
-        const activeStream = receivedStream;
-        receivedStream = undefined;
-        hydration = undefined;
-        activeStream.release();
-        if (instanceId && element.id !== instanceId) element.id = instanceId;
-      } else if (hydration) {
-        const activeHydration = hydration;
-        hydration = undefined;
-        if (instanceId) activeHydration.runtime.release(instanceId, element);
+      try {
+        if (receivedStream) {
+          const activeStream = receivedStream;
+          receivedStream = undefined;
+          hydration = undefined;
+          try {
+            activeStream.release();
+          } catch (releaseError) {
+            LoggerInstance.warn(
+              `Bridge '${moduleName}' plugin stream release threw an error:`,
+              releaseError,
+            );
+          } finally {
+            if (instanceId && element.id !== instanceId) {
+              element.id = instanceId;
+            }
+          }
+        } else if (hydration) {
+          const activeHydration = hydration;
+          hydration = undefined;
+          if (instanceId) {
+            try {
+              activeHydration.runtime.release(instanceId, element);
+            } catch (releaseError) {
+              LoggerInstance.warn(
+                `Bridge '${moduleName}' hydration release threw an error:`,
+                releaseError,
+              );
+            }
+          }
+        }
+      } finally {
+        try {
+          if (!ssrController.signal.aborted) ssrController.abort();
+        } catch (abortError) {
+          LoggerInstance.warn(
+            `Bridge '${moduleName}' SSR abort cleanup threw an error:`,
+            abortError,
+          );
+        }
       }
-      if (!ssrController.signal.aborted) ssrController.abort();
     };
 
     const ensureValidProvider = (candidate: unknown): Provider => {
@@ -530,7 +562,14 @@ export const RemoteAppWrapper = /* @__PURE__ */ forwardRef<
                 payload: activeMount.payload,
               });
               if (!isSSRActive()) {
-                loaded.release();
+                try {
+                  loaded.release();
+                } catch (releaseError) {
+                  LoggerInstance.warn(
+                    `Bridge '${moduleName}' client scope release threw an error:`,
+                    releaseError,
+                  );
+                }
                 return undefined;
               }
               return loaded;
@@ -549,7 +588,14 @@ export const RemoteAppWrapper = /* @__PURE__ */ forwardRef<
           }
           if (!selected) return;
           if (!isSSRActive()) {
-            selected.release();
+            try {
+              selected.release();
+            } catch (releaseError) {
+              LoggerInstance.warn(
+                `Bridge '${moduleName}' client scope release threw an error:`,
+                releaseError,
+              );
+            }
             return;
           }
           clientRelease = selected.release;
@@ -608,11 +654,27 @@ export const RemoteAppWrapper = /* @__PURE__ */ forwardRef<
     });
     return () => {
       owner.active = false;
-      releaseSSRSession();
-      controller.abort();
-      void owner.queue
-        .then(() => destroyProvider(false))
-        .catch((failure) => console.error(failure));
+      try {
+        releaseSSRSession();
+      } catch (releaseError) {
+        LoggerInstance.warn(
+          `Bridge '${moduleName}' failed to release SSR session during unmount:`,
+          releaseError,
+        );
+      } finally {
+        try {
+          if (!controller.signal.aborted) controller.abort();
+        } catch (abortError) {
+          LoggerInstance.warn(
+            `Bridge '${moduleName}' abort cleanup threw an error:`,
+            abortError,
+          );
+        }
+        void owner.queue
+          .catch(() => {})
+          .then(() => destroyProvider(false))
+          .catch((failure) => console.error(failure));
+      }
     };
   }, [moduleName, providerInfo, loadProvider, instance, instanceId]);
 
