@@ -6,6 +6,7 @@ import type {
   CacheItem,
   DataFetch,
   DataFetchParams,
+  PendingCacheWrite,
 } from '../types';
 
 export const CacheSize = {
@@ -111,6 +112,52 @@ function getSizeLimitedCache() {
   return dataFetchCache.cacheStore;
 }
 
+async function fetchAndStore<T>(
+  cacheKey: string,
+  storeKey: string,
+  load: () => Promise<T>,
+): Promise<T> {
+  const store = getSizeLimitedCache();
+  const pendingWrites = (getDataFetchCache().pendingWrites ??= new Map<
+    string,
+    Set<PendingCacheWrite>
+  >());
+  const write: PendingCacheWrite = { storeKey };
+  const writes = pendingWrites.get(cacheKey) ?? new Set<PendingCacheWrite>();
+  writes.add(write);
+  pendingWrites.set(cacheKey, writes);
+
+  try {
+    const data = await load();
+
+    if (pendingWrites.get(cacheKey) === writes && writes.has(write)) {
+      for (const older of writes) {
+        if (older === write) {
+          break;
+        }
+        if (older.storeKey === storeKey) {
+          writes.delete(older);
+        }
+      }
+
+      const items = store.get(cacheKey) ?? new Map<string, CacheItem<T>>();
+      items.set(storeKey, {
+        data,
+        timestamp: Date.now(),
+        isRevalidating: false,
+      });
+      store.set(cacheKey, items);
+    }
+
+    return data;
+  } finally {
+    writes.delete(write);
+    if (!writes.size && pendingWrites.get(cacheKey) === writes) {
+      pendingWrites.delete(cacheKey);
+    }
+  }
+}
+
 function estimateObjectSize(data: unknown): number {
   const type = typeof data;
 
@@ -186,7 +233,6 @@ export function cache<T>(
     }
     const store = getSizeLimitedCache();
 
-    const now = Date.now();
     const storeKey = dataFetchOptions._id;
     const cacheKey = getKey
       ? getKey(dataFetchOptions)
@@ -194,14 +240,9 @@ export function cache<T>(
 
     tags.forEach((t) => addTagKeyRelation(t, cacheKey));
 
-    let cacheStore = store.get(cacheKey);
-    if (!cacheStore) {
-      cacheStore = new Map();
-    }
-
-    const cached = cacheStore.get(storeKey);
+    const cached = store.get(cacheKey)?.get(storeKey);
     if (cached) {
-      const age = now - cached.timestamp;
+      const age = Date.now() - cached.timestamp;
 
       if (age < maxAge) {
         if (onCache) {
@@ -230,33 +271,20 @@ export function cache<T>(
 
         if (!cached.isRevalidating) {
           cached.isRevalidating = true;
-          Promise.resolve().then(async () => {
-            try {
-              const newData = await fn(dataFetchOptions);
-              cacheStore!.set(storeKey, {
-                data: newData,
-                timestamp: Date.now(),
-                isRevalidating: false,
-              });
-
-              store.set(cacheKey, cacheStore!);
-            } catch (error) {
-              cached.isRevalidating = false;
-              console.error('Background revalidation failed:', error);
-            }
+          fetchAndStore(cacheKey, storeKey, () =>
+            Promise.resolve().then(() => fn(dataFetchOptions)),
+          ).catch((error) => {
+            cached.isRevalidating = false;
+            console.error('Background revalidation failed:', error);
           });
         }
         return cached.data;
       }
     }
 
-    const data = await fn(dataFetchOptions);
-    cacheStore.set(storeKey, {
-      data,
-      timestamp: now,
-      isRevalidating: false,
-    });
-    store.set(cacheKey, cacheStore);
+    const data = await fetchAndStore(cacheKey, storeKey, () =>
+      fn(dataFetchOptions),
+    );
 
     if (onCache) {
       onCache({
@@ -275,9 +303,11 @@ export function revalidateTag(tag: string): void {
   const tagKeyMap = getTagKeyMap();
   const keys = tagKeyMap.get(tag);
   const cacheStore = getSizeLimitedCache();
+  const pendingWrites = getDataFetchCache().pendingWrites;
   if (keys) {
     keys.forEach((key) => {
       cacheStore?.delete(key);
+      pendingWrites?.delete(key);
     });
   }
 }
@@ -289,4 +319,5 @@ export function clearStore(): void {
   cacheStore?.clear();
   delete globalThis.__MF_DATA_FETCH_CACHE__?.cacheStore;
   tagKeyMap.clear();
+  getDataFetchCache().pendingWrites?.clear();
 }
