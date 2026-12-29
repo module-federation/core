@@ -44,7 +44,7 @@ const RetryPlugin = (
           ...options,
           ...fetchOptions,
         },
-        domains: manifestDomains || domains,
+        domains: manifestDomains.length > 0 ? manifestDomains : domains,
         addQuery,
         onRetry,
         onSuccess,

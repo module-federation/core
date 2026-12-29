@@ -91,6 +91,82 @@ describe('Retry Plugin', () => {
         url: 'https://example.com/remoteEntry.js',
       });
     });
+
+    it('falls back to domains for manifest fetch retries when manifestDomains is omitted', async () => {
+      const mockResponse = {
+        ok: true,
+        json: () => Promise.resolve({ ok: true }),
+        clone: () => ({
+          ok: true,
+          json: () => Promise.resolve({ ok: true }),
+        }),
+      };
+      mockFetch
+        .mockRejectedValueOnce(new Error('Primary domain down'))
+        .mockResolvedValueOnce(mockResponse);
+
+      const plugin = RetryPlugin({
+        domains: ['https://primary.example.com', 'https://backup.example.com'],
+        retryTimes: 1,
+        retryDelay: 0,
+      });
+
+      const result = await plugin.fetch!(
+        'https://primary.example.com/mf-manifest.json',
+        {},
+      );
+
+      expect(result).toBe(mockResponse);
+      expect(mockFetch).toHaveBeenNthCalledWith(
+        1,
+        'https://primary.example.com/mf-manifest.json',
+        {},
+      );
+      expect(mockFetch).toHaveBeenNthCalledWith(
+        2,
+        'https://backup.example.com/mf-manifest.json',
+        {},
+      );
+    });
+
+    it('prefers manifestDomains over domains for manifest fetch retries when provided', async () => {
+      const mockResponse = {
+        ok: true,
+        json: () => Promise.resolve({ ok: true }),
+        clone: () => ({
+          ok: true,
+          json: () => Promise.resolve({ ok: true }),
+        }),
+      };
+      mockFetch
+        .mockRejectedValueOnce(new Error('Primary manifest domain down'))
+        .mockResolvedValueOnce(mockResponse);
+
+      const plugin = RetryPlugin({
+        domains: [
+          'https://primary.example.com',
+          'https://script-backup.example.com',
+        ],
+        manifestDomains: [
+          'https://primary.example.com',
+          'https://manifest-backup.example.com',
+        ],
+        retryTimes: 1,
+        retryDelay: 0,
+      });
+
+      const result = await plugin.fetch!(
+        'https://primary.example.com/mf-manifest.json',
+        {},
+      );
+
+      expect(result).toBe(mockResponse);
+      expect(mockFetch).toHaveBeenNthCalledWith(
+        2,
+        'https://manifest-backup.example.com/mf-manifest.json',
+        {},
+      );
+    });
   });
 
   describe('fetchRetry', () => {
