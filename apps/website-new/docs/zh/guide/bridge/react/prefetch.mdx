@@ -1,0 +1,359 @@
+import { Tab, Tabs } from '@theme';
+
+# 数据加载与预取
+
+`@module-federation/react` 提供两套零 React 依赖、彼此解耦的子路径入口——`@module-federation/react/data-loader` 与 `@module-federation/react/prefetch`，让远程模块在脚本尚未执行完成前就能**并行预取静态资源与业务数据**，消除「下载 JS → 挂载组件 → 才发请求」的渲染瀑布流。
+
+:::tip 使用 Modern.js？
+
+Modern.js 应用可从 `@modern-js/runtime/data-loader` 导入 `defineDataLoader` 并自动配合路由与 SSR 数据预取，无需手动配置 `.data` 暴露与 `earlyRuntime`，详见 [Modern.js 数据加载与预取](https://modernjs.dev/zh/guides/advanced-features/module-federation/data-fetch.html)。
+
+:::
+
+## 定义数据加载器
+
+在生产端创建独立的数据文件，使用 `@module-federation/react/data-loader` 的 `defineDataLoader` 包装异步请求并按约定导出 `fetchData`：
+
+```ts title="remote/src/App.data.client.ts"
+import { defineDataLoader } from '@module-federation/react/data-loader';
+
+export interface ProductParams {
+  id: string;
+  currency?: string;
+}
+
+export const fetchData = defineDataLoader(
+  async (params: ProductParams, context) => {
+    const res = await fetch(
+      `/api/products/${params.id}?currency=${params.currency ?? 'USD'}`,
+      { signal: context?.signal },
+    );
+    if (!res.ok) {
+      throw new Error(`Request failed: ${res.status}`);
+    }
+    return res.json() as Promise<{ id: string; title: string; price: number }>;
+  },
+  { ttlMs: 15_000 },
+);
+```
+
+`defineDataLoader` 内置**一次消费（Consume-Once）与单飞去重（Single-Flight）**语义：
+
+- **规范化参数键**：内部通过 `canonicalJson` 对入参做键排序序列化，参数对象属性顺序不同仍命中同一条预取槽位。
+- **预取即填充、调用即消费**：当 `prefetch()` 以 `context.isPrefetch = true` 提前触发 `fetchData` 时，结果 Promise 会暂存于短生命周期槽位（默认 TTL `15000 ms`）。组件挂载后正常调用 `fetchData(params)` 时直接认领并清空该槽位，未命中则直接发起真实请求。
+- **失败不缓存、超时自动中止**：非 `2xx` Response 或抛错会自动清除槽位。超过 `ttlMs` 未被消费会自动触发 `AbortController.abort()` 释放请求。
+- **控制方法**：返回函数同时挂载 `.load(...)`（同直接调用）、`.prefetch(...)`（显式写入预取槽）、`.reload(...)`（丢弃旧槽并强制重发）与 `.clear()`（中止并清空全部待认领槽位）。
+
+在远程组件内直接复用同一个 `fetchData`：
+
+```tsx title="remote/src/App.tsx"
+import { useEffect, useState } from 'react';
+import { fetchData } from './App.data.client';
+
+export default function ProductDetail({ id }: { id: string }) {
+  const [data, setData] = useState<{ title: string; price: number } | null>(null);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    fetchData({ id }, { signal: controller.signal }).then(setData);
+    return () => controller.abort();
+  }, [id]);
+
+  if (!data) return <div>Loading product...</div>;
+  return (
+    <div>
+      <h1>{data.title}</h1>
+      <p>${data.price}</p>
+    </div>
+  );
+}
+```
+
+## 暴露约定与首屏内联
+
+`prefetch()` 按以下约定自动定位目标 expose 对应的数据加载器（其中浏览器优先查找 `.client`）：
+
+| 目标 expose | 浏览器查找顺序 | 服务端查找顺序 |
+| :--- | :--- | :--- |
+| `./App` | `./App.data.client` → `./App.data` | `./App.data` |
+| `.` | `./data.client` → `./data` | `./data` |
+
+如需将轻量数据加载器内联进 `remoteEntry.js`，在 `remoteEntry.js` 下载完毕后无需等待额外异步 chunk 与 `init(shareScope)` 即可触发数据请求，可为数据 expose 开启 `eager: true`：
+
+<Tabs>
+  <Tab label="Rsbuild">
+
+```ts title="rsbuild.config.ts（生产端）"
+import { defineConfig } from '@rsbuild/core';
+import { pluginModuleFederation } from '@module-federation/rsbuild-plugin';
+
+export default defineConfig({
+  plugins: [
+    pluginModuleFederation({
+      name: 'shop',
+      exposes: {
+        './App': './src/App.tsx',
+        './App.data.client': {
+          import: './src/App.data.client.ts',
+          eager: true,
+        },
+      },
+      shared: {
+        react: { singleton: true },
+        'react-dom/': { singleton: true },
+      },
+    }),
+  ],
+});
+```
+
+  </Tab>
+  <Tab label="Rspack">
+
+```ts title="rspack.config.ts（生产端）"
+import { ModuleFederationPlugin } from '@module-federation/enhanced/rspack';
+
+export default {
+  plugins: [
+    new ModuleFederationPlugin({
+      name: 'shop',
+      exposes: {
+        './App': './src/App.tsx',
+        './App.data.client': {
+          import: './src/App.data.client.ts',
+          eager: true,
+        },
+      },
+      shared: {
+        react: { singleton: true },
+        'react-dom/': { singleton: true },
+      },
+    }),
+  ],
+};
+```
+
+  </Tab>
+  <Tab label="Webpack">
+
+```js title="webpack.config.js（生产端）"
+const { ModuleFederationPlugin } = require('@module-federation/enhanced/webpack');
+
+module.exports = {
+  plugins: [
+    new ModuleFederationPlugin({
+      name: 'shop',
+      exposes: {
+        './App': './src/App.tsx',
+        './App.data.client': {
+          import: './src/App.data.client.ts',
+          eager: true,
+        },
+      },
+      shared: {
+        react: { singleton: true },
+        'react-dom/': { singleton: true },
+      },
+    }),
+  ],
+};
+```
+
+  </Tab>
+</Tabs>
+
+:::warning eager 数据加载器严禁引入 React 或 CSS
+
+因为 `eager: true` 的 `.data` / `.data.client` 模块可能在 `container.init(shareScope)` 之前执行，构建期会静态校验其依赖闭包：若引用了 `react` 等共享依赖或 `.css` 文件，构建会直接报错。请只从零 React 依赖的 `@module-federation/react/data-loader` 导入工具函数，详情见 [exposes 随入口内联暴露](/configure/exposes.html#随入口内联暴露)。
+
+:::
+
+## 在消费端触发预取
+
+消费端有三种触发方式，均会默认并行预加载目标 expose 的同步 JS / CSS 资源并执行对应的 `fetchData`：
+
+### 绑定组件的静态 prefetch 方法
+
+在 `createReactRemote` 上传入 `id` 后，可直接在任意事件回调或路由 `loader` 中调用 `App.prefetch(...)`：
+
+```tsx title="host/src/Nav.tsx"
+import { createReactRemote } from '@module-federation/react';
+import { loadRemote } from '@module-federation/enhanced/runtime';
+
+export const ProductApp = createReactRemote(
+  () => loadRemote<typeof import('shop/App')>('shop/App'),
+  { id: 'shop/App' },
+);
+
+export function ProductLink({ id }: { id: string }) {
+  return (
+    <a
+      href={`/shop/${id}`}
+      onMouseEnter={() =>
+        ProductApp.prefetch({
+          dataFetchParams: { id },
+        })
+      }
+    >
+      查看商品 {id}
+    </a>
+  );
+}
+```
+
+### 独立函数与运行时插件
+
+在脱离 React 组件树的代码（例如路由 `loader`、事件监听器或 Early Runtime 脚本）中，直接从 `@module-federation/react/prefetch` 导入 `prefetch` 或注册默认导出的 `prefetchPlugin`（零 React 依赖、零 Service 耦合）：
+
+```ts title="host/src/prefetch-route.ts"
+import { getInstance } from '@module-federation/enhanced/runtime';
+import { prefetch } from '@module-federation/react/prefetch';
+
+export function prefetchShop(id: string) {
+  return prefetch({
+    id: 'shop/App',
+    instance: getInstance(),
+    dataFetchParams: { id },
+    preloadComponentResource: true,
+  });
+}
+```
+
+如果在联邦运行时中注册了 `prefetchPlugin()`，也可以直接调用 `instance.prefetch({ id: 'shop/App', dataFetchParams: { id } })`。使用 `createReactRemoteFactory` 的元框架还可调用返回的 `factory.prefetch(...)`，自动继承工厂配置的默认 `instance` 与 `plugins`。
+
+## 首屏 CSR 早期预取
+
+对于纯 CSR 宿主，首屏通常要等宿主主 bundle 下载并执行 React 后才能开始拉取远程模块。结合构建配置项 [`earlyRuntime`](/configure/earlyruntime.html) 与生产端的 `eager: true` 数据暴露，可以在主应用脚本下载之前抢先启动联邦运行时并发起远程资源与数据预取：
+
+<Tabs>
+  <Tab label="Rsbuild">
+
+```ts title="rsbuild.config.ts（消费端）"
+import { defineConfig } from '@rsbuild/core';
+import { pluginModuleFederation } from '@module-federation/rsbuild-plugin';
+
+export default defineConfig({
+  plugins: [
+    pluginModuleFederation({
+      name: 'host',
+      remotes: {
+        shop: 'shop@https://cdn.example.com/shop/mf-manifest.json',
+      },
+      earlyRuntime: {
+        afterInit: './src/early-init.ts',
+      },
+    }),
+  ],
+});
+```
+
+  </Tab>
+  <Tab label="Rspack">
+
+```ts title="rspack.config.ts（消费端）"
+import { ModuleFederationPlugin } from '@module-federation/enhanced/rspack';
+
+export default {
+  plugins: [
+    new ModuleFederationPlugin({
+      name: 'host',
+      remotes: {
+        shop: 'shop@https://cdn.example.com/shop/mf-manifest.json',
+      },
+      earlyRuntime: {
+        afterInit: './src/early-init.ts',
+      },
+    }),
+  ],
+};
+```
+
+  </Tab>
+  <Tab label="Webpack">
+
+```js title="webpack.config.js（消费端）"
+const { ModuleFederationPlugin } = require('@module-federation/enhanced/webpack');
+
+module.exports = {
+  plugins: [
+    new ModuleFederationPlugin({
+      name: 'host',
+      remotes: {
+        shop: 'shop@https://cdn.example.com/shop/mf-manifest.json',
+      },
+      earlyRuntime: {
+        afterInit: './src/early-init.ts',
+      },
+    }),
+  ],
+};
+```
+
+  </Tab>
+</Tabs>
+
+在 `src/early-init.ts` 中只引入轻量的 `@module-federation/react/prefetch`（不引入 React）：
+
+```ts title="host/src/early-init.ts"
+import { prefetch } from '@module-federation/react/prefetch';
+import type { ModuleFederation } from '@module-federation/enhanced/runtime';
+
+export default function afterInit({ instance }: { instance: ModuleFederation }) {
+  const match = window.location.pathname.match(/^\/shop\/([^/]+)/);
+  if (match) {
+    return prefetch({
+      id: 'shop/App',
+      instance,
+      dataFetchParams: { id: match[1] },
+      preloadComponentResource: true,
+    });
+  }
+}
+```
+
+## Service App 流式预取
+
+如果远程模块是一个 **Service App**，消费端可以在组件挂载前提前发起 Service 流式 SSR 请求并缓冲首屏 NDJSON 帧，待 `<ReactRemote />` 挂载时按请求键直接认领并立即刷出首屏 HTML。
+
+有以下三种接入方式：
+
+1. **通过 `serviceApp()` 插件自动串联**：在 `createReactRemote` 的 `plugins` 中启用 `serviceApp()` 后，调用 `App.prefetch({ url, basename, props, memoryRoute, signal })` 会自动把请求委托给 Service App 预取流。
+2. **通过 `bridgeServicePlugin` 全局注册**：宿主运行时注册 `@module-federation/react/service/plugin` 后，所有 `App.prefetch(...)` 与 `prefetch(...)` 自动感知 Service 元信息。
+3. **底层直接调用 `prefetchBridgeService`**：适用于脱离 `createReactRemote` 的自定义预取调度或 HTML `<head>` 内联早期脚本（通过 `adoptEarlyBridgeServicePrefetches` 接管）。
+
+```tsx title="host/src/WeatherLink.tsx"
+import { createReactRemote } from '@module-federation/react';
+import { serviceApp } from '@module-federation/react/service';
+import { loadRemote } from '@module-federation/enhanced/runtime';
+
+const WeatherApp = createReactRemote(() => loadRemote('weather/App'), {
+  id: 'weather/App',
+  plugins: [serviceApp({ ingressPath: '/_mf/service/', ttlMs: 15_000 })],
+});
+
+export function WeatherTab() {
+  return (
+    <button
+      onMouseEnter={() =>
+        WeatherApp.prefetch({
+          basename: '/weather',
+          props: { city: 'tokyo' },
+        })
+      }
+    >
+      查看东京天气
+    </button>
+  );
+}
+```
+
+:::info 保证预取认领命中
+
+Service App 预取槽位按目标模块 ID、URL、`basename`、`memoryRoute` 与序列化的 `props` 匹配。请确保 `prefetch(...)` 传入的 `basename`、`props` 与组件实际挂载时一致，未认领的流会在 `ttlMs`（默认 15 秒）后自动中止释放。
+
+:::
+
+## 下一步
+
+- [API](/guide/bridge/react/api.html#数据加载与预取)：查看 `defineDataLoader`、`canonicalJson`、`prefetch`、`prefetchPlugin` 与 `prefetchBridgeService` 的完整签名与参数表。
+- [接入 Service App](/guide/bridge/react/framework-adapter/service-app.html)：了解 Service App 服务端句柄、同源网关与直连模式配置。

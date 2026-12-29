@@ -1,0 +1,357 @@
+import { Tab, Tabs } from '@theme';
+
+# Data Loading & Prefetch
+
+`@module-federation/react` provides two React-free, decoupled subpaths—`@module-federation/react/data-loader` and `@module-federation/react/prefetch`—so remote modules can **prefetch static assets and business data in parallel** before components mount, eliminating render-then-fetch waterfalls.
+
+:::tip Using Modern.js?
+
+Modern.js applications can import `defineDataLoader` from `@modern-js/runtime/data-loader` with built-in route and SSR prefetch integration—no manual `.data` exposes or `earlyRuntime` setup needed. See [Modern.js Data Loading & Prefetch](https://modernjs.dev/guides/advanced-features/module-federation/data-fetch.html).
+
+:::
+
+## Define a Data Loader
+
+Create a standalone data module on the producer, wrap your async fetcher with `defineDataLoader` from `@module-federation/react/data-loader`, and export it as `fetchData`:
+
+```ts title="remote/src/App.data.client.ts"
+import { defineDataLoader } from '@module-federation/react/data-loader';
+
+export interface ProductParams {
+  id: string;
+  currency?: string;
+}
+
+export const fetchData = defineDataLoader(
+  async (params: ProductParams, context) => {
+    const res = await fetch(
+      `/api/products/${params.id}?currency=${params.currency ?? 'USD'}`,
+      { signal: context?.signal },
+    );
+    if (!res.ok) {
+      throw new Error(`Request failed: ${res.status}`);
+    }
+    return res.json() as Promise<{ id: string; title: string; price: number }>;
+  },
+  { ttlMs: 15_000 },
+);
+```
+
+`defineDataLoader` implements **Consume-Once** and **Single-Flight** semantics:
+
+- **Canonical parameter keys**: Keys are serialized via `canonicalJson` with deterministic property ordering so `{ a: 1, b: 2 }` and `{ b: 2, a: 1 }` hit the same prefetch slot.
+- **Prefetch fills, normal call consumes**: When `prefetch()` invokes `fetchData` with `context.isPrefetch = true`, the in-flight Promise is held in a short-lived slot (default TTL `15000 ms`). Calling `fetchData(params)` during component mount claims and deletes that slot; misses fall through to the underlying loader directly.
+- **No stale error caching & automatic abort**: Rejected promises and non-`2xx` `Response` objects are evicted immediately. Unclaimed slots abort via `AbortController` once `ttlMs` expires.
+- **Control methods**: The returned callable also exposes `.load(...)`, `.prefetch(...)`, `.reload(...)` (aborts any pending slot and re-fetches), and `.clear()` (aborts and clears all pending slots).
+
+Reuse the same `fetchData` inside the remote component:
+
+```tsx title="remote/src/App.tsx"
+import { useEffect, useState } from 'react';
+import { fetchData } from './App.data.client';
+
+export default function ProductDetail({ id }: { id: string }) {
+  const [data, setData] = useState<{ title: string; price: number } | null>(null);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    fetchData({ id }, { signal: controller.signal }).then(setData);
+    return () => controller.abort();
+  }, [id]);
+
+  if (!data) return <div>Loading product...</div>;
+  return (
+    <div>
+      <h1>{data.title}</h1>
+      <p>${data.price}</p>
+    </div>
+  );
+}
+```
+
+## Expose Conventions and Eager Inlining
+
+`prefetch()` locates a target expose's companion data loader automatically (preferring `.client` in browsers):
+
+| Target expose | Browser lookup order | Server lookup order |
+| :--- | :--- | :--- |
+| `./App` | `./App.data.client` → `./App.data` | `./App.data` |
+| `.` | `./data.client` → `./data` | `./data` |
+
+To inline a lightweight data loader directly into `remoteEntry.js`—allowing data requests to start immediately once `remoteEntry.js` downloads without waiting for an extra async chunk or `init(shareScope)`—mark the data expose with `eager: true`:
+
+<Tabs>
+  <Tab label="Rsbuild">
+
+```ts title="rsbuild.config.ts (Producer)"
+import { defineConfig } from '@rsbuild/core';
+import { pluginModuleFederation } from '@module-federation/rsbuild-plugin';
+
+export default defineConfig({
+  plugins: [
+    pluginModuleFederation({
+      name: 'shop',
+      exposes: {
+        './App': './src/App.tsx',
+        './App.data.client': {
+          import: './src/App.data.client.ts',
+          eager: true,
+        },
+      },
+      shared: {
+        react: { singleton: true },
+        'react-dom/': { singleton: true },
+      },
+    }),
+  ],
+});
+```
+
+  </Tab>
+  <Tab label="Rspack">
+
+```ts title="rspack.config.ts (Producer)"
+import { ModuleFederationPlugin } from '@module-federation/enhanced/rspack';
+
+export default {
+  plugins: [
+    new ModuleFederationPlugin({
+      name: 'shop',
+      exposes: {
+        './App': './src/App.tsx',
+        './App.data.client': {
+          import: './src/App.data.client.ts',
+          eager: true,
+        },
+      },
+      shared: {
+        react: { singleton: true },
+        'react-dom/': { singleton: true },
+      },
+    }),
+  ],
+};
+```
+
+  </Tab>
+  <Tab label="Webpack">
+
+```js title="webpack.config.js (Producer)"
+const { ModuleFederationPlugin } = require('@module-federation/enhanced/webpack');
+
+module.exports = {
+  plugins: [
+    new ModuleFederationPlugin({
+      name: 'shop',
+      exposes: {
+        './App': './src/App.tsx',
+        './App.data.client': {
+          import: './src/App.data.client.ts',
+          eager: true,
+        },
+      },
+      shared: {
+        react: { singleton: true },
+        'react-dom/': { singleton: true },
+      },
+    }),
+  ],
+};
+```
+
+  </Tab>
+</Tabs>
+
+:::warning Never Import React or CSS in Eager Data Loaders
+
+Because an `eager: true` `.data` / `.data.client` expose can run before `container.init(shareScope)`, the build validates its dependency graph statically and fails if it imports shared modules (such as `react`) or `.css` files. Keep it strictly on React-free helpers like `@module-federation/react/data-loader`. See [Eager Exposes](/configure/exposes.html#eager-exposes).
+
+:::
+
+## Trigger Prefetch on the Consumer
+
+Consumers can trigger prefetching in three ways—all of which preload the target expose's sync JS/CSS assets in parallel and invoke `fetchData`:
+
+### Static prefetch on a Bound Component
+
+Pass `id` to `createReactRemote` so `App.prefetch(...)` can be called from hover handlers or route loaders before the remote is ever loaded:
+
+```tsx title="host/src/Nav.tsx"
+import { createReactRemote } from '@module-federation/react';
+import { loadRemote } from '@module-federation/enhanced/runtime';
+
+export const ProductApp = createReactRemote(
+  () => loadRemote<typeof import('shop/App')>('shop/App'),
+  { id: 'shop/App' },
+);
+
+export function ProductLink({ id }: { id: string }) {
+  return (
+    <a
+      href={`/shop/${id}`}
+      onMouseEnter={() =>
+        ProductApp.prefetch({
+          dataFetchParams: { id },
+        })
+      }
+    >
+      View Product {id}
+    </a>
+  );
+}
+```
+
+### Standalone Helper and Runtime Plugin
+
+Outside React components (such as route loaders, event listeners, or Early Runtime scripts), import `prefetch` or default-exported `prefetchPlugin` from `@module-federation/react/prefetch` (zero React and zero Service dependencies):
+
+```ts title="host/src/prefetch-route.ts"
+import { getInstance } from '@module-federation/enhanced/runtime';
+import { prefetch } from '@module-federation/react/prefetch';
+
+export function prefetchShop(id: string) {
+  return prefetch({
+    id: 'shop/App',
+    instance: getInstance(),
+    dataFetchParams: { id },
+    preloadComponentResource: true,
+  });
+}
+```
+
+When `prefetchPlugin()` is registered on the federation runtime, you can also call `instance.prefetch({ id: 'shop/App', dataFetchParams: { id } })`. Meta-frameworks built with `createReactRemoteFactory` can call `factory.prefetch(...)`, inheriting the factory's default `instance` and `plugins`.
+
+## First-Screen CSR Early Prefetch
+
+In pure CSR hosts, the browser normally waits for the main host bundle to download and boot React before requesting remote modules. Combining [`earlyRuntime`](/configure/earlyruntime.html) on the host with an `eager: true` data expose on the producer initializes the federation runtime and starts remote asset + data prefetching before the main bundle finishes loading:
+
+<Tabs>
+  <Tab label="Rsbuild">
+
+```ts title="rsbuild.config.ts (Consumer)"
+import { defineConfig } from '@rsbuild/core';
+import { pluginModuleFederation } from '@module-federation/rsbuild-plugin';
+
+export default defineConfig({
+  plugins: [
+    pluginModuleFederation({
+      name: 'host',
+      remotes: {
+        shop: 'shop@https://cdn.example.com/shop/mf-manifest.json',
+      },
+      earlyRuntime: {
+        afterInit: './src/early-init.ts',
+      },
+    }),
+  ],
+});
+```
+
+  </Tab>
+  <Tab label="Rspack">
+
+```ts title="rspack.config.ts (Consumer)"
+import { ModuleFederationPlugin } from '@module-federation/enhanced/rspack';
+
+export default {
+  plugins: [
+    new ModuleFederationPlugin({
+      name: 'host',
+      remotes: {
+        shop: 'shop@https://cdn.example.com/shop/mf-manifest.json',
+      },
+      earlyRuntime: {
+        afterInit: './src/early-init.ts',
+      },
+    }),
+  ],
+};
+```
+
+  </Tab>
+  <Tab label="Webpack">
+
+```js title="webpack.config.js (Consumer)"
+const { ModuleFederationPlugin } = require('@module-federation/enhanced/webpack');
+
+module.exports = {
+  plugins: [
+    new ModuleFederationPlugin({
+      name: 'host',
+      remotes: {
+        shop: 'shop@https://cdn.example.com/shop/mf-manifest.json',
+      },
+      earlyRuntime: {
+        afterInit: './src/early-init.ts',
+      },
+    }),
+  ],
+};
+```
+
+  </Tab>
+</Tabs>
+
+Keep `src/early-init.ts` React-free by importing from `@module-federation/react/prefetch`:
+
+```ts title="host/src/early-init.ts"
+import { prefetch } from '@module-federation/react/prefetch';
+import type { ModuleFederation } from '@module-federation/enhanced/runtime';
+
+export default function afterInit({ instance }: { instance: ModuleFederation }) {
+  const match = window.location.pathname.match(/^\/shop\/([^/]+)/);
+  if (match) {
+    return prefetch({
+      id: 'shop/App',
+      instance,
+      dataFetchParams: { id: match[1] },
+      preloadComponentResource: true,
+    });
+  }
+}
+```
+
+## Service App Streaming Prefetch
+
+For remote **Service Apps**, consumers can open the Service streaming SSR request ahead of mount and buffer incoming NDJSON frames so `<ReactRemote />` claims the stream and flushes initial HTML immediately on mount:
+
+1. **Via `serviceApp()` plugin**: Attach `serviceApp()` to `createReactRemote`'s `plugins`, then call `App.prefetch({ url, basename, props, memoryRoute, signal })`.
+2. **Via `bridgeServicePlugin`**: Register `@module-federation/react/service/plugin` on the federation runtime so `App.prefetch(...)` and `prefetch(...)` automatically detect Service metadata.
+3. **Direct low-level API**: Call `prefetchBridgeService` from `@module-federation/react/service` directly (or adopt inline `<head>` early prefetches with `adoptEarlyBridgeServicePrefetches`).
+
+```tsx title="host/src/WeatherLink.tsx"
+import { createReactRemote } from '@module-federation/react';
+import { serviceApp } from '@module-federation/react/service';
+import { loadRemote } from '@module-federation/enhanced/runtime';
+
+const WeatherApp = createReactRemote(() => loadRemote('weather/App'), {
+  id: 'weather/App',
+  plugins: [serviceApp({ ingressPath: '/_mf/service/', ttlMs: 15_000 })],
+});
+
+export function WeatherTab() {
+  return (
+    <button
+      onMouseEnter={() =>
+        WeatherApp.prefetch({
+          basename: '/weather',
+          props: { city: 'tokyo' },
+        })
+      }
+    >
+      Check Tokyo Weather
+    </button>
+  );
+}
+```
+
+:::info Matching Prefetch Keys on Mount
+
+Service App prefetch slots are keyed by module ID, URL, `basename`, `memoryRoute`, and serialized `props`. Pass matching `basename` and `props` to `prefetch(...)` so the mounting component claims the buffered stream; unclaimed prefetches abort automatically after `ttlMs` (default 15 seconds).
+
+:::
+
+## Next Steps
+
+- [API](/guide/bridge/react/api.html#data-loading-and-prefetch): Full signatures and parameter tables for `defineDataLoader`, `canonicalJson`, `prefetch`, `prefetchPlugin`, and `prefetchBridgeService`.
+- [Service App Integration](/guide/bridge/react/framework-adapter/service-app.html): Configure producer handlers, same-origin ingress, and direct CORS mode.

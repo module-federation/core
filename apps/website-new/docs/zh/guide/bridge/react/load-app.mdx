@@ -3,16 +3,22 @@ import ThemeDiagram from '@components/ThemeDiagram';
 
 # 加载模块与路由
 
-React Bridge 提供统一的消费 API——`createReactRemote`（工厂函数）与 `<ReactRemote>`（声明式组件）。运行时会根据远程模块的 Manifest 元信息自动识别渲染方式：
+`@module-federation/react` 将普通远程组件消费与 Bridge 应用挂载统一为单一内核——`createReactRemote`（工厂函数）与 `<ReactRemote>`（声明式组件）。运行时会自动根据模块导出形态与 Manifest 元信息选择渲染路径：
 
-- **普通远程组件（共用宿主实例）**：直接在宿主 React 树内渲染，自动保留样式注入、数据获取与组件级 SSR；
-- **Bridge 模块**（`render: 'bridge'`，无论是单个隔离组件还是带路由的完整子应用）：自动创建独立容器与独立 React Root，并在带路由场景下协同路由与生命周期。
+- **普通远程组件（共用宿主实例）**：零额外 DOM 包裹直接内联渲染在宿主 React 树内，共享宿主 Context，保留完整 Props 类型推导，且不启动任何路由监听。
+- **Bridge 模块**（`createBridgeComponent` / `render: 'bridge'`）：自动创建独立容器与独立 React Root，按需协同路由、流式 SSR 水合与卸载销毁。
+
+<ThemeDiagram
+  light="/guide/bridge/react-remote-flow-zh-light.svg"
+  dark="/guide/bridge/react-remote-flow-zh-dark.svg"
+  alt="createReactRemote 统一消费内核：普通组件内联直出与 Bridge 独立容器双路径自动分流"
+/>
 
 完整参数见 [API](/guide/bridge/react/api.html#createreactremote)。
 
 :::tip 使用 Modern.js？
 
-在 Modern.js 应用中请直接从 `@modern-js/runtime/mf` 导入 `createModernReactRemote`（自动推导挂载路由 `basename` 并双向同步导航）、`createReactRemote` 或 `<ReactRemote>`，详见 [Modern.js 应用级模块](https://modernjs.dev/zh/guides/advanced-features/module-federation/application.html)。
+在 Modern.js 应用中请直接从 `@modern-js/runtime/mf` 导入 `createReactRemote`，框架已自动接入路由 `basename` 推导、双向路由同步与流式 SSR，详见 [Modern.js 应用级模块](https://modernjs.dev/zh/guides/advanced-features/module-federation/application.html)。
 
 :::
 
@@ -20,9 +26,9 @@ React Bridge 提供统一的消费 API——`createReactRemote`（工厂函数�
 
 <PackageManagerTabs
   command={{
-    npm: 'npm install @module-federation/bridge-react @module-federation/enhanced',
-    yarn: 'yarn add @module-federation/bridge-react @module-federation/enhanced',
-    pnpm: 'pnpm add @module-federation/bridge-react @module-federation/enhanced',
+    npm: 'npm install @module-federation/react @module-federation/enhanced',
+    yarn: 'yarn add @module-federation/react @module-federation/enhanced',
+    pnpm: 'pnpm add @module-federation/react @module-federation/enhanced',
   }}
 />
 
@@ -125,19 +131,18 @@ export default defineConfig({
 
 ## 加载并渲染模块
 
+`createReactRemote` 支持简写 `(loader, options?)` 与对象形式 `({ remote, ...options })`，返回带有 `.prefetch(...)` 静态方法的绑定组件。`<ReactRemote>` 适合动态切换参数或临时声明式消费：
+
 ```tsx title="src/App.tsx"
-import {
-  createReactRemote,
-  ReactRemote,
-} from '@module-federation/bridge-react';
+import { createReactRemote, ReactRemote } from '@module-federation/react';
 import { loadRemote } from '@module-federation/enhanced/runtime';
 
-const loadProductModule = () =>
-  loadRemote<typeof import('shop/ProductApp')>('shop/ProductApp');
+const loadProductApp = () =>
+  loadRemote<typeof import('shop/App')>('shop/App');
 
-// 工厂形式：自动推导业务 Props 并直接平铺传递
-const ProductModule = createReactRemote({
-  remote: loadProductModule,
+// 简写工厂形式：直接平铺传递业务 Props，自带类型推导
+const ProductApp = createReactRemote(loadProductApp, {
+  id: 'shop/App',
   loading: <div>Loading...</div>,
   fallback: ({ error, retry }) => (
     <div>
@@ -150,11 +155,11 @@ const ProductModule = createReactRemote({
 export function Page() {
   return (
     <>
-      <ProductModule category="books" />
+      <ProductApp category="books" />
 
       {/* 声明式形式：业务 Props 通过 props 字段传递，与控制项隔离 */}
       <ReactRemote
-        remote={loadProductModule}
+        remote={loadProductApp}
         loading={<div>Loading...</div>}
         props={{ category: 'music' }}
       />
@@ -163,43 +168,58 @@ export function Page() {
 }
 ```
 
-### 按需加载与提前加载
+### 具名导出、仅客户端与预取
 
-`remote` 统一接收函数（thunk），不支持直接传字符串（如 `remote: 'shop/Card'`）。可根据模块加载时机选择以下两种写法：
-
-```tsx
-import PreloadedCard from 'shop/Card';
-import { createReactRemote } from '@module-federation/bridge-react';
+```tsx title="src/components.tsx"
+import { createReactRemote } from '@module-federation/react';
 import { loadRemote } from '@module-federation/enhanced/runtime';
 
-// 方式一：按需动态加载（组件真正渲染挂载时才发起远程下载）
-const LazyCard = createReactRemote({
-  remote: () => loadRemote<typeof import('shop/Card')>('shop/Card'),
-});
+// 1. 消费具名导出的普通 React 组件（当远程模块无 default 导出时，TypeScript 会要求必填 exportName）
+const PriceBadge = createReactRemote(
+  () => loadRemote<typeof import('shop/Badges')>('shop/Badges'),
+  { exportName: 'PriceBadge' },
+);
 
-// 方式二：静态导入提前加载（随当前宿主模块加载时并行提前拉取远程资源）
-const EagerCard = createReactRemote({
-  remote: () => PreloadedCard,
-});
+// 2. 跳过服务端渲染，仅在浏览器挂载（例如依赖 canvas / WebGL 的图表组件）
+const LiveChart = createReactRemote(
+  () => loadRemote<typeof import('shop/LiveChart')>('shop/LiveChart'),
+  {
+    id: 'shop/LiveChart',
+    ssr: false,
+    loading: <div>Loading chart...</div>,
+  },
+);
+
+// 3. 在悬停或路由切换前并行预取资源与数据（详见「数据加载与预取」）
+export function ChartTabLink() {
+  return (
+    <button onMouseEnter={() => LiveChart.prefetch()}>
+      查看实时报表
+    </button>
+  );
+}
 ```
 
-| 方式 | 加载时机 | 适用场景 |
+### 按需加载与提前加载
+
+`remote` 统一接收函数（thunk），不支持直接传入字符串。按加载时机选择：
+
+| 写法 | 加载时机 | 适用场景 |
 | :--- | :--- | :--- |
-| `() => loadRemote('shop/Card')` | 组件实际渲染时才请求远程清单与脚本 | 非首屏模块、条件展示区域（弹窗/折叠面板）、动态模块 ID，最大化缩减首屏体积 |
-| `import Card from 'shop/Card'` + `() => Card` | 当前宿主 chunk 加载时即并行提前拉取 | 首屏核心展示区，或宿主路由自身已做代码分割、希望并行拉取以减少串行等待 |
+| `() => loadRemote('shop/Card')` | 组件实际挂载时发起远程清单与脚本请求 | 非首屏模块、弹窗/抽屉、动态模块 ID，最小化首屏体积 |
+| `import Card from 'shop/Card'` + `() => Card` | 当前宿主 chunk 加载时并行拉取 | 首屏核心区域，或当前路由自身已代码分割、希望避免串行等待 |
 
 :::info 使用注意事项
 
-- **保持 `<ReactRemote>` 的函数引用稳定**：请将 `remote` 函数定义在模块顶层或使用 `useCallback` 包裹；每次渲染传入新函数引用会被视为切换远程源并重置加载态。
-- **具名组件导出**：加载普通组件时可通过 `exportName` 选择具名导出；Bridge 模块仅支持默认导出。
-- **未带元信息的旧版 Bridge 模块**：若存量远程包的 Manifest 未产出 `render: 'bridge'`，可在消费端显式设置 `render: 'bridge'`。
-- **缺少远程类型时显式指定泛型**：如 `createReactRemote<{ label: string }>({ ... })`。
+- **保持 `<ReactRemote>` 的函数引用稳定**：请将 `remote` 函数定义在模块顶层或用 `useCallback` 稳定引用。每次渲染传入新函数会被视为切换远程源并重置加载态。
+- **未产出元信息的远程 Bridge 模块**：若存量或 Vite 生产者的 Manifest 未写入 `render: 'bridge'`，请在消费端显式传入 `render: 'bridge'`。
+- **缺少远程类型时显式指定泛型**：如 `createReactRemote<{ label: string }>(() => loadRemote('shop/Card'))`。
 
 :::
 
 ## 路由模式
 
-加载带内部路由的 Bridge 子应用时，按场景在「宿主联动路由」与「独立内存路由」之间二选一：
+加载带内部路由的 Bridge 子应用时，按产品形态在「宿主联动路由」与「独立内存路由」之间选择：
 
 <ThemeDiagram
   light="/guide/bridge/routing-modes-zh-light.svg"
@@ -209,17 +229,50 @@ const EagerCard = createReactRemote({
 
 ### 宿主联动路由
 
-在 React Router 宿主的 `<Route path="/shop/*">` 中使用默认入口 `@module-federation/bridge-react` 时，Bridge 会自动从当前匹配路由推导 `basename`，并在宿主路径、查询参数或 hash 变化时同步给远程应用：
+`@module-federation/react` 不绑定特定路由库，而是采用**控制反转**设计：宿主在通配路由处通过 `<BridgeRouterProvider>`（或单组件 `router` 选项）将自身路由器接入，即可自动推导 `basename` 并与子应用的 `<BridgeRouterSync>` / `connectBridgeRouter` 双向防循环同步：
+
+<ThemeDiagram
+  light="/guide/bridge/routing-inversion-zh-light.svg"
+  dark="/guide/bridge/routing-inversion-zh-dark.svg"
+  alt="零耦合双向路由协同：宿主 BridgeRouterProvider 与子应用 useBridgeRouter 经 BridgeNavigation 控制反转通信"
+/>
+
+<Tabs>
+  <Tab label="React Router">
 
 ```tsx title="src/App.tsx"
-import { BrowserRouter, Link, Route, Routes } from 'react-router-dom';
-import { createReactRemote } from '@module-federation/bridge-react';
+import {
+  BrowserRouter,
+  Link,
+  Route,
+  Routes,
+  useLocation,
+  useNavigate,
+  useParams,
+} from 'react-router-dom';
+import {
+  BridgeRouterProvider,
+  createReactRemote,
+} from '@module-federation/react';
 import { loadRemote } from '@module-federation/enhanced/runtime';
 
-const ShopApp = createReactRemote({
-  remote: () => loadRemote('shop/App'),
-  loading: <div>Loading...</div>,
+const ShopApp = createReactRemote(() => loadRemote('shop/App'), {
+  loading: <div>Loading shop...</div>,
 });
+
+function ShopRoute() {
+  const location = useLocation();
+  const navigate = useNavigate();
+  const params = useParams();
+
+  return (
+    <BridgeRouterProvider
+      value={{ location, navigate, splat: params['*'] }}
+    >
+      <ShopApp />
+    </BridgeRouterProvider>
+  );
+}
 
 export function App() {
   return (
@@ -230,25 +283,85 @@ export function App() {
       </nav>
       <Routes>
         <Route path="/" element={<div>Home</div>} />
-        <Route path="/shop/*" element={<ShopApp />} />
+        <Route path="/shop/*" element={<ShopRoute />} />
       </Routes>
     </BrowserRouter>
   );
 }
 ```
 
-若宿主不使用 React Router，可从 `@module-federation/bridge-react/base` 导入并显式传入 `basename="/shop"`。同一次挂载期间更新业务 Props 或内部跳转会复用既有 Root 与页面状态；若挂载 `basename` 改变，应通过改变 React `key` 重新挂载。
+若宿主使用 `createBrowserRouter`（Data Router），也可以直接向 `<BridgeRouterProvider value={{ router, splat: params['*'] }}>` 传入路由实例。
+
+  </Tab>
+  <Tab label="TanStack Router">
+
+```tsx title="src/routes/shop.$.tsx"
+import { createFileRoute, useParams, useRouter } from '@tanstack/react-router';
+import {
+  BridgeRouterProvider,
+  createReactRemote,
+} from '@module-federation/react';
+import { loadRemote } from '@module-federation/enhanced/runtime';
+
+const ShopApp = createReactRemote(() => loadRemote('shop/App'), {
+  loading: <div>Loading shop...</div>,
+});
+
+export const Route = createFileRoute('/shop/$')({
+  component: ShopSplatRoute,
+});
+
+function ShopSplatRoute() {
+  const router = useRouter();
+  const { _splat } = useParams({ strict: false });
+
+  return (
+    <BridgeRouterProvider value={{ router, splat: _splat }}>
+      <ShopApp />
+    </BridgeRouterProvider>
+  );
+}
+```
+
+  </Tab>
+  <Tab label="原生 History / 无路由宿主">
+
+```tsx title="src/ShopContainer.tsx"
+import {
+  createBrowserNavigation,
+  createReactRemote,
+} from '@module-federation/react';
+import { loadRemote } from '@module-federation/enhanced/runtime';
+
+const navigation = createBrowserNavigation();
+
+const ShopApp = createReactRemote(() => loadRemote('shop/App'), {
+  basename: '/shop',
+  navigation,
+  loading: <div>Loading shop...</div>,
+});
+
+export function ShopContainer() {
+  return <ShopApp />;
+}
+```
+
+省略 `navigation` 时，浏览器端仅传入 `basename="/shop"` 同样会自动回退到默认的 `createBrowserNavigation()`。
+
+  </Tab>
+</Tabs>
+
+同一次挂载期间更新业务 Props 或内部跳转会复用既有 React Root 与状态。若挂载 `basename` 发生变化，请通过变更 React `key` 重新挂载。
 
 ### 独立内存路由
 
-直接向 `createReactRemote` 或 `<ReactRemote>` 传入 `memoryRoute` 对象字面量，即可让远程应用运行在独立内存历史栈上，完全不修改浏览器 URL：
+当你需要把带路由的子应用嵌入侧边抽屉、弹窗、卡片或多栏对比视图而不修改浏览器地址栏时，直接传入 `memoryRoute`：
 
-```tsx
-import { createReactRemote } from '@module-federation/bridge-react';
+```tsx title="src/ProductDrawer.tsx"
+import { createReactRemote } from '@module-federation/react';
 import { loadRemote } from '@module-federation/enhanced/runtime';
 
-const ProductCard = createReactRemote({
-  remote: () => loadRemote('shop/App'),
+const ProductCard = createReactRemote(() => loadRemote('shop/App'), {
   memoryRoute: {
     initialEntries: [
       '/',
@@ -264,11 +377,11 @@ const ProductCard = createReactRemote({
 });
 ```
 
-单初始路径场景可简写为 `entryPath`（配合可选的 `initialState`）：
+单初始路径场景可简写为 `entryPath`（搭配可选的 `initialState`）：
 
 ```tsx
 <ReactRemote
-  remote={loadProductModule}
+  remote={loadProductApp}
   memoryRoute={{
     entryPath: '/detail/42?tab=specs',
     initialState: { from: 'drawer' },
@@ -276,16 +389,32 @@ const ProductCard = createReactRemote({
 />
 ```
 
-传入 `memoryRoute` 后会自动跳过宿主 URL 联动通知，且在开启 Bridge Router 代理的 React Router v5 / v6 / v7 子应用中会跨宿主重渲染缓存 Router 实例，不会因宿主更新 Props 而丢失内部历史栈。完整字段说明见 [memoryRoute 选项](/guide/bridge/react/api.html#memoryroute-选项)。
+传入 `memoryRoute` 后会自动切断宿主 URL 联动通知，完整字段见 [memoryRoute 选项](/guide/bridge/react/api.html#memoryroute-选项)。
 
-## 减小产物大小
+## 按需启用 Service App 插件
 
-默认入口 `@module-federation/bridge-react` 包含 `react-router-dom` 自动 `basename` 推导逻辑（约 3 KB gzipped）。若宿主仅加载无路由组件、不使用 React Router，或习惯手动传入 `basename`：
+默认情况下，`@module-federation/react` 主入口**不包含任何 Service App 代码（`0 B` 额外开销）**。当消费端需要直接挂载或预取远端 Service App 时，从 `@module-federation/react/service` 按需引入纯内存同步插件 `serviceApp()` 并传入 `plugins` 即可：
 
-- **方式一**：直接从 `@module-federation/bridge-react/base` 导入 `createReactRemote` / `<ReactRemote>`；
-- **方式二**：在构建插件中设置 `bridge: { enableBridgeRouter: false }`，自动将默认入口解析至 `/base`。
+```tsx title="src/WeatherWidget.tsx"
+import { createReactRemote } from '@module-federation/react';
+import { serviceApp } from '@module-federation/react/service';
+import { loadRemote } from '@module-federation/enhanced/runtime';
+
+const WeatherApp = createReactRemote(() => loadRemote('weather/App'), {
+  id: 'weather/App',
+  plugins: [
+    serviceApp({
+      ingressPath: '/_mf/service/',
+    }),
+  ],
+  loading: <div>Loading weather...</div>,
+});
+```
+
+如果你的宿主运行时已经在全局注册了 `@module-federation/react/service/plugin`（或使用了 `createReactRemoteFactory({ plugins: [serviceApp(...)] })`），业务组件上则无需逐个传入 `plugins`。服务端网关与生产者部署详见 [接入 Service App](/guide/bridge/react/framework-adapter/service-app.html)。
 
 ## 下一步
 
-- [API](/guide/bridge/react/api.html#createreactremote)：查看 `createReactRemote`、`<ReactRemote>`、`memoryRoute` 完整参数表以及从旧版 `createRemoteAppComponent` 的迁移对照。
-- [元框架适配指南](/guide/bridge/react/framework-adapter/overview.html)：了解如何在自研框架中接入双向路由同步、流式 SSR 与 Service App。
+- [数据加载与预取](/guide/bridge/react/prefetch.html)：了解 `defineDataLoader`、`prefetch`、首屏 Early Runtime 预取与 Service App 流式预取。
+- [API](/guide/bridge/react/api.html#createreactremote)：查看 `createReactRemote`、`<ReactRemote>` 与路由原语的完整参数表。
+- [元框架适配指南](/guide/bridge/react/framework-adapter/overview.html)：在自研框架中封装 `createReactRemoteFactory`、流式 SSR 与 Service App。

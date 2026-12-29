@@ -11,8 +11,8 @@
   },
   {
     "type": "file",
-    "name": "load-component",
-    "label": "懒加载与预取组件"
+    "name": "prefetch",
+    "label": "数据加载与预取"
   },
   {
     "type": "file",

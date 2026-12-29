@@ -1,66 +1,57 @@
 # Overview
 
-> This guide series is for **React meta-framework authors and custom micro-frontend platform maintainers**.
+> This section is written for **meta-framework authors and custom micro-frontend shell maintainers**.
 
-When maintaining a React meta-framework that owns its router, data-loading pipeline, and SSR server (such as Modern.js or an internal framework), application developers should not hand-write `renderStream` callbacks, wire HTTP Service endpoints, or configure router aliases. By integrating `@module-federation/bridge-react`'s low-level subpath exports inside your framework, you can give end users zero-boilerplate application exports, bidirectional route synchronization, Streaming SSR, and Service Apps.
+When you maintain a React meta-framework with its own router, data-loading pipeline, and SSR server (such as Modern.js or an internal framework), application developers should not have to hand-write `renderStream`, wire HTTP Service routes, or wrap every route with `<BridgeRouterProvider>`. By integrating the subpath exports of `@module-federation/react` inside your framework layer, you can give users zero-boilerplate exports, consumption factories, bidirectional routing sync, Streaming SSR, and Service Apps out of the box.
 
-:::tip Are You Building an Application?
+:::tip Are You an Application Developer?
 
-If you are consuming Module Federation in an application rather than building a framework adapter, jump directly to your framework's guide:
+If you are using Module Federation inside an application rather than building a framework, use the higher-level guides instead:
 
-- **Modern.js (Official Built-in Reference Implementation)**: Ships with everything in this series built in (`createModernBridgeComponent`, `createModernReactRemote`, progressive Streaming SSR, and Service Apps). See the [Modern.js Module Federation Guide](https://modernjs.dev/guides/advanced-features/module-federation/introduce.html).
-- **Standard Rsbuild / Rspack / Webpack / Vite apps**: Read [Exporting Components & Applications](/guide/bridge/react/export-app.html) and [Loading Modules & Routing](/guide/bridge/react/load-app.html).
+- **Modern.js (official built-in reference implementation)**: Ships all capabilities in this section out of the box (`createModernBridgeComponent` from `@modern-js/runtime/mf/provider`, `createReactRemote` from `@modern-js/runtime/mf`, `defineDataLoader` from `@modern-js/runtime/data-loader`, progressive Streaming SSR, and Service Apps). See the [Modern.js Module Federation Guide](https://modernjs.dev/guides/advanced-features/module-federation/introduce.html).
+- **Standalone Rsbuild / Rspack / Webpack / Vite projects**: Read [Export Component & App](/guide/bridge/react/export-app.html), [Load Module & Routing](/guide/bridge/react/load-app.html), and [Data Loading & Prefetch](/guide/bridge/react/prefetch.html).
 
 :::
 
 ## Integration Architecture
 
-Integrating React Bridge into a meta-framework spans four composable layers:
+Meta-framework integration with `@module-federation/react` breaks down into five composable parts:
 
-1. **Build plugin & subpath entries (this page)**: Disable default React Router build aliases, separate browser, Node, and Edge (WinterTC) entrypoints, and leverage build-time manifest protocol detection.
-2. **[Lifecycle & Routing](/guide/bridge/react/framework-adapter/lifecycle-and-routing.html)**: Bind framework `render` / `hydrate` / `renderStream` callbacks via the router-free entry (`@module-federation/bridge-react/base`) and server entries (`@module-federation/bridge-react/server` / `/server-edge`), connect host and remote routers bidirectionally with `createBridgeRouterConnector`, and normalize `memoryRoute` via `normalizeBridgeMemoryRoute` (see [Subpath Exports](#subpath-exports) below).
-3. **[Streaming SSR Integration](/guide/bridge/react/framework-adapter/ssr.html)**: Wire `createBridgeSSRController` and `BridgeSSRContext` into the host SSR pipeline for composed streaming, progressive hydration, and `csr=1` fallback recovery.
-4. **[Service App Integration](/guide/bridge/react/framework-adapter/service-app.html)**: Populate Service manifest metadata in your build plugin, mount `createBridgeServiceHandler` and a same-origin ingress on Node or Edge Workers, and register `bridgeServicePlugin` (with optional custom `fetch` / `resolveFetch`).
-5. **[RSC Service App Integration](/guide/bridge/react/framework-adapter/rsc-service-app.html)**: Wire pure WinterTC `/rsc-server` and `/rsc-client` factories for single-connection `html+flight` first-screen streaming and stateful `flight`-only client refreshes.
+1. **Build plugin & subpath exports (this page)**: Map the 11 standard subpaths across browser, Node, and Edge (WinterTC) build targets and enable static manifest Bridge/Service metadata collection.
+2. **[Lifecycle & Routing](/guide/bridge/react/framework-adapter/lifecycle-and-routing.html)**: Wrap consumer calls with `createReactRemoteFactory`, inject `render` / `hydrate` / `renderStream` on producers, connect routers bidirectionally via `connectBridgeRouter`, and normalize memory routes with `normalizeBridgeMemoryRoute`.
+3. **[Streaming SSR Integration](/guide/bridge/react/framework-adapter/ssr.html)**: Wire `createBridgeSSRController` and `<BridgeSSRContext.Provider>` into the host SSR pipeline for WinterTC Web Streams multiplexing, progressive hydration, and in-place CSR fallback.
+4. **[Service App Integration](/guide/bridge/react/framework-adapter/service-app.html)**: Populate Service manifest URLs at build time, mount `createBridgeServiceHandler` and `createBridgeServiceProxyHandler` on Node or Edge servers, and attach `serviceApp()` or `bridgeServicePlugin` (with optional `fetch` / `resolveFetch`).
+5. **[RSC Service App Integration](/guide/bridge/react/framework-adapter/rsc-service-app.html)**: Build single-connection `html+flight` first-load streaming and stateful pure-`flight` updates on `./rsc-server` and `./rsc-client`.
 
 ## Subpath Exports
 
-Unlike application code that imports the root entry, a meta-framework adapter selects explicit subpaths per compilation target so Node stream/HTML-parser code never enters browser or Worker bundles and `react-dom/client` is never imported on the server:
+`@module-federation/react` uses native Node `>= 20.19.0` conditional `exports` across **11 public subpaths**, separating browser, Node, and Edge (`workerd` / `worker` / `edge-light`) bundles while keeping the root entry free of router libraries and `0 B` of Service App code by default:
 
-| Subpath Export | Target Build | Key Exports & Role |
+| Subpath | Conditional Targets | Exports & Role |
 | :--- | :--- | :--- |
-| `@module-federation/bridge-react/base` | Browser / Node / Edge (branches via `workerd`, `worker`, `edge-light`, `node` conditions) | **Router-free** unified consumers (`createReactRemote`, `ReactRemote`) and routing primitives (`useBridgeRouter`, `createBridgeRouterConnector`, `normalizeBridgeMemoryRoute`) |
-| `@module-federation/bridge-react/v19`, `/v18` | Browser | Browser producer `createBridgeComponent` bound to `react-dom/client` |
-| `@module-federation/bridge-react/server` | Node / Edge (branches via `workerd`, `worker`, `edge-light`) | Server SSR producer `createBridgeComponent` and `normalizeBridgeMemoryRoute` (free of DOM and `react-dom/client`) |
-| `@module-federation/bridge-react/server-edge` | Edge (WinterTC) only | Explicit zero-`node:*` Edge producer `createBridgeComponent` |
-| `@module-federation/bridge-react/ssr` | Universal (Node / Edge) | `BridgeSSRContext`, Web Streams compositor `createBridgeSSRController` (`createTransformStream` and `processReadableStream`), `normalizeBridgeSSR`, and shared SSR/hydration types |
-| `@module-federation/bridge-react/service` | Browser | Browser Service App runtime plugin `bridgeServicePlugin` (same-origin `ingressPath`) |
-| `@module-federation/bridge-react/service-node` | Node only | Node Service App plugin `bridgeServicePlugin`, `createBridgeServiceHandler`, and `fetchBridgeService` |
-| `@module-federation/bridge-react/service-edge` | Edge (WinterTC) only | Zero-`node:*` Edge `bridgeServicePlugin`, `createBridgeServiceHandler`, and `fetchBridgeService` (with custom `fetch` / `resolveFetch`) |
-| `@module-federation/bridge-react/rsc-server` | Node / Edge (WinterTC) | RSC Service App server factory `createBridgeRscServerComponent` (`html+flight` and `flight`-only streaming) |
-| `@module-federation/bridge-react/rsc-client` | Browser | RSC Service App client factory `createBridgeRscClientComponent` (shell hydration & `startTransition` Flight updates) |
+| `@module-federation/react` (`.`) | `workerd` / `worker` / `edge-light` / `node` / browser | `createBridgeComponent`, `createReactRemote`, `ReactRemote`, `createReactRemoteFactory`, and all router-agnostic routing primitives (`BridgeRouterProvider`, `useBridgeRouter`, `BridgeRouterSync`, `connectBridgeRouter`, `normalizeBridgeMemoryRoute`, etc.) |
+| `@module-federation/react/ssr` | Universal (Node / Edge) | `BridgeSSRContext`, pure WinterTC Web Streams compositor `createBridgeSSRController`, `normalizeBridgeSSR` |
+| `@module-federation/react/server` | `workerd` / `worker` / `edge-light` / Node | Server producer `createBridgeComponent` and routing primitives (no DOM or `react-dom/client`; Edge conditions automatically resolve to the zero-`node:*` build) |
+| `@module-federation/react/service` | `workerd` / `worker` / `edge-light` / `node` / `browser` | Browser: `serviceApp`, `bridgeServicePlugin`, `prefetchBridgeService`, `clearPrefetchedBridgeServices`, `adoptEarlyBridgeServicePrefetches`; Server: `createBridgeServiceHandler`, `createBridgeServiceProxyHandler`, `fetchBridgeService`, `bridgeServicePlugin`, isomorphic `serviceApp` stub |
+| `@module-federation/react/service/edge` | Universal (explicit Edge / WinterTC) | Explicit zero-`node:*` WinterTC server Service exports (useful when calling the Web Streams implementation inside Node) |
+| `@module-federation/react/service/plugin` | `workerd` / `worker` / `edge-light` / `node` / `browser` | **Default-only** export of `bridgeServicePlugin` for direct `runtimePlugins` registration |
+| `@module-federation/react/rsc-server` | Node / Edge (WinterTC) | `createBridgeRscServerComponent`, `BRIDGE_RSC_SNAPSHOT_PROTOCOL`, `RscShell` |
+| `@module-federation/react/rsc-client` | Browser | `createBridgeRscClientComponent`, `BRIDGE_RSC_SNAPSHOT_PROTOCOL`, `RscShell` |
+| `@module-federation/react/data-loader` | Universal (zero React, zero Service) | `defineDataLoader`, `canonicalJson` |
+| `@module-federation/react/prefetch` | Universal (zero React, zero Service) | `prefetch`, `prefetchPlugin` (also default export) |
+| `@module-federation/react/plugin` | Universal | Default export `BridgeReactPlugin`, named export `federationRuntime` |
 
-## Baseline Build Plugin Conventions
+## Build Plugin Conventions
 
-Configure two baseline behaviors in your framework's bundler plugin:
+### Zero Build-Time Router Aliasing
 
-### Disable Automatic React Router Build Aliases
+`@module-federation/react` performs no build-time `react-router-dom` alias rewriting. Meta-frameworks never need to intercept or rewrite user router imports—wire host and producer routers explicitly at runtime via `createReactRemoteFactory` and `connectBridgeRouter`.
 
-By default, MF bundler plugins set `bridge.enableBridgeRouter: true` and alias `react-router-dom`. Because a meta-framework manages routing through its own runtime adapter, default this option to `false`:
+### Static Build-Time Bridge Metadata
 
-```ts
-bridge: {
-  enableBridgeRouter: false,
-}
-```
+`@module-federation/manifest` includes a static AST analyzer (enabled with `manifest: { collectBridgeMetadata: true }` in standalone bundlers; meta-framework plugins can enable it by default for producers with `exposes`):
 
-(Preserve explicit user overrides if configured.)
-
-### Automatic Build-Time Bridge Protocol Detection
-
-`@module-federation/manifest` includes a static AST analyzer (opt-in via `manifest: { collectBridgeMetadata: true }` in standalone bundlers; framework plugins can enable it by default for producers):
-
-- When an expose module default-exports `createBridgeComponent(...)`, `createBridgeRscServerComponent(...)`, `createBridgeRscClientComponent(...)` (or a framework helper following the convention such as `createModernBridgeComponent(...)`), the compiler automatically annotates that expose with `render: 'bridge'` in `mf-manifest.json` without executing application code.
-- If your framework uses a custom producer factory name, you can also annotate `render: 'bridge'` via the `manifest.additionalData` hook so `createReactRemote` selects the Bridge renderer automatically.
+- Default exports of `createBridgeComponent(...)`, `createBridgeRscServerComponent(...)`, `createBridgeRscClientComponent(...)`, or convention-named framework wrappers (such as `createModernBridgeComponent(...)`) are automatically tagged with `render: 'bridge'` in `mf-manifest.json`, and `isService: true` is surfaced for framework plugins to attach `servicePath`.
+- Frameworks with custom-named producer wrappers can also add `render: 'bridge'` via the `manifest.additionalData` hook.
 
 Continue to [Lifecycle & Routing](/guide/bridge/react/framework-adapter/lifecycle-and-routing.html).

@@ -1,10 +1,8 @@
 [
   {
-    "type": "dir",
+    "type": "file",
     "name": "modernjs",
-    "label": "Modern.js",
-    "collapsible": true,
-    "collapsed": true
+    "label": "Modern.js"
   },
   {
     "type": "dir",

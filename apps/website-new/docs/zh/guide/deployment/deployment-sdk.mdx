@@ -8,7 +8,7 @@ title: 使用快照 SDK 原语搭建动态应用部署平台
 
 `@module-federation/sdk` 提供与框架和存储完全解耦的 **`GlobalModuleInfo` 快照原语**——包括 Manifest 到快照的转换、瘦身投影裁剪、已加载实例提取与确定性优先级合并——帮助你在自有的存储层（KV、Redis、数据库、对象存储）和 BFF / Edge 接口之上快速搭建动态微前端控制面，且无需修改 `@module-federation/runtime-core`。
 
-## 将 Manifest 编译为 `GlobalModuleInfo` 快照
+## 将 Manifest 编译为 GlobalModuleInfo 快照
 
 在应用发布期，部署控制面拉取各生产者的 `mf-manifest.json`（或从内部模块注册表读取），调用 `generateSnapshotFromManifest` 转换为标准 `ProviderModuleInfo`，再用 `projectGlobalModuleInfo` 裁剪后写入 KV / Redis / 数据库：
 
@@ -183,7 +183,7 @@ export default async function load(
 
 1. **拉取部署目录**：从自有 BFF / KV / 配置中心接口获取当前路由目录与 `moduleInfo`。
 2. **合并快照并注册远端**：使用 `mergeGlobalModuleInfo`（或 `helpers.global.addGlobalSnapshot(...)`）写入全局快照，并按需通过 `registerRemotes(...)` 懒注册远端。
-3. **挂载远端应用**：使用 `@module-federation/bridge-react`（`ReactRemote` / `createReactRemote`）传入 `basename` 或 `memoryRoute` 渲染子应用。
+3. **挂载远端应用**：使用 `@module-federation/react`（`ReactRemote` / `createReactRemote`）传入 `basename` 或 `memoryRoute` 渲染子应用。
 4. **SSR 水合一致**：服务端按请求提取已加载快照，客户端使用 `mergeGlobalModuleInfo` 以高优先级合并回全局快照。
 
 ## API

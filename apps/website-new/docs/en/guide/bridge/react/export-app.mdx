@@ -1,12 +1,14 @@
 import { PackageManagerTabs, Tab, Tabs } from '@theme';
 
-# Exporting Components & Applications
+# Export Component & App
 
-This guide explains how to wrap either a **standalone React component** (for cross-framework or cross-major-version isolated rendering) or a **complete routed React application** as a remote Bridge module using `createBridgeComponent`. For full parameter details, see [API](/guide/bridge/react/api.html#createbridgecomponent).
+This guide shows how to use `createBridgeComponent` from `@module-federation/react` to expose either a **standalone React component** (isolated React Root for cross-framework or cross-major-version coexistence) or a **routed React application** as a remote Bridge module. See [API](/guide/bridge/react/api.html#createbridgecomponent) for full option details.
+
+> Requirements: Node.js `>= 20.19.0`, React and React DOM `^18.0.0 || ^19.0.0`. For React 16 / 17 or legacy build-time router aliasing, see [Migrate from bridge-react](/guide/bridge/react/migration.html).
 
 :::tip Using Modern.js?
 
-Modern.js applications can use `createModernBridgeComponent` from `@modern-js/runtime/mf` directly—no React-version entry switching or manual callbacks required. See [Modern.js Application Modules](https://modernjs.dev/guides/advanced-features/module-federation/application.html).
+In Modern.js applications, import `createModernBridgeComponent` from `@modern-js/runtime/mf/provider` instead of writing manual router sync or lifecycle callbacks. See [Modern.js Application Modules](https://modernjs.dev/guides/advanced-features/module-federation/application.html).
 
 :::
 
@@ -14,26 +16,20 @@ Modern.js applications can use `createModernBridgeComponent` from `@modern-js/ru
 
 <PackageManagerTabs
   command={{
-    npm: 'npm install @module-federation/bridge-react @module-federation/enhanced',
-    yarn: 'yarn add @module-federation/bridge-react @module-federation/enhanced',
-    pnpm: 'pnpm add @module-federation/bridge-react @module-federation/enhanced',
+    npm: 'npm install @module-federation/react @module-federation/enhanced',
+    yarn: 'yarn add @module-federation/react @module-federation/enhanced',
+    pnpm: 'pnpm add @module-federation/react @module-federation/enhanced',
   }}
 />
 
-## Create an Export File
+`@module-federation/react` provides a single entry for React 18 and React 19 with zero built-in router dependencies.
 
-Choose the import path matching the producer's React version:
+## Export a Standalone Component
 
-| React Version | Import Path |
-| :--- | :--- |
-| React 19 | `@module-federation/bridge-react/v19` |
-| React 18 | `@module-federation/bridge-react/v18` |
-| React 16 / 17 | `@module-federation/bridge-react` |
+To expose a router-free widget with an isolated React Root and Context boundary, wrap it with `createBridgeComponent`:
 
-You can wrap either an **isolated UI component** or a **routed application**:
-
-```tsx title="src/export-card.tsx (Exporting an isolated component)"
-import { createBridgeComponent } from '@module-federation/bridge-react/v19';
+```tsx title="src/export-card.tsx"
+import { createBridgeComponent } from '@module-federation/react';
 import UserProfileCard from './components/UserProfileCard';
 
 export default createBridgeComponent({
@@ -41,17 +37,75 @@ export default createBridgeComponent({
 });
 ```
 
-```tsx title="src/export-app.tsx (Exporting a routed application)"
-import { BrowserRouter, Route, Routes } from 'react-router-dom';
-import { createBridgeComponent } from '@module-federation/bridge-react/v19';
+:::info When Do You Not Need createBridgeComponent?
+
+If the host and remote share one compatible React singleton and the remote is a plain UI component (no sub-router and no isolated Root needed), export the React component directly as a default or named export. `createReactRemote` renders it inline inside the host React tree with zero wrapper DOM.
+
+:::
+
+## Export a Routed Application
+
+`@module-federation/react` never rewrites or aliases router packages at build time. Instead, the producer reads mount-scoped routing state (`routerBasename`, `normalizedMemoryRoute`, `navigation`) via `useBridgeRouter()` and wires its own router explicitly:
+
+- **Declarative routers** (such as React Router `<BrowserRouter>` / `<MemoryRouter>`): render `<BridgeRouterSync>` (or call `useBridgeNavigationSync`) inside the router;
+- **Imperative router instances** (such as React Router `createBrowserRouter` or TanStack Router `createRouter`): call `connectBridgeRouter` on mount.
+
+<Tabs>
+  <Tab label="React Router">
+
+```tsx title="src/export-app.tsx"
+import {
+  BrowserRouter,
+  MemoryRouter,
+  Route,
+  Routes,
+  useLocation,
+  useNavigate,
+} from 'react-router-dom';
+import {
+  BridgeRouterSync,
+  createBridgeComponent,
+  useBridgeRouter,
+} from '@module-federation/react';
+
+function RouterSyncBridge() {
+  const location = useLocation();
+  const navigate = useNavigate();
+  return <BridgeRouterSync location={location} navigate={navigate} />;
+}
+
+function AppRoutes() {
+  return (
+    <>
+      <RouterSyncBridge />
+      <Routes>
+        <Route path="/" element={<div>Shop Home</div>} />
+        <Route path="/detail/:id" element={<div>Product Detail</div>} />
+      </Routes>
+    </>
+  );
+}
 
 function App() {
+  const bridge = useBridgeRouter();
+
+  // Isolated memory route: never touches browser URL
+  if (bridge?.normalizedMemoryRoute) {
+    return (
+      <MemoryRouter
+        basename={bridge.routerBasename}
+        initialEntries={bridge.normalizedMemoryRoute.initialEntries}
+        initialIndex={bridge.normalizedMemoryRoute.initialIndex}
+      >
+        <AppRoutes />
+      </MemoryRouter>
+    );
+  }
+
+  // Host-linked routing (or standalone '/' when run directly)
   return (
-    <BrowserRouter>
-      <Routes>
-        <Route path="/" element={<div>Home</div>} />
-        <Route path="/detail/:id" element={<div>Detail</div>} />
-      </Routes>
+    <BrowserRouter basename={bridge?.routerBasename}>
+      <AppRoutes />
     </BrowserRouter>
   );
 }
@@ -61,9 +115,71 @@ export default createBridgeComponent({
 });
 ```
 
-:::warning Sharing react-dom/client on React 18 / 19
+  </Tab>
+  <Tab label="TanStack Router">
 
-`@module-federation/bridge-react/v18` and `/v19` import `createRoot` from `react-dom/client`. When sharing a single React instance with the host, use the trailing-slash prefix `'react-dom/'` in `shared` so `react-dom/client` is shared too:
+```tsx title="src/export-app.tsx"
+import { useEffect, useMemo } from 'react';
+import {
+  createMemoryHistory,
+  createRouter,
+  RouterProvider,
+} from '@tanstack/react-router';
+import {
+  connectBridgeRouter,
+  createBridgeComponent,
+  useBridgeRouter,
+} from '@module-federation/react';
+import { routeTree } from './routeTree.gen';
+
+function App() {
+  const bridge = useBridgeRouter();
+  const memoryRoute = bridge?.normalizedMemoryRoute;
+
+  const router = useMemo(() => {
+    const history = memoryRoute
+      ? createMemoryHistory({
+          initialEntries: memoryRoute.initialEntries.map((entry) =>
+            typeof entry === 'string'
+              ? entry
+              : `${entry.pathname ?? '/'}${entry.search ?? ''}${entry.hash ?? ''}`,
+          ),
+          initialIndex: memoryRoute.initialIndex,
+        })
+      : undefined;
+
+    return createRouter({
+      routeTree,
+      basepath: bridge?.routerBasename,
+      ...(history ? { history } : {}),
+    });
+  }, [bridge?.routerBasename, memoryRoute]);
+
+  useEffect(() => {
+    if (!bridge?.navigation) return;
+    const connection = connectBridgeRouter(router, {
+      navigation: bridge.navigation,
+      basename: bridge.routerBasename,
+    });
+    return () => connection.dispose();
+  }, [router, bridge?.navigation, bridge?.routerBasename]);
+
+  return <RouterProvider router={router} />;
+}
+
+export default createBridgeComponent({
+  rootComponent: App,
+});
+```
+
+  </Tab>
+</Tabs>
+
+In `memoryRoute` mode, `bridge.navigation` is `undefined`, so `<BridgeRouterSync>` and `connectBridgeRouter` automatically disable host URL syncing. When the producer runs standalone outside a host, `useBridgeRouter()` returns `null` and the router defaults cleanly to `'/'`.
+
+:::warning Sharing React 18 / 19 and react-dom/client
+
+`@module-federation/react` imports `createRoot` and `hydrateRoot` from `react-dom/client`. When sharing one React version with the host, include the trailing slash on `'react-dom/'` in `shared` so `react-dom/client` is shared as well:
 
 ```ts
 shared: {
@@ -72,13 +188,13 @@ shared: {
 }
 ```
 
-(When deliberately isolating incompatible React major versions through Bridge, omit `react` / `react-dom/` from `shared` so the producer renders with its own bundled React runtime.)
+If you intentionally isolate different React major versions via Bridge, omit `react` and `'react-dom/'` from `shared`. Because there is no build-time router alias hijacking, `react-router-dom` and `@tanstack/react-router` can be shared or kept independent freely.
 
 :::
 
 ## Configure exposes
 
-Expose your entry files in the Module Federation plugin for your bundler:
+Expose your entry files in the bundler's Module Federation plugin and enable `manifest: { collectBridgeMetadata: true }` for Rsbuild, Rspack, or Webpack:
 
 <Tabs>
   <Tab label="Rsbuild">
@@ -90,7 +206,7 @@ import { pluginModuleFederation } from '@module-federation/rsbuild-plugin';
 export default defineConfig({
   plugins: [
     pluginModuleFederation({
-      name: 'remote1',
+      name: 'shop',
       exposes: {
         './UserCard': './src/export-card.tsx',
         './App': './src/export-app.tsx',
@@ -116,7 +232,7 @@ import { ModuleFederationPlugin } from '@module-federation/enhanced/rspack';
 export default {
   plugins: [
     new ModuleFederationPlugin({
-      name: 'remote1',
+      name: 'shop',
       exposes: {
         './UserCard': './src/export-card.tsx',
         './App': './src/export-app.tsx',
@@ -142,7 +258,7 @@ const { ModuleFederationPlugin } = require('@module-federation/enhanced/webpack'
 module.exports = {
   plugins: [
     new ModuleFederationPlugin({
-      name: 'remote1',
+      name: 'shop',
       exposes: {
         './UserCard': './src/export-card.tsx',
         './App': './src/export-app.tsx',
@@ -171,7 +287,7 @@ export default defineConfig({
   plugins: [
     react(),
     federation({
-      name: 'remote1',
+      name: 'shop',
       exposes: {
         './UserCard': './src/export-card.tsx',
         './App': './src/export-app.tsx',
@@ -188,50 +304,26 @@ export default defineConfig({
   </Tab>
 </Tabs>
 
-With `manifest: { collectBridgeMetadata: true }` enabled, Module Federation detects default `createBridgeComponent` exports at build time and writes `render: 'bridge'` into `mf-manifest.json` so consumers automatically render them in an isolated Root. (Modern.js enables this by default for producers; for standalone Vite producers without static metadata collection, pass `render: 'bridge'` on the consumer.)
+With `manifest: { collectBridgeMetadata: true }`, the build automatically detects default-exported `createBridgeComponent` calls and writes `render: 'bridge'` into `mf-manifest.json` so `createReactRemote` picks the isolated Root path automatically. (Modern.js enables this by default for producers; for plugins without static scanning such as Vite, pass `render: 'bridge'` to `createReactRemote` on the consumer.)
 
 :::note Exposing Multiple Bridge Modules
 
-Unified consumers require each Bridge module to be a `default` export. To expose multiple Bridge components or sub-applications from one repository, create a dedicated expose file for each target and map them individually in `exposes` (such as `'./UserCard'` and `'./App'` above).
-
-:::
-
-## Bridge Router Configuration
-
-When an exported module uses **React Router v5 / v6 / v7**, `bridge.enableBridgeRouter` defaults to `true`. It automatically injects the consumer-supplied `basename` into `BrowserRouter` / `RouterProvider`, and switches to a memoized in-memory router when `memoryRoute` is provided.
-
-```ts title="rsbuild.config.ts"
-pluginModuleFederation({
-  name: 'remote1',
-  exposes: {
-    './App': './src/export-app.tsx',
-  },
-  bridge: {
-    // Defaults to true; set false for routerless widgets, manual basename handling, or custom routers
-    enableBridgeRouter: true,
-  },
-});
-```
-
-:::warning Why react-router-dom Cannot Be Shared When enableBridgeRouter Is Enabled
-
-- **Why**: `enableBridgeRouter: true` works by aliasing `react-router-dom` at build time to Bridge's router wrapper so `basename` and `memoryRoute` are injected automatically. Adding `react-router-dom` to `shared` causes Module Federation to resolve the host's unwrapped package instead, bypassing the alias wrapper completely (the plugin rejects this configuration at build time).
-- **Sharing or managing routing manually**: If you want to share `react-router-dom`, pass `basename` explicitly via `useBridgeRouter()`, or delegate routing to a meta-framework adapter (such as Modern.js), set `enableBridgeRouter: false`.
+Each Bridge module must be a `default` export. To expose multiple Bridge components or sub-apps from one repository, create a separate entry file for each and register them under `exposes` (such as `'./UserCard'` and `'./App'` above).
 
 :::
 
 ## Custom Root Options
 
-Use `defaultRootOptions` to configure `identifierPrefix` or `onRecoverableError` on the remote React Root:
+Pass `defaultRootOptions` to customize `identifierPrefix` or recoverable error reporting for the remote's React Root:
 
 ```tsx title="src/export-app.tsx"
-import { createBridgeComponent } from '@module-federation/bridge-react/v19';
+import { createBridgeComponent } from '@module-federation/react';
 import App from './App';
 
 export default createBridgeComponent({
   rootComponent: App,
   defaultRootOptions: {
-    identifierPrefix: 'remote-app-',
+    identifierPrefix: 'shop-remote-',
     onRecoverableError: (error) => {
       console.error('Remote recoverable error:', error);
     },
@@ -241,5 +333,6 @@ export default createBridgeComponent({
 
 ## Next Steps
 
-- [Loading Modules & Routing](/guide/bridge/react/load-app.html): Consume remote modules with `createReactRemote` / `<ReactRemote>` and configure routing.
+- [Load Module & Routing](/guide/bridge/react/load-app.html): Consume components and routed sub-apps with `createReactRemote` / `<ReactRemote>`.
+- [Data Loading & Prefetch](/guide/bridge/react/prefetch.html): Eliminate render-then-fetch waterfalls with `defineDataLoader` and `prefetch`.
 - [API](/guide/bridge/react/api.html#createbridgecomponent): Full parameter table and type definitions for `createBridgeComponent`.

@@ -1,0 +1,66 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1084" height="376" viewBox="0 0 1084 376">
+  <style>
+    text { font-family: -apple-system, BlinkMacSystemFont, "Inter", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif; }
+    .mono { font-family: "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace; }
+  </style>
+  <defs>
+    <pattern id="rrf-en-light-grid" width="16" height="16" patternUnits="userSpaceOnUse">
+      <circle cx="1" cy="1" r="0.8" fill="#e4e4e7" />
+    </pattern>
+    <marker id="rrf-en-light-arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 8 5 L 0 8.5 z" fill="#71717a" />
+    </marker>
+    <marker id="rrf-en-light-arrow-blue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 8 5 L 0 8.5 z" fill="#2563eb" />
+    </marker>
+  </defs>
+  <rect x="0" y="0" width="1084" height="376" rx="10" fill="#fafafa" stroke="#e4e4e7" stroke-width="1" />
+  <rect x="1" y="1" width="1082" height="374" rx="9" fill="url(#rrf-en-light-grid)" />
+
+  <text x="32" y="38" font-size="14" font-weight="600" fill="#18181b">createReactRemote Unified Kernel &amp; Opt-In Plugins</text>
+  <text x="32" y="58" font-size="12" fill="#71717a">One API auto-routes plain components and Bridge apps; 0 B Service overhead when unused</text>
+
+  <!-- Left Consumer Entry Box -->
+  <rect x="32" y="148" width="244" height="120" rx="8" fill="#ffffff" stroke="#18181b" stroke-width="1.4" />
+  <text x="154" y="182" text-anchor="middle" class="mono" font-size="13" font-weight="600" fill="#18181b">createReactRemote</text>
+  <text x="154" y="202" text-anchor="middle" class="mono" font-size="11.5" fill="#52525b">&lt;ReactRemote /&gt;</text>
+  <line x1="52" y1="216" x2="256" y2="216" stroke="#e4e4e7" stroke-width="1" />
+  <text x="154" y="236" text-anchor="middle" class="mono" font-size="10.5" fill="#71717a">remote: () =&gt; loadRemote(...)</text>
+  <text x="154" y="254" text-anchor="middle" font-size="11" fill="#1d4ed8">Built-in App.prefetch() &amp; ssr: false</text>
+
+  <!-- Dispatch lines -->
+  <path d="M 276 208 L 336 208" stroke="#71717a" stroke-width="1.3" fill="none" />
+  <path d="M 336 116 L 336 208" stroke="#71717a" stroke-width="1.3" fill="none" />
+  <path d="M 336 208 L 336 306" stroke="#2563eb" stroke-width="1.3" stroke-dasharray="4 3" fill="none" />
+  <line x1="336" y1="116" x2="394" y2="116" stroke="#71717a" stroke-width="1.3" marker-end="url(#rrf-en-light-arrow)" />
+  <line x1="336" y1="208" x2="394" y2="208" stroke="#71717a" stroke-width="1.3" marker-end="url(#rrf-en-light-arrow)" />
+  <line x1="336" y1="306" x2="394" y2="306" stroke="#2563eb" stroke-width="1.4" stroke-dasharray="4 3" marker-end="url(#rrf-en-light-arrow-blue)" />
+
+  <rect x="284" y="182" width="102" height="18" rx="3" fill="#fafafa" fill-opacity="0.92" />
+  <text x="335" y="194" text-anchor="middle" font-size="10.5" fill="#71717a">Auto-dispatch</text>
+
+  <!-- Card 1: Plain Component -->
+  <rect x="402" y="76" width="650" height="80" rx="8" fill="#ffffff" stroke="#d4d4d8" stroke-width="1.25" />
+  <text x="422" y="102" font-size="13" font-weight="600" fill="#18181b">Plain React Component (Inline)</text>
+  <rect x="862" y="86" width="172" height="22" rx="4" fill="#f4f4f5" stroke="#d4d4d8" stroke-width="1" />
+  <text x="948" y="101" text-anchor="middle" class="mono" font-size="10.5" fill="#52525b">render: "component"</text>
+  <text x="422" y="124" font-size="11.5" fill="#52525b">Renders directly in host React tree: zero extra DOM wrapper, shares host Context</text>
+  <text x="422" y="143" font-size="11.5" fill="#71717a">Zero routing subscriptions; never remounts when host basename changes</text>
+
+  <!-- Card 2: Bridge Module -->
+  <rect x="402" y="168" width="650" height="80" rx="8" fill="#ffffff" stroke="#18181b" stroke-width="1.3" />
+  <text x="422" y="194" font-size="13" font-weight="600" fill="#18181b">Bridge Module (Isolated Root)</text>
+  <rect x="886" y="178" width="148" height="22" rx="4" fill="#f4f4f5" stroke="#d4d4d8" stroke-width="1" />
+  <text x="960" y="193" text-anchor="middle" class="mono" font-size="10.5" fill="#52525b">render: "bridge"</text>
+  <text x="422" y="216" font-size="11.5" fill="#52525b">Mounts into an isolated DOM container + React Root for version &amp; error isolation</text>
+  <text x="422" y="235" font-size="11.5" fill="#71717a">Opt-in bidirectional host routing (basename) or isolated memoryRoute</text>
+
+  <!-- Card 3: Service App Plugin -->
+  <rect x="402" y="264" width="650" height="84" rx="8" fill="#eff6ff" stroke="#2563eb" stroke-width="1.4" />
+  <text x="422" y="290" font-size="13" font-weight="600" fill="#1d4ed8">Service App Plugin (Opt-In Memory Plugin)</text>
+  <rect x="846" y="274" width="188" height="22" rx="4" fill="#ffffff" stroke="#bfdbfe" stroke-width="1" />
+  <text x="940" y="289" text-anchor="middle" class="mono" font-size="10.5" font-weight="600" fill="#1d4ed8">plugins: [serviceApp()]</text>
+  <text x="422" y="313" font-size="11.5" fill="#18181b">0 B in main entry when unused; static opt-in with zero extra async chunks</text>
+  <text x="422" y="332" font-size="11.5" fill="#52525b">Enables streaming SSR hydration, same-origin ingress, and consume-once prefetch</text>
+
+</svg>

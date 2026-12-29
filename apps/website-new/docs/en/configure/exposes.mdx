@@ -6,6 +6,7 @@
 - Usage: Determines the modules and file entries exposed by <code>{props.brandName || props.name || 'Module Federation'}</code>.
 
 :::tip
+
 A producer-specific parameter, setting `exposes` indicates that this is a producer.
 
 :::
@@ -71,6 +72,6 @@ exposes: {
 
 - **Zero duplication**: Other async exposed chunks (such as `./App`) that import the same module reuse the instance already inlined in `remoteEntry.js` through the bundler's native module graph, without duplicating code or dropping non-loader exports.
 - **Zero extra round-trip**: Consumers can invoke `remoteEntryExports.get('./App.data.client')` as soon as `remoteEntry.js` finishes downloading—without fetching a separate async chunk or initializing `shareScope`.
-- **Static guard for `.data` / `.data.client` exposes**: Because eager data loaders may execute before `container.init(shareScope)` and before stylesheets are attached, the build fails with an import chain error if an eager `.data` / `.data.client` expose imports shared dependencies (such as `react`) or `.css` files. Use pure, React-free helpers such as `@module-federation/bridge-react/data-loader`.
+- **Static guard for `.data` / `.data.client` exposes**: Because eager data loaders may execute before `container.init(shareScope)` and before stylesheets are attached, the build fails with an import chain error if an eager `.data` / `.data.client` expose imports shared dependencies (such as `react`) or `.css` files. Use pure, React-free helpers such as `@module-federation/react/data-loader`.
 - **Keep it small**: Only mark lightweight, initial-render-critical modules (such as route data loaders or tiny shared utilities) as `eager: true` so `remoteEntry.js` stays fast to download.
 - **Opt-in by default**: Auto-discovered `.data` / `.data.client` files remain lazy unless you explicitly set `eager: true` (or a framework adapter such as Modern.js marks its generated route aggregator eager), so existing data files importing shared packages continue to build unchanged.

@@ -72,6 +72,6 @@ exposes: {
 
 - **0 重复打包**：其他异步暴露 chunk（例如 `./App`）如果也 `import` 了同一份模块，会通过构建工具原生的模块图直接复用 `remoteEntry.js` 中的那一份，既不会重复打包，也不会丢失普通具名导出。
 - **减少额外往返**：消费者在 `remoteEntry.js` 下载完成后即可立即调用 `remoteEntryExports.get('./App.data.client')`，无需等待额外异步 chunk，也无需提前调用 `init(shareScope)`。
-- **`.data` / `.data.client` 构建期静态门禁**：由于 eager 数据加载器可能在 `container.init(shareScope)` 之前执行，一旦 eager `.data` / `.data.client` 的依赖闭包中引用了共享依赖（如 `react`）或 `.css` 文件，构建会直接报错并给出完整导入链。请使用无 React 依赖的纯子入口（例如 `@module-federation/bridge-react/data-loader`）。
+- **`.data` / `.data.client` 构建期静态门禁**：由于 eager 数据加载器可能在 `container.init(shareScope)` 之前执行，一旦 eager `.data` / `.data.client` 的依赖闭包中引用了共享依赖（如 `react`）或 `.css` 文件，构建会直接报错并给出完整导入链。请使用无 React 依赖的纯子入口（例如 `@module-federation/react/data-loader`）。
 - **控制体积**：建议仅对首屏关键的轻量模块（如数据预取 loader、极小工具模块）开启 `eager: true`，避免 `remoteEntry.js` 体积膨胀。
 - **默认按需开启**：自动发现的 `.data` / `.data.client` 文件默认保持 lazy，只有显式配置 `eager: true`（或由 Modern.js 等框架适配层为生成的路由聚合器显式标记）时才会内联进 `remoteEntry.js`，避免影响引用了业务 shared 包的存量数据文件。

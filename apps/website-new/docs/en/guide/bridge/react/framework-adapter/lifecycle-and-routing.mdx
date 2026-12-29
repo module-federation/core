@@ -1,14 +1,40 @@
 # Lifecycle & Routing
 
-This guide shows how a meta-framework binds its application lifecycle, bidirectional router synchronization, and isolated `memoryRoute` handling to React Bridge.
+This guide covers how a meta-framework builds a zero-boilerplate consumer factory with `createReactRemoteFactory`, binds producer `render` / `hydrate` / `renderStream` callbacks, synchronizes routers bidirectionally with `connectBridgeRouter`, and normalizes `memoryRoute`.
 
-## Binding Lifecycle Callbacks
+## Build a Framework Consumer Factory
 
-Expose a thin framework wrapper (such as Modern.js's `createModernBridgeComponent`) that injects browser callbacks in client builds and `renderStream` in Node builds so end users only pass `rootComponent`:
+Use `createReactRemoteFactory` from `@module-federation/react` to inject your framework's router hook, default federation instance, and shared pure-memory plugins (such as `serviceApp()`):
+
+```tsx title="framework/mf/consumer.ts"
+import { createReactRemoteFactory } from '@module-federation/react';
+import { serviceApp } from '@module-federation/react/service';
+import { getInstance, loadRemote } from '@module-federation/enhanced/runtime';
+import { useFrameworkHostRouter } from './host-router';
+
+export const { createReactRemote, ReactRemote, prefetch } =
+  createReactRemoteFactory({
+    useHostRouter: useFrameworkHostRouter,
+    getInstance: () => getInstance(),
+    loadRemoteById: (id, instance) =>
+      instance ? instance.loadRemote(id) : loadRemote(id),
+    defaultInferBasename: true,
+    plugins: [serviceApp()],
+  });
+```
+
+- **Graceful fallback & opt-out**: Returning `null` from `useHostRouter` outside a router context automatically falls back to `createBrowserNavigation()`. Callers can also override injection via `autoInject: false` or `autoInject: { router: false, instance: true, ssr: true }`.
+- **By-ID rendering & unified prefetch**: Supplying `loadRemoteById` enables both `createReactRemote(() => loadRemote('shop/App'))`, `<ReactRemote id="shop/App" />`, and `prefetch({ id: 'shop/App', ... })`.
+
+## Bind Producer Lifecycle Callbacks
+
+Provide a thin producer wrapper in your framework runtime (like Modern.js's `createModernBridgeComponent` from `@modern-js/runtime/mf/provider`) that supplies browser and server callbacks separately so application code only passes `rootComponent`:
 
 ```tsx title="framework/mf/provider.browser.ts"
-import { createBridgeComponent } from '@module-federation/bridge-react/v19';
-import type { ProviderFnParams } from '@module-federation/bridge-react/base';
+import {
+  createBridgeComponent,
+  type ProviderFnParams,
+} from '@module-federation/react';
 import { render, hydrate } from './callbacks.browser';
 
 export function createFrameworkBridgeComponent<Props = Record<string, unknown>>(
@@ -25,10 +51,12 @@ export function createFrameworkBridgeComponent<Props = Record<string, unknown>>(
 }
 ```
 
-```tsx title="framework/mf/provider.node.ts"
-import { createBridgeComponent } from '@module-federation/bridge-react/server';
-import type { ProviderFnParams } from '@module-federation/bridge-react/server';
-import { renderStream } from './callbacks.node';
+```tsx title="framework/mf/provider.server.ts"
+import {
+  createBridgeComponent,
+  type ProviderFnParams,
+} from '@module-federation/react/server';
+import { renderStream } from './callbacks.server';
 
 export function createFrameworkBridgeComponent<Props = Record<string, unknown>>(
   options: Omit<
@@ -45,94 +73,93 @@ export function createFrameworkBridgeComponent<Props = Record<string, unknown>>(
 
 Callback contracts:
 
-| Callback | Target | Responsibilities |
+| Callback | Target | Inputs & Responsibilities |
 | :--- | :--- | :--- |
-| `render(App, container, info)` | Browser | Resolve your framework app definition via `info.rootComponent`, create or reuse your router and React Root to render `App`, and return the Root for subsequent updates and unmounting |
-| `hydrate(App, container, info)` | Browser | Restore router and loader state from `info.snapshot` and optional `info.updates`, hydrate the existing DOM with `info.rootOptions` (including `identifierPrefix`), and return the same Root |
-| `renderStream(App, info)` | Node | Stream server-rendered HTML using `info.url`, `info.basename`, `info.memoryRoute`, `info.headers`, `info.identifierPrefix`, `info.nonce`, `info.signal`, and `info.props`, returning a `BridgeSSRResult` |
+| `render(App, container, info)` | Browser | Looks up framework app metadata via `info.rootComponent`, creates or reuses the framework router and React Root to render `App`, and returns the Root for prop updates and unmount |
+| `hydrate(App, container, info)` | Browser | Restores router/loader state from `info.snapshot` and optional `info.updates`, hydrates existing DOM with `info.rootOptions` (including `identifierPrefix`), and returns the Root |
+| `renderStream(App, info)` | Node / Edge | Streams SSR output using `info.url`, `info.basename`, `info.memoryRoute`, `info.headers`, `info.identifierPrefix`, `info.nonce`, `info.signal`, and `info.props`, returning `BridgeSSRResult` or `BridgeSSRMessageResult` |
 
-:::warning Always Render the Passed App Element
+:::warning Never Discard the App Element Passed to Callbacks
 
-The first argument `App` is already wrapped with Bridge's per-mount context (consumed by `useBridgeRouter()`). Render `App` directly and use `info.rootComponent` only to look up your application definition—do not discard `App` and construct a detached tree.
+The first argument `App` is already wrapped in Bridge's mount-scoped Context (powering `useBridgeRouter()`). Always render `App` directly and use `info.rootComponent` only to look up framework metadata.
 
 :::
 
 ## Bidirectional Router Connection
 
-When a remote application is mounted under a host wildcard route (host-linked mode), host navigations must update the remote and remote navigations must sync back to the host:
+When a remote sub-application mounts under a host wildcard route (host-linked mode), **host navigations must drive the remote** and **remote navigations must sync back to the host**:
 
-1. **Host consumer wrapper**: Wrap `<ReactRemote>` from `@module-federation/bridge-react/base`, compute the mount `basename` from the active host route match, and pass a `navigation` adapter implementing `BridgeNavigation` (`getLocation`, `subscribe`, `navigate`, and optional `createHref`). Remount via a React `key` whenever the actual mount `basename` changes.
-2. **Remote application root**: Read `bridge.navigation` via `useBridgeRouter()` and attach your router through `createBridgeRouterConnector` in a committed lifecycle effect:
+1. **Host side**: In `useHostRouter` (or `<BridgeRouterProvider>`), resolve the mount `basename` and provide a `BridgeNavigation` adapter (`getLocation`, `subscribe`, `navigate`, and optional `createHref`). When `basename` changes, remount by changing the React `key`.
+2. **Producer root**: Read `bridge.navigation` via `useBridgeRouter()` and connect the producer router with `connectBridgeRouter` from `@module-federation/react` (natively supports React Router Data Router, TanStack Router, and custom `BridgeRouterAdapter`):
 
 ```ts title="framework/router/bridge-sync.ts"
 import {
-  createBridgeRouterConnector,
+  connectBridgeRouter,
   useBridgeRouter,
   type BridgeRouterAdapter,
-} from '@module-federation/bridge-react/base';
+} from '@module-federation/react';
 
-// Create one connector in the mounted application's committed lifecycle
-const connection = createBridgeRouterConnector({
+// Connect inside a committed lifecycle (such as useEffect)
+const connection = connectBridgeRouter(routerOrAdapter, {
   navigation: bridge?.navigation,
+  basename: bridge?.routerBasename,
   onError: reportRouterError,
 });
 
-connection.attach(routerAdapter);
-
-// Rebind in place if the navigation reference changes within the same mount
+// Rebind in place if `navigation` changes within the same mount
 connection.setNavigation(nextBridge?.navigation);
 
-// Release subscriptions and tear down the remote router on unmount
+// Dispose subscriptions on unmount
 connection.dispose();
 ```
 
-`routerAdapter` provides five router-independent methods:
+For custom routers outside React Router and TanStack Router, pass a 5-method `BridgeRouterAdapter` to `connectBridgeRouter`:
 
-- `getSnapshot()`: Returns committed URL / entry key, pending navigation URL / entry key, history action, and initialization status.
-- `subscribe(listener)`: Subscribes to remote router state updates.
-- `getHistoryLocation()`: Returns the current `{ url, key }` entry using the full logical URL (including consumer `basename`, query, and hash).
-- `syncFromHistory()`: Reads the current history entry into the remote router without writing to browser history again.
-- `notifyPeers()`: Notifies the host and other browser instances after the remote commits a push/replace write (excluding the writing router itself).
+- `getSnapshot()`: returns committed location/key, pending navigation location/key, history action, and initialization flag;
+- `subscribe(listener)`: subscribes to producer router state changes;
+- `getHistoryLocation()`: returns current browser history `{ url, key }` (full logical URL including `basename`, search, and hash);
+- `syncFromHistory()`: synchronizes the producer router from current history without pushing a new history entry;
+- `notifyPeers()`: notifies host and sibling mounts after a producer-initiated push/replace (excluding the originating router).
 
-The connector handles initial redirect reconciliation, duplicate pending-navigation suppression, and unmount invalidation automatically. Instances mounted with `memoryRoute` do not attach a browser connector.
+The connector automatically reconciles initial loader redirects, deduplicates in-flight navigations, and ignores stale async completions after unmount. Instances mounted with `memoryRoute` do not need this connector.
 
-## Normalizing Memory Routes
+## Normalize Memory Routes
 
-Call `normalizeBridgeMemoryRoute(info.memoryRoute)` inside `render`, `hydrate`, and `renderStream` so CSR, Streaming SSR, and Service Apps derive identical `{ initialEntries, initialIndex, activePath, basename }` values:
+Call `normalizeBridgeMemoryRoute` on both server and browser so `memoryRoute` (`entryPath`, `initialEntries`, `initialIndex`, `initialState`, `basename`) behaves identically across CSR, Streaming SSR, and Service Apps:
 
-```ts title="framework/mf/callbacks.node.ts"
-import { normalizeBridgeMemoryRoute } from '@module-federation/bridge-react/server';
+```ts title="framework/mf/callbacks.server.ts"
+import { normalizeBridgeMemoryRoute } from '@module-federation/react/server';
 
 export async function renderStream(element, info) {
   const memory = normalizeBridgeMemoryRoute(info.memoryRoute);
-  // memory?.activePath -> initial SSR target path (with memory.basename applied)
-  // memory?.initialEntries / memory?.initialIndex / memory?.basename -> serialize for client hydration
+  // memory?.activePath -> initial SSR target path (already prefixed with memory.basename)
+  // memory?.initialEntries / memory?.initialIndex / memory?.basename -> dehydrated for client hydration
   const targetUrl = memory
     ? new URL(memory.activePath, info.url).toString()
     : info.url;
   const effectiveBasename = memory ? memory.basename : info.basename;
 
-  // Match routes and render stream with targetUrl and effectiveBasename...
+  // Match framework server routes and stream HTML using targetUrl and effectiveBasename...
 }
 ```
 
-In the browser (`@module-federation/bridge-react/base`), call the same helper to initialize your in-memory router:
+In the browser, call the same helper from `@module-federation/react`:
 
 ```ts title="framework/mf/callbacks.browser.ts"
-import { normalizeBridgeMemoryRoute } from '@module-federation/bridge-react/base';
+import { normalizeBridgeMemoryRoute } from '@module-federation/react';
 
 const memory = normalizeBridgeMemoryRoute(info.memoryRoute);
 if (memory) {
-  // Initialize your framework memory router with:
+  // Create the framework memory router using:
   // initialEntries: memory.initialEntries
   // initialIndex: memory.initialIndex
   // basename: memory.basename
 }
 ```
 
-:::tip Internal Redirects During memoryRoute SSR
+:::tip Server Redirects in Memory Route Mode
 
-If your framework supports server Data Loader 3xx redirects, resolve same-origin redirects internally within the `memoryRoute` instance during SSR rather than bubbling an HTTP 302 up to the host page, while preserving earlier `initialEntries` so `navigate(-1)` continues to work after hydration.
+If your framework supports 3xx redirects from server data loaders, follow same-origin redirects internally in `memoryRoute` mode and update the active entry rather than bubbling a host HTTP 302 redirect, while preserving prior `initialEntries` so `navigate(-1)` still works after hydration.
 
 :::
 

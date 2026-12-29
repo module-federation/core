@@ -22,10 +22,6 @@ const exposes = {
   [`./type-prompt-${LANGUAGE}`]: `./docs/${LANGUAGE}/guide/basic/type-prompt.mdx`,
   [`./css-isolate-${LANGUAGE}`]: `./docs/${LANGUAGE}/guide/basic/css-isolate.mdx`,
 
-  [`./data-fetch-index-${LANGUAGE}`]: `./docs/${LANGUAGE}/guide/data/data-fetch.mdx`,
-  [`./data-fetch-cache-${LANGUAGE}`]: `./docs/${LANGUAGE}/guide/data/data-fetch-cache.mdx`,
-  [`./data-fetch-prefetch-${LANGUAGE}`]: `./docs/${LANGUAGE}/guide/data/data-prefetch.mdx`,
-
   // debug
   [`./mode-${LANGUAGE}`]: `./docs/${LANGUAGE}/guide/debug/mode.mdx`,
   [`./variables-${LANGUAGE}`]: `./docs/${LANGUAGE}/guide/debug/variables.mdx`,
@@ -57,7 +53,7 @@ const exposes = {
   [`./bridge-overview-${LANGUAGE}`]: `./docs/${LANGUAGE}/guide/bridge/overview.mdx`,
   [`./bridge-export-app-${LANGUAGE}`]: `./docs/${LANGUAGE}/guide/bridge/react/export-app.mdx`,
   [`./bridge-load-app-${LANGUAGE}`]: `./docs/${LANGUAGE}/guide/bridge/react/load-app.mdx`,
-  [`./bridge-load-component-${LANGUAGE}`]: `./docs/${LANGUAGE}/guide/bridge/react/load-component.mdx`,
+  [`./bridge-prefetch-${LANGUAGE}`]: `./docs/${LANGUAGE}/guide/bridge/react/prefetch.mdx`,
   [`./bridge-react-api-${LANGUAGE}`]: `./docs/${LANGUAGE}/guide/bridge/react/api.mdx`,
   [`./bridge-react-migration-${LANGUAGE}`]: `./docs/${LANGUAGE}/guide/bridge/react/migration.mdx`,
   [`./bridge-framework-adapter-overview-${LANGUAGE}`]: `./docs/${LANGUAGE}/guide/bridge/react/framework-adapter/overview.mdx`,

@@ -45,7 +45,7 @@ export default createModuleFederationConfig({
 ```
 
 ```ts title="src/early-init.ts"
-import { prefetch } from '@module-federation/bridge-react/prefetch';
+import { prefetch } from '@module-federation/react/prefetch';
 import type { ModuleFederation } from '@module-federation/enhanced/runtime';
 
 export default function afterInit({
@@ -66,7 +66,7 @@ export default function afterInit({
 
 :::tip
 
-- Keep `afterInit` lightweight and React-free (for example, import `prefetch` from `@module-federation/bridge-react/prefetch` rather than `@module-federation/bridge-react`, or register `prefetchPlugin()` in `runtimePlugins`).
+- Keep `afterInit` lightweight and React-free (for example, import `prefetch` from `@module-federation/react/prefetch` rather than `@module-federation/react`, or register `prefetchPlugin()` in `runtimePlugins`).
 - `afterInit` must compile into a single chunk (avoid dynamic `import()` inside `afterInit`).
 - Pass a string shorthand `earlyRuntime: './src/early-init.ts'` to set `afterInit` directly, or `earlyRuntime: false` to explicitly disable it.
 - Non-browser targets (`node`, `webworker`, `electron-main`) automatically skip `EarlyRuntimePlugin`.

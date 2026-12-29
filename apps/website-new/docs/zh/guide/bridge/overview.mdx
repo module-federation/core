@@ -20,7 +20,7 @@ import ThemeDiagram from '@components/ThemeDiagram';
 | :--- | :--- | :--- |
 | **适用对象** | 同框架、兼容版本的 UI 组件或工具函数 | **跨框架 / 跨版本单个组件**，或**带独立路由的完整子应用** |
 | **框架实例** | 共用宿主的同一份框架单例（`singleton: true`） | 拥有独立的渲染 Root，允许不同框架、不同大版本并存 |
-| **Context 与错误边界** | 直接读取宿主 Context；未捕获渲染错误可能影响宿主树 | Context 天然隔离；内置挂载级错误回退与卸载清理 |
+| **Context 与错误边界** | 直接读取宿主 Context，未捕获渲染错误可能影响宿主树 | Context 天然隔离，内置挂载级错误回退与卸载清理 |
 | **路由协同** | 无独立子路由 | 支持宿主 URL 双向同步（`basename`）与独立内存路由（`memoryRoute`） |
 | **React 消费方式** | 静态 `import` 或 `createReactRemote` | 同样使用 `createReactRemote` / `<ReactRemote>`（自动按协议切换） |
 
@@ -52,20 +52,20 @@ export default function createProvider() {
 
 ### React
 
-> NPM 包：`@module-federation/react`（Node >= 20.19.0、React 18 / 19 零路由耦合新包；Service App 服务端生产推荐 Node >= 22 LTS）｜`@module-federation/bridge-react`（兼容存量 React 16–19 与构建期路由代理）
+> NPM 包：`@module-federation/react`（Node >= 20.19.0，React 18 / 19 零路由耦合新包，Service App 服务端生产推荐 Node >= 22 LTS）｜`@module-federation/bridge-react`（兼容存量 React 16–19 与构建期路由代理）
 
 既面向普通 React 项目，也提供元框架底层接入协议：
 
 - **导出组件与应用**：使用 `createBridgeComponent` 将单个 React 组件或带路由的应用包装为独立 Root 模块。
 - **Component 与 Bridge 合一消费**：使用单一 `createReactRemote` / `<ReactRemote>` 内核统一加载普通远程组件（零额外 DOM 容器内联直出、共享宿主 Context、保留精确 Props 推导）与 Bridge 子应用（自动接管独立容器生命周期与按需路由同步），支持 `ssr: false` 与 `App.prefetch(...)`。
 - **多路由协同模式**：支持 React Router、TanStack Router 等宿主联动路由（`basename`）与不改浏览器地址栏的独立内存路由（`memoryRoute`）。
-- **纯内存按需扩展**：未启用 Service App 时主入口零 Service 残留（`0 B`）；按需从 `@module-federation/react/service` 引入同步插件 `serviceApp()` 即可启用流式 SSR 水合与预取，另提供流式 SSR 合流（`/ssr`、`/server`）、RSC Service App（`/rsc-server`、`/rsc-client`）以及零 React 依赖的 `/data-loader` 与 `/prefetch`。
+- **纯内存按需扩展**：未启用 Service App 时主入口零 Service 残留（`0 B`）。按需从 `@module-federation/react/service` 引入同步插件 `serviceApp()` 即可启用流式 SSR 水合与预取，另提供流式 SSR 合流（`/ssr`、`/server`）、RSC Service App（`/rsc-server`、`/rsc-client`）以及零 React 依赖的 `/data-loader` 与 `/prefetch`。
 
 阅读指南：
 
 - [导出组件与应用](/guide/bridge/react/export-app.html)
 - [加载模块与路由](/guide/bridge/react/load-app.html)
-- [懒加载与预取组件](/guide/bridge/react/load-component.html)
+- [数据加载与预取](/guide/bridge/react/prefetch.html)
 - [API](/guide/bridge/react/api.html)
 - [从 bridge-react 迁移](/guide/bridge/react/migration.html)
 - [元框架适配指南](/guide/bridge/react/framework-adapter/overview.html)（含流式 SSR 与 Service App 搭建）
