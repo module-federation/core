@@ -5,26 +5,27 @@
 import * as React from 'react';
 import type { BridgeOperationContext } from '@module-federation/bridge-shared';
 import type {
+  BridgeNavigation,
+  ProviderParams,
   ProviderFnParams,
   RootType,
   DestroyParams,
   RenderParams,
   CreateRootOptions,
-  HydrateParams,
-  BridgeProvider,
+  ErrorFallbackProps,
 } from '../../types';
-import { BRIDGE_ROUTING } from '../routing';
-import { defineNonEnumerableRenderMeta, LoggerInstance } from '../../utils';
+import { ErrorBoundary } from '../../error-boundary';
+import { RouterContext } from '../context';
+import { LoggerInstance } from '../../utils';
 import { federationRuntime } from '../plugin';
-import { createBridgeElement } from '../create-element';
+
+const BRIDGE_ROUTING = Symbol.for('mf_bridge_routing');
 
 export function createBaseBridgeComponent<T>({
   createRoot,
-  hydrateRoot,
   defaultRootOptions,
-  renderStream: _renderStream,
   ...bridgeInfo
-}: ProviderFnParams<T>): BridgeProvider<T, Promise<void>> {
+}: ProviderFnParams<T>) {
   return () => {
     const rootMap = new Map<any, RootType>();
     const instance = federationRuntime.instance;
@@ -33,117 +34,139 @@ export function createBaseBridgeComponent<T>({
       instance,
     );
 
-    const createElement = createBridgeElement(
-      bridgeInfo.rootComponent,
-      instance,
-    );
-
-    const render = async (info: RenderParams, hydrate = false) => {
-      LoggerInstance.debug(`createBridgeComponent render Info`, info);
-      const {
-        moduleName,
-        dom,
-        basename,
-        memoryRoute,
-        [BRIDGE_ROUTING]: routing,
-        rootOptions,
-        snapshot: _snapshot,
-        updates: _updates,
-        flight: _flight,
-        service: _service,
-        signal,
-        ...propsInfo
-      } = info;
-      if (signal?.aborted) return;
-      const operationContext: BridgeOperationContext = {
-        side: 'producer',
-        framework: 'react',
-        operation: rootMap.has(dom) ? 'update' : 'render',
-        reason: 'direct',
-      };
-
-      const mergedRootOptions: CreateRootOptions | undefined = {
-        ...defaultRootOptions,
-        ...(rootOptions as CreateRootOptions),
-      };
-      const rootComponentWithErrorBoundary = createElement(
-        { moduleName, basename, memoryRoute, navigation: routing?.navigation },
-        propsInfo,
-        info,
-        operationContext,
+    const RawComponent = (info: { propsInfo: T; appInfo: ProviderParams }) => {
+      const { appInfo, propsInfo, ...restProps } = info;
+      const { moduleName, memoryRoute, basename = '/', navigation } = appInfo;
+      return (
+        <RouterContext.Provider
+          value={{ moduleName, basename, memoryRoute, navigation }}
+        >
+          <bridgeInfo.rootComponent
+            {...propsInfo}
+            basename={basename}
+            {...restProps}
+          />
+        </RouterContext.Provider>
       );
-
-      if (hydrate && !rootMap.has(dom)) {
-        let root: RootType;
-        if (bridgeInfo.hydrate) {
-          root = await bridgeInfo.hydrate(
-            rootComponentWithErrorBoundary,
-            dom,
-            defineNonEnumerableRenderMeta(
-              {
-                ...info,
-                rootComponent: bridgeInfo.rootComponent,
-              },
-              signal,
-              _service,
-            ) as HydrateParams & { rootComponent: React.ComponentType<T> },
-          );
-          if (signal?.aborted) {
-            if ('unmount' in root) root.unmount();
-            return;
-          }
-        } else if (hydrateRoot) {
-          root = hydrateRoot(
-            dom,
-            rootComponentWithErrorBoundary,
-            mergedRootOptions,
-          );
-        } else {
-          throw new Error(
-            'This Bridge provider does not support hydration. Use the React 18 or React 19 entry point.',
-          );
-        }
-        rootMap.set(dom, root);
-      } else if (bridgeInfo.render) {
-        const root = await Promise.resolve(
-          bridgeInfo.render(
-            rootComponentWithErrorBoundary,
-            dom,
-            defineNonEnumerableRenderMeta(
-              {
-                ...info,
-                rootComponent: bridgeInfo.rootComponent,
-              },
-              signal,
-              _service,
-            ),
-          ),
-        );
-        if (signal?.aborted) {
-          if (root && 'unmount' in root) root.unmount();
-          return;
-        }
-        rootMap.set(dom, root as RootType);
-      } else {
-        let root = rootMap.get(dom);
-        // Do not call createRoot multiple times
-        if (!root && createRoot) {
-          root = createRoot(dom, mergedRootOptions);
-          rootMap.set(dom, root as any);
-        }
-
-        if (root && 'render' in root) {
-          root.render(rootComponentWithErrorBoundary);
-        }
-      }
-      instance?.bridgeHook?.lifecycle?.afterBridgeRender?.emit(info, {
-        context: operationContext,
-      }) || {};
     };
 
+    const DefaultFallback = ({ error }: ErrorFallbackProps) => (
+      <div role="alert">
+        <p>Something went wrong:</p>
+        <pre style={{ color: 'red' }}>
+          {error instanceof Error ? error.message : String(error)}
+        </pre>
+      </div>
+    );
+
+    const omitHostFallback = <P extends Record<string, unknown>>(props: P) => {
+      const nextProps = { ...props } as Record<string | symbol, unknown>;
+      delete nextProps.fallback;
+      delete nextProps.navigation;
+      delete nextProps[BRIDGE_ROUTING];
+      return nextProps;
+    };
+
+    const BridgeWrapper = ({
+      basename,
+      moduleName,
+      memoryRoute,
+      navigation,
+      propsInfo,
+    }: {
+      basename?: string;
+      moduleName?: string;
+      memoryRoute?: any;
+      navigation?: BridgeNavigation;
+      propsInfo: T;
+    }) => (
+      <ErrorBoundary FallbackComponent={DefaultFallback}>
+        <RawComponent
+          appInfo={{
+            moduleName,
+            basename,
+            memoryRoute,
+            navigation,
+          }}
+          propsInfo={propsInfo}
+        />
+      </ErrorBoundary>
+    );
+
     return {
-      render,
-      hydrate: (info: HydrateParams) => render(info, true),
+      async render(info: RenderParams) {
+        LoggerInstance.debug(`createBridgeComponent render Info`, info);
+        const routing = (
+          info as unknown as Record<
+            symbol,
+            { navigation?: BridgeNavigation } | undefined
+          >
+        )[BRIDGE_ROUTING];
+        const {
+          moduleName,
+          dom,
+          basename,
+          memoryRoute,
+          navigation: flatNavigation,
+          rootOptions,
+          ...propsInfo
+        } = info;
+        const navigation = routing?.navigation ?? flatNavigation;
+        const operationContext: BridgeOperationContext = {
+          side: 'producer',
+          framework: 'react',
+          operation: rootMap.has(dom) ? 'update' : 'render',
+          reason: 'direct',
+        };
+
+        const mergedRootOptions: CreateRootOptions | undefined = {
+          ...defaultRootOptions,
+          ...(rootOptions as CreateRootOptions),
+        };
+
+        const beforeBridgeRenderRes =
+          instance?.bridgeHook?.lifecycle?.beforeBridgeRender?.emit(
+            info,
+            operationContext,
+          ) || {};
+
+        const rootComponentWithErrorBoundary = (
+          <BridgeWrapper
+            basename={basename}
+            moduleName={moduleName}
+            memoryRoute={memoryRoute}
+            navigation={navigation}
+            propsInfo={
+              {
+                ...omitHostFallback(propsInfo as Record<string, unknown>),
+                basename,
+                ...(beforeBridgeRenderRes as any)?.extraProps,
+              } as T
+            }
+          />
+        );
+
+        if (bridgeInfo.render) {
+          const root = await Promise.resolve(
+            bridgeInfo.render(rootComponentWithErrorBoundary, dom),
+          );
+          rootMap.set(dom, root as RootType);
+        } else {
+          let root = rootMap.get(dom);
+          // Do not call createRoot multiple times
+          if (!root && createRoot) {
+            root = createRoot(dom, mergedRootOptions);
+            rootMap.set(dom, root as any);
+          }
+
+          if (root && 'render' in root) {
+            root.render(rootComponentWithErrorBoundary);
+          }
+        }
+        instance?.bridgeHook?.lifecycle?.afterBridgeRender?.emit(info, {
+          context: operationContext,
+        }) || {};
+      },
 
       destroy(info: DestroyParams) {
         const { dom } = info;

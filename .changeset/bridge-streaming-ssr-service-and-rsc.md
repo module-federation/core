@@ -1,5 +1,5 @@
 ---
-'@module-federation/bridge-react': minor
+'@module-federation/react': minor
 ---
 
 Add Bridge streaming SSR composition, HTTP & Edge-Native Service Apps, and RSC Service App multiplexed Flight streaming:

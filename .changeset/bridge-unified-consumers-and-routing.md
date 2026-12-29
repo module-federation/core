@@ -1,6 +1,6 @@
 ---
 '@module-federation/bridge-shared': minor
-'@module-federation/bridge-react': minor
+'@module-federation/react': minor
 '@module-federation/dts-plugin': patch
 ---
 

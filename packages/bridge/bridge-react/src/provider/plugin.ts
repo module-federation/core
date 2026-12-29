@@ -1,7 +1,7 @@
 import type {
   ModuleFederationRuntimePlugin,
   ModuleFederation,
-} from '@module-federation/enhanced/runtime';
+} from '@module-federation/runtime';
 
 export type FederationRuntimeType = {
   instance: ModuleFederation | null;

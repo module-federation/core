@@ -1,2 +1,9 @@
-export { createBridgeComponent } from './provider/versions/modern';
-export * from './provider-exports';
+export { createBridgeComponent } from './provider/versions/v19';
+export type { CreateRootOptions, Root } from './provider/versions/v19';
+export type {
+  ProviderParams,
+  ProviderFnParams,
+  RootType,
+  DestroyParams,
+  RenderParams,
+} from './types';

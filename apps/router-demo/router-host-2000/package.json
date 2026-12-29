@@ -17,6 +17,7 @@
     "@ant-design/icons": "^5.3.6",
     "@module-federation/bridge-react": "workspace:*",
     "@module-federation/enhanced": "workspace:*",
+    "@module-federation/react": "workspace:*",
     "@module-federation/retry-plugin": "workspace:*",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",

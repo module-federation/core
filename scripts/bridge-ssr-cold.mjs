@@ -13,7 +13,7 @@ import { pathToFileURL } from 'node:url';
 import {
   createMockBridgeInstance,
   runStreamingSSRProbe,
-} from '../packages/bridge/bridge-react/scripts/ssr-probe-helper.mjs';
+} from '../packages/react/scripts/ssr-probe-helper.mjs';
 
 const args = process.argv.slice(2);
 if (args[0] !== '--probe') {
@@ -21,9 +21,7 @@ if (args[0] !== '--probe') {
     const index = args.indexOf(key);
     return index < 0 ? fallback : args[index + 1];
   };
-  const directory = resolve(
-    option('--package-dir', 'packages/bridge/bridge-react'),
-  );
+  const directory = resolve(option('--package-dir', 'packages/react'));
   const count = Number(option('--samples', '15'));
   assert(
     Number.isInteger(count) && count > 0,
@@ -112,7 +110,7 @@ if (args[0] !== '--probe') {
     { createReactRemote },
     { BridgeSSRContext, createBridgeSSRController },
     { createBridgeComponent },
-  ] = await Promise.all([load('./base'), load('./ssr'), load('./server')]);
+  ] = await Promise.all([load('.'), load('./ssr'), load('./server')]);
   const React = require('react');
   const { renderToPipeableStream } = require('react-dom/server');
   const importedAt = performance.now();
