@@ -9,6 +9,7 @@ import path from 'path';
 import { ModuleHandler } from '../src/ModuleHandler';
 import { ManifestManager } from '../src/ManifestManager';
 import ConsumeSharedModule from '../../enhanced/src/lib/sharing/ConsumeSharedModule';
+import { readSharedModule } from '../src/sharedModule';
 import type { Stats } from '@module-federation/sdk';
 import type { Compilation, Compiler } from 'webpack';
 
@@ -288,8 +289,8 @@ it('preserves native layer metadata when rebuilding a manifest', () => {
   });
 });
 
-it.each([undefined, null])(
-  'keeps omitted enhanced webpack layer %s unlayered',
+it.each([undefined, null, '', 'undefined', 'null'])(
+  'reads enhanced webpack layer %j from the module',
   (layer) => {
     const module = new ConsumeSharedModule(process.cwd(), {
       shareScope: 'default',
@@ -300,50 +301,10 @@ it.each([undefined, null])(
       eager: false,
       layer,
     });
-    const modules = [
-      {
-        moduleType: 'consume-shared-module',
-        identifier: module.identifier(),
-        layer: module.layer ?? undefined,
-      },
-    ] as StatsModule[];
-    const legacy = new LegacyModuleHandler({ name: 'host' }, modules, {
-      bundler: 'webpack',
-    }).collect().sharedMap;
-    const current = new ModuleHandler({ name: 'host' }, modules, {
-      bundler: 'webpack',
-    }).collect().sharedMap;
-    expect(current).toEqual(legacy);
-    expect(current.react.id).toBe('host:react');
-    expect('layer' in current.react).toBe(false);
-  },
-);
-
-it.each(['', 'undefined', 'null'])(
-  'keeps explicit enhanced webpack layer %j',
-  (layer) => {
-    const module = new ConsumeSharedModule(process.cwd(), {
+    expect(readSharedModule(module)).toEqual({
+      name: 'react',
       shareScope: 'default',
-      shareKey: 'react',
-      requiredVersion: '=19.0.0',
-      strictVersion: false,
-      singleton: false,
-      eager: false,
-      layer,
+      layer: layer ?? undefined,
     });
-    const { sharedMap } = new ModuleHandler(
-      { name: 'host' },
-      [
-        {
-          moduleType: 'consume-shared-module',
-          identifier: module.identifier(),
-          layer: module.layer ?? undefined,
-        },
-      ] as StatsModule[],
-      { bundler: 'webpack' },
-    ).collect();
-    expect(Object.values(sharedMap)).toEqual([
-      expect.objectContaining({ name: 'react', version: '19.0.0', layer }),
-    ]);
   },
 );

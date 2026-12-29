@@ -21,6 +21,7 @@ import {
 } from '@module-federation/dts-plugin/core';
 import { HOT_UPDATE_SUFFIX, PLUGIN_IDENTIFIER } from './constants';
 import logger from './logger';
+import { decodeSharedIdentity } from './sharedModule';
 
 function isHotFile(file: string) {
   return file.includes(HOT_UPDATE_SUFFIX);
@@ -47,17 +48,17 @@ const collectAssets = (
 };
 
 /** Remove the optional `(layer)` segment without splitting spaces in its name. */
-export function splitSharedIdentifier(
-  identifier: string,
-  scopeTokenIndex: number,
-): { tokens: string[]; layer?: string } {
+export function splitSharedIdentifier(identifier: string): {
+  tokens: string[];
+  layer?: string;
+} {
   const tokens = identifier.split(' ');
-  if (!tokens[scopeTokenIndex]?.startsWith('(')) return { tokens };
-  const remainder = tokens.slice(scopeTokenIndex + 1).join(' ');
+  if (!tokens[3]?.startsWith('(')) return { tokens };
+  const remainder = tokens.slice(4).join(' ');
   const layered = remainder.match(/^\((.*)\) (\S+@[\s\S]*)$/);
   if (!layered) return { tokens };
   return {
-    tokens: [...tokens.slice(0, scopeTokenIndex + 1), ...layered[2].split(' ')],
+    tokens: [...tokens.slice(0, 4), ...layered[2].split(' ')],
     layer: layered[1],
   };
 }
@@ -99,103 +100,20 @@ export function getSharedIdentityKey(
   return `${component(scope)}${layer === undefined ? 'n' : `l${component(layer)}`}${component(name)}`;
 }
 
-export function getSharedIdentity(
-  identifier: string,
-  scopeTokenIndex: number,
-  moduleLayer?: string | null,
-) {
-  const { tokens, layer: readableLayer } = splitSharedIdentifier(
-    identifier,
-    scopeTokenIndex,
-  );
-  const webpackConsume = identifier.startsWith('consume-shared-module|')
-    ? identifier.split('|')
-    : undefined;
-  // Native consume identifiers end with eager. Stats carry the actual layer.
-  const layer = webpackConsume ? (moduleLayer ?? undefined) : readableLayer;
-  const suffix = identifier.match(/ \[identity:(.*)\]$/)?.[1];
-  if (suffix) {
-    const bytes = Buffer.from(suffix);
-    let offset = 0;
-    const component = () => {
-      const end = bytes.indexOf(58, offset);
-      if (end < offset) throw new Error('Invalid shared identity');
-      const length = Number(bytes.toString('utf8', offset, end));
-      if (
-        !Number.isSafeInteger(length) ||
-        length < 0 ||
-        end + 1 + length > bytes.length
-      )
-        throw new Error('Invalid shared identity');
-      offset = end + 1 + length;
-      return bytes.toString('utf8', end + 1, offset);
-    };
-    try {
-      const scope = component();
-      const marker = String.fromCharCode(bytes[offset++]);
-      if (marker !== 'l' && marker !== 'n')
-        throw new Error('Invalid shared identity');
-      const parsedLayer = marker === 'l' ? component() : undefined;
-      const name = component();
-      if (offset !== bytes.length) throw new Error('Invalid shared identity');
-      const scopeBytes = Buffer.from(scope);
-      let cursor = scope.indexOf(':') + 1;
-      const scopes: string[] = [];
-      const count = scope[0] === 's' ? 1 : Number(scope.slice(1, cursor - 1));
-      if (scope[0] === 's') cursor = 1;
-      if (
-        (scope[0] !== 's' && scope[0] !== 'm') ||
-        !Number.isSafeInteger(count) ||
-        count < 0
-      )
-        throw new Error('Invalid shared scope');
-      for (let index = 0; index < count; index++) {
-        const end = scopeBytes.indexOf(58, cursor);
-        const length = Number(scopeBytes.toString('utf8', cursor, end));
-        if (
-          end < cursor ||
-          !Number.isSafeInteger(length) ||
-          length < 0 ||
-          end + 1 + length > scopeBytes.length
-        )
-          throw new Error('Invalid shared scope');
-        scopes.push(scopeBytes.toString('utf8', end + 1, end + 1 + length));
-        cursor = end + 1 + length;
-      }
-      if (cursor !== scopeBytes.length) throw new Error('Invalid shared scope');
-      return {
-        key: suffix,
-        name,
-        layer: parsedLayer,
-        shareScope: scope[0] === 's' ? scopes[0] : scopes,
-      };
-    } catch {
-      // Ignore unsupported suffixes and retain the readable-format fallback.
-    }
-  }
-  const shareScope =
-    webpackConsume?.[1] || tokens[scopeTokenIndex]?.slice(1, -1) || 'default';
-  const nameAndVersion = tokens[scopeTokenIndex + 1] || '';
-  const name =
-    webpackConsume?.[2] ||
-    nameAndVersion.slice(0, nameAndVersion.lastIndexOf('@'));
+export function getSharedIdentity(identifier: string) {
+  const decoded = decodeSharedIdentity(identifier);
+  if (decoded) return decoded;
+  const { tokens, layer } = splitSharedIdentifier(identifier);
+  const shareScope = tokens[3]?.slice(1, -1) || 'default';
+  const nameAndVersion = tokens[4] || '';
+  const name = nameAndVersion.slice(0, nameAndVersion.lastIndexOf('@'));
   const key = getSharedIdentityKey(name, shareScope, layer);
   return { key, name, layer, shareScope };
 }
 
-function getSharedModuleName(
-  name: string,
-  identifier?: string,
-  moduleLayer?: string | null,
-): string {
+function getSharedModuleName(name: string, identifier?: string): string {
   const identity = getSharedIdentity(
-    identifier?.includes(' [identity:') ||
-      identifier?.startsWith('consume-shared-module|') ||
-      identifier?.startsWith('consume shared module ')
-      ? identifier
-      : name,
-    3,
-    moduleLayer,
+    identifier?.startsWith('consume shared module ') ? identifier : name,
   );
   return identity.layer !== undefined || identity.shareScope !== 'default'
     ? identity.key
@@ -260,11 +178,7 @@ export function getSharedModules(
           if (sharedModule.name === module.issuerName) {
             entryContentModuleNames.push(sharedModule.name!);
             sum.push([
-              getSharedModuleName(
-                module.issuerName!,
-                sharedModule.identifier,
-                sharedModule.layer,
-              ),
+              getSharedModuleName(module.issuerName!, sharedModule.identifier),
               module,
             ]);
             return sum;
@@ -296,7 +210,6 @@ export function getSharedModules(
                     getSharedModuleName(
                       entryReExportModule.name!,
                       entryReExportModule.identifier,
-                      entryReExportModule.layer,
                     ),
                     module,
                   ]);

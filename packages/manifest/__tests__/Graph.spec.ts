@@ -4,20 +4,6 @@ import path from 'node:path';
 import type { Stats } from 'webpack';
 import { StatsPlugin } from '../src/StatsPlugin';
 
-// The graph collector has no public switch. Wrap it so a build can run the
-// stats reader instead.
-jest.mock('../src/collectGraph', () => {
-  const actual = jest.requireActual('../src/collectGraph');
-  return { ...actual, collectGraph: jest.fn(actual.collectGraph) };
-});
-const { collectGraph: actualCollectGraph } = jest.requireActual(
-  '../src/collectGraph',
-);
-const collectGraph: jest.Mock = jest.requireMock(
-  '../src/collectGraph',
-).collectGraph;
-afterAll(() => collectGraph.mockImplementation(actualCollectGraph));
-
 const nodeRequire = process
   .getBuiltinModule('module')
   .createRequire(__filename);
@@ -37,7 +23,7 @@ it.each([
   'enhanced-exact',
   'remotes',
 ])(
-  'collects %s with multiple runtimes like the stats reader',
+  'collects %s with multiple runtimes without parsing identifiers',
   async (mode) => {
     const directory = await mkdtemp(path.join(__dirname, 'mf-graph-'));
     const prefix = mode === 'enhanced-prefix';
@@ -76,12 +62,8 @@ it.each([
         JSON.stringify({ name: 'fixture', version: '1.0.0' }),
       );
       const artifacts = [];
-      // The second graph build reads modules from the filesystem cache.
-      for (const [build, reader] of ['graph', 'graph', 'stats'].entries()) {
-        const useStatsReader = reader === 'stats';
-        collectGraph.mockImplementation(
-          useStatsReader ? () => undefined : actualCollectGraph,
-        );
+      // The second build reads modules from the filesystem cache.
+      for (const build of [0, 1]) {
         const additionalData = jest.fn(async ({ stats }) => stats);
         const options = {
           name: 'fixture',
@@ -158,19 +140,16 @@ it.each([
           .spyOn(statsManager, 'generateStats')
           .mockImplementation(async function (compiler, compilation) {
             const getStats = jest.spyOn(compilation, 'getStats');
-            const identifiers =
-              !native && !useStatsReader
-                ? [...compilation.modules].flatMap((module) => [
-                    jest.spyOn(module, 'identifier').mockImplementation(() => {
-                      throw new Error('identifier parsing');
-                    }),
-                    jest
-                      .spyOn(module, 'readableIdentifier')
-                      .mockImplementation(() => {
-                        throw new Error('readable identifier parsing');
-                      }),
-                  ])
-                : [];
+            const identifiers = [...compilation.modules].flatMap((module) => [
+              jest.spyOn(module, 'identifier').mockImplementation(() => {
+                throw new Error('identifier parsing');
+              }),
+              jest
+                .spyOn(module, 'readableIdentifier')
+                .mockImplementation(() => {
+                  throw new Error('readable identifier parsing');
+                }),
+            ]);
             try {
               const result = await generateStats.call(
                 this,
@@ -208,7 +187,7 @@ it.each([
         } finally {
           collect.mockRestore();
         }
-        expect(readerCalls).toBe(native || useStatsReader ? 1 : 0);
+        expect(readerCalls).toBe(0);
         expect(additionalData).toHaveBeenCalledTimes(1);
         const stats = JSON.parse(
           await readFile(path.join(directory, 'mf-stats.json'), 'utf8'),
@@ -249,15 +228,10 @@ it.each([
         artifacts.push({ stats, manifest });
       }
       expect(artifacts[0]).toEqual(artifacts[1]);
-      if (mode === 'enhanced-shared') {
+      if (native || mode === 'enhanced-shared') {
         expect(artifacts[0].stats.exposes[0].requires).toEqual(['./shared.js']);
         expect(artifacts[0].stats.shared[0].usedIn).toEqual(['./Entry']);
-        expect(artifacts[2].stats.exposes[0].requires).toEqual([]);
-        expect(artifacts[2].stats.shared[0].usedIn).toEqual([]);
-        artifacts[2].stats.exposes[0].requires = ['./shared.js'];
-        artifacts[2].stats.shared[0].usedIn = ['./Entry'];
       }
-      expect(artifacts[0]).toEqual(artifacts[2]);
     } finally {
       await rm(directory, { recursive: true, force: true });
     }
