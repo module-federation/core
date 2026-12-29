@@ -60,6 +60,7 @@
     "lint": "ESLINT_USE_FLAT_CONFIG=false pnpm exec eslint --ignore-pattern node_modules \"**/*.ts\" \"package.json\"",
     "build-debug": "RUNTIME_CORE_TSDOWN_MODE=debug tsdown --config tsdown.config.ts",
     "pre-release": "pnpm run test && pnpm run build",
-    "test": "rstest -u"
+    "test": "rstest -u",
+    "test:scriptc-preflight": "node ./scripts/scriptc-preflight.mjs"
   }
 }
