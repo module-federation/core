@@ -8,6 +8,8 @@ import {
   Route,
   Outlet,
   createBrowserRouter,
+  createMemoryRouter as createV6MemoryRouter,
+  redirect as v6Redirect,
   useLocation,
   useNavigate,
   useParams,
@@ -2399,5 +2401,326 @@ describe('react router proxy', () => {
     view.unmount();
     childRouteTemplate.dispose();
     hostMem.dispose();
+  });
+
+  it('refreshes pendingHostSync snapshot on in-flight same-URL REPLACE/PUSH (first hop and mid-hop) so chained redirects converge without divergence in RR6 & RR7', async () => {
+    const basename = '/shop';
+
+    for (const routerVersion of ['v6', 'v7'] as const) {
+      for (const reNavMode of ['replace', 'push'] as const) {
+        for (const reNavStage of ['old', 'mid'] as const) {
+          // Start at the tip of window.history so length assertions are exact
+          window.history.pushState(
+            { usr: null, key: 'base-a', idx: 0 },
+            '',
+            `${basename}/a`,
+          );
+          const initialHistoryLen = window.history.length;
+          const browserNav = createBrowserNavigation({ window });
+
+          let oldCalls = 0;
+          let midCalls = 0;
+          let resolveOld!: (value: Response) => void;
+          let resolveMid!: (value: Response) => void;
+          const redirectFn = routerVersion === 'v6' ? v6Redirect : v7Redirect;
+
+          function InFlightLayout() {
+            const loc =
+              routerVersion === 'v6' ? useLocation() : useV7Location();
+            return (
+              <div>
+                <output
+                  data-testid={`inflight-loc-${routerVersion}-${reNavMode}-${reNavStage}`}
+                >
+                  {loc.pathname + loc.search + loc.hash}
+                </output>
+                {routerVersion === 'v6' ? <Outlet /> : <V7Outlet />}
+              </div>
+            );
+          }
+
+          const routes = [
+            {
+              path: '/',
+              element: <InFlightLayout />,
+              children: [
+                { path: 'a', element: <div>page-a</div> },
+                {
+                  path: 'old',
+                  loader: () => {
+                    oldCalls += 1;
+                    return new Promise<Response>((resolve) => {
+                      resolveOld = resolve;
+                    });
+                  },
+                  element: <div>page-old</div>,
+                },
+                {
+                  path: 'mid',
+                  loader: () => {
+                    midCalls += 1;
+                    return new Promise<Response>((resolve) => {
+                      resolveMid = resolve;
+                    });
+                  },
+                  element: <div>page-mid</div>,
+                },
+                { path: 'new', element: <div>page-new</div> },
+              ],
+            },
+          ];
+
+          const childRouter =
+            routerVersion === 'v6'
+              ? createV6MemoryRouter(routes, { initialEntries: ['/a'] })
+              : createV7MemoryRouter(routes, { initialEntries: ['/a'] });
+
+          const view = render(
+            <RouterContext.Provider
+              value={{ basename, navigation: browserNav }}
+            >
+              {routerVersion === 'v6' ? (
+                <RouterProvider router={childRouter as any} />
+              ) : (
+                <V7RouterProvider router={childRouter as any} />
+              )}
+            </RouterContext.Provider>,
+          );
+
+          const testId = `inflight-loc-${routerVersion}-${reNavMode}-${reNavStage}`;
+          await waitFor(() => {
+            expect(view.getByTestId(testId).textContent).toBe('/a');
+          });
+
+          // 1. Host PUSH /shop/old -> /old slow loader hangs in-flight
+          await act(async () => {
+            browserNav.navigate(`${basename}/old`, { state: null });
+          });
+          expect(oldCalls).toBe(1);
+          expect(window.location.pathname).toBe(`${basename}/old`);
+          expect(window.history.length).toBe(initialHistoryLen + 1);
+          const firstKey = browserNav.getSnapshot?.().key;
+
+          if (reNavStage === 'mid') {
+            // Advance to /mid in-flight while Host URL is still /shop/old
+            await act(async () => {
+              resolveOld(redirectFn('/mid'));
+              await Promise.resolve();
+            });
+            await waitFor(() => {
+              expect(midCalls).toBe(1);
+            });
+          }
+
+          // 2. Host navigates again to the same URL & state (updating history entry key)
+          await act(async () => {
+            browserNav.navigate(`${basename}/old`, {
+              ...(reNavMode === 'replace' ? { replace: true } : {}),
+              state: null,
+            });
+          });
+          const secondKey = browserNav.getSnapshot?.().key;
+          expect(secondKey).toBeDefined();
+          expect(secondKey).not.toBe(firstKey);
+          expect(window.history.length).toBe(
+            reNavMode === 'replace'
+              ? initialHistoryLen + 1
+              : initialHistoryLen + 2,
+          );
+
+          // 3. Release remaining loader(s) to finish /old -> /mid -> /new
+          await act(async () => {
+            if (reNavStage === 'old') {
+              resolveOld(redirectFn('/mid'));
+            }
+          });
+          await waitFor(() => {
+            expect(midCalls).toBe(1);
+          });
+          await act(async () => {
+            resolveMid(redirectFn('/new'));
+            await new Promise((r) => setTimeout(r, 20));
+          });
+
+          // Both Host and Child must converge to /shop/new and /new with zero divergence
+          await waitFor(() => {
+            expect(view.getByTestId(testId).textContent).toBe('/new');
+            expect(window.location.pathname).toBe(`${basename}/new`);
+          });
+          expect(oldCalls).toBe(1);
+          expect(midCalls).toBe(1);
+          expect(window.history.length).toBe(
+            reNavMode === 'replace'
+              ? initialHistoryLen + 1
+              : initialHistoryLen + 2,
+          );
+
+          view.unmount();
+          childRouter.dispose();
+        }
+      }
+    }
+
+    window.history.replaceState(null, '', '/');
+  });
+
+  it('cancels an in-flight slow loader when Host navigates back to the child old committed location (/shop/a) directly or via /other in RR6 & RR7', async () => {
+    const basename = '/shop';
+
+    for (const routerVersion of ['v6', 'v7'] as const) {
+      for (const scenario of [
+        'pop-back',
+        'via-other-inflight',
+        'via-other-settled',
+      ] as const) {
+        let oldCalls = 0;
+        let oldAborted = false;
+        let resolveOld!: (value: Response) => void;
+        const redirectFn = routerVersion === 'v6' ? v6Redirect : v7Redirect;
+
+        const hostMem = createV7MemoryRouter(
+          [
+            { path: '/shop/*', element: <div>host-shop</div> },
+            { path: '/other', element: <div>host-other</div> },
+          ],
+          { initialEntries: ['/shop/a'] },
+        );
+        const hostAdapter = createHostRouterInstanceAdapter(hostMem, {
+          basename,
+        });
+
+        function BackCancelLayout() {
+          const loc = routerVersion === 'v6' ? useLocation() : useV7Location();
+          return (
+            <div>
+              <output data-testid={`back-cancel-${routerVersion}-${scenario}`}>
+                {loc.pathname}
+              </output>
+              {routerVersion === 'v6' ? <Outlet /> : <V7Outlet />}
+            </div>
+          );
+        }
+
+        const routes = [
+          {
+            path: '/',
+            element: <BackCancelLayout />,
+            children: [
+              { path: 'a', element: <div>page-a</div> },
+              {
+                path: 'old',
+                loader: ({ request }: { request: Request }) => {
+                  oldCalls += 1;
+                  request.signal?.addEventListener('abort', () => {
+                    oldAborted = true;
+                  });
+                  return new Promise<Response>((resolve) => {
+                    resolveOld = resolve;
+                  });
+                },
+                element: <div>page-old</div>,
+              },
+              { path: 'new', element: <div>page-new</div> },
+            ],
+          },
+        ];
+
+        const childRouter =
+          routerVersion === 'v6'
+            ? createV6MemoryRouter(routes, { initialEntries: ['/a'] })
+            : createV7MemoryRouter(routes, { initialEntries: ['/a'] });
+
+        const view = render(
+          <RouterContext.Provider
+            value={{
+              basename: hostAdapter.getBasename(),
+              navigation: hostAdapter.navigation,
+            }}
+          >
+            {routerVersion === 'v6' ? (
+              <RouterProvider router={childRouter as any} />
+            ) : (
+              <V7RouterProvider router={childRouter as any} />
+            )}
+          </RouterContext.Provider>,
+        );
+
+        const testId = `back-cancel-${routerVersion}-${scenario}`;
+        await waitFor(() => {
+          expect(view.getByTestId(testId).textContent).toBe('/a');
+        });
+
+        // Host navigates to /shop/old -> child committed location is still /a while /old loader is in-flight
+        await act(async () => {
+          await hostMem.navigate('/shop/old');
+        });
+        expect(oldCalls).toBe(1);
+        expect(hostMem.state.location.pathname).toBe('/shop/old');
+        expect(view.getByTestId(testId).textContent).toBe('/a');
+
+        if (scenario === 'pop-back') {
+          // Host POP go(-1) back to /shop/a must cancel in-flight /old loader
+          await act(async () => {
+            await hostMem.navigate(-1);
+          });
+          expect(hostMem.state.location.pathname).toBe('/shop/a');
+          expect(oldAborted).toBe(true);
+
+          // Late resolution of /old -> /new must NOT hijack child or host
+          await act(async () => {
+            resolveOld(redirectFn('/new'));
+            await new Promise((r) => setTimeout(r, 25));
+          });
+          expect(hostMem.state.location.pathname).toBe('/shop/a');
+          expect(view.getByTestId(testId).textContent).toBe('/a');
+        } else if (scenario === 'via-other-inflight') {
+          // Host leaves basename to /other while /old loader is still pending, then returns to /shop/a before /old finishes
+          await act(async () => {
+            await hostMem.navigate('/other');
+          });
+          expect(hostMem.state.location.pathname).toBe('/other');
+
+          await act(async () => {
+            await hostMem.navigate('/shop/a');
+          });
+          expect(hostMem.state.location.pathname).toBe('/shop/a');
+          expect(oldAborted).toBe(true);
+
+          await act(async () => {
+            resolveOld(redirectFn('/new'));
+            await new Promise((r) => setTimeout(r, 25));
+          });
+          expect(hostMem.state.location.pathname).toBe('/shop/a');
+          expect(view.getByTestId(testId).textContent).toBe('/a');
+        } else {
+          // Host leaves basename to /other, /old -> /new settles internally in child, then Host returns to /shop/a
+          await act(async () => {
+            await hostMem.navigate('/other');
+          });
+          expect(hostMem.state.location.pathname).toBe('/other');
+
+          await act(async () => {
+            resolveOld(redirectFn('/new'));
+            await new Promise((r) => setTimeout(r, 25));
+          });
+          // Host stayed at /other; child settled internally to /new
+          expect(hostMem.state.location.pathname).toBe('/other');
+          expect(view.getByTestId(testId).textContent).toBe('/new');
+
+          // Host navigates back to /shop/a -> child must immediately re-sync to /a
+          await act(async () => {
+            await hostMem.navigate('/shop/a');
+          });
+          await waitFor(() => {
+            expect(hostMem.state.location.pathname).toBe('/shop/a');
+            expect(view.getByTestId(testId).textContent).toBe('/a');
+          });
+        }
+
+        view.unmount();
+        childRouter.dispose();
+        hostMem.dispose();
+      }
+    }
   });
 });

@@ -550,7 +550,9 @@ export function useBridgeDataRouterSync(
             }
           : undefined);
       if (isSameTarget(effectiveTarget, nextTarget)) {
-        if (!pendingHostSync && inFlightLoc) {
+        if (pendingHostSync) {
+          pendingHostSync.hostSnap = hostSnap;
+        } else if (inFlightLoc) {
           pendingHostSync = {
             seq: ++syncSeq,
             target: nextTarget,
@@ -561,11 +563,12 @@ export function useBridgeDataRouterSync(
       }
 
       const seq = ++syncSeq;
-      pendingHostSync = {
+      const syncEntry = {
         seq,
         target: nextTarget,
         hostSnap,
       };
+      pendingHostSync = syncEntry;
       let navResult: void | Promise<void>;
       try {
         const navOpts: { replace: true; state?: unknown } = { replace: true };
@@ -588,7 +591,7 @@ export function useBridgeDataRouterSync(
             pendingHostSync = undefined;
           }
           const latestSnap = readHostSnapshot(navigation, targetWindow);
-          if (isSameHostSnapshot(latestSnap, hostSnap)) {
+          if (isSameHostSnapshot(latestSnap, syncEntry.hostSnap)) {
             return;
           }
           const latestHostRel = resolveRelativeBridgeLocation(
@@ -636,6 +639,9 @@ export function useBridgeDataRouterSync(
               nextKey === lastCommitted.key &&
               isSameState(loc.state, lastCommitted.state)
             ) {
+              if (state?.navigation?.state === 'idle' && pendingHostSync) {
+                pendingHostSync = undefined;
+              }
               return;
             }
             lastCommitted = {
