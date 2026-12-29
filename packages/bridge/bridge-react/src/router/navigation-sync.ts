@@ -466,7 +466,6 @@ export function useBridgeDataRouterSync(
     if (disabled || !navigation || !routerInstance) return;
     let active = true;
     let syncSeq = 0;
-    let inHostSyncCall = false;
     let pendingHostTarget: SyncTarget | undefined;
     let lastObservedHost: HostHistorySnapshot | undefined;
     let forwardedByChild: ForwardedChildNavigation | undefined;
@@ -540,7 +539,6 @@ export function useBridgeDataRouterSync(
 
       const seq = ++syncSeq;
       pendingHostTarget = nextTarget;
-      inHostSyncCall = true;
       let navResult: void | Promise<void>;
       try {
         const navOpts: { replace: true; state?: unknown } = { replace: true };
@@ -549,13 +547,11 @@ export function useBridgeDataRouterSync(
         }
         navResult = invokeChildNavigate(nextRelative, navOpts);
       } catch {
-        inHostSyncCall = false;
         if (seq === syncSeq) {
           pendingHostTarget = undefined;
         }
         return;
       }
-      inHostSyncCall = false;
 
       void Promise.resolve(navResult)
         .catch(() => {})
@@ -563,6 +559,9 @@ export function useBridgeDataRouterSync(
           if (!active || seq !== syncSeq) return;
           pendingHostTarget = undefined;
           const latestSnap = readHostSnapshot(navigation, targetWindow);
+          if (isSameHostSnapshot(latestSnap, hostSnap)) {
+            return;
+          }
           const latestHostRel = resolveRelativeBridgeLocation(
             latestSnap.url,
             basename,
@@ -583,7 +582,7 @@ export function useBridgeDataRouterSync(
               state: latestSnap.state,
             })
           ) {
-            syncFromHost(true);
+            syncFromHost(false);
           }
         });
     };
@@ -616,20 +615,12 @@ export function useBridgeDataRouterSync(
               key: nextKey,
             };
 
-            if (inHostSyncCall) {
-              if (isSameTarget(pendingHostTarget, nextTarget)) {
-                pendingHostTarget = undefined;
-              }
-              return;
-            }
             if (pendingHostTarget) {
               if (isSameTarget(pendingHostTarget, nextTarget)) {
                 pendingHostTarget = undefined;
                 return;
               }
-              if (state?.historyAction === 'REPLACE') {
-                return;
-              }
+              pendingHostTarget = undefined;
             }
 
             const action = state?.historyAction;

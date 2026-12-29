@@ -16,6 +16,7 @@ import {
   createBrowserRouter as createV7BrowserRouter,
   createMemoryRouter as createV7MemoryRouter,
   Outlet as V7Outlet,
+  redirect as v7Redirect,
   RouterProvider as RawV7RouterProvider,
   useLocation as useV7Location,
   useNavigate as useV7Navigate,
@@ -39,8 +40,8 @@ import { createBridgeComponent } from '../src/provider/versions/v18';
 import type { BridgeNavigation } from '../src/types';
 import { getHtml, getWindowImpl } from './util';
 
-// React Router v7 Data Router constructs a Fetch Request during navigation;
-// Jest's jsdom sandbox hides Node's global Request constructor.
+// React Router v7 Data Router constructs Fetch Request/Response objects during
+// navigation and loader redirects; Jest's jsdom sandbox hides Node's globals.
 if (typeof globalThis.Request === 'undefined') {
   class MinimalRequest {
     url: string;
@@ -56,6 +57,54 @@ if (typeof globalThis.Request === 'undefined') {
     }
   }
   (globalThis as any).Request = MinimalRequest;
+}
+if (typeof globalThis.Headers === 'undefined') {
+  class MinimalHeaders {
+    private map = new Map<string, string>();
+    constructor(init?: Record<string, string> | Iterable<[string, string]>) {
+      if (init) {
+        const entries =
+          Symbol.iterator in Object(init)
+            ? (init as Iterable<[string, string]>)
+            : Object.entries(init as Record<string, string>);
+        for (const [k, v] of entries) {
+          this.map.set(k.toLowerCase(), String(v));
+        }
+      }
+    }
+    get(name: string) {
+      return this.map.get(name.toLowerCase()) ?? null;
+    }
+    set(name: string, value: string) {
+      this.map.set(name.toLowerCase(), String(value));
+    }
+    has(name: string) {
+      return this.map.has(name.toLowerCase());
+    }
+  }
+  (globalThis as any).Headers = MinimalHeaders;
+}
+if (typeof globalThis.Response === 'undefined') {
+  class MinimalResponse {
+    status: number;
+    statusText: string;
+    headers: Headers;
+    body: unknown;
+    constructor(
+      body?: unknown,
+      init?: {
+        status?: number;
+        statusText?: string;
+        headers?: Record<string, string> | Iterable<[string, string]>;
+      },
+    ) {
+      this.body = body ?? null;
+      this.status = init?.status ?? 200;
+      this.statusText = init?.statusText ?? '';
+      this.headers = new Headers(init?.headers);
+    }
+  }
+  (globalThis as any).Response = MinimalResponse;
 }
 
 function createMockHostNavigation(initialLocation: string) {
@@ -1750,6 +1799,231 @@ describe('react router proxy', () => {
         expect(v5History.replace).toHaveBeenCalledWith('/a', null);
       });
       view.unmount();
+      hostMem.dispose();
+    }
+  });
+
+  it('runs child Data Router redirect loader once and converges both Host and Child on /new while keeping slow-loader interruption intact', async () => {
+    const basename = '/shop';
+
+    // 1. Sync & async loader redirect('/new') on real createMemoryRouter host + child
+    for (const mode of ['sync', 'async', 'async-host'] as const) {
+      let oldLoaderCalls = 0;
+      let newLoaderCalls = 0;
+
+      const hostMem = createV7MemoryRouter(
+        [{ path: '/shop/*', element: <div>host</div> }],
+        { initialEntries: ['/shop/a'] },
+      );
+      const baseHostAdapter = createHostRouterInstanceAdapter(hostMem, {
+        basename,
+      });
+      const hostNavigation: BridgeNavigation =
+        mode === 'async-host'
+          ? {
+              ...baseHostAdapter.navigation,
+              navigate: (to, options) =>
+                new Promise<void>((resolve) => {
+                  setTimeout(() => {
+                    void Promise.resolve(
+                      baseHostAdapter.navigation.navigate(to, options),
+                    ).then(() => resolve());
+                  }, 15);
+                }),
+            }
+          : baseHostAdapter.navigation;
+
+      function RedirectChildLayout() {
+        const loc = useV7Location();
+        return (
+          <div>
+            <output data-testid={`redir-loc-${mode}`}>
+              {loc.pathname + loc.search + loc.hash}
+            </output>
+            <V7Outlet />
+          </div>
+        );
+      }
+
+      const childRouteTemplate = createV7MemoryRouter(
+        [
+          {
+            path: '/',
+            element: <RedirectChildLayout />,
+            children: [
+              { path: 'a', element: <div>page-a</div> },
+              {
+                path: 'old',
+                loader: async () => {
+                  oldLoaderCalls += 1;
+                  if (mode !== 'sync') {
+                    await new Promise((r) => setTimeout(r, 10));
+                  }
+                  return v7Redirect('/new');
+                },
+                element: <div>page-old</div>,
+              },
+              {
+                path: 'new',
+                loader: () => {
+                  newLoaderCalls += 1;
+                  return { redirected: true };
+                },
+                element: <div>page-new</div>,
+              },
+            ],
+          },
+        ],
+        { initialEntries: ['/a'] },
+      );
+
+      const view = render(
+        <RouterContext.Provider
+          value={{
+            basename: baseHostAdapter.getBasename(),
+            navigation: hostNavigation,
+          }}
+        >
+          <V7RouterProvider router={childRouteTemplate} />
+        </RouterContext.Provider>,
+      );
+
+      await waitFor(() => {
+        expect(view.getByTestId(`redir-loc-${mode}`).textContent).toBe('/a');
+      });
+
+      // Host navigates once to /shop/old -> child loader redirects to /new
+      await act(async () => {
+        await hostMem.navigate('/shop/old');
+      });
+
+      await waitFor(() => {
+        expect(view.getByTestId(`redir-loc-${mode}`).textContent).toBe('/new');
+        expect(hostMem.state.location.pathname).toBe('/shop/new');
+      });
+      // Give timers/microtasks time to expose any hidden re-entry loop
+      await act(async () => {
+        await new Promise((r) => setTimeout(r, 40));
+      });
+      expect(oldLoaderCalls).toBe(1);
+      expect(newLoaderCalls).toBe(1);
+      expect(hostMem.state.location.pathname).toBe('/shop/new');
+      expect(hostMem.state.historyAction).toBe('REPLACE');
+      expect(view.getByTestId(`redir-loc-${mode}`).textContent).toBe('/new');
+
+      // A second distinct Host navigation to /shop/old still executes the loader once and redirects cleanly
+      await act(async () => {
+        await hostMem.navigate('/shop/old');
+      });
+      await waitFor(() => {
+        expect(hostMem.state.location.pathname).toBe('/shop/new');
+        expect(oldLoaderCalls).toBe(2);
+      });
+      await act(async () => {
+        await new Promise((r) => setTimeout(r, 40));
+      });
+      expect(oldLoaderCalls).toBe(2);
+      expect(newLoaderCalls).toBe(2);
+
+      view.unmount();
+      childRouteTemplate.dispose();
+      hostMem.dispose();
+    }
+
+    // 2. Newer Host navigation still interrupts a slow loader (even one that later returns redirect('/new'))
+    {
+      let slowLoaderCalls = 0;
+      let slowSignalAborted = false;
+      let resolveSlow!: (value: Response) => void;
+
+      const hostMem = createV7MemoryRouter(
+        [{ path: '/shop/*', element: <div>host</div> }],
+        { initialEntries: ['/shop/a'] },
+      );
+      const hostAdapter = createHostRouterInstanceAdapter(hostMem, {
+        basename,
+      });
+
+      function InterruptChildLayout() {
+        const loc = useV7Location();
+        return (
+          <div>
+            <output data-testid="interrupt-loc">{loc.pathname}</output>
+            <V7Outlet />
+          </div>
+        );
+      }
+
+      const childRouteTemplate = createV7MemoryRouter(
+        [
+          {
+            path: '/',
+            element: <InterruptChildLayout />,
+            children: [
+              { path: 'a', element: <div>page-a</div> },
+              {
+                path: 'slow-old',
+                loader: ({ request }) => {
+                  slowLoaderCalls += 1;
+                  request.signal.addEventListener('abort', () => {
+                    slowSignalAborted = true;
+                  });
+                  return new Promise<Response>((resolve) => {
+                    resolveSlow = resolve;
+                  });
+                },
+                element: <div>page-slow-old</div>,
+              },
+              { path: 'new', element: <div>page-new</div> },
+              { path: 'fast', element: <div>page-fast</div> },
+            ],
+          },
+        ],
+        { initialEntries: ['/a'] },
+      );
+
+      const view = render(
+        <RouterContext.Provider
+          value={{
+            basename: hostAdapter.getBasename(),
+            navigation: hostAdapter.navigation,
+          }}
+        >
+          <V7RouterProvider router={childRouteTemplate} />
+        </RouterContext.Provider>,
+      );
+
+      await waitFor(() => {
+        expect(view.getByTestId('interrupt-loc').textContent).toBe('/a');
+      });
+
+      // Start slow redirect loader via Host navigation to /shop/slow-old
+      await act(async () => {
+        await hostMem.navigate('/shop/slow-old');
+      });
+      expect(slowLoaderCalls).toBe(1);
+      expect(hostMem.state.location.pathname).toBe('/shop/slow-old');
+
+      // Newer Host navigation to /shop/fast interrupts the slow loader
+      await act(async () => {
+        await hostMem.navigate('/shop/fast');
+      });
+      await waitFor(() => {
+        expect(view.getByTestId('interrupt-loc').textContent).toBe('/fast');
+      });
+      expect(slowSignalAborted).toBe(true);
+
+      // Resolving the stale slow loader with redirect('/new') must not clobber /fast
+      await act(async () => {
+        resolveSlow(v7Redirect('/new'));
+        await new Promise((r) => setTimeout(r, 30));
+      });
+      expect(slowLoaderCalls).toBe(1);
+      expect(hostMem.state.location.pathname).toBe('/shop/fast');
+      expect(view.getByTestId('interrupt-loc').textContent).toBe('/fast');
+
+      view.unmount();
+      childRouteTemplate.dispose();
       hostMem.dispose();
     }
   });
