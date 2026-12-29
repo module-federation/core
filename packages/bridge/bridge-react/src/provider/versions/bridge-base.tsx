@@ -5,6 +5,7 @@
 import * as React from 'react';
 import type { BridgeOperationContext } from '@module-federation/bridge-shared';
 import type {
+  BridgeNavigation,
   ProviderParams,
   ProviderFnParams,
   RootType,
@@ -17,6 +18,8 @@ import { ErrorBoundary } from '../../error-boundary';
 import { RouterContext } from '../context';
 import { LoggerInstance } from '../../utils';
 import { federationRuntime } from '../plugin';
+
+const BRIDGE_ROUTING = Symbol.for('mf_bridge_routing');
 
 export function createBaseBridgeComponent<T>({
   createRoot,
@@ -33,9 +36,11 @@ export function createBaseBridgeComponent<T>({
 
     const RawComponent = (info: { propsInfo: T; appInfo: ProviderParams }) => {
       const { appInfo, propsInfo, ...restProps } = info;
-      const { moduleName, memoryRoute, basename = '/' } = appInfo;
+      const { moduleName, memoryRoute, basename = '/', navigation } = appInfo;
       return (
-        <RouterContext.Provider value={{ moduleName, basename, memoryRoute }}>
+        <RouterContext.Provider
+          value={{ moduleName, basename, memoryRoute, navigation }}
+        >
           <bridgeInfo.rootComponent
             {...propsInfo}
             basename={basename}
@@ -55,8 +60,10 @@ export function createBaseBridgeComponent<T>({
     );
 
     const omitHostFallback = <P extends Record<string, unknown>>(props: P) => {
-      const nextProps = { ...props };
+      const nextProps = { ...props } as Record<string | symbol, unknown>;
       delete nextProps.fallback;
+      delete nextProps.navigation;
+      delete nextProps[BRIDGE_ROUTING];
       return nextProps;
     };
 
@@ -64,11 +71,13 @@ export function createBaseBridgeComponent<T>({
       basename,
       moduleName,
       memoryRoute,
+      navigation,
       propsInfo,
     }: {
       basename?: string;
       moduleName?: string;
       memoryRoute?: any;
+      navigation?: BridgeNavigation;
       propsInfo: T;
     }) => (
       <ErrorBoundary FallbackComponent={DefaultFallback}>
@@ -77,6 +86,7 @@ export function createBaseBridgeComponent<T>({
             moduleName,
             basename,
             memoryRoute,
+            navigation,
           }}
           propsInfo={propsInfo}
         />
@@ -86,14 +96,22 @@ export function createBaseBridgeComponent<T>({
     return {
       async render(info: RenderParams) {
         LoggerInstance.debug(`createBridgeComponent render Info`, info);
+        const routing = (
+          info as unknown as Record<
+            symbol,
+            { navigation?: BridgeNavigation } | undefined
+          >
+        )[BRIDGE_ROUTING];
         const {
           moduleName,
           dom,
           basename,
           memoryRoute,
+          navigation: flatNavigation,
           rootOptions,
           ...propsInfo
         } = info;
+        const navigation = routing?.navigation ?? flatNavigation;
         const operationContext: BridgeOperationContext = {
           side: 'producer',
           framework: 'react',
@@ -117,6 +135,7 @@ export function createBaseBridgeComponent<T>({
             basename={basename}
             moduleName={moduleName}
             memoryRoute={memoryRoute}
+            navigation={navigation}
             propsInfo={
               {
                 ...omitHostFallback(propsInfo as Record<string, unknown>),

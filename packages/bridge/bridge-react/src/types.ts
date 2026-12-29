@@ -27,6 +27,16 @@ export interface Root {
  */
 export type RootType = HTMLElement | Root;
 
+export interface BridgeNavigation {
+  getLocation: () => string;
+  subscribe: (listener: () => void) => () => void;
+  navigate: (
+    to: string | number,
+    options?: { replace?: boolean },
+  ) => void | Promise<void>;
+  createHref?: (to: string) => string;
+}
+
 /**
  * Parameters for the render function
  */
@@ -37,6 +47,7 @@ export interface RenderParams {
     entryPath: string;
     initialState?: Record<string, unknown>;
   };
+  navigation?: BridgeNavigation;
   dom: HTMLElement;
   /**
    * Options to pass to createRoot for React 18 and 19
@@ -68,6 +79,7 @@ export interface ProviderParams {
     entryPath: string;
     initialState?: Record<string, unknown>;
   };
+  navigation?: BridgeNavigation;
   style?: React.CSSProperties;
   className?: string;
 }

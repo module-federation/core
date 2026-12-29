@@ -4,14 +4,25 @@ import React, { useContext } from 'react';
 import * as ReactRouterDom from 'react-router-dom/index.js';
 import { RouterContext } from '../provider/context';
 import { LoggerInstance } from '../utils';
+import { BridgeBrowserRouterV5Sync } from './navigation-sync';
 
 function WraperRouter(props: Record<string, unknown>) {
-  const { basename, ...propsRes } = props;
+  const { basename, children, ...propsRes } = props;
   const routerContextProps = useContext(RouterContext) || {};
+  const effectiveBasename =
+    routerContextProps?.basename || (basename as string | undefined);
+  const navigation = routerContextProps?.navigation;
   const MemoryRouter =
     ReactRouterDom.MemoryRouter as unknown as React.ComponentType<any>;
   const BrowserRouter =
     ReactRouterDom.BrowserRouter as unknown as React.ComponentType<any>;
+  const useLocation = (ReactRouterDom as Record<string, unknown>)
+    .useLocation as
+    | (() => { pathname: string; search: string; hash: string })
+    | undefined;
+  const useHistory = (ReactRouterDom as Record<string, unknown>).useHistory as
+    | (() => { replace: (to: string) => void })
+    | undefined;
 
   LoggerInstance.debug(`WraperRouter info >>>`, {
     ...routerContextProps,
@@ -28,10 +39,19 @@ function WraperRouter(props: Record<string, unknown>) {
     );
   }
   return (
-    <BrowserRouter
-      {...propsRes}
-      basename={routerContextProps?.basename || basename}
-    />
+    <BrowserRouter {...propsRes} basename={effectiveBasename}>
+      {navigation &&
+      typeof useLocation === 'function' &&
+      typeof useHistory === 'function' ? (
+        <BridgeBrowserRouterV5Sync
+          navigation={navigation}
+          basename={effectiveBasename}
+          useLocation={useLocation}
+          useHistory={useHistory}
+        />
+      ) : null}
+      {children as React.ReactNode}
+    </BrowserRouter>
   );
 }
 
