@@ -91,12 +91,16 @@ describe('@module-federation/react/data-loader', () => {
 
   it('aborts and evicts unconsumed prefetch slots after ttlMs', async () => {
     let aborted = false;
+    let loadCalls = 0;
     const loader = defineDataLoader(
       async (_params, ctx) => {
+        loadCalls++;
         ctx?.signal?.addEventListener('abort', () => {
           aborted = true;
         });
-        return new Promise((resolve) => setTimeout(() => resolve('slow'), 200));
+        return new Promise((resolve) =>
+          setTimeout(() => resolve(`slow-${loadCalls}`), 200),
+        );
       },
       { ttlMs: 30 },
     );
@@ -104,6 +108,199 @@ describe('@module-federation/react/data-loader', () => {
     loader.prefetch();
     await new Promise((r) => setTimeout(r, 60));
     expect(aborted).toBe(true);
+
+    // Expired slot was evicted so a subsequent load runs fresh
+    const fresh = await loader();
+    expect(fresh).toBe('slow-2');
+    expect(loadCalls).toBe(2);
+  });
+
+  it('aborts prefetch signal on clear() without external signal', async () => {
+    let receivedSignal: AbortSignal | undefined;
+    let loadCalls = 0;
+    const loader = defineDataLoader(async (_params, ctx) => {
+      loadCalls++;
+      receivedSignal = ctx?.signal;
+      return new Promise((resolve) =>
+        setTimeout(() => resolve(`res-${loadCalls}`), 100),
+      );
+    });
+
+    loader.prefetch();
+    expect(receivedSignal?.aborted).toBe(false);
+
+    loader.clear();
+    expect(receivedSignal?.aborted).toBe(true);
+
+    // Cleared slot was evicted
+    const res = await loader();
+    expect(res).toBe('res-2');
+    expect(loadCalls).toBe(2);
+  });
+
+  it('merges external context.signal with slot cancellation across caller abort, clear(), ttlMs expiry, and reload() without aborting external controller', async () => {
+    // 1. Caller abort propagates reason to loadFn signal and evicts slot
+    {
+      let receivedSignal: AbortSignal | undefined;
+      let loadCalls = 0;
+      const loader = defineDataLoader(async (_params, ctx) => {
+        loadCalls++;
+        receivedSignal = ctx?.signal;
+        return new Promise((resolve) =>
+          setTimeout(() => resolve(`call-${loadCalls}`), 100),
+        );
+      });
+      const external = new AbortController();
+      const reason = new Error('caller-cancelled');
+
+      loader.prefetch({ id: 'a' }, { signal: external.signal });
+      expect(receivedSignal).toBeDefined();
+      expect(receivedSignal).not.toBe(external.signal);
+      expect(receivedSignal?.aborted).toBe(false);
+
+      external.abort(reason);
+      expect(receivedSignal?.aborted).toBe(true);
+      expect(receivedSignal?.reason).toBe(reason);
+
+      // Aborted prefetch slot was evicted so next load executes fresh
+      const fresh = await loader({ id: 'a' });
+      expect(fresh).toBe('call-2');
+      expect(loadCalls).toBe(2);
+    }
+
+    // 2. Already-aborted external signal passes aborted signal to loadFn and does not poison cache
+    {
+      let receivedSignal: AbortSignal | undefined;
+      let loadCalls = 0;
+      const loader = defineDataLoader(async (_params, ctx) => {
+        loadCalls++;
+        receivedSignal = ctx?.signal;
+        return `call-${loadCalls}`;
+      });
+      const external = new AbortController();
+      external.abort('pre-aborted');
+
+      await loader.prefetch({ id: 'pre' }, { signal: external.signal });
+      expect(receivedSignal?.aborted).toBe(true);
+      expect(receivedSignal?.reason).toBe('pre-aborted');
+
+      const fresh = await loader({ id: 'pre' });
+      expect(fresh).toBe('call-2');
+      expect(loadCalls).toBe(2);
+    }
+
+    // 3. clear() aborts loadFn signal when external signal was provided, without aborting external controller
+    {
+      let receivedSignal: AbortSignal | undefined;
+      let abortEvents = 0;
+      const loader = defineDataLoader(async (_params, ctx) => {
+        receivedSignal = ctx?.signal;
+        ctx?.signal?.addEventListener('abort', () => {
+          abortEvents++;
+        });
+        return new Promise((resolve) => setTimeout(() => resolve('slow'), 200));
+      });
+      const external = new AbortController();
+
+      loader.prefetch({ id: 'b' }, { signal: external.signal });
+      expect(receivedSignal?.aborted).toBe(false);
+      expect(external.signal.aborted).toBe(false);
+
+      loader.clear();
+      expect(receivedSignal?.aborted).toBe(true);
+      expect(abortEvents).toBe(1);
+      expect(external.signal.aborted).toBe(false);
+    }
+
+    // 4. ttlMs expiration aborts loadFn signal when external signal was provided, without aborting external controller
+    {
+      let receivedSignal: AbortSignal | undefined;
+      let abortEvents = 0;
+      let loadCalls = 0;
+      const loader = defineDataLoader(
+        async (_params, ctx) => {
+          loadCalls++;
+          receivedSignal = ctx?.signal;
+          ctx?.signal?.addEventListener('abort', () => {
+            abortEvents++;
+          });
+          return new Promise((resolve) =>
+            setTimeout(() => resolve(`ttl-${loadCalls}`), 200),
+          );
+        },
+        { ttlMs: 30 },
+      );
+      const external = new AbortController();
+
+      loader.prefetch({ id: 'c' }, { signal: external.signal });
+      await new Promise((r) => setTimeout(r, 60));
+
+      expect(receivedSignal?.aborted).toBe(true);
+      expect(abortEvents).toBe(1);
+      expect(external.signal.aborted).toBe(false);
+
+      // Expired slot was evicted so subsequent load runs fresh
+      const fresh = await loader({ id: 'c' });
+      expect(fresh).toBe('ttl-2');
+      expect(loadCalls).toBe(2);
+    }
+
+    // 5. reload() aborts pending prefetch slot signal without aborting external controller
+    {
+      let prefetchedSignal: AbortSignal | undefined;
+      let loadCalls = 0;
+      const loader = defineDataLoader(async (_params, ctx) => {
+        loadCalls++;
+        if (ctx?.isPrefetch) {
+          prefetchedSignal = ctx.signal;
+          return new Promise((resolve) =>
+            setTimeout(() => resolve('stale'), 200),
+          );
+        }
+        return 'reloaded';
+      });
+      const external = new AbortController();
+
+      loader.prefetch({ id: 'd' }, { signal: external.signal });
+      const reloaded = await loader.reload({ id: 'd' });
+
+      expect(reloaded).toBe('reloaded');
+      expect(prefetchedSignal?.aborted).toBe(true);
+      expect(external.signal.aborted).toBe(false);
+      expect(loadCalls).toBe(2);
+    }
+
+    // 6. Consumed in-flight prefetch still honors caller abort, while clear() after consumption does not abort it
+    {
+      let receivedSignal: AbortSignal | undefined;
+      let resolveLoad!: (value: string) => void;
+      const loader = defineDataLoader(async (_params, ctx) => {
+        receivedSignal = ctx?.signal;
+        return new Promise<string>((resolve) => {
+          resolveLoad = resolve;
+        });
+      });
+      const external = new AbortController();
+
+      const prefetched = loader.prefetch(
+        { id: 'e' },
+        { signal: external.signal },
+      );
+      const consumed = loader({ id: 'e' });
+      expect(consumed).toBe(prefetched);
+
+      // Slot already consumed -> clear() must not abort the consumed in-flight request
+      loader.clear();
+      expect(receivedSignal?.aborted).toBe(false);
+
+      // Caller external abort still propagates to the in-flight request
+      external.abort('cancel-consumed');
+      expect(receivedSignal?.aborted).toBe(true);
+      expect(receivedSignal?.reason).toBe('cancel-consumed');
+
+      resolveLoad('done');
+      await consumed;
+    }
   });
 
   it('reload() discards pending prefetch slot and fetches fresh data', async () => {

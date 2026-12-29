@@ -60,6 +60,8 @@ interface DataLoaderCacheSlot<TData> {
   expiresAt: number;
   controller: AbortController;
   timer: ReturnType<typeof setTimeout>;
+  markConsumed: () => void;
+  abort: () => void;
 }
 
 const DEFAULT_TTL_MS = 15_000;
@@ -172,15 +174,6 @@ export function defineDataLoader<TParams = void, TData = unknown>(
 
   const cache = new Map<string, DataLoaderCacheSlot<TData>>();
 
-  const abortSlot = (slot: DataLoaderCacheSlot<TData>) => {
-    clearTimeout(slot.timer);
-    try {
-      slot.controller.abort();
-    } catch {
-      // ignore abort errors
-    }
-  };
-
   const runDirect = (
     params?: TParams,
     context?: DataLoaderExecuteContext,
@@ -204,25 +197,80 @@ export function defineDataLoader<TParams = void, TData = unknown>(
         return existing.promise;
       }
       cache.delete(key);
-      abortSlot(existing);
+      existing.abort();
     }
 
     const controller = new AbortController();
+    const externalSignal = context?.signal;
+
+    const abortInternal = (reason?: unknown) => {
+      if (controller.signal.aborted) return;
+      try {
+        if (reason !== undefined) {
+          controller.abort(reason);
+        } else {
+          controller.abort();
+        }
+      } catch {
+        // ignore abort errors
+      }
+    };
+
+    if (externalSignal?.aborted) {
+      abortInternal(externalSignal.reason);
+      const execContext: DataLoaderExecuteContext = {
+        ...(context || {}),
+        isPrefetch: true,
+        signal: controller.signal,
+      };
+      const abortedPromise = runDirect(params, execContext);
+      abortedPromise.catch(() => {});
+      return abortedPromise;
+    }
+
+    let settled = false;
+    let inCache = true;
+    let cleanupExternalAbort: (() => void) | undefined;
+
+    const maybeCleanupExternal = () => {
+      if (
+        cleanupExternalAbort &&
+        (controller.signal.aborted || (settled && !inCache))
+      ) {
+        const cleanup = cleanupExternalAbort;
+        cleanupExternalAbort = undefined;
+        cleanup();
+      }
+    };
+
     const removeSlot = () => {
       const current = cache.get(key);
       if (current && current.controller === controller) {
         clearTimeout(current.timer);
         cache.delete(key);
       }
+      inCache = false;
+      maybeCleanupExternal();
     };
 
-    const timer = setTimeout(() => {
+    const abortThisSlot = (reason?: unknown) => {
       removeSlot();
-      try {
-        controller.abort();
-      } catch {
-        // ignore abort errors
-      }
+      abortInternal(reason);
+      maybeCleanupExternal();
+    };
+
+    if (externalSignal) {
+      const onExternalAbort = () => {
+        abortThisSlot(externalSignal.reason);
+      };
+      externalSignal.addEventListener('abort', onExternalAbort, { once: true });
+      cleanupExternalAbort = () => {
+        externalSignal.removeEventListener('abort', onExternalAbort);
+      };
+    }
+
+    const timer = setTimeout(() => {
+      abortThisSlot();
     }, ttlMs);
     if (typeof (timer as { unref?: () => void })?.unref === 'function') {
       (timer as { unref: () => void }).unref();
@@ -231,7 +279,7 @@ export function defineDataLoader<TParams = void, TData = unknown>(
     const execContext: DataLoaderExecuteContext = {
       ...(context || {}),
       isPrefetch: true,
-      signal: context?.signal ?? controller.signal,
+      signal: controller.signal,
     };
 
     let rawPromise: Promise<TData>;
@@ -243,12 +291,16 @@ export function defineDataLoader<TParams = void, TData = unknown>(
 
     const guardedPromise = rawPromise.then(
       (result) => {
+        settled = true;
         if (isNonOkResponse(result)) {
           removeSlot();
+        } else {
+          maybeCleanupExternal();
         }
         return result;
       },
       (err) => {
+        settled = true;
         removeSlot();
         throw err;
       },
@@ -257,12 +309,27 @@ export function defineDataLoader<TParams = void, TData = unknown>(
     // Prevent UnhandledRejection noise during prefetch window before consumer mounts.
     guardedPromise.catch(() => {});
 
-    cache.set(key, {
-      promise: guardedPromise,
-      expiresAt: now + ttlMs,
-      controller,
-      timer,
-    });
+    if (!controller.signal.aborted && inCache) {
+      cache.set(key, {
+        promise: guardedPromise,
+        expiresAt: now + ttlMs,
+        controller,
+        timer,
+        markConsumed: () => {
+          clearTimeout(timer);
+          inCache = false;
+          maybeCleanupExternal();
+        },
+        abort: () => {
+          clearTimeout(timer);
+          abortThisSlot();
+        },
+      });
+    } else {
+      clearTimeout(timer);
+      inCache = false;
+      maybeCleanupExternal();
+    }
 
     return guardedPromise;
   };
@@ -279,16 +346,12 @@ export function defineDataLoader<TParams = void, TData = unknown>(
     const slot = cache.get(key);
     if (slot) {
       // Consume-Once: immediately clear timer and delete slot
-      clearTimeout(slot.timer);
       cache.delete(key);
       if (Date.now() <= slot.expiresAt) {
+        slot.markConsumed();
         return slot.promise;
       }
-      try {
-        slot.controller.abort();
-      } catch {
-        // ignore abort errors
-      }
+      slot.abort();
     }
 
     return runDirect(params, context);
@@ -320,16 +383,17 @@ export function defineDataLoader<TParams = void, TData = unknown>(
     const existing = cache.get(key);
     if (existing) {
       cache.delete(key);
-      abortSlot(existing);
+      existing.abort();
     }
     return runDirect(params, context);
   };
 
   callable.clear = () => {
-    for (const slot of cache.values()) {
-      abortSlot(slot);
-    }
+    const slots = Array.from(cache.values());
     cache.clear();
+    for (const slot of slots) {
+      slot.abort();
+    }
   };
 
   Object.defineProperty(callable, '__mfDataLoader', {
