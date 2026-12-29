@@ -444,6 +444,13 @@ class DTSManager {
       const { downloadPromisesResult, hostOptions } =
         await this.consumeArchiveTypes(options.host);
 
+      const failedDownload = downloadPromisesResult.find(
+        (item): item is PromiseRejectedResult => item.status === 'rejected',
+      );
+      if (failedDownload && hostOptions.abortOnError) {
+        throw failedDownload.reason;
+      }
+
       // download apiTypes
       if (hostOptions.consumeAPITypes) {
         await Promise.all(

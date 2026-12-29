@@ -56,25 +56,21 @@ export const consumeTypesAPI = async (
   dtsManagerOptions: DTSManagerOptions,
   cb?: (options: moduleFederationPlugin.RemoteTypeUrls) => void,
 ) => {
-  const fetchRemoteTypeUrlsPromise =
+  const remoteTypeUrls =
     typeof dtsManagerOptions.host.remoteTypeUrls === 'function'
-      ? dtsManagerOptions.host.remoteTypeUrls()
-      : Promise.resolve(dtsManagerOptions.host.remoteTypeUrls);
-  return fetchRemoteTypeUrlsPromise.then((remoteTypeUrls) => {
-    consumeTypes({
+      ? await dtsManagerOptions.host.remoteTypeUrls()
+      : dtsManagerOptions.host.remoteTypeUrls;
+  try {
+    await consumeTypes({
       ...dtsManagerOptions,
       host: {
         ...dtsManagerOptions.host,
         remoteTypeUrls,
       },
-    })
-      .then(() => {
-        typeof cb === 'function' && cb(remoteTypeUrls);
-      })
-      .catch(() => {
-        typeof cb === 'function' && cb(remoteTypeUrls);
-      });
-  });
+    });
+  } finally {
+    cb?.(remoteTypeUrls);
+  }
 };
 
 export class ConsumeTypesPlugin implements WebpackPluginInstance {
@@ -121,6 +117,18 @@ export class ConsumeTypesPlugin implements WebpackPluginInstance {
       dtsManagerOptions,
       fetchRemoteTypeUrlsResolve,
     );
+
+    // A consume-only dev host has nothing that needs the types, so keep the download in the background.
+    if (
+      dtsOptions.generateTypes === false &&
+      !dtsManagerOptions.host.typesOnBuild &&
+      !dtsManagerOptions.host.abortOnError
+    ) {
+      promise.catch((error) => logger.error(error));
+      return;
+    }
+    // The download can fail before processAssets awaits it and reports the error.
+    promise.catch(() => {});
 
     compiler.hooks.thisCompilation.tap('mf:generateTypes', (compilation) => {
       compilation.hooks.processAssets.tapPromise(
