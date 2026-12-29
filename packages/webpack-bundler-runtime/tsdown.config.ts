@@ -17,7 +17,6 @@ export default defineConfig([
         bundler: 'src/bundler.ts',
       },
       external: ['@module-federation/*', 'webpack'],
-      noExternal: ['@module-federation/error-codes'],
       dts: {
         resolver: 'tsc',
       },
@@ -26,6 +25,30 @@ export default defineConfig([
     }),
     outputOptions: {
       exports: 'named',
+    },
+  },
+  {
+    ...createDualFormatConfig({
+      // Both output groups must match the package build script's filter.
+      name: 'webpack-bundler-runtime-build',
+      packageDir,
+      // Preserve the deep entries shipped through the package's catchall export.
+      entry: {
+        'error-codes': 'src/compat/error-codes.ts',
+        getShortErrorMsg: 'src/compat/getShortErrorMsg.ts',
+      },
+      outDir: 'dist/error-codes/dist',
+      external: ['@module-federation/*'],
+      dts: {
+        resolver: 'tsc',
+      },
+      unbundle: true,
+    }),
+    outputOptions: {
+      exports: 'named',
+      // These published CommonJS helpers have ordinary data exports.
+      esModule: false,
+      generatedCode: { symbols: false },
     },
   },
 ]);

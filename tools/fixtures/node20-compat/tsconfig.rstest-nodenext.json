@@ -5,5 +5,5 @@
     "moduleResolution": "NodeNext",
     "skipLibCheck": false
   },
-  "include": ["rstest-consumer.mts", "rstest-consumer.cts"]
+  "include": ["rstest-consumer.mts", "rstest-consumer.cts", "runtime-mixed.mts"]
 }

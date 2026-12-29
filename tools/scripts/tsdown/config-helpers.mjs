@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 function readPackageJson(packageDir) {
@@ -30,6 +30,25 @@ function createModernOutExtensions(pkgType, preferNonModuleCjs) {
       return undefined;
     }
     return { js, dts: DTS_EXTENSION[js] };
+  };
+}
+
+// For named exports, keep a single identity for globals, private members and
+// enums. Node16 resolution allows ESM to re-export CJS, but rejects the reverse.
+/** @returns {import('tsdown').Rolldown.Plugin} */
+export function shareCjsDeclarations() {
+  return {
+    name: 'share-cjs-declarations',
+    generateBundle(_, bundle) {
+      for (const [file, chunk] of Object.entries(bundle)) {
+        if (chunk.type !== 'chunk' || !file.endsWith('.d.ts')) continue;
+        if (chunk.isEntry) {
+          chunk.code = `export * from "./${basename(file, '.d.ts')}.cjs";\n`;
+        } else {
+          delete bundle[file];
+        }
+      }
+    },
   };
 }
 

@@ -1,5 +1,5 @@
 import { getRemoteEntry } from '@module-federation/runtime';
-import helpers from '@module-federation/runtime/helpers';
+import { getGlobalSnapshotInfoByModuleInfo } from '@module-federation/runtime-core';
 import type { ShareArgs } from '@module-federation/runtime/types';
 import { TreeShakingStatus } from '@module-federation/sdk';
 import { getSharedFallbackGetter } from '../src/getSharedFallbackGetter';
@@ -10,9 +10,9 @@ jest.mock('@module-federation/runtime', () => ({
   getRemoteEntry: jest.fn(),
 }));
 
-jest.mock('@module-federation/runtime/helpers', () => ({
-  __esModule: true,
-  default: { global: { getGlobalSnapshotInfoByModuleInfo: jest.fn() } },
+jest.mock('@module-federation/runtime-core', () => ({
+  ...jest.requireActual('@module-federation/runtime-core'),
+  getGlobalSnapshotInfoByModuleInfo: jest.fn(),
 }));
 
 const runtimeGlobal = globalThis as typeof globalThis & {
@@ -52,29 +52,27 @@ describe('unlayered snapshot fallback execution', () => {
     };
     const loadFullEntry = jest.fn(async () => fullEntry);
     jest.mocked(getRemoteEntry).mockResolvedValue(secondaryEntry);
-    jest
-      .mocked(helpers.global.getGlobalSnapshotInfoByModuleInfo)
-      .mockReturnValue({
-        shared: [
-          ...(shareScope
-            ? [
-                {
-                  sharedName: 'pkg',
-                  version,
-                  treeShakingStatus: TreeShakingStatus.NO_USE,
-                },
-              ]
-            : []),
-          {
-            sharedName: 'pkg',
-            version,
-            shareScope,
-            treeShakingStatus: TreeShakingStatus.CALCULATED,
-            secondarySharedTreeShakingName: 'pkg_secondary',
-            secondarySharedTreeShakingEntry: '/secondary.js',
-          },
-        ],
-      } as ReturnType<typeof helpers.global.getGlobalSnapshotInfoByModuleInfo>);
+    jest.mocked(getGlobalSnapshotInfoByModuleInfo).mockReturnValue({
+      shared: [
+        ...(shareScope
+          ? [
+              {
+                sharedName: 'pkg',
+                version,
+                treeShakingStatus: TreeShakingStatus.NO_USE,
+              },
+            ]
+          : []),
+        {
+          sharedName: 'pkg',
+          version,
+          shareScope,
+          treeShakingStatus: TreeShakingStatus.CALCULATED,
+          secondarySharedTreeShakingName: 'pkg_secondary',
+          secondarySharedTreeShakingEntry: '/secondary.js',
+        },
+      ],
+    } as ReturnType<typeof getGlobalSnapshotInfoByModuleInfo>);
     const origin = { name: 'snapshot-host' };
     const webpackRequire = {
       p: '/assets/',

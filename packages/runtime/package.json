@@ -33,6 +33,26 @@
         "default": "./dist/index.cjs"
       }
     },
+    "./compose": {
+      "import": {
+        "types": "./dist/compose.d.ts",
+        "default": "./dist/compose.js"
+      },
+      "require": {
+        "types": "./dist/compose.d.cts",
+        "default": "./dist/compose.cjs"
+      }
+    },
+    "./instance": {
+      "import": {
+        "types": "./dist/api.d.ts",
+        "default": "./dist/api.js"
+      },
+      "require": {
+        "types": "./dist/api.d.cts",
+        "default": "./dist/api.cjs"
+      }
+    },
     "./helpers": {
       "import": {
         "types": "./dist/helpers.d.ts",
@@ -64,12 +84,19 @@
       }
     },
     "./bundler": "./dist/bundler.js",
-    "./*": "./*"
+    "./*": "./*",
+    "./bundler-interop": "./dist/bundler-interop.js"
   },
   "typesVersions": {
     "*": {
       ".": [
         "./dist/index.d.ts"
+      ],
+      "compose": [
+        "./dist/compose.d.ts"
+      ],
+      "instance": [
+        "./dist/api.d.ts"
       ],
       "helpers": [
         "./dist/helpers.d.ts"
@@ -82,6 +109,9 @@
       ],
       "bundler": [
         "./dist/bundler.d.ts"
+      ],
+      "bundler-interop": [
+        "./dist/bundler-interop.d.ts"
       ]
     }
   },

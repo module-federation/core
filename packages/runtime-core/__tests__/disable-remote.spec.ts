@@ -3,6 +3,7 @@ import {
   it,
   expect,
   rs,
+  afterAll,
   beforeAll,
   beforeEach,
   afterEach,
@@ -17,7 +18,7 @@ mockStaticServer({
   basename: 'http://localhost:1111/',
 });
 
-type Core = typeof import('../src/core');
+type Core = typeof import('../src');
 type Load = typeof import('../src/utils/load');
 type Global = typeof import('../src/global');
 
@@ -28,10 +29,14 @@ let resetFederationGlobalInfo: Global['resetFederationGlobalInfo'];
 
 describe('experiments.optimization.disableRemote', () => {
   beforeAll(async () => {
-    (globalThis as any).FEDERATION_OPTIMIZE_NO_REMOTE = true;
-    ({ ModuleFederation } = await import('../src/core'));
+    globalThis.FEDERATION_OPTIMIZE_NO_REMOTE = true;
+    ({ ModuleFederation } = await import('../src'));
     ({ getRemoteEntry, getRemoteInfo } = await import('../src/utils/load'));
     ({ resetFederationGlobalInfo } = await import('../src/global'));
+  });
+
+  afterAll(() => {
+    delete globalThis.FEDERATION_OPTIMIZE_NO_REMOTE;
   });
 
   beforeEach(() => {
@@ -52,7 +57,7 @@ describe('experiments.optimization.disableRemote', () => {
     });
 
     await expect(origin.loadRemote('remote/foo')).rejects.toThrow(
-      'Remote loading is disabled by experiments.optimization.disableRemote.',
+      'Remote loading is disabled: provide the remote capability or set experiments.optimization.disableRemote to false.',
     );
   });
 
