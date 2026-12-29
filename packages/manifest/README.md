@@ -4,6 +4,20 @@
 
 This package contains the manifest plugin for webpack/rspack internal.
 
+### Shared providers
+
+When several providers share a package name, use `shared[].providers` to find
+the version, import path and files for each provider. The JavaScript plugin
+writes this field to `mf-stats.json` and `mf-manifest.json` when asset analysis
+is enabled and it finds multiple distinct version and import pairs.
+
+The existing summary fields and runtime version selection stay the same.
+Single providers and consumer-only entries omit `providers`.
+
+When Rspack generates the stats, the plugin preserves the fields Rspack supplies.
+Rspack 2.1.10 omits `providers`. [Rspack #15687](https://github.com/web-infra-dev/rspack/pull/15687)
+tracks native support.
+
 ## Installation
 
 ```sh

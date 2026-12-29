@@ -240,6 +240,15 @@ it('preserves existing unlayered manifest fields', () => {
   const legacy = generate(LegacyManifestManager, stats);
   expect(generate(ManifestManager, stats)).toEqual(legacy);
   expect('providers' in legacy.shared[0]).toBe(false);
+  stats.shared[0].providers = [
+    { version: '18.0.0', import: './react18.js', assets },
+    { version: '19.0.0', import: './react19.js', assets },
+  ];
+  expect(generate(LegacyManifestManager, stats)).toEqual(legacy);
+  const current = generate(ManifestManager, stats);
+  expect(current.shared[0].providers).toEqual(stats.shared[0].providers);
+  delete current.shared[0].providers;
+  expect(current).toEqual(legacy);
 });
 
 it('preserves native layer metadata when rebuilding a manifest', () => {
