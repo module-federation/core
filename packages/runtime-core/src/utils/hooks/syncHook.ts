@@ -20,7 +20,12 @@ export class SyncHook<T, K> {
   once(fn: Callback<T, K>): void {
     // eslint-disable-next-line @typescript-eslint/no-this-alias
     const self = this;
+    let called = false;
     this.on(function wrapper(...args) {
+      if (called) {
+        return undefined as K;
+      }
+      called = true;
       self.remove(wrapper);
       // eslint-disable-next-line prefer-spread
       return fn.apply(null, args);

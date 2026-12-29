@@ -10,6 +10,8 @@ import {
   SyncWaterfallHook,
 } from '../src/utils/hooks';
 
+type OncePayload = { id: string; handled?: boolean };
+
 // eslint-disable-next-line max-lines-per-function
 describe('hooks', () => {
   mockStaticServer({
@@ -970,6 +972,152 @@ describe('hooks', () => {
       id: 'remote/Button',
       changed: true,
     });
+  });
+
+  describe.each([
+    {
+      type: 'AsyncHook',
+      createHook: () =>
+        new AsyncHook<[OncePayload], OncePayload | void | Promise<void>>(
+          'async-once',
+        ),
+    },
+    {
+      type: 'AsyncWaterfallHook',
+      createHook: () => {
+        const hook = new AsyncWaterfallHook<OncePayload>('waterfall-once');
+        hook.onerror = () => undefined;
+        return hook;
+      },
+    },
+  ])('$type once listeners', ({ type, createHook }) => {
+    it('runs a once listener for only the first of two overlapping emissions to reach it', async () => {
+      const hook = createHook();
+      const gates = {
+        first: Promise.withResolvers<void>(),
+        second: Promise.withResolvers<void>(),
+      };
+      const onceCalls: string[] = [];
+      const lastCalls: string[] = [];
+
+      hook.on(({ id }) =>
+        id === 'first' ? gates.first.promise : gates.second.promise,
+      );
+      hook.once((args) => {
+        onceCalls.push(args.id);
+        return { ...args, handled: true };
+      });
+      hook.on(({ id }) => {
+        lastCalls.push(id);
+      });
+
+      const first = hook.emit({ id: 'first' });
+      const second = hook.emit({ id: 'second' });
+
+      gates.second.resolve();
+      await expect(second).resolves.toEqual({ id: 'second', handled: true });
+      gates.first.resolve();
+      await expect(first).resolves.toEqual(
+        type === 'AsyncHook' ? undefined : { id: 'first' },
+      );
+
+      expect(onceCalls).toEqual(['second']);
+      expect(lastCalls).toEqual(['second', 'first']);
+    });
+
+    it('does not rerun a once listener that emits the same hook', async () => {
+      const hook = createHook();
+      const calls: string[] = [];
+
+      hook.once(async ({ id }) => {
+        calls.push(`once:${id}`);
+        await hook.emit({ id: 'inner' });
+      });
+      hook.on(({ id }) => {
+        calls.push(`on:${id}`);
+      });
+
+      await hook.emit({ id: 'outer' });
+      expect(calls).toEqual(['once:outer', 'on:inner', 'on:outer']);
+    });
+
+    it('consumes a once listener that throws during overlapping emissions', async () => {
+      const hook = createHook();
+      const gate = Promise.withResolvers<void>();
+      let calls = 0;
+
+      hook.on(() => gate.promise);
+      hook.once(() => {
+        calls++;
+        throw new Error('once failed');
+      });
+
+      const emissions = [hook.emit({ id: 'a' }), hook.emit({ id: 'b' })];
+      gate.resolve();
+      const results = await Promise.allSettled(emissions);
+
+      expect(calls).toBe(1);
+      expect(results.map(({ status }) => status)).toEqual([
+        type === 'AsyncHook' ? 'rejected' : 'fulfilled',
+        'fulfilled',
+      ]);
+    });
+
+    it('keeps listeners removed during an emission in that emission', async () => {
+      const hook = createHook();
+      const gate = Promise.withResolvers<void>();
+      const calls: string[] = [];
+      const listener = ({ id }: OncePayload) => {
+        calls.push(`on:${id}`);
+      };
+
+      hook.on(() => gate.promise);
+      hook.on(listener);
+      hook.once(({ id }) => {
+        calls.push(`once:${id}`);
+      });
+
+      const pending = hook.emit({ id: 'pending' });
+      hook.removeAll();
+      gate.resolve();
+      await pending;
+      await hook.emit({ id: 'later' });
+
+      expect(calls).toEqual(['on:pending', 'once:pending']);
+    });
+
+    it('tracks each once registration of the same callback separately', async () => {
+      const hook = createHook();
+      let calls = 0;
+      const callback = () => {
+        calls++;
+      };
+
+      hook.once(callback);
+      hook.once(callback);
+      await Promise.all([hook.emit({ id: 'a' }), hook.emit({ id: 'b' })]);
+      expect(calls).toBe(2);
+
+      hook.once(callback);
+      await hook.emit({ id: 'c' });
+      expect(calls).toBe(3);
+    });
+  });
+
+  it('async hooks keep a once listener that an aborted emission did not reach', async () => {
+    const hook = new AsyncHook<[string], string | void | false>('once-abort');
+    const calls: string[] = [];
+
+    hook.on((id) => (id === 'aborted' ? false : undefined));
+    hook.once((id) => {
+      calls.push(id);
+      return 'handled';
+    });
+
+    await expect(hook.emit('aborted')).resolves.toBe(false);
+    await expect(hook.emit('next')).resolves.toBe('handled');
+    await expect(hook.emit('last')).resolves.toBeUndefined();
+    expect(calls).toEqual(['next']);
   });
 
   it('observer plugins do not clear errorLoadRemote fallback results', async () => {
