@@ -248,10 +248,12 @@ const prefixSingletonFixtures: Fixture[] = [
       shareScope,
       exposes: { './module': './module.js' },
       shared: {
-        'ds/': options,
-        'ds/Exact': { ...options, singleton: true },
+        // Each entry's singleton differs from the `ds/` prefix it falls under,
+        // so a prefix leaking onto it fails the check.
+        'ds/': { ...options, singleton: true },
+        'ds/Exact': { ...options, singleton: false },
         'ds/Default': defaults,
-        'ds/nested/': { ...options, singleton: true },
+        'ds/nested/': { ...options, singleton: false },
         '@scope/lib/': { ...options, shareKey: 'renamed/' },
         '@default/lib/': defaults,
       },
@@ -279,13 +281,14 @@ const prefixSingletonFixtures: Fixture[] = [
             manifest.shared.map((item) => [item.name, item.singleton]),
           ),
         ).toEqual({
-          'ds/Button': false,
-          'ds/Table': false,
-          'ds/Exact': true,
-          'ds/Default': true,
-          'ds/nested/Child': true,
+          'ds/Button': true,
+          'ds/Table': true,
+          'ds/Exact': false,
+          // An unset `singleton` defaults to false, as in the runtime.
+          'ds/Default': false,
+          'ds/nested/Child': false,
           'renamed/Child': false,
-          '@default/lib/Child': true,
+          '@default/lib/Child': false,
         });
     },
     statsReader: unnamedExpose,
