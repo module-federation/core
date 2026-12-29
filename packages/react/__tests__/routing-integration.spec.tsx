@@ -1940,4 +1940,125 @@ describe('4 integration modes: plain component, bare React+React Router, TanStac
 
     window.history.replaceState(null, '', '/');
   });
+
+  it('preserves explicit state: null across PUSH, REPLACE, and PUSH -> POP while coexisting with initial entries and explicit { idx: 0 }', async () => {
+    const waitForPopstate = () =>
+      new Promise<void>((resolve) => {
+        window.addEventListener('popstate', () => resolve(), { once: true });
+      });
+
+    // Initial untouched { idx: 0 } stub stays undefined
+    window.history.replaceState({ idx: 0 }, '', '/shop/init-stub');
+    const nav = createBrowserNavigation();
+    expect(nav.getSnapshot?.()).toEqual({
+      url: '/shop/init-stub',
+      state: undefined,
+    });
+
+    // PUSH explicit { idx: 0 }
+    nav.navigate('/shop/explicit-idx', { state: { idx: 0 } });
+    expect(window.history.state).toEqual({ idx: 0 });
+    expect(nav.getSnapshot?.()).toEqual({
+      url: '/shop/explicit-idx',
+      state: { idx: 0 },
+    });
+
+    // PUSH explicit state: null
+    nav.navigate('/shop/clear', { state: null });
+    expect(window.history.state).toBeNull();
+    expect(nav.getSnapshot?.()).toEqual({
+      url: '/shop/clear',
+      state: null,
+    });
+
+    // PUSH another entry with business state, then POP back across explicit null -> explicit { idx: 0 } -> initial stub
+    nav.navigate('/shop/other', { state: { step: 2 } });
+    expect(nav.getSnapshot?.()).toEqual({
+      url: '/shop/other',
+      state: { step: 2 },
+    });
+
+    const popToClear = waitForPopstate();
+    nav.go!(-1);
+    await popToClear;
+    expect(window.location.pathname).toBe('/shop/clear');
+    expect(window.history.state).toBeNull();
+    expect(nav.getSnapshot?.()).toEqual({
+      url: '/shop/clear',
+      state: null,
+    });
+
+    const popToIdx = waitForPopstate();
+    nav.go!(-1);
+    await popToIdx;
+    expect(window.location.pathname).toBe('/shop/explicit-idx');
+    expect(window.history.state).toEqual({ idx: 0 });
+    expect(nav.getSnapshot?.()).toEqual({
+      url: '/shop/explicit-idx',
+      state: { idx: 0 },
+    });
+
+    const popToStub = waitForPopstate();
+    nav.go!(-1);
+    await popToStub;
+    expect(window.location.pathname).toBe('/shop/init-stub');
+    expect(window.history.state).toEqual({ idx: 0 });
+    expect(nav.getSnapshot?.()).toEqual({
+      url: '/shop/init-stub',
+      state: undefined,
+    });
+
+    // Initial untouched null entry stays undefined until explicitly replaced with state: null
+    window.history.replaceState(null, '', '/shop/start-null');
+    const replaceNav = createBrowserNavigation();
+    expect(replaceNav.getSnapshot?.()).toEqual({
+      url: '/shop/start-null',
+      state: undefined,
+    });
+
+    replaceNav.navigate('/shop/replaced-null', { replace: true, state: null });
+    expect(window.history.state).toBeNull();
+    expect(replaceNav.getSnapshot?.()).toEqual({
+      url: '/shop/replaced-null',
+      state: null,
+    });
+
+    // REPLACE without state carries forward explicit null state
+    replaceNav.navigate('/shop/replaced-null-carried', { replace: true });
+    expect(window.history.state).toBeNull();
+    expect(replaceNav.getSnapshot?.()).toEqual({
+      url: '/shop/replaced-null-carried',
+      state: null,
+    });
+
+    // PUSH plain entry without state -> undefined, then POP back -> explicit null preserved
+    replaceNav.navigate('/shop/no-state');
+    expect(window.history.state).toBeNull();
+    expect(replaceNav.getSnapshot?.()).toEqual({
+      url: '/shop/no-state',
+      state: undefined,
+    });
+
+    const popToReplacedNull = waitForPopstate();
+    replaceNav.go!(-1);
+    await popToReplacedNull;
+    expect(window.location.pathname).toBe('/shop/replaced-null-carried');
+    expect(window.history.state).toBeNull();
+    expect(replaceNav.getSnapshot?.()).toEqual({
+      url: '/shop/replaced-null-carried',
+      state: null,
+    });
+
+    // Explicit replace with state: undefined clears explicit null back to undefined
+    replaceNav.navigate('/shop/replaced-null-carried', {
+      replace: true,
+      state: undefined,
+    });
+    expect(replaceNav.getSnapshot?.()).toEqual({
+      url: '/shop/replaced-null-carried',
+      state: undefined,
+    });
+
+    window.history.replaceState(null, '', '/');
+  });
 });

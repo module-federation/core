@@ -260,6 +260,7 @@ export function createBrowserNavigation(
   const ownWrittenStates = new WeakMap<object, unknown>();
   const externalInitialStubs = new WeakSet<object>();
   const explicitIdxZeroUrls = new Set<string>();
+  const explicitNullUrls = new Set<string>();
   const initialWin = getWindow();
   if (initialWin && isIsolatedInitialIdxStub(initialWin.history.state)) {
     externalInitialStubs.add(initialWin.history.state as object);
@@ -280,6 +281,12 @@ export function createBrowserNavigation(
       if (!win) return { url: '/' };
       const url = readBrowserLogicalLocation(win.location, hashRouter);
       const raw = win.history.state;
+      if (raw === null) {
+        return {
+          url,
+          state: explicitNullUrls.has(url) ? null : undefined,
+        };
+      }
       if (raw && typeof raw === 'object') {
         if (ownWrittenStates.has(raw)) {
           return { url, state: ownWrittenStates.get(raw) };
@@ -342,6 +349,8 @@ export function createBrowserNavigation(
         (ownWrittenStates.has(prevRawState as object) ||
           (!externalInitialStubs.has(prevRawState as object) &&
             explicitIdxZeroUrls.has(current)));
+      const prevWasExplicitNull =
+        prevRawState === null && explicitNullUrls.has(current);
       if (navOptions?.replace) {
         const nextState = hasState ? navOptions!.state : prevRawState;
         win.history.replaceState(nextState, '', targetHref);
@@ -354,6 +363,16 @@ export function createBrowserNavigation(
             explicitIdxZeroUrls.add(to);
           } else if (prevWasOwnIdxZero) {
             explicitIdxZeroUrls.delete(current);
+          }
+          if (nextState === null) {
+            explicitNullUrls.add(to);
+          } else {
+            if (prevWasExplicitNull) {
+              explicitNullUrls.delete(current);
+            }
+            if (storedRaw === null) {
+              explicitNullUrls.delete(to);
+            }
           }
         } else if (prevRawState && typeof prevRawState === 'object') {
           if (ownWrittenStates.has(prevRawState)) {
@@ -374,6 +393,15 @@ export function createBrowserNavigation(
               externalInitialStubs.add(storedRaw);
             }
           }
+        } else if (prevRawState === null) {
+          if (prevWasExplicitNull) {
+            if (current !== to) {
+              explicitNullUrls.delete(current);
+            }
+            explicitNullUrls.add(to);
+          } else if (storedRaw === null) {
+            explicitNullUrls.delete(to);
+          }
         }
       } else {
         const nextState = hasState ? navOptions!.state : null;
@@ -384,6 +412,11 @@ export function createBrowserNavigation(
         }
         if (hasState && isIsolatedInitialIdxStub(nextState)) {
           explicitIdxZeroUrls.add(to);
+        }
+        if (hasState && nextState === null) {
+          explicitNullUrls.add(to);
+        } else if (storedRaw === null) {
+          explicitNullUrls.delete(to);
         }
       }
       win.dispatchEvent(
