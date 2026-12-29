@@ -359,6 +359,51 @@ describe('preloadAssets', () => {
     });
   });
 
+  it.each(['module', 'esm'] as const)(
+    'preloads %s chunks in cors mode to match their import',
+    async (type) => {
+      const calls = await runPreload({
+        type,
+        jsAssetsWithoutEntry: ['https://remote.test/expose.js'],
+        useLinkPreload: true,
+        initiator: 'preloadRemote',
+      });
+
+      expect(calls.links).toHaveLength(1);
+      expect(calls.links[0].attrs).toEqual({
+        rel: 'preload',
+        as: 'script',
+        crossorigin: 'anonymous',
+      });
+    },
+  );
+
+  it('preloads classic chunks and stylesheets without crossorigin', async () => {
+    const classicCalls = await runPreload({
+      type: 'global',
+      jsAssetsWithoutEntry: ['https://remote.test/expose.js'],
+      useLinkPreload: true,
+      initiator: 'preloadRemote',
+    });
+    const moduleCalls = await runPreload({
+      type: 'module',
+      cssAssets: ['https://remote.test/expose.css'],
+      useLinkPreload: true,
+      initiator: 'preloadRemote',
+    });
+
+    expect(classicCalls.links).toHaveLength(1);
+    expect(classicCalls.links[0].attrs).toEqual({
+      rel: 'preload',
+      as: 'script',
+    });
+    expect(moduleCalls.links).toHaveLength(1);
+    expect(moduleCalls.links[0].attrs).toEqual({
+      rel: 'preload',
+      as: 'style',
+    });
+  });
+
   it('skips loading and loaded preload asset URLs without changing tag cleanup', async () => {
     const moduleUrl = 'https://remote.test/deduplicated-expose.js';
     const calls = createResourceCalls();
