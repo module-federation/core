@@ -69,6 +69,30 @@ describe('remotes', () => {
     jest.clearAllMocks();
   });
 
+  test('does not enqueue a fulfilled remote as a chunk promise', () => {
+    const actual =
+      jest.requireActual<typeof import('../src/remotes')>('../src/remotes');
+    const promises: Promise<unknown>[] = [];
+    const pending = Promise.resolve();
+    actual.remotes({
+      chunkId: 'reused',
+      promises,
+      chunkMapping: { reused: ['ready', 'pending'] },
+      idToExternalAndNameMapping: {
+        ready: Object.assign(['default', './Ready', 'remote'], { p: 1 }),
+        pending: Object.assign(['default', './Pending', 'remote'], {
+          p: pending,
+        }),
+      } as RemotesOptions['idToExternalAndNameMapping'],
+      idToRemoteMap: {},
+      webpackRequire: {
+        o: (object: object, key: string) =>
+          Object.prototype.hasOwnProperty.call(object, key),
+      } as RemotesOptions['webpackRequire'],
+    });
+    expect(promises).toEqual([pending]);
+  });
+
   test('should call attachShareScopeMap with webpackRequire', () => {
     // Setup
     const mockOptions: RemotesOptions = {
