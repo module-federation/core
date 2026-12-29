@@ -28,9 +28,19 @@ jest.mock(
       normalizedOptions = {};
       init() {}
     },
-    PKGJsonManager: class {},
+    PKGJsonManager: class {
+      readPKGJson() {
+        return {};
+      }
+      getExposeGarfishModuleType() {
+        return 'app';
+      }
+    },
     UNKNOWN_MODULE_NAME: 'unknown',
-    utils: {},
+    utils: {
+      getBuildVersion: () => '1.0.0',
+      getBuildName: () => 'esm_remote',
+    },
   }),
   { virtual: true },
 );
