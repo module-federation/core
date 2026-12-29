@@ -1,0 +1,55 @@
+import { PackageManagerTabs } from '@theme';
+
+# Modern.js
+
+[Modern.js](https://modernjs.dev/guides/get-started/introduction.html) is a progressive React web framework with **built-in** Module Federation 2.0 and `@module-federation/react` integration.
+
+## Built-In Capabilities
+
+In Modern.js v3, creating `module-federation.config.ts` at the project root (or configuring `moduleFederation` in `modern.config.ts`) automatically enables dual browser/Node builds, manifests, async entrypoints, bidirectional route synchronization, Streaming SSR, and Service App hosting—without installing an extra Modern.js MF plugin or manually wiring `render` / `hydrate` / `renderStream` or `createBridgeServiceHandler`.
+
+| Capability | Built-In Modern.js Entry | Official Documentation |
+| :--- | :--- | :--- |
+| Producer & consumer config | `@module-federation/enhanced`, `@modern-js/runtime/mf` (`createReactRemote`) | [Producer](https://modernjs.dev/guides/advanced-features/module-federation/producer.html) · [Consumer](https://modernjs.dev/guides/advanced-features/module-federation/consumer.html) |
+| App-level modules & routing | `@modern-js/runtime/mf/provider` (`createModernBridgeComponent`), `@modern-js/runtime/mf` (`createReactRemote`) | [Application Modules](https://modernjs.dev/guides/advanced-features/module-federation/application.html) |
+| Data loading & prefetch | `@modern-js/runtime/data-loader` (`defineDataLoader`) | [Data Loading & Prefetch](https://modernjs.dev/guides/advanced-features/module-federation/data-fetch.html) |
+| Streaming SSR & hydration | `server.ssr: { mode: 'stream' }` | [Server-Side Rendering](https://modernjs.dev/guides/advanced-features/module-federation/ssr/basic.html) |
+| Service App & RSC | `isService: true`, `moduleFederation.serviceProvider` / `services` | [Service App](https://modernjs.dev/guides/advanced-features/module-federation/service-app/basic.html) · [RSC Service App](https://modernjs.dev/guides/advanced-features/module-federation/service-app/rsc.html) |
+| Dynamic discovery & deploy | `moduleFederation.discovery`, `useDiscovery()` | [Dynamic Discovery](https://modernjs.dev/guides/advanced-features/module-federation/discovery.html) · [Deployment](https://modernjs.dev/guides/advanced-features/module-federation/deploy.html) |
+
+## Minimal Setup
+
+Install `@module-federation/enhanced`:
+
+<PackageManagerTabs
+  command={{
+    npm: 'npm install @module-federation/enhanced',
+    yarn: 'yarn add @module-federation/enhanced',
+    pnpm: 'pnpm add @module-federation/enhanced',
+    bun: 'bun add @module-federation/enhanced',
+  }}
+/>
+
+Create `module-federation.config.ts` in the project root:
+
+```ts title="module-federation.config.ts"
+import { createModuleFederationConfig } from '@module-federation/enhanced';
+
+export default createModuleFederationConfig({
+  name: 'host',
+  remotes: {
+    remote: 'remote@http://localhost:3051/static/mf-manifest.json',
+  },
+  shared: {
+    react: { singleton: true },
+    'react-dom/': { singleton: true },
+  },
+});
+```
+
+For full producer, consumer, routing, SSR, and Service App walkthroughs, see the [Modern.js Module Federation Guide](https://modernjs.dev/guides/advanced-features/module-federation/introduce.html).
+
+## Legacy Plugins and Modern.js v2
+
+- **Existing Modern.js v3 projects**: When migrating incrementally from the standalone `@module-federation/modern-js-v3` plugin, set `moduleFederation: false` in `modern.config.ts` to keep the legacy plugin active until migration completes, then remove it and switch to the built-in integration.
+- **Modern.js v2**: Continue using [@module-federation/modern-js](https://www.npmjs.com/package/@module-federation/modern-js) (supports Modern.js v2.56.1+).

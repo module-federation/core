@@ -1,18 +1,24 @@
 import { PackageManagerTabs, Tab, Tabs } from '@theme';
 import ThemeDiagram from '@components/ThemeDiagram';
 
-# Loading Modules & Routing
+# Load Module & Routing
 
-React Bridge provides a unified consumer API—`createReactRemote` (factory) and `<ReactRemote>` (declarative component). Both inspect the remote's manifest metadata automatically and select the matching rendering path:
+`@module-federation/react` unifies plain remote component consumption and isolated Bridge sub-app mounting into a single kernel—`createReactRemote` (factory) and `<ReactRemote>` (declarative component). At runtime it selects the rendering path automatically from the module export and manifest metadata:
 
-- **Ordinary remote components (shared host instance)**: Render directly inside the host React tree while preserving stylesheet injection, data fetching, and component SSR.
-- **Bridge modules** (`render: 'bridge'`, whether a single isolated component or a complete routed sub-application): Mount into an isolated DOM container and independent React Root, coordinating routing and lifecycle when routes are present.
+- **Plain remote components (shared host instance)**: Render inline inside the host React tree with zero wrapper DOM, shared host Context, exact Props inference, and zero routing listeners.
+- **Bridge modules** (`createBridgeComponent` / `render: 'bridge'`): Mount into an isolated container with their own React Root, coordinating routing, streaming SSR hydration, and teardown on demand.
 
-For full option tables, see [API](/guide/bridge/react/api.html#createreactremote).
+<ThemeDiagram
+  light="/guide/bridge/react-remote-flow-en-light.svg"
+  dark="/guide/bridge/react-remote-flow-en-dark.svg"
+  alt="Unified createReactRemote kernel dispatching plain components inline and Bridge apps into isolated roots"
+/>
+
+See [API](/guide/bridge/react/api.html#createreactremote) for the full option reference.
 
 :::tip Using Modern.js?
 
-In Modern.js applications, import `createModernReactRemote` (automatic mount `basename` inference and bidirectional navigation sync), `createReactRemote`, or `<ReactRemote>` directly from `@modern-js/runtime/mf`. See [Modern.js Application Modules](https://modernjs.dev/guides/advanced-features/module-federation/application.html).
+In Modern.js applications, import `createReactRemote` directly from `@modern-js/runtime/mf` to get automatic route `basename` inference, bidirectional route sync, and Streaming SSR out of the box. See [Modern.js Application Modules](https://modernjs.dev/guides/advanced-features/module-federation/application.html).
 
 :::
 
@@ -20,9 +26,9 @@ In Modern.js applications, import `createModernReactRemote` (automatic mount `ba
 
 <PackageManagerTabs
   command={{
-    npm: 'npm install @module-federation/bridge-react @module-federation/enhanced',
-    yarn: 'yarn add @module-federation/bridge-react @module-federation/enhanced',
-    pnpm: 'pnpm add @module-federation/bridge-react @module-federation/enhanced',
+    npm: 'npm install @module-federation/react @module-federation/enhanced',
+    yarn: 'yarn add @module-federation/react @module-federation/enhanced',
+    pnpm: 'pnpm add @module-federation/react @module-federation/enhanced',
   }}
 />
 
@@ -125,19 +131,18 @@ export default defineConfig({
 
 ## Load and Render Modules
 
+`createReactRemote` supports both the shorthand `(loader, options?)` and object `({ remote, ...options })` forms and returns a bound component with a static `.prefetch(...)` method. Use `<ReactRemote>` when passing options declaratively:
+
 ```tsx title="src/App.tsx"
-import {
-  createReactRemote,
-  ReactRemote,
-} from '@module-federation/bridge-react';
+import { createReactRemote, ReactRemote } from '@module-federation/react';
 import { loadRemote } from '@module-federation/enhanced/runtime';
 
-const loadProductModule = () =>
-  loadRemote<typeof import('shop/ProductApp')>('shop/ProductApp');
+const loadProductApp = () =>
+  loadRemote<typeof import('shop/App')>('shop/App');
 
-// Factory form: business props are inferred and passed directly
-const ProductModule = createReactRemote({
-  remote: loadProductModule,
+// Shorthand factory: infers and accepts business props directly
+const ProductApp = createReactRemote(loadProductApp, {
+  id: 'shop/App',
   loading: <div>Loading...</div>,
   fallback: ({ error, retry }) => (
     <div>
@@ -150,11 +155,11 @@ const ProductModule = createReactRemote({
 export function Page() {
   return (
     <>
-      <ProductModule category="books" />
+      <ProductApp category="books" />
 
-      {/* Declarative form: business props stay separated under `props` */}
+      {/* Declarative form: business props live under `props` */}
       <ReactRemote
-        remote={loadProductModule}
+        remote={loadProductApp}
         loading={<div>Loading...</div>}
         props={{ category: 'music' }}
       />
@@ -163,63 +168,111 @@ export function Page() {
 }
 ```
 
-### On-Demand vs. Preloaded Imports
+### Named Exports, Client-Only Rendering, and Prefetch
 
-`remote` always takes a function (thunk)—direct strings such as `remote: 'shop/Card'` are rejected. Choose between the two patterns below depending on when you want network loading to start:
-
-```tsx
-import PreloadedCard from 'shop/Card';
-import { createReactRemote } from '@module-federation/bridge-react';
+```tsx title="src/components.tsx"
+import { createReactRemote } from '@module-federation/react';
 import { loadRemote } from '@module-federation/enhanced/runtime';
 
-// Option 1: On-demand lazy loading (fetches only when the component mounts)
-const LazyCard = createReactRemote({
-  remote: () => loadRemote<typeof import('shop/Card')>('shop/Card'),
-});
+// 1. Named export of a plain React component (TypeScript requires `exportName` when no `default` exists)
+const PriceBadge = createReactRemote(
+  () => loadRemote<typeof import('shop/Badges')>('shop/Badges'),
+  { exportName: 'PriceBadge' },
+);
 
-// Option 2: Preloaded static import (fetched eagerly alongside the current host chunk)
-const EagerCard = createReactRemote({
-  remote: () => PreloadedCard,
-});
+// 2. Skip server rendering and mount only in the browser (e.g. canvas / WebGL charts)
+const LiveChart = createReactRemote(
+  () => loadRemote<typeof import('shop/LiveChart')>('shop/LiveChart'),
+  {
+    id: 'shop/LiveChart',
+    ssr: false,
+    loading: <div>Loading chart...</div>,
+  },
+);
+
+// 3. Prefetch assets and data ahead of navigation (see Data Loading & Prefetch)
+export function ChartTabLink() {
+  return (
+    <button onMouseEnter={() => LiveChart.prefetch()}>
+      Open Live Report
+    </button>
+  );
+}
 ```
+
+### Lazy vs. Eager Loading
+
+`remote` always takes a function (thunk) rather than a string. Choose between lazy and eager loading based on when assets should download:
 
 | Pattern | When Assets Load | Best For |
 | :--- | :--- | :--- |
-| `() => loadRemote('shop/Card')` | Fetched on demand when the component renders | Below-the-fold widgets, conditional views (modals/drawers), or dynamic module IDs to keep initial load minimal |
-| `import Card from 'shop/Card'` + `() => Card` | Fetched in parallel when the enclosing host chunk loads | Above-the-fold hero content or route-split pages where parallel preloading avoids sequential waterfalls |
+| `() => loadRemote('shop/Card')` | On first mount of the component | Below-the-fold sections, modals/drawers, dynamic module IDs |
+| `import Card from 'shop/Card'` + `() => Card` | In parallel with the enclosing host chunk | Above-the-fold sections or code-split host routes avoiding waterfalls |
 
-:::info Usage Notes
+:::info Practical Notes
 
-- **Keep function references stable for `<ReactRemote>`**: Define `remote` at module scope or wrap it in `useCallback`. Passing a new function reference on rerender selects a new source and resets loading state.
-- **Named component exports**: Use `exportName` for named ordinary component exports; Bridge modules require a `default` export.
-- **Unmarked legacy Bridge modules**: Pass `render: 'bridge'` explicitly when consuming an older manifest that lacks `render: 'bridge'` metadata.
-- **Explicit prop generics**: When remote type declarations are unavailable, pass an explicit generic such as `createReactRemote<{ label: string }>({ ... })`.
+- **Keep `<ReactRemote>` `remote` references stable**: Define the loader function at module scope or wrap it in `useCallback`; passing a fresh inline function on every render treats it as a new remote source and resets loading state.
+- **Bridge remotes without manifest metadata**: If a legacy or Vite producer does not emit `render: 'bridge'` in its manifest, pass `render: 'bridge'` explicitly to `createReactRemote`.
+- **Explicit prop generics**: When remote `.d.ts` types are unavailable, specify props explicitly: `createReactRemote<{ label: string }>(() => loadRemote('shop/Card'))`.
 
 :::
 
 ## Routing Modes
 
-When consuming a Bridge sub-application with internal routes, choose between host-linked routing and isolated memory routing:
+When mounting a routed Bridge sub-application, pick either host-linked routing or isolated memory routing:
 
 <ThemeDiagram
   light="/guide/bridge/routing-modes-en-light.svg"
   dark="/guide/bridge/routing-modes-en-dark.svg"
-  alt="Host-Linked Routing (basename) vs. Independent Memory Routing (memoryRoute)"
+  alt="Comparison of host-linked basename routing vs. isolated memoryRoute"
 />
 
 ### Host-Linked Routing
 
-Inside `<Route path="/shop/*">` in a React Router host, the default entry `@module-federation/bridge-react` infers `basename` automatically and notifies browser-backed remotes when the host pathname, query, or hash changes:
+`@module-federation/react` stays router-agnostic through **inversion of control**: the host wraps its wildcard route with `<BridgeRouterProvider>` (or passes `router` directly to a single remote), automatically deriving `basename` and syncing bidirectionally with the producer's `<BridgeRouterSync>` or `connectBridgeRouter`:
+
+<ThemeDiagram
+  light="/guide/bridge/routing-inversion-en-light.svg"
+  dark="/guide/bridge/routing-inversion-en-dark.svg"
+  alt="Router-agnostic bidirectional sync between host BridgeRouterProvider and remote useBridgeRouter via BridgeNavigation"
+/>
+
+<Tabs>
+  <Tab label="React Router">
 
 ```tsx title="src/App.tsx"
-import { BrowserRouter, Link, Route, Routes } from 'react-router-dom';
-import { createReactRemote } from '@module-federation/bridge-react';
+import {
+  BrowserRouter,
+  Link,
+  Route,
+  Routes,
+  useLocation,
+  useNavigate,
+  useParams,
+} from 'react-router-dom';
+import {
+  BridgeRouterProvider,
+  createReactRemote,
+} from '@module-federation/react';
 import { loadRemote } from '@module-federation/enhanced/runtime';
 
-const ShopApp = createReactRemote({
-  remote: () => loadRemote('shop/App'),
-  loading: <div>Loading...</div>,
+const ShopApp = createReactRemote(() => loadRemote('shop/App'), {
+  loading: <div>Loading shop...</div>,
 });
+
+function ShopRoute() {
+  const location = useLocation();
+  const navigate = useNavigate();
+  const params = useParams();
+
+  return (
+    <BridgeRouterProvider
+      value={{ location, navigate, splat: params['*'] }}
+    >
+      <ShopApp />
+    </BridgeRouterProvider>
+  );
+}
 
 export function App() {
   return (
@@ -230,25 +283,85 @@ export function App() {
       </nav>
       <Routes>
         <Route path="/" element={<div>Home</div>} />
-        <Route path="/shop/*" element={<ShopApp />} />
+        <Route path="/shop/*" element={<ShopRoute />} />
       </Routes>
     </BrowserRouter>
   );
 }
 ```
 
-If your host does not use React Router, import from `@module-federation/bridge-react/base` and pass `basename="/shop"` explicitly. Updating business props or navigating inside the remote reuses its mounted Root and preserves page state; if the actual mount `basename` changes, remount the instance (e.g. via a React `key`).
+If the host uses `createBrowserRouter` (Data Router), you can also pass `{ router, splat: params['*'] }` directly to `<BridgeRouterProvider>`.
 
-### Independent Memory Routing
+  </Tab>
+  <Tab label="TanStack Router">
 
-Pass a `memoryRoute` object literal directly to `createReactRemote` or `<ReactRemote>` to run the remote application on an isolated in-memory history stack without modifying the browser URL:
-
-```tsx
-import { createReactRemote } from '@module-federation/bridge-react';
+```tsx title="src/routes/shop.$.tsx"
+import { createFileRoute, useParams, useRouter } from '@tanstack/react-router';
+import {
+  BridgeRouterProvider,
+  createReactRemote,
+} from '@module-federation/react';
 import { loadRemote } from '@module-federation/enhanced/runtime';
 
-const ProductCard = createReactRemote({
-  remote: () => loadRemote('shop/App'),
+const ShopApp = createReactRemote(() => loadRemote('shop/App'), {
+  loading: <div>Loading shop...</div>,
+});
+
+export const Route = createFileRoute('/shop/$')({
+  component: ShopSplatRoute,
+});
+
+function ShopSplatRoute() {
+  const router = useRouter();
+  const { _splat } = useParams({ strict: false });
+
+  return (
+    <BridgeRouterProvider value={{ router, splat: _splat }}>
+      <ShopApp />
+    </BridgeRouterProvider>
+  );
+}
+```
+
+  </Tab>
+  <Tab label="Native History / No Router">
+
+```tsx title="src/ShopContainer.tsx"
+import {
+  createBrowserNavigation,
+  createReactRemote,
+} from '@module-federation/react';
+import { loadRemote } from '@module-federation/enhanced/runtime';
+
+const navigation = createBrowserNavigation();
+
+const ShopApp = createReactRemote(() => loadRemote('shop/App'), {
+  basename: '/shop',
+  navigation,
+  loading: <div>Loading shop...</div>,
+});
+
+export function ShopContainer() {
+  return <ShopApp />;
+}
+```
+
+Omitting `navigation` while passing `basename="/shop"` in browsers automatically falls back to `createBrowserNavigation()`.
+
+  </Tab>
+</Tabs>
+
+Updating business props or navigating inside the remote reuses the mounted Root and state. When the mount `basename` changes, remount the component by changing its React `key`.
+
+### Isolated Memory Routing
+
+To embed a routed sub-app inside a drawer, modal, card, or multi-pane layout without modifying the browser URL, pass `memoryRoute`:
+
+```tsx title="src/ProductDrawer.tsx"
+import { createReactRemote } from '@module-federation/react';
+import { loadRemote } from '@module-federation/enhanced/runtime';
+
+const ProductCard = createReactRemote(() => loadRemote('shop/App'), {
   memoryRoute: {
     initialEntries: [
       '/',
@@ -264,11 +377,11 @@ const ProductCard = createReactRemote({
 });
 ```
 
-For a single initial route, pass `entryPath` (with optional `initialState`):
+For a single initial entry, use the `entryPath` shorthand (with optional `initialState`):
 
 ```tsx
 <ReactRemote
-  remote={loadProductModule}
+  remote={loadProductApp}
   memoryRoute={{
     entryPath: '/detail/42?tab=specs',
     initialState: { from: 'drawer' },
@@ -276,16 +389,32 @@ For a single initial route, pass `entryPath` (with optional `initialState`):
 />
 ```
 
-Passing `memoryRoute` bypasses host URL synchronization, and React Router v5 / v6 / v7 apps with Bridge Router enabled memoize their memory router instance across host rerenders so internal navigation history is never reset. See [memoryRoute Options](/guide/bridge/react/api.html#memoryroute-options) for all fields.
+Passing `memoryRoute` automatically disables host URL syncing. See [memoryRoute Options](/guide/bridge/react/api.html#memoryroute-options) for every field.
 
-## Reducing Bundle Size
+## Opt-In Service App Plugin
 
-The default entry `@module-federation/bridge-react` includes `react-router-dom` automatic `basename` inference (~3 KB gzipped). When loading routerless widgets, using another router, or passing `basename` explicitly:
+By default, the root `@module-federation/react` entry bundles **`0 B` of Service App code**. When a consumer needs to mount or prefetch a remote Service App, opt in synchronously with `serviceApp()` from `@module-federation/react/service`:
 
-- **Option 1**: Import `createReactRemote` / `<ReactRemote>` from `@module-federation/bridge-react/base`.
-- **Option 2**: Set `bridge: { enableBridgeRouter: false }` in your bundler plugin so `@module-federation/bridge-react` resolves to `/base` automatically.
+```tsx title="src/WeatherWidget.tsx"
+import { createReactRemote } from '@module-federation/react';
+import { serviceApp } from '@module-federation/react/service';
+import { loadRemote } from '@module-federation/enhanced/runtime';
+
+const WeatherApp = createReactRemote(() => loadRemote('weather/App'), {
+  id: 'weather/App',
+  plugins: [
+    serviceApp({
+      ingressPath: '/_mf/service/',
+    }),
+  ],
+  loading: <div>Loading weather...</div>,
+});
+```
+
+If your host runtime registers `@module-federation/react/service/plugin` globally (or uses `createReactRemoteFactory({ plugins: [serviceApp(...)] })`), individual components do not need to repeat `plugins`. See [Service App Integration](/guide/bridge/react/framework-adapter/service-app.html) for server ingress and producer setup.
 
 ## Next Steps
 
-- [API](/guide/bridge/react/api.html#createreactremote): Complete option tables for `createReactRemote`, `<ReactRemote>`, `memoryRoute`, and migration from legacy `createRemoteAppComponent`.
-- [Meta-Framework Adapter Guide](/guide/bridge/react/framework-adapter/overview.html): Wire bidirectional router sync, Streaming SSR, and Service Apps into custom frameworks.
+- [Data Loading & Prefetch](/guide/bridge/react/prefetch.html): Learn `defineDataLoader`, `prefetch`, Early Runtime first-screen prefetch, and Service App streaming prefetch.
+- [API](/guide/bridge/react/api.html#createreactremote): Full parameter tables and types for `createReactRemote`, `<ReactRemote>`, and routing primitives.
+- [Meta-Framework Adapter](/guide/bridge/react/framework-adapter/overview.html): Build custom wrappers with `createReactRemoteFactory`, Streaming SSR, and Service Apps.

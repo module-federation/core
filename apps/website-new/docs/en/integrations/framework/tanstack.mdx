@@ -151,6 +151,42 @@ declare module 'remote/Widget' {
 }
 ```
 
+## Load Routed Micro-Frontends
+
+When a remote exposes a routed React sub-application via `createBridgeComponent` from `@module-federation/react`, wrap `createReactRemote` inside `<BridgeRouterProvider>` on a TanStack Router splat route and pass `{ router, splat: _splat }`—with zero build-time router aliasing:
+
+```tsx title="host/src/routes/shop.$.tsx"
+import { createFileRoute, useParams, useRouter } from '@tanstack/react-router';
+import { loadRemote } from '@module-federation/enhanced/runtime';
+import {
+  BridgeRouterProvider,
+  createReactRemote,
+} from '@module-federation/react';
+
+const RemoteShop = createReactRemote(() => loadRemote('shop/App'), {
+  loading: <div>Loading shop...</div>,
+});
+
+export const Route = createFileRoute('/shop/$')({
+  component: ShopSplatRoute,
+});
+
+function ShopSplatRoute() {
+  const router = useRouter();
+  const { _splat } = useParams({ strict: false });
+
+  return (
+    <BridgeRouterProvider value={{ router, splat: _splat }}>
+      <RemoteShop />
+    </BridgeRouterProvider>
+  );
+}
+```
+
+If the remote sub-application also uses TanStack Router, bind its router instance with `connectBridgeRouter(router, { navigation: bridge.navigation, basename: bridge.routerBasename })` for anti-loop bidirectional sync (see the full producer example in [Export Component & App](/guide/bridge/react/export-app.html#export-a-routed-application)).
+
+To merge streaming SSR output from remote Bridge apps or Service Apps into a custom TanStack Start server handler, use `createBridgeSSRController` and `BridgeSSRContext` from `@module-federation/react/ssr` and pipe the Web `ReadableStream` through `controller.processReadableStream(stream)` (or `controller.createTransformStream()`). See [Streaming SSR Integration](/guide/bridge/react/framework-adapter/ssr.html).
+
 ## Examples
 
 - [TanStack host and remote](https://github.com/gioboa/module-federation-vite-examples/tree/main/tanstack): TanStack Start SSR host with a React 19 remote and a shared context package

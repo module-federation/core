@@ -151,6 +151,42 @@ declare module 'remote/Widget' {
 }
 ```
 
+## 加载带路由的微前端子应用
+
+当远程模块本身是带内部路由的 React 子应用（使用 `@module-federation/react` 的 `createBridgeComponent` 导出）时，可在 TanStack Router 通配路由中通过 `<BridgeRouterProvider>` 传入 `useRouter()` 与通配参数 `_splat`，并结合 `createReactRemote` 挂载，无需任何构建期路由别名：
+
+```tsx title="host/src/routes/shop.$.tsx"
+import { createFileRoute, useParams, useRouter } from '@tanstack/react-router';
+import { loadRemote } from '@module-federation/enhanced/runtime';
+import {
+  BridgeRouterProvider,
+  createReactRemote,
+} from '@module-federation/react';
+
+const RemoteShop = createReactRemote(() => loadRemote('shop/App'), {
+  loading: <div>Loading shop...</div>,
+});
+
+export const Route = createFileRoute('/shop/$')({
+  component: ShopSplatRoute,
+});
+
+function ShopSplatRoute() {
+  const router = useRouter();
+  const { _splat } = useParams({ strict: false });
+
+  return (
+    <BridgeRouterProvider value={{ router, splat: _splat }}>
+      <RemoteShop />
+    </BridgeRouterProvider>
+  );
+}
+```
+
+如果远程子应用同样使用 TanStack Router，在生产端调用 `connectBridgeRouter(router, { navigation: bridge.navigation, basename: bridge.routerBasename })` 即可实现双向防循环路由同步（完整示例见 [导出组件与应用](/guide/bridge/react/export-app.html#导出带路由的应用)）。
+
+在 TanStack Start 的自定义服务端渲染入口中，如需将远程 Bridge 子应用或 Service App 的流式输出合流到宿主 HTTP 响应流，可引入 `@module-federation/react/ssr` 的 `createBridgeSSRController` 与 `BridgeSSRContext`，并通过 `controller.processReadableStream(stream)`（或 `controller.createTransformStream()`）合流标准 Web `ReadableStream`，详见 [接入流式 SSR](/guide/bridge/react/framework-adapter/ssr.html)。
+
 ## 示例
 
 - [TanStack 宿主应用与远程应用](https://github.com/gioboa/module-federation-vite-examples/tree/main/tanstack)：TanStack Start SSR 宿主应用，搭配 React 19 远程应用和一个共享 context 包

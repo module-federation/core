@@ -6,8 +6,8 @@ import Collapse from '@components/Collapse';
 
 `@module-federation/bridge-vue3` 为 Vue 3 提供独立 `Vue.App` 实例的桥接导出与远程模块挂载能力：
 
-- `createBridgeComponent`：将单个 Vue 3 组件或带 Vue Router 的完整应用包装为远程 Bridge 模块；
-- `createRemoteAppComponent`：在 Vue 3 宿主中挂载远程 Bridge 模块（支持 Vue 3 或跨框架的 React Bridge 模块）。
+- `createBridgeComponent`：将单个 Vue 3 组件或带 Vue Router 的完整应用包装为远程 Bridge 模块。
+- `createRemoteAppComponent`：在 Vue 3 宿主中挂载远程 Bridge 模块（支持 Vue 3 或基于 `@module-federation/react` 导出的跨框架 React Bridge 模块）。
 
 ## 安装
 
@@ -23,7 +23,7 @@ import { PackageManagerTabs } from '@theme';
 
 ## 导出组件或应用
 
-使用 `createBridgeComponent` 包装根组件；如果导出的是带路由的应用或需要安装 Vue 插件，可在 `appOptions` 中配置 `app` 实例并返回 `{ router }`：
+使用 `createBridgeComponent` 包装根组件。如果导出的是带路由的应用或需要安装 Vue 插件，可在 `appOptions` 中配置 `app` 实例并返回 `{ router }`：
 
 ```ts title="src/export-app.ts"
 import { createBridgeComponent } from '@module-federation/bridge-vue3';

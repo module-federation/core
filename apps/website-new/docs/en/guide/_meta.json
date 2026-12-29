@@ -21,11 +21,6 @@
   },
   {
     "type": "dir-section-header",
-    "name": "data",
-    "label": "Data Management"
-  },
-  {
-    "type": "dir-section-header",
     "name": "advanced",
     "label": "Advanced"
   },

@@ -1,0 +1,55 @@
+import { PackageManagerTabs } from '@theme';
+
+# Modern.js
+
+[Modern.js](https://modernjs.dev/zh/guides/get-started/introduction.html) 是基于 React 的渐进式 Web 开发框架，已**原生内置** Module Federation 2.0 与 `@module-federation/react` 的完整集成能力。
+
+## 内置即用能力
+
+在 Modern.js v3 应用中，只需在项目根目录创建 `module-federation.config.ts`（或在 `modern.config.ts` 中配置 `moduleFederation`），框架会自动处理双端构建、Manifest、异步入口、双向路由同步、流式 SSR 与 Service App 托管——无需额外安装 Modern.js MF 插件，也无需手动编写 `render` / `hydrate` / `renderStream` 或 `createBridgeServiceHandler`。
+
+| 能力 | Modern.js 内置入口 | 官方文档 |
+| :--- | :--- | :--- |
+| 生产者与消费者配置 | `@module-federation/enhanced`、`@modern-js/runtime/mf`（`createReactRemote`） | [配置生产者](https://modernjs.dev/zh/guides/advanced-features/module-federation/producer.html) · [配置消费者](https://modernjs.dev/zh/guides/advanced-features/module-federation/consumer.html) |
+| 应用级模块与路由同步 | `@modern-js/runtime/mf/provider`（`createModernBridgeComponent`）、`@modern-js/runtime/mf`（`createReactRemote`） | [应用级模块](https://modernjs.dev/zh/guides/advanced-features/module-federation/application.html) |
+| 数据加载与预取 | `@modern-js/runtime/data-loader`（`defineDataLoader`） | [数据加载与预取](https://modernjs.dev/zh/guides/advanced-features/module-federation/data-fetch.html) |
+| 流式 SSR 与渐进水合 | `server.ssr: { mode: 'stream' }` | [服务端渲染](https://modernjs.dev/zh/guides/advanced-features/module-federation/ssr/basic.html) |
+| Service App 与 RSC | `isService: true`、`moduleFederation.serviceProvider` / `services` | [Service App](https://modernjs.dev/zh/guides/advanced-features/module-federation/service-app/basic.html) · [RSC Service App](https://modernjs.dev/zh/guides/advanced-features/module-federation/service-app/rsc.html) |
+| 动态应用发现与部署 | `moduleFederation.discovery`、`useDiscovery()` | [动态应用发现](https://modernjs.dev/zh/guides/advanced-features/module-federation/discovery.html) · [部署](https://modernjs.dev/zh/guides/advanced-features/module-federation/deploy.html) |
+
+## 最简配置
+
+安装 `@module-federation/enhanced`：
+
+<PackageManagerTabs
+  command={{
+    npm: 'npm install @module-federation/enhanced',
+    yarn: 'yarn add @module-federation/enhanced',
+    pnpm: 'pnpm add @module-federation/enhanced',
+    bun: 'bun add @module-federation/enhanced',
+  }}
+/>
+
+在根目录创建 `module-federation.config.ts`：
+
+```ts title="module-federation.config.ts"
+import { createModuleFederationConfig } from '@module-federation/enhanced';
+
+export default createModuleFederationConfig({
+  name: 'host',
+  remotes: {
+    remote: 'remote@http://localhost:3051/static/mf-manifest.json',
+  },
+  shared: {
+    react: { singleton: true },
+    'react-dom/': { singleton: true },
+  },
+});
+```
+
+应用代码中的导出、消费与路由协同示例请直接阅读 [Modern.js Module Federation 官方文档](https://modernjs.dev/zh/guides/advanced-features/module-federation/introduce.html)。
+
+## 存量插件与 Modern.js v2 兼容
+
+- **Modern.js v3 存量项目**：从外置插件 `@module-federation/modern-js-v3` 渐进迁移时，可在 `modern.config.ts` 中设置 `moduleFederation: false` 暂时保留旧插件；迁移完成后移除旧插件依赖并改用内置集成即可。
+- **Modern.js v2**：继续使用 [@module-federation/modern-js](https://www.npmjs.com/package/@module-federation/modern-js) 插件（支持 Modern.js v2.56.1+）。

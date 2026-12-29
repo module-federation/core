@@ -2,38 +2,28 @@ import { PackageManagerTabs, Tab, Tabs } from '@theme';
 
 # Migrate from bridge-react
 
-> This guide helps existing `@module-federation/bridge-react` projects decide when to migrate and switch cleanly to the router-agnostic `@module-federation/react` package (React 18 / 19).
+This guide lists the breaking changes and migration steps for upgrading from `@module-federation/bridge-react` to `@module-federation/react`.
 
-## Who Should Migrate and When
+- For Modern.js users, see the [Modern.js Module Federation Migration Guide](https://modernjs.dev/guides/advanced-features/module-federation/migration.html).
 
-Before changing dependencies, identify which release track your project currently uses:
+## Why Migrate
 
-| Current Track | Immediate Migration Required? | Recommended Action |
-| :--- | :--- | :--- |
-| **Published stable `@module-federation/bridge-react` (2.9.x)** | **Optional** | `@module-federation/bridge-react` remains maintained. If your app runs on React 16 / 17, React Router v5, or stable CSR Bridge mounts without needing newer capabilities, **you can stay on `bridge-react` as-is**. Plan a migration when moving to React 18 / 19 and adopting unified component/app consumption, router-agnostic integrations (such as TanStack Router), Streaming SSR, Service Apps, or removing build-time router aliasing. |
-| **Integration-branch preview `@module-federation/bridge-react`** (using `createReactRemote`, `/base`, `/ssr`, `/server*`, `/service*`, or `/rsc-*`) | **Required** | The experimental unified consumer, Streaming SSR, Service App, and RSC subpaths developed on the integration branch **were never published to stable 2.9.x** and have moved permanently to `@module-federation/react`. `bridge-react` converges back to its 2.9.x compatibility surface so two packages do not duplicate the same runtime. |
+`@module-federation/react` replaces `@module-federation/bridge-react` for the following reasons:
 
-:::tip Incremental Migration Across Remotes
+- **Decouple from build-time router aliasing**: Legacy `bridge-react` relied on bundler plugins aliasing `react-router-dom` at build time, which coupled applications to a single routing library and caused implicit conflicts with SSR or other routers. `@module-federation/react` uses explicit runtime routing primitives with zero routing dependencies.
+- **Unify component and application consumption**: Legacy `bridge-react` split component lazy loading (`createLazyComponent`) and application mounting (`createRemoteAppComponent`) across separate APIs and `/v18` / `/v19` subpaths. `@module-federation/react` consolidates them into `createReactRemote` and a single `createBridgeComponent` entry.
+- **Incremental adoption**: Both packages share the same underlying Bridge mount contract (`render` / `destroy`), so hosts and remotes can migrate independently. `@module-federation/bridge-react` remains maintained for projects locked to React 16 / 17 or React Router v5.
 
-`@module-federation/react` and `@module-federation/bridge-react` share the same underlying Bridge mount contract (`render` / `destroy`). Hosts and remotes **do not need to migrate in lockstep**—a `@module-federation/react` host can mount existing `bridge-react` remotes via `createReactRemote`, and a migrated `@module-federation/react` producer can still be mounted by an existing `bridge-react` host.
+## Upgrade Runtime and Dependencies
 
-:::
+### Upgrade Node.js and React
 
-## Runtime and Dependency Requirements
+- **Node.js**: Requires Node.js `20.19.0+`.
+- **React**: Requires `react` and `react-dom` `^18.0.0 || ^19.0.0`. Legacy React 16 / 17 `ReactDOM.render` adapters have been removed.
 
-- **Node.js `>= 20.19.0`**: `@module-federation/react` targets native Node 20.19+ `exports` resolution and global WinterTC Web Streams with no legacy `node10` `typesVersions` shims. For production Service App SSR servers, **Node >= 22 LTS** is recommended.
-- **React 18 or 19**: Both `react` and `react-dom` must match `^18.0.0 || ^19.0.0` (`@module-federation/react` targets `react-dom/client` `createRoot` / `hydrateRoot` and standard Web Streams, eliminating separate `/v18` and `/v19` subpaths). Projects locked to React 16 / 17 should remain on `@module-federation/bridge-react`.
-- **Zero router lock-in**: `@module-federation/react` carries zero dependencies on `react-router-dom`, `@tanstack/react-router`, or any meta-framework, and never rewrites router imports at build time.
-- **Shared configuration**: When host and remote share a single React instance, declare `'react-dom/'` with a trailing slash in Module Federation `shared` so `react-dom/client` is shared alongside `react`:
+### Replace Packages
 
-```ts
-shared: {
-  react: { singleton: true },
-  'react-dom/': { singleton: true },
-}
-```
-
-Install `@module-federation/react`:
+Uninstall `@module-federation/bridge-react` and install `@module-federation/react`:
 
 <PackageManagerTabs
   command={{
@@ -43,61 +33,37 @@ Install `@module-federation/react`:
   }}
 />
 
-## Subpath and API Mapping
+When host and remote share a single React instance, keep the trailing slash on `'react-dom/'` in your Module Federation `shared` config so `react-dom/client` is shared alongside `react`:
 
-### Producer and Consumer APIs
+```ts
+shared: {
+  react: { singleton: true },
+  'react-dom/': { singleton: true },
+}
+```
 
-| Legacy Source (`bridge-react`) | New Source (`@module-federation/react`) | Migration Notes |
-| :--- | :--- | :--- |
-| `@module-federation/bridge-react/v18`, `/v19` (`createBridgeComponent`) | `@module-federation/react` (`createBridgeComponent`) | Unified into a single isomorphic React 18 / 19 browser entry; remove `/v18` and `/v19` subpaths |
-| `@module-federation/bridge-react` (`createRemoteAppComponent` / `createRemoteComponent` / `createLazyComponent`) | `@module-federation/react` (`createReactRemote` / `<ReactRemote>`) | Merges Component and Bridge into a single `createReactRemote` kernel: plain React components render inline with zero wrapper DOM, shared host Context, exact Props inference, and zero routing listeners; `createBridgeComponent` apps run isolated container lifecycles and on-demand routing sync; supports `createReactRemote(loader, options)`, `ssr: false`, and `App.prefetch(...)` |
-| `@module-federation/bridge-react/base` (preview router-free consumer and routing primitives) | `@module-federation/react` | The root `.` entry is already completely free of `react-router`; `/base` merges directly into `.` |
-| `@module-federation/bridge-react` (`prefetch`, `lazyLoadComponentPlugin`, `autoFetchDataPlugin`, `cache`, `callDataFetch`, etc.) | `@module-federation/react/data-loader`, `@module-federation/react/prefetch` | Legacy v2 `lazy/data-fetch` and global LRU `cache` are removed from `.`; use React-free `defineDataLoader`, `prefetch` / `prefetchPlugin`, or `App.prefetch(...)` / `factory.prefetch(...)` |
-| `@module-federation/bridge-react/plugin` | `@module-federation/react/plugin` | Default-exports the Bridge runtime plugin under the same subpath name |
+## Producer Changes
 
-### Server and Extension Subpaths
+### Remove /v18 and /v19 Subpaths
 
-For integration-branch preview users and custom meta-framework adapters:
+`@module-federation/react` unifies the React 18 and React 19 browser entrypoints and removes the `/v18` and `/v19` subpaths. Import `createBridgeComponent` directly from the package root:
 
-| Legacy Preview Subpath (`bridge-react`) | New Subpath (`@module-federation/react`) | Conditional Exports and Role |
-| :--- | :--- | :--- |
-| `@module-federation/bridge-react/ssr` | `@module-federation/react/ssr` | Exports `BridgeSSRContext`, `createBridgeSSRController`, and `normalizeBridgeSSR` |
-| `@module-federation/bridge-react/server`, `/server-edge` | `@module-federation/react/server` | Consolidated into `./server`; automatically selects the zero-`node:*` WinterTC Edge entry under `workerd` / `worker` / `edge-light` conditions |
-| `@module-federation/bridge-react/service`, `/service-node`, `/service-edge` | `@module-federation/react/service`, `@module-federation/react/service/edge` | `./service` routes automatically across `workerd`, `node`, and `browser` conditions: browser builds expose the pure-memory synchronous `serviceApp()` plugin plus `prefetchBridgeService` / `clearPrefetchedBridgeServices` (without server-only `proxy`), while server builds expose `createBridgeServiceHandler`, `createBridgeServiceProxyHandler`, and `fetchBridgeService`; use `./service/edge` to import the WinterTC Edge build explicitly inside Node |
-| `@module-federation/bridge-react/service-runtime-plugin`, `/service-runtime-plugin.node` | `@module-federation/react/service/plugin` | Consolidated into `./service/plugin`; in browsers, registers Service rendering and prefetch adapters on a non-enumerable `FederationHost` instance slot during `init({ origin })` (zero `globalThis` registry) |
-| `@module-federation/bridge-react/rsc-server`, `/rsc-client` | `@module-federation/react/rsc-server`, `@module-federation/react/rsc-client` | Exports `createBridgeRscServerComponent` and `createBridgeRscClientComponent` |
-| `@module-federation/bridge-react/data-loader`, `/prefetch` | `@module-federation/react/data-loader`, `@module-federation/react/prefetch` | React-free, Service-free `defineDataLoader`, `prefetch`, and default-exported `prefetchPlugin` |
-
-### Removed Surfaces Without Direct Equivalents
-
-The following legacy entrypoints and implicit mechanisms have been **permanently removed** from `@module-federation/react`:
-
-| Removed Surface | Why It Was Removed | Migration Path |
-| :--- | :--- | :--- |
-| Root React 16 / 17 `ReactDOM.render` adapter | React 18+ concurrent hydration and Streaming SSR require `react-dom/client` | Upgrade to React 18 / 19; stay on `@module-federation/bridge-react` if locked to React 16 / 17 |
-| `/router`, `/router-v5`, `/router-v6`, `/router-v7` and build-time `bridge.enableBridgeRouter` alias hijacking | Rewriting `react-router-dom` at build time coupled apps to specific bundler plugins and a single router, causing subtle SSR and multi-router conflicts | Use explicit runtime routing primitives: `<BridgeRouterProvider>` or `basename` on the host, and `useBridgeRouter` + `<BridgeRouterSync>` / `connectBridgeRouter` on the producer; React Router v5 apps can remain on `bridge-react` |
-| Legacy v2 `createLazyComponent`, `lazyLoadComponentPlugin`, `autoFetchDataPlugin`, `ERROR_TYPE`, `cache`, `configureCache`, `CacheSize`, `CacheTime`, `generateKey`, `revalidateTag`, `clearStore`, `callDataFetch`, `collectSSRAssets`, `setSSREnv` | Component and Bridge consumption share one `createReactRemote` kernel; removing global singleton caches and implicit plugin registration eliminates top-level side effects and shrinks initial bundles | Consume components with `createReactRemote` / `<ReactRemote>`; move data loading and prefetching to `@module-federation/react/data-loader` (`defineDataLoader`) and `@module-federation/react/prefetch` (`prefetch` / `prefetchPlugin`) |
-| Root-entry Service prefetch & internal helper symbols (`prefetchBridgeService`, `clearPrefetchedBridgeServices`, `sliceRawPathnameBase`, `bridgeMemoryEntryToPath`, `createBridgeMountWindow`, `createBridgeRouterConnector`) and internal deep subpaths | Keeps the root entry 100% free of Service code, fully tree-shakeable, and tightly encapsulated | Opt into Service rendering & prefetch via `@module-federation/react/service` (`serviceApp()`, `prefetchBridgeService`, `clearPrefetchedBridgeServices`); use `connectBridgeRouter` for router binding |
-
-## Changes Beyond Swapping Import Paths
-
-If you only expose and consume **router-free components**, updating `@module-federation/bridge-react/v18` (or `/v19`) to `@module-federation/react` and switching `createRemoteAppComponent` to `createReactRemote` is all you need.
-
-Whenever **routed sub-applications**, **bundler configuration**, or **custom error fallbacks** are involved, three steps **are not just a package name swap**:
+```diff title="src/export-app.tsx"
+- import { createBridgeComponent } from '@module-federation/bridge-react/v18';
++ import { createBridgeComponent } from '@module-federation/react';
+```
 
 ### Remove Build-Time Router Aliasing
 
-In `bridge-react`, MF bundler plugins defaulted to `bridge.enableBridgeRouter: true`, silently aliasing `react-router-dom` imports inside producer builds to `@module-federation/bridge-react/router`.
+`@module-federation/react` no longer aliases `react-router-dom` at build time. Update your producer bundler configuration:
 
-`@module-federation/react` coordinates routing explicitly at runtime and **never aliases `react-router-dom`**:
-
-1. Remove any `bridge.enableBridgeRouter` configuration tied to the legacy router proxy;
-2. Enable `manifest: { collectBridgeMetadata: true }` in producer bundler plugins (Rsbuild / Rspack / Webpack) so `mf-manifest.json` records `render: 'bridge'` automatically for `createReactRemote` (enabled by default in Modern.js; for Vite producers without static manifest scanning, pass `render: 'bridge'` to `createReactRemote` on the consumer).
+1. Remove `bridge.enableBridgeRouter` from your Module Federation plugin configuration.
+2. Enable `manifest: { collectBridgeMetadata: true }` in Rsbuild, Rspack, or Webpack so `mf-manifest.json` automatically marks Bridge exports for consumers. For Vite producers, pass `render: 'bridge'` explicitly in `createReactRemote` on the consumer side.
 
 <Tabs>
   <Tab label="Rsbuild">
 
-```ts title="rsbuild.config.ts (Producer)"
+```ts title="rsbuild.config.ts"
 import { defineConfig } from '@rsbuild/core';
 import { pluginModuleFederation } from '@module-federation/rsbuild-plugin';
 
@@ -108,6 +74,7 @@ export default defineConfig({
       exposes: {
         './App': './src/export-app.tsx',
       },
+      // Remove bridge: { enableBridgeRouter: true }
       manifest: {
         collectBridgeMetadata: true,
       },
@@ -123,7 +90,7 @@ export default defineConfig({
   </Tab>
   <Tab label="Rspack">
 
-```ts title="rspack.config.ts (Producer)"
+```ts title="rspack.config.ts"
 import { ModuleFederationPlugin } from '@module-federation/enhanced/rspack';
 
 export default {
@@ -133,6 +100,7 @@ export default {
       exposes: {
         './App': './src/export-app.tsx',
       },
+      // Remove bridge: { enableBridgeRouter: true }
       manifest: {
         collectBridgeMetadata: true,
       },
@@ -148,7 +116,7 @@ export default {
   </Tab>
   <Tab label="Webpack">
 
-```js title="webpack.config.js (Producer)"
+```js title="webpack.config.js"
 const { ModuleFederationPlugin } = require('@module-federation/enhanced/webpack');
 
 module.exports = {
@@ -158,6 +126,7 @@ module.exports = {
       exposes: {
         './App': './src/export-app.tsx',
       },
+      // Remove bridge: { enableBridgeRouter: true }
       manifest: {
         collectBridgeMetadata: true,
       },
@@ -173,7 +142,7 @@ module.exports = {
   </Tab>
   <Tab label="Vite">
 
-```ts title="vite.config.ts (Producer)"
+```ts title="vite.config.ts"
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import { federation } from '@module-federation/vite';
@@ -198,14 +167,15 @@ export default defineConfig({
   </Tab>
 </Tabs>
 
-### Wire Producer Routing Explicitly
+### Explicit Producer Router Wiring
 
-Without build-time `react-router-dom` aliasing, a bare `<BrowserRouter>` inside your producer **will no longer receive `basename` automatically or switch to an in-memory router when `memoryRoute` is passed**.
+If your exposed module does not use a router, swapping the `createBridgeComponent` import path is sufficient.
 
-Read `useBridgeRouter()` in the producer root component to forward `routerBasename`, branch to `<MemoryRouter>` when `normalizedMemoryRoute` is present, and mount `<BridgeRouterSync>` (React Router) or `connectBridgeRouter` (TanStack Router):
+If your sub-application uses a router, a bare `<BrowserRouter>` will no longer receive `basename` automatically or switch to an in-memory router. Read `useBridgeRouter()` in the producer root component to forward `routerBasename` and `normalizedMemoryRoute`, then mount `<BridgeRouterSync>` (React Router) or call `connectBridgeRouter` (TanStack Router).
 
-```tsx
-// Before: relied on build-time react-router-dom alias magic (merely swapping the import breaks sub-route basenames)
+Before:
+
+```tsx title="src/export-app.tsx"
 import { BrowserRouter } from 'react-router-dom';
 import { createBridgeComponent } from '@module-federation/bridge-react/v18';
 
@@ -218,8 +188,9 @@ export default createBridgeComponent({
 });
 ```
 
-```tsx
-// After: explicit runtime wiring via useBridgeRouter and BridgeRouterSync
+After:
+
+```tsx title="src/export-app.tsx"
 import {
   BrowserRouter,
   MemoryRouter,
@@ -241,7 +212,6 @@ function HostNavigationSync() {
 function ShopRoot() {
   const bridge = useBridgeRouter();
 
-  // Switch to an isolated MemoryRouter without double-stacking basenames when memoryRoute is active
   if (bridge?.normalizedMemoryRoute) {
     return (
       <MemoryRouter
@@ -262,34 +232,44 @@ function ShopRoot() {
   );
 }
 
-export default createBridgeComponent({ rootComponent: ShopRoot });
+export default createBridgeComponent({
+  rootComponent: ShopRoot,
+});
 ```
 
-### Provide Host Routing Context and Fallback
+For TanStack Router producer setup, see [Export Component & App](/guide/bridge/react/export-app.html#export-a-routed-application).
 
-On the consumer side, account for two behavioral differences:
+## Consumer Changes
 
-1. **No implicit `useLocation` inside `createReactRemote`**: Because `@module-federation/react` does not bundle `react-router-dom`, rendering `<RemoteShop />` inside a bare React Router host's `<Route path="/shop/*" />` requires wrapping it in `<BridgeRouterProvider value={{ location, navigate, splat: params['*'] }}>` for automatic `basename` inference and SPA transitions—or passing `basename: '/shop'` directly to `createReactRemote` (which activates the built-in zero-dependency `createBrowserNavigation()` History adapter).
-2. **Updated `createRemoteAppComponent` options**: `loader` becomes `remote`, `export` becomes `exportName`, `loading` is an optional `ReactNode`, and `fallback` changes from a React component to a `({ error, retry }) => ReactNode` render callback:
+### Replace createRemoteAppComponent with createReactRemote
 
-```tsx
-// Before: legacy createRemoteAppComponent
+`createRemoteAppComponent` and `createRemoteComponent` have been removed and replaced by `createReactRemote` (or the declarative `<ReactRemote>` component). Key option changes:
+
+- `loader` is renamed to `remote` and can also be passed as the first positional argument.
+- `export` is renamed to `exportName`.
+- `loading` is now an optional `ReactNode`.
+- `fallback` changes from a React component prop to a render function receiving `{ error, retry }`, allowing direct retry handling.
+
+Before:
+
+```tsx title="src/remotes/ShopApp.tsx"
 import { createRemoteAppComponent } from '@module-federation/bridge-react';
 import { loadRemote } from '@module-federation/enhanced/runtime';
 
-const RemoteShop = createRemoteAppComponent({
+export const RemoteShop = createRemoteAppComponent({
   loader: () => loadRemote('shop/App'),
   loading: <div>Loading...</div>,
   fallback: ({ error }) => <div>Failed: {error?.message}</div>,
 });
 ```
 
-```tsx
-// After: unified createReactRemote with shorthand loader and retry callback
+After:
+
+```tsx title="src/remotes/ShopApp.tsx"
 import { createReactRemote } from '@module-federation/react';
 import { loadRemote } from '@module-federation/enhanced/runtime';
 
-const RemoteShop = createReactRemote(() => loadRemote('shop/App'), {
+export const RemoteShop = createReactRemote(() => loadRemote('shop/App'), {
   loading: <div>Loading...</div>,
   fallback: ({ error, retry }) => (
     <div>
@@ -300,139 +280,34 @@ const RemoteShop = createReactRemote(() => loadRemote('shop/App'), {
 });
 ```
 
-### Opt Into Service Apps with the Pure-Memory Plugin
+### Explicit Consumer Router Context
 
-The default `@module-federation/react` entry contains **0 B** of Service App code and emits **0** extra async chunks when Service Apps are unused. When a host consumes Service Apps, import the synchronous `serviceApp()` plugin from `@module-federation/react/service` (statically bundled with zero extra async chunks, zero network waterfalls, and no `globalThis` capability registry):
+Because `@module-federation/react` does not bundle `react-router-dom`, rendering a remote app inside `<Route path="/shop/*" />` no longer reads `useLocation` implicitly.
 
-```tsx
-import { loadRemote } from '@module-federation/enhanced/runtime';
-import { createReactRemote, createReactRemoteFactory } from '@module-federation/react';
-import { serviceApp } from '@module-federation/react/service';
-
-// 1. Component-scoped closure: App.prefetch() and <WeatherApp /> share a lazy consume-once cache
-const WeatherApp = createReactRemote(() => loadRemote('weather/App'), {
-  id: 'weather/App',
-  basename: '/weather',
-  plugins: [serviceApp({ ingressPath: '/_modern/mf/service' })],
-});
-
-// Start streaming Service SSR before route navigation or hover
-WeatherApp.prefetch({ props: { city: 'Tokyo' } });
-
-// 2. Factory-scoped closure: share plugins and prefetch cache across remotes
-const mf = createReactRemoteFactory({
-  plugins: [serviceApp({ ingressPath: '/_modern/mf/service' })],
-});
-
-mf.prefetch({ id: 'orders/App', basename: '/orders' });
-```
-
-If your host already registers `@module-federation/react/service/plugin` on the MF runtime instance (for example when Modern.js injects it for apps that explicitly enable Service configuration), the plugin attaches the Service adapter onto a non-enumerable slot on `FederationHost` during `init({ origin })`, so individual `createReactRemote` calls automatically pick it up without repeating `plugins: [serviceApp()]`.
-
-## Complete Examples by Stack
-
-### Bare React and React Router
-
-For applications built directly on Rsbuild, Rspack, Webpack, or Vite with React Router v6 / v7. Wrapping the host route with `<BridgeRouterProvider>` infers `basename="/shop"` from the wildcard `splat` parameter and keeps host and remote routers synchronized in both directions without full-page reloads:
+Wire the host router explicitly based on your routing setup:
 
 <Tabs>
-  <Tab label="Producer (Export Sub-App)">
+  <Tab label="React Router">
 
-```tsx title="shop/src/export-app.tsx"
+Wrap the remote inside `<BridgeRouterProvider>` with `location`, `navigate`, and the wildcard `params['*']` to infer `basename` and synchronize navigation in both directions:
+
+```tsx title="src/App.tsx"
 import {
   BrowserRouter,
-  Link,
-  MemoryRouter,
-  Route,
-  Routes,
-  useLocation,
-  useNavigate,
-} from 'react-router-dom';
-import {
-  BridgeRouterSync,
-  createBridgeComponent,
-  useBridgeNavigationSync,
-  useBridgeRouter,
-} from '@module-federation/react';
-
-function ShopContent() {
-  const location = useLocation();
-  const navigate = useNavigate();
-  // Use navigateHost to jump out of the sub-app's basename to another host route
-  const { navigateHost } = useBridgeNavigationSync({ location, navigate });
-
-  return (
-    <div>
-      <BridgeRouterSync location={location} navigate={navigate} />
-      <nav>
-        <Link to="/">Catalog</Link>
-        <Link to="/orders/42">Order 42</Link>
-        <button onClick={() => navigateHost('/account')}>Host Account</button>
-      </nav>
-      <Routes>
-        <Route path="/" element={<div>Catalog</div>} />
-        <Route path="/orders/:id" element={<div>Order Detail</div>} />
-      </Routes>
-    </div>
-  );
-}
-
-function ShopApp() {
-  const bridge = useBridgeRouter();
-
-  if (bridge?.normalizedMemoryRoute) {
-    return (
-      <MemoryRouter
-        basename={bridge.routerBasename}
-        initialEntries={bridge.normalizedMemoryRoute.initialEntries}
-        initialIndex={bridge.normalizedMemoryRoute.initialIndex}
-      >
-        <ShopContent />
-      </MemoryRouter>
-    );
-  }
-
-  return (
-    <BrowserRouter basename={bridge?.routerBasename}>
-      <ShopContent />
-    </BrowserRouter>
-  );
-}
-
-export default createBridgeComponent({
-  rootComponent: ShopApp,
-});
-```
-
-  </Tab>
-  <Tab label="Consumer (Host Bidirectional Sync)">
-
-```tsx title="host/src/App.tsx"
-import {
-  BrowserRouter,
-  Link,
   Route,
   Routes,
   useLocation,
   useNavigate,
   useParams,
 } from 'react-router-dom';
-import { loadRemote } from '@module-federation/enhanced/runtime';
-import {
-  BridgeRouterProvider,
-  createReactRemote,
-} from '@module-federation/react';
+import { BridgeRouterProvider } from '@module-federation/react';
+import { RemoteShop } from './remotes/ShopApp';
 
-const RemoteShop = createReactRemote(() => loadRemote('shop/App'), {
-  loading: <div>Loading shop...</div>,
-});
-
-function ShopMountRoute() {
+function ShopRoute() {
   const location = useLocation();
   const navigate = useNavigate();
   const params = useParams();
 
-  // Automatically infers basename="/shop" from pathname + params['*'] and syncs navigation
   return (
     <BridgeRouterProvider value={{ location, navigate, splat: params['*'] }}>
       <RemoteShop />
@@ -440,17 +315,11 @@ function ShopMountRoute() {
   );
 }
 
-export function HostApp() {
+export function App() {
   return (
     <BrowserRouter>
-      <nav>
-        <Link to="/">Home</Link>
-        <Link to="/shop/orders/42">Order 42</Link>
-      </nav>
       <Routes>
-        <Route path="/" element={<div>Host Home</div>} />
-        <Route path="/account" element={<div>Host Account</div>} />
-        <Route path="/shop/*" element={<ShopMountRoute />} />
+        <Route path="/shop/*" element={<ShopRoute />} />
       </Routes>
     </BrowserRouter>
   );
@@ -458,144 +327,29 @@ export function HostApp() {
 ```
 
   </Tab>
-  <Tab label="Consumer (Minimal Browser History Mode)">
+  <Tab label="Browser History / No Router">
 
-```tsx title="host/src/MinimalHost.tsx"
-import { loadRemote } from '@module-federation/enhanced/runtime';
+When the host does not use a routing library, pass `basename` directly to `createReactRemote` to activate built-in browser History synchronization:
+
+```tsx title="src/remotes/ShopApp.tsx"
 import { createReactRemote } from '@module-federation/react';
+import { loadRemote } from '@module-federation/enhanced/runtime';
 
-// Without a host router library, passing basename enables built-in createBrowserNavigation()
 export const RemoteShop = createReactRemote(() => loadRemote('shop/App'), {
   basename: '/shop',
-  loading: <div>Loading shop...</div>,
-});
-```
-
-  </Tab>
-</Tabs>
-
-### Modern.js Applications
-
-Modern.js builds directly on `@module-federation/react` (`createReactRemoteFactory`, Streaming SSR, and Service Apps) out of the box. Application code **does not need manual `<BridgeRouterProvider>` or `<BridgeRouterSync>` boilerplate**—import directly from `@modern-js/runtime/mf` for automatic wildcard `basename` inference, bidirectional route sync, and progressive Streaming SSR:
-
-<Tabs>
-  <Tab label="Producer (Modern.js Export)">
-
-```tsx title="remote/src/export-App.tsx"
-import '@modern-js/runtime/registry/index';
-import { createRoot } from '@modern-js/runtime/react';
-import { createModernBridgeComponent } from '@modern-js/runtime/mf';
-
-const ModernRoot = createRoot();
-
-export default createModernBridgeComponent({
-  rootComponent: ModernRoot,
-});
-```
-
-  </Tab>
-  <Tab label="Consumer (Modern.js Host)">
-
-```tsx title="host/src/routes/shop/$.tsx"
-import { loadRemote } from '@module-federation/enhanced/runtime';
-import { createReactRemote } from '@modern-js/runtime/mf';
-
-// Inside wildcard route routes/shop/$.tsx, basename="/shop" and router sync are wired automatically
-const RemoteShop = createReactRemote(() => loadRemote('shop/App'), {
   loading: <div>Loading...</div>,
-  fallback: ({ error, retry }) => (
-    <div>
-      <p>{error.message}</p>
-      <button onClick={retry}>Retry</button>
-    </div>
-  ),
-});
-
-export default function ShopPage() {
-  return <RemoteShop />;
-}
-```
-
-  </Tab>
-</Tabs>
-
-For full framework configuration and Service App setup, see the [Modern.js Module Federation Guide](https://modernjs.dev/guides/advanced-features/module-federation/introduce.html). If you maintain your own custom meta-framework and want to provide a similar zero-boilerplate wrapper, see the [Meta-Framework Adapter Guide](/guide/bridge/react/framework-adapter/overview.html).
-
-### TanStack Router Applications
-
-`@module-federation/react` natively adapts TanStack Router instances on both sides. Pass `useRouter()` and the wildcard `_splat` parameter to `<BridgeRouterProvider>` in the host, and bind the producer's `router` instance with `connectBridgeRouter`:
-
-<Tabs>
-  <Tab label="Producer (TanStack Router Sub-App)">
-
-```tsx title="shop/src/export-app.tsx"
-import { useEffect, useMemo } from 'react';
-import {
-  createMemoryHistory,
-  createRouter,
-  RouterProvider,
-} from '@tanstack/react-router';
-import {
-  connectBridgeRouter,
-  createBridgeComponent,
-  useBridgeRouter,
-} from '@module-federation/react';
-import { routeTree } from './routeTree.gen';
-
-function TanStackShopApp() {
-  const bridge = useBridgeRouter();
-  const memoryRoute = bridge?.normalizedMemoryRoute;
-
-  const router = useMemo(() => {
-    const history = memoryRoute
-      ? createMemoryHistory({
-          initialEntries: memoryRoute.initialEntries.map((entry) =>
-            typeof entry === 'string'
-              ? entry
-              : `${entry.pathname ?? '/'}${entry.search ?? ''}${entry.hash ?? ''}`,
-          ),
-          initialIndex: memoryRoute.initialIndex,
-        })
-      : undefined;
-
-    return createRouter({
-      routeTree,
-      basepath: bridge?.routerBasename,
-      ...(history ? { history } : {}),
-    });
-  }, [bridge?.routerBasename, memoryRoute]);
-
-  useEffect(() => {
-    if (!bridge?.navigation) return;
-    const connection = connectBridgeRouter(router, {
-      navigation: bridge.navigation,
-      basename: bridge.routerBasename,
-    });
-    return () => connection.dispose();
-  }, [router, bridge?.navigation, bridge?.routerBasename]);
-
-  return <RouterProvider router={router} />;
-}
-
-export default createBridgeComponent({
-  rootComponent: TanStackShopApp,
 });
 ```
 
   </Tab>
-  <Tab label="Consumer (TanStack Router Host)">
+  <Tab label="TanStack Router">
 
-```tsx title="host/src/routes/shop.$.tsx"
+Pass `useRouter()` and the wildcard `_splat` parameter to infer the mount prefix and synchronize routes:
+
+```tsx title="src/routes/shop.$.tsx"
 import { createFileRoute, useParams, useRouter } from '@tanstack/react-router';
-import { loadRemote } from '@module-federation/enhanced/runtime';
-import {
-  BridgeRouterProvider,
-  createReactRemote,
-} from '@module-federation/react';
-
-const RemoteShop = createReactRemote(() => loadRemote('shop/App'), {
-  loading: <div>Loading shop...</div>,
-});
+import { BridgeRouterProvider } from '@module-federation/react';
+import { RemoteShop } from '../remotes/ShopApp';
 
 export const Route = createFileRoute('/shop/$')({
   component: ShopSplatRoute,
@@ -615,3 +369,93 @@ function ShopSplatRoute() {
 
   </Tab>
 </Tabs>
+
+### Memory Route Configuration
+
+Existing `memoryRoute={{ entryPath: '/detail' }}` usage remains supported. You can now also pass `initialEntries`, `initialIndex`, and `initialState` to initialize a full in-memory history stack. See [Load Module & Routing](/guide/bridge/react/load-app.html#isolated-memory-routing) for details.
+
+## Lazy Components and Data Fetching
+
+### Remove createLazyComponent and lazyLoadComponentPlugin
+
+`createLazyComponent` and the `lazyLoadComponentPlugin` runtime plugin have been removed. Use `createReactRemote` or `<ReactRemote>` directly to load plain remote React components without registering any plugin.
+
+Plain React components render inline inside the host React tree with zero wrapper DOM, shared host Context, and no routing listeners. Replace `noSSR: true` with `ssr: false` (`noSSR` remains as a compatibility alias).
+
+Before:
+
+```tsx title="src/Card.tsx"
+import { getInstance, loadRemote } from '@module-federation/enhanced/runtime';
+import { lazyLoadComponentPlugin } from '@module-federation/bridge-react/data-fetch';
+
+const instance = getInstance();
+instance.registerPlugins([lazyLoadComponentPlugin()]);
+
+export const RemoteCard = instance.createLazyComponent({
+  loader: () => loadRemote('shop/Card'),
+  export: 'PriceCard',
+  noSSR: true,
+  loading: <div>Loading...</div>,
+  fallback: ({ error }) => <div>{error.message}</div>,
+});
+```
+
+After:
+
+```tsx title="src/Card.tsx"
+import { loadRemote } from '@module-federation/enhanced/runtime';
+import { createReactRemote } from '@module-federation/react';
+
+export const RemoteCard = createReactRemote(() => loadRemote('shop/Card'), {
+  id: 'shop/Card',
+  exportName: 'PriceCard',
+  ssr: false,
+  loading: <div>Loading...</div>,
+  fallback: ({ error, retry }) => (
+    <div>
+      <p>{error.message}</p>
+      <button onClick={retry}>Retry</button>
+    </div>
+  ),
+});
+```
+
+### Replace Legacy Data Fetching and Cache APIs
+
+Legacy data-fetching and global cache surfaces have been removed from `@module-federation/react`:
+
+- Subpaths: `/data-fetch`, `/data-fetch-utils`, `/data-fetch-server-middleware`, `/lazy-utils`, and `/size-limited-cache`.
+- Exports: `autoFetchDataPlugin`, `cache`, `configureCache`, `CacheSize`, `CacheTime`, `generateKey`, `revalidateTag`, `clearStore`, `callDataFetch`, `collectSSRAssets`, `setSSREnv`, and `ERROR_TYPE`.
+
+Migrate to the React-free data loading and prefetching entrypoints:
+
+- **Producer**: Import `defineDataLoader` from `@module-federation/react/data-loader` and export `fetchData` in `.data.client.ts` or `.data.ts`.
+- **Consumer**: Call `RemoteCard.prefetch(...)`, or import `prefetch` and `prefetchPlugin` from `@module-federation/react/prefetch`.
+
+See [Data Loading & Prefetch](/guide/bridge/react/prefetch.html) for full usage.
+
+## Other Changes
+
+### Runtime Plugin Subpath
+
+The Bridge runtime plugin subpath has moved from `@module-federation/bridge-react/plugin` to `@module-federation/react/plugin`, keeping the same default export:
+
+```diff
+- import bridgePlugin from '@module-federation/bridge-react/plugin';
++ import bridgePlugin from '@module-federation/react/plugin';
+```
+
+### Remove Router Proxy Subpaths
+
+The `/router`, `/router-v5`, `/router-v6`, and `/router-v7` subpaths have been removed. Migrate React Router v6 / v7 applications to the explicit routing primitives above. React Router v5 applications should remain on `@module-federation/bridge-react`.
+
+### Remove /base Subpath
+
+Because the `@module-federation/react` root entry is already router-agnostic, the `/base` subpath has been removed. Update imports from `@module-federation/bridge-react/base` to `@module-federation/react`.
+
+## Next Steps
+
+- [Export Component & App](/guide/bridge/react/export-app.html)
+- [Load Module & Routing](/guide/bridge/react/load-app.html)
+- [Data Loading & Prefetch](/guide/bridge/react/prefetch.html)
+- [API](/guide/bridge/react/api.html)

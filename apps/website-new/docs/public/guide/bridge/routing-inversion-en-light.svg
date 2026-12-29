@@ -1,0 +1,85 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1084" height="348" viewBox="0 0 1084 348">
+  <style>
+    text { font-family: -apple-system, BlinkMacSystemFont, "Inter", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif; }
+    .mono { font-family: "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace; }
+  </style>
+  <defs>
+    <pattern id="rinv-en-light-grid" width="16" height="16" patternUnits="userSpaceOnUse">
+      <circle cx="1" cy="1" r="0.8" fill="#e4e4e7" />
+    </pattern>
+    <marker id="rinv-en-light-arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 8 5 L 0 8.5 z" fill="#71717a" />
+    </marker>
+    <marker id="rinv-en-light-arrow-blue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 8 5 L 0 8.5 z" fill="#2563eb" />
+    </marker>
+  </defs>
+  <rect x="0" y="0" width="1084" height="348" rx="10" fill="#fafafa" stroke="#e4e4e7" stroke-width="1" />
+  <rect x="1" y="1" width="1082" height="346" rx="9" fill="url(#rinv-en-light-grid)" />
+
+  <text x="32" y="38" font-size="14" font-weight="600" fill="#18181b">Inversion of Control for Host–Remote Routing</text>
+  <text x="32" y="58" font-size="12" fill="#71717a">Zero build-time router aliasing: host provides context, producer reads useBridgeRouter and syncs on demand</text>
+
+  <!-- Host Box -->
+  <rect x="32" y="76" width="336" height="246" rx="8" fill="#ffffff" stroke="#a1a1aa" stroke-width="1.25" stroke-dasharray="5 4" />
+  <text x="50" y="100" font-size="12.5" font-weight="600" fill="#18181b">Host App (Consumer)</text>
+
+  <rect x="50" y="114" width="300" height="36" rx="6" fill="#f4f4f5" stroke="#d4d4d8" stroke-width="1" />
+  <text x="200" y="136" text-anchor="middle" class="mono" font-size="11.5" fill="#18181b">React Router / TanStack / Browser History</text>
+
+  <line x1="200" y1="150" x2="200" y2="170" stroke="#71717a" stroke-width="1.2" marker-end="url(#rinv-en-light-arrow)" />
+
+  <rect x="50" y="174" width="300" height="54" rx="6" fill="#eff6ff" stroke="#2563eb" stroke-width="1.3" />
+  <text x="200" y="196" text-anchor="middle" class="mono" font-size="12" font-weight="600" fill="#1d4ed8">&lt;BridgeRouterProvider /&gt;</text>
+  <text x="200" y="216" text-anchor="middle" font-size="10.5" fill="#52525b">Accepts hooks, router instance, or splat for basename</text>
+
+  <line x1="200" y1="228" x2="200" y2="248" stroke="#71717a" stroke-width="1.2" marker-end="url(#rinv-en-light-arrow)" />
+
+  <rect x="50" y="252" width="300" height="52" rx="6" fill="#ffffff" stroke="#18181b" stroke-width="1.25" />
+  <text x="200" y="274" text-anchor="middle" class="mono" font-size="12" font-weight="600" fill="#18181b">createReactRemote / &lt;ReactRemote /&gt;</text>
+  <text x="200" y="293" text-anchor="middle" font-size="10.5" fill="#71717a">Forwards basename &amp; navigation to remote</text>
+
+  <!-- Center Bus -->
+  <rect x="434" y="148" width="216" height="104" rx="8" fill="#eff6ff" stroke="#2563eb" stroke-width="1.4" />
+  <text x="542" y="176" text-anchor="middle" class="mono" font-size="12.5" font-weight="600" fill="#1d4ed8">BridgeNavigation</text>
+  <line x1="454" y1="188" x2="630" y2="188" stroke="#bfdbfe" stroke-width="1" />
+  <text x="542" y="210" text-anchor="middle" class="mono" font-size="10.5" fill="#18181b">getLocation() · subscribe()</text>
+  <text x="542" y="232" text-anchor="middle" class="mono" font-size="10.5" fill="#18181b">navigate(to, { replace })</text>
+
+  <!-- Bidirectional arrows -->
+  <line x1="368" y1="180" x2="428" y2="180" stroke="#2563eb" stroke-width="1.5" marker-end="url(#rinv-en-light-arrow-blue)" />
+  <line x1="650" y1="180" x2="710" y2="180" stroke="#2563eb" stroke-width="1.5" marker-end="url(#rinv-en-light-arrow-blue)" />
+  <rect x="444" y="114" width="196" height="22" rx="4" fill="#fafafa" fill-opacity="0.95" />
+  <text x="542" y="129" text-anchor="middle" font-size="11" font-weight="500" fill="#1d4ed8">→ basename &amp; host URL updates</text>
+
+  <line x1="716" y1="222" x2="656" y2="222" stroke="#71717a" stroke-width="1.4" marker-end="url(#rinv-en-light-arrow)" />
+  <line x1="434" y1="222" x2="374" y2="222" stroke="#71717a" stroke-width="1.4" marker-end="url(#rinv-en-light-arrow)" />
+  <rect x="440" y="264" width="204" height="22" rx="4" fill="#fafafa" fill-opacity="0.95" />
+  <text x="542" y="279" text-anchor="middle" font-size="11" fill="#52525b">← Sub-route sync / navigateHost()</text>
+
+  <!-- Remote Box -->
+  <rect x="716" y="76" width="336" height="246" rx="8" fill="#ffffff" stroke="#2563eb" stroke-width="1.35" stroke-dasharray="5 4" />
+  <text x="734" y="100" font-size="12.5" font-weight="600" fill="#1d4ed8">Remote App (Producer)</text>
+
+  <rect x="734" y="114" width="300" height="36" rx="6" fill="#ffffff" stroke="#18181b" stroke-width="1.25" />
+  <text x="884" y="136" text-anchor="middle" class="mono" font-size="12" font-weight="600" fill="#18181b">createBridgeComponent</text>
+
+  <line x1="884" y1="150" x2="884" y2="170" stroke="#71717a" stroke-width="1.2" marker-end="url(#rinv-en-light-arrow)" />
+
+  <rect x="734" y="174" width="300" height="54" rx="6" fill="#eff6ff" stroke="#2563eb" stroke-width="1.3" />
+  <text x="884" y="196" text-anchor="middle" class="mono" font-size="12" font-weight="600" fill="#1d4ed8">useBridgeRouter()</text>
+  <text x="884" y="216" text-anchor="middle" class="mono" font-size="10" fill="#52525b">routerBasename · navigation · memoryRoute</text>
+
+  <path d="M 884 228 L 884 240 M 806 240 L 962 240" stroke="#71717a" stroke-width="1.2" fill="none" />
+  <line x1="806" y1="240" x2="806" y2="250" stroke="#71717a" stroke-width="1.2" marker-end="url(#rinv-en-light-arrow)" />
+  <line x1="962" y1="240" x2="962" y2="250" stroke="#71717a" stroke-width="1.2" marker-end="url(#rinv-en-light-arrow)" />
+
+  <rect x="734" y="254" width="144" height="50" rx="6" fill="#f4f4f5" stroke="#d4d4d8" stroke-width="1" />
+  <text x="806" y="275" text-anchor="middle" class="mono" font-size="10.5" font-weight="600" fill="#18181b">&lt;BridgeRouterSync /&gt;</text>
+  <text x="806" y="294" text-anchor="middle" font-size="10" fill="#71717a">React Router hooks sync</text>
+
+  <rect x="890" y="254" width="144" height="50" rx="6" fill="#f4f4f5" stroke="#d4d4d8" stroke-width="1" />
+  <text x="962" y="275" text-anchor="middle" class="mono" font-size="10.5" font-weight="600" fill="#18181b">connectBridgeRouter</text>
+  <text x="962" y="294" text-anchor="middle" font-size="10" fill="#71717a">Data / TanStack instance sync</text>
+
+</svg>

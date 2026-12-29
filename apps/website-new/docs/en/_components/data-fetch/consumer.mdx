@@ -1,8 +1,10 @@
-::: info Note
-Currently, only [Modern.js](/integrations/framework/modernjs/index.html) supports data fetching in SSR environments.
+:::info Note
+
+Currently, only [Modern.js](/integrations/framework/modernjs.html) supports data fetching in SSR environments.
+
 :::
 
-In the consumer, we need to use the [createLazyComponent](/guide/bridge/react/load-component.html#what-is-createlazycomponent) API to load the remote component and fetch its data.
+In the consumer, load remote components and prefetch data with [Data Loading & Prefetch](/guide/bridge/react/prefetch.html) (or legacy `createLazyComponent` in `@module-federation/bridge-react`):
 
 ```tsx
 import { getInstance } from '@module-federation/enhanced/runtime';

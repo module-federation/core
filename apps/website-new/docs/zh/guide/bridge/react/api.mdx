@@ -2,84 +2,73 @@ import Collapse from '@components/Collapse';
 
 # API
 
-本页收录 `@module-federation/bridge-react` 的核心导出。日常接入步骤请查阅 [导出组件与应用](/guide/bridge/react/export-app.html) 与 [加载模块与路由](/guide/bridge/react/load-app.html)。
+> 本页收录 `@module-federation/react` 的全部公开接口（Node.js `>= 20.19.0`，React / React DOM `^18.0.0 || ^19.0.0`）。如需查阅存量 `@module-federation/bridge-react` 的兼容接口与迁移对照，请参见 [从 bridge-react 迁移](/guide/bridge/react/migration.html)。
 
 ## 生产者
 
 ### createBridgeComponent
 
-将一个 React 组件或完整应用包装为 Bridge 模块，供消费者在独立 DOM 容器中挂载和销毁。
-
 ```ts
-createBridgeComponent<T = any>(options: ProviderFnParams<T>): BridgeProvider<T>
+createBridgeComponent<T = Record<string, unknown>>(options: ProviderFnParams<T>): BridgeProvider<T>
 ```
 
-按生产者使用的 React 版本选择导入入口：React 19 用 `@module-federation/bridge-react/v19`，React 18 用 `/v18`，React 16 / 17 用根入口 `@module-federation/bridge-react`，Node SSR 端用 `/server`。
+从 `@module-federation/react`（浏览器）或 `@module-federation/react/server`（Node / Edge 服务端）导入。
 
 **参数**
 
-| 参数 | 类型 | 必填 | 说明 |
+| 参数 | 类型 | 必填 / 默认值 | 说明 |
 | :--- | :--- | :--- | :--- |
-| `rootComponent` | `React.ComponentType<T>` | 是 | 要挂载的根组件或应用入口，业务 Props 类型 `T` 会自动推导至消费端 |
-| `defaultRootOptions` | `CreateRootOptions` | 否 | 透传给 React 18 / 19 `createRoot` 与 `hydrateRoot` 的默认选项（如 `identifierPrefix`、`onRecoverableError`） |
-| `createRoot` | `(container, options?) => Root` | 否 | 自定义 React 18 / 19 根创建函数 |
-| `render` | `(App, container, info) => RootType \| Promise<RootType>` | 否 | 自定义客户端挂载逻辑，返回 Root 供后续更新与卸载复用 |
-| `hydrate` | `(App, container, info) => RootType \| Promise<RootType>` | 否 | 元框架扩展：服务端水合回调，详见 [生命周期与路由连接](/guide/bridge/react/framework-adapter/lifecycle-and-routing.html) |
-| `renderStream` | `(App, info) => Promise<BridgeSSRResult>` | 否 | 元框架扩展：Node 流式 SSR 渲染回调，详见 [接入流式 SSR](/guide/bridge/react/framework-adapter/ssr.html) |
-| `isService` | `boolean` | 否 | 元框架扩展：声明为 Service App，详见 [接入 Service App](/guide/bridge/react/framework-adapter/service-app.html) |
+| `rootComponent` | `React.ComponentType<T>` | 必填 | 待挂载的 React 根组件（单个组件或带路由应用） |
+| `isService` | `boolean` | `false` | 声明该 expose 为 Service App，供构建期静态 Manifest 扫描识别 |
+| `defaultRootOptions` | `CreateRootOptions` | `undefined` | 传给 `createRoot` / `hydrateRoot` 的默认选项（`identifierPrefix`、`onRecoverableError` 等） |
+| `render` | `(App, id?, info?) => RootType \| Promise<RootType>` | 内置 `createRoot` | 自定义客户端渲染回调（元框架适配） |
+| `hydrate` | `(App, container, info) => RootType \| Promise<RootType>` | 内置 `hydrateRoot` | 自定义客户端水合回调（元框架适配） |
+| `renderStream` | `(App, info) => Promise<BridgeSSRResult \| BridgeSSRMessageResult>` | `undefined` | 服务端流式 SSR 渲染回调（元框架适配） |
+| `createRoot` | `(container, options?) => Root` | `react-dom/client` | 自定义 `createRoot` 实现 |
+| `hydrateRoot` | `(container, children, options?) => Root` | `react-dom/client` | 自定义 `hydrateRoot` 实现 |
 
 **返回值**
 
-返回一个 `BridgeProvider<T>` 工厂函数，须作为导出模块的 `export default` 暴露。
+返回一个符合 Bridge 协议的 `BridgeProvider<T>` 工厂函数，实例提供 `render`、`destroy` 及可选的 `hydrate`、`renderStream` 方法，并在类型层面保留业务 `Props` 推导。
 
 <Collapse title="完整类型定义">
 
 ```ts
-interface CreateRootOptions {
+export interface CreateRootOptions {
   identifierPrefix?: string;
-  onRecoverableError?: (error: unknown) => void;
+  onRecoverableError?: (error: unknown, errorInfo: unknown) => void;
   transitionCallbacks?: unknown;
 }
 
-interface RenderParams {
-  moduleName?: string;
-  basename?: string;
-  memoryRoute?: BridgeMemoryRouteOptions;
-  dom: HTMLElement;
-  signal?: AbortSignal;
-  rootOptions?: CreateRootOptions;
-  [key: string]: unknown;
+export interface Root {
+  render(children: React.ReactNode): void;
+  unmount(): void;
 }
 
-interface DestroyParams {
-  moduleName: string;
-  dom: HTMLElement;
-}
-
-interface ProviderFnParams<T> {
-  rootComponent: React.ComponentType<T>;
+export interface ProviderFnParams<T> {
   isService?: boolean;
+  rootComponent: React.ComponentType<T>;
   render?: (
     App: React.ReactElement,
     id?: HTMLElement | string,
     info?: RenderParams & BridgeRendererContext,
   ) => RootType | Promise<RootType>;
+  renderStream?: (
+    App: React.ReactElement,
+    info: BridgeSSRRequest & BridgeRendererContext,
+  ) => Promise<BridgeSSRResult | BridgeSSRMessageResult>;
   hydrate?: (
     App: React.ReactElement,
     container: HTMLElement,
     info: HydrateParams & BridgeRendererContext,
   ) => RootType | Promise<RootType>;
-  renderStream?: (
-    App: React.ReactElement,
-    info: BridgeSSRRequest & BridgeRendererContext,
-  ) => Promise<BridgeSSRResult | BridgeSSRMessageResult>;
-  createRoot?: (
-    container: Element | DocumentFragment,
-    options?: CreateRootOptions,
-  ) => Root;
   hydrateRoot?: (
     container: Element | DocumentFragment,
     children: React.ReactNode,
+    options?: CreateRootOptions,
+  ) => Root;
+  createRoot?: (
+    container: Element | DocumentFragment,
     options?: CreateRootOptions,
   ) => Root;
   defaultRootOptions?: CreateRootOptions;
@@ -92,72 +81,210 @@ interface ProviderFnParams<T> {
 
 ### createReactRemote
 
-创建一个统一的远程 React 组件。运行时根据远程 Manifest 自动选择同树组件渲染或 Bridge 独立容器渲染。
-
 ```ts
-createReactRemote<Props = Record<string, unknown>>(
-  options: CreateReactRemoteOptions,
-): React.ComponentType<Props>
+createReactRemote<Props, Source, Export>(options: CreateReactRemoteOptions<Source, Export>): ReactRemoteBoundComponent<Props>
+createReactRemote<Props, Source, Export>(remote: Source, options?: Omit<CreateReactRemoteOptions<Source, Export>, 'remote'>): ReactRemoteBoundComponent<Props>
 ```
 
-默认从 `@module-federation/bridge-react` 导入（内置 React Router 自动 `basename` 推导）；不需要内置 Router 依赖时可从 `@module-federation/bridge-react/base` 导入。
+从 `@module-federation/react` 导入，统一消费普通 React 组件（内联零容器直出）与 Bridge 模块（独立 React Root 挂载）。
 
 **参数**
 
-| 参数 | 类型 | 默认值 | 说明 |
+| 参数 | 类型 | 必填 / 默认值 | 说明 |
 | :--- | :--- | :--- | :--- |
-| `remote` | `() => unknown` | 必填 | 返回 MF 导出值、模块命名空间或其 Promise 的函数，如 `() => loadRemote('shop/App')` 或 `() => Preloaded` |
-| `loading` | `React.ReactNode` | `null` | 加载期间显示的占位内容 |
-| `fallback` | `(info: { error: Error; retry: () => void }) => React.ReactNode` | `undefined` | 加载或渲染失败时的回退渲染函数；省略时错误上抛给父级 ErrorBoundary |
-| `exportName` | `string` | `'default'` | 普通远程组件的具名导出名（Bridge 模块仅支持默认导出） |
-| `basename` | `string` | 自动推导 | 宿主联动路由时的挂载路径前缀 |
-| `memoryRoute` | `BridgeMemoryRouteOptions` | `undefined` | 启用独立内存路由的配置对象，详见下方 [memoryRoute 选项](#memoryroute-选项) |
-| `noSSR` | `boolean` | `false` | 设为 `true` 时跳过服务端执行，仅在客户端加载渲染 |
-| `ssrFallback` | `'csr' \| 'error' \| 'document'` | `'csr'` | 远程流式 SSR 或 `hydrate()` 失败时的恢复策略：`'csr'`（组件级就地降级 CSR）、`'error'`（交由 `fallback` 或 ErrorBoundary 处理）、`'document'`（整页 `?csr=1` 恢复） |
-| `onSSRFallback` | `(info: ReactRemoteSSRFallbackInfo) => void` | `undefined` | 触发自动就地 CSR 降级时的观测回调，接收 `{ moduleName, error, mode }` |
-| `render` | `'component' \| 'bridge'` | 自动识别 | 显式指定渲染协议，仅用于未带协议元信息的旧版 Bridge 模块 |
-| `instance` | `ModuleFederation \| null` | 默认实例 | 指定使用的 MF Runtime 实例 |
-| `dataFetchParams` | `DataFetchParams` | `undefined` | 透传给普通组件数据获取函数的参数 |
-| `injectLink` | `boolean` | `true` | 普通组件 SSR 时是否自动注入远程样式标签 |
-| `injectScript` | `boolean` | `false` | 普通组件 SSR 时是否自动注入远程脚本标签 |
+| `remote` | `() => unknown` | 必填 | 返回远程模块或其 Promise 的函数（如 `() => loadRemote('shop/App')` 或 `() => PreloadedComp`） |
+| `id` | `string` | `undefined` | 远程模块 ID 提示（如 `'shop/App'`），设置后允许首次加载前直接调用 `App.prefetch()` |
+| `exportName` | `string` | `'default'` | 消费普通组件的具名导出，当远程模块类型不含 `default` 时为必填 |
+| `loading` | `React.ReactNode` | `undefined` | 远程加载期间展示的占位内容 |
+| `fallback` | `(info: { error: Error; retry: () => void }) => React.ReactNode` | `undefined` | 加载、渲染或水合失败时的错误回退渲染函数 |
+| `ssr` | `boolean` | `true` | 设为 `false` 时跳过服务端渲染，仅在浏览器端挂载 |
+| `ssrFallback` | `'csr' \| 'error' \| 'document'` | `'csr'` | 浏览器端远程 SSR 流或水合失败时的恢复策略：就地 CSR 降级、抛给 `fallback` 或触发整页 `?csr=1` 恢复 |
+| `onSSRFallback` | `(info: ReactRemoteSSRFallbackInfo) => void` | `undefined` | 自动触发就地 CSR 降级时的观测回调 |
+| `basename` | `string` | `undefined` | 显式指定宿主联动挂载前缀（覆盖 `<BridgeRouterProvider>` 推导值） |
+| `memoryRoute` | `BridgeMemoryRoute` | `undefined` | 启用不读写浏览器地址栏的独立内存路由 |
+| `navigation` | `BridgeNavigation` | `undefined` | 显式传入宿主双向导航通道 |
+| `router` | `BridgeHostRouterInput \| null` | `undefined` | 单组件级宿主路由绑定，覆盖外层 `<BridgeRouterProvider>` |
+| `plugins` | `readonly ReactRemotePlugin[]` | `undefined` | 作用域限定在当前组件及 `.prefetch()` 的纯内存插件列表（如 `[serviceApp()]`） |
+| `render` | `'component' \| 'bridge'` | 自动检测 | 强制指定渲染协议（用于未生成 `render: 'bridge'` 元信息的远端） |
+| `instance` | `ModuleFederation \| null` | 全局实例 | 指定使用的 Module Federation 运行时实例 |
+| `injectScript` | `boolean` | `true` | 是否自动注入远程依赖脚本 |
+| `injectLink` | `boolean` | `true` | 是否自动注入远程样式表 |
 | `delayLoading` | `number` | `undefined` | 延迟显示 `loading` 的毫秒数 |
-| `navigation` | `BridgeNavigation` | `undefined` | 自定义宿主导航适配器（供元框架双向路由连接使用） |
+| `noSSR` | `boolean` | `undefined` | `ssr: false` 的旧版别名 |
 
 **返回值**
 
-返回一个标准 React 组件，业务 Props 直接平铺写在 JSX 上（如 `<ProductApp id="42" />`）。传入带类型的 `loadRemote<typeof import('...')>` 或静态导入时会自动推导 Props 类型。
-
-### ReactRemote
-
-声明式远程组件，接受与 `createReactRemote` 完全相同的控制选项，并通过单独的 `props` 属性传递业务参数，避免与控制项重名冲突：
-
-```tsx
-<ReactRemote
-  remote={loadProductApp}
-  loading={<div>Loading...</div>}
-  basename="/shop"
-  props={{ id: '42' }}
-/>
-```
-
-使用时请保持 `remote` 函数引用稳定（定义在模块顶层或使用 `useCallback`），避免父组件重渲染时重置加载状态。
-
-### memoryRoute 选项
-
-传入 `memoryRoute` 对象字面量可让远程应用在独立内存历史栈上运行，不修改浏览器 URL：
-
-| 字段 | 类型 | 默认值 | 说明 |
-| :--- | :--- | :--- | :--- |
-| `entryPath` | `string` | `'/'` | 单个初始路径（如 `'/detail/42?tab=specs'`）；未传 `initialEntries` 时生效 |
-| `initialEntries` | `BridgeMemoryRouteEntry[]` | `undefined` | 完整初始历史栈，每项可为路径字符串或 `{ pathname, search, hash, state, key }` |
-| `initialIndex` | `number` | 末尾索引 | `initialEntries` 中当前激活的条目索引 |
-| `initialState` | `unknown` | `undefined` | 配合 `entryPath` 使用的初始 `location.state` |
-| `basename` | `string` | `'/'` | 内存路由内部使用的路径前缀 |
+返回 `ReactRemoteBoundComponent<Props>`——可直接平铺传递业务 `Props` 的 React 组件，并附带静态方法 `Component.prefetch(options?)`（支持 `id`、`instance`、`props`、`url`、`basename`、`memoryRoute`、`dataFetchParams`、`preloadComponentResource`、`ssr`、`noSSR`、`signal`）。
 
 <Collapse title="完整类型定义">
 
 ```ts
-type BridgeMemoryRouteEntry =
+export interface ReactRemoteErrorInfo {
+  error: Error;
+  retry: () => void;
+}
+
+export type SSRFallbackMode = 'csr' | 'error' | 'document';
+
+export interface ReactRemoteSSRFallbackInfo {
+  moduleName: string;
+  error: Error;
+  mode: 'service' | 'bridge';
+}
+
+export interface CreateReactRemoteOptions<
+  Source extends RemoteSource = RemoteSource,
+  Export extends string = string,
+> {
+  remote: Source;
+  id?: string;
+  instance?: ModuleFederation | null;
+  exportName?: Export;
+  render?: 'component' | 'bridge';
+  loading?: React.ReactNode;
+  fallback?: (info: ReactRemoteErrorInfo) => React.ReactNode;
+  ssr?: boolean;
+  noSSR?: boolean;
+  ssrFallback?: SSRFallbackMode;
+  onSSRFallback?: (info: ReactRemoteSSRFallbackInfo) => void;
+  injectScript?: boolean;
+  injectLink?: boolean;
+  delayLoading?: number;
+  basename?: string;
+  memoryRoute?: BridgeMemoryRoute;
+  navigation?: BridgeNavigation;
+  router?: BridgeHostRouterInput | null;
+  plugins?: readonly ReactRemotePlugin[];
+}
+
+export interface ReactRemoteComponentPrefetchOptions<
+  Props = Record<string, unknown>,
+> {
+  id?: string;
+  instance?: ModuleFederation | null;
+  props?: Partial<Props>;
+  url?: string;
+  basename?: string;
+  memoryRoute?: BridgeSSRRequest['memoryRoute'];
+  dataFetchParams?: Record<string, unknown>;
+  preloadComponentResource?: boolean;
+  ssr?: boolean;
+  noSSR?: boolean;
+  signal?: AbortSignal;
+}
+
+export type ReactRemoteBoundComponent<Props = Record<string, unknown>> =
+  React.ComponentType<Props> & {
+    prefetch: (
+      options?: ReactRemoteComponentPrefetchOptions<Props>,
+    ) => Promise<unknown>;
+  };
+```
+
+</Collapse>
+
+### ReactRemote
+
+```ts
+<ReactRemote remote={loader} props={businessProps} {...options} />
+```
+
+`createReactRemote` 的声明式组件形式。接受 `CreateReactRemoteOptions` 全部选项，并将透传给远程模块的业务属性隔离在 `props` 字段中。
+
+**参数**
+
+| 参数 | 类型 | 必填 / 默认值 | 说明 |
+| :--- | :--- | :--- | :--- |
+| `remote` | `() => unknown` | 必填 | 远程加载函数（请保持引用稳定） |
+| `props` | `Props` | 当远程存在必填 Prop 时必填 | 透传给远程组件或应用的业务 Props |
+| 其余选项 | `Omit<CreateReactRemoteOptions, 'remote'>` | 可选 | 与 `createReactRemote` 完全一致 |
+
+**返回值**
+
+渲染 `React.ReactElement | null`。
+
+<Collapse title="完整类型定义">
+
+```ts
+export type ReactRemoteProps<Props extends object = Record<string, unknown>> =
+  CreateReactRemoteOptions &
+    (Record<never, never> extends Props ? { props?: Props } : { props: Props });
+```
+
+</Collapse>
+
+### createReactRemoteFactory
+
+```ts
+createReactRemoteFactory(config: CreateReactRemoteFactoryConfig): ReactRemoteFactoryResult
+```
+
+面向元框架的消费端工厂构造器，从 `@module-federation/react` 导入，用于注入框架专属的路由推导钩子、默认联邦实例与共享纯内存插件。
+
+**参数**
+
+| 参数 | 类型 | 必填 / 默认值 | 说明 |
+| :--- | :--- | :--- | :--- |
+| `useHostRouter` | `(ctx: BridgeHostRouterHookContext) => BridgeHostRouterState \| BridgeHostRouterInput \| null \| undefined` | 可选 | 读取宿主框架路由与运行时上下文的 Hook。不在路由上下文中时返回 `null`，自动回退 `createBrowserNavigation()` |
+| `getInstance` | `() => ModuleFederation \| null \| undefined` | 可选 | 解析框架默认的 Module Federation 运行时实例 |
+| `loadRemoteById` | `(id: string, instance?: ModuleFederation \| null) => Promise<unknown>` | 可选 | 支持工厂版 `<ReactRemote id="shop/App" />` 按 ID 加载 |
+| `defaultInferBasename` | `boolean` | `true` | 是否默认自动推导挂载 `basename` |
+| `plugins` | `readonly ReactRemotePlugin[]` | 可选 | 该工厂创建的所有远程组件与 `prefetch()` 共享的纯内存插件（如 `[serviceApp()]`） |
+| `createReactRemote` / `ReactRemote` | 基础实现 | 内置实现 | 用于多层工厂封装或单测委托 |
+
+**返回值**
+
+返回 `{ createReactRemote, ReactRemote, prefetch }`。工厂版 `createReactRemote` 额外支持 `autoInject?: boolean | { instance?: boolean; router?: boolean; ssr?: boolean }` 控制自动注入开关。
+
+<Collapse title="完整类型定义">
+
+```ts
+export interface CreateReactRemoteFactoryConfig {
+  useHostRouter?: (
+    context: BridgeHostRouterHookContext,
+  ) => BridgeHostRouterState | BridgeHostRouterInput | null | undefined;
+  getInstance?: () => ModuleFederation | null | undefined;
+  loadRemoteById?: (
+    id: string,
+    instance?: ModuleFederation | null,
+  ) => Promise<unknown>;
+  defaultInferBasename?: boolean;
+  plugins?: readonly ReactRemotePlugin[];
+  createReactRemote?: CreateReactRemote;
+  ReactRemote?: ReactRemoteComponent;
+}
+
+export interface ReactRemoteFactoryResult {
+  createReactRemote: FactoryCreateReactRemote;
+  ReactRemote: FactoryReactRemoteComponent;
+  prefetch: (options: FactoryPrefetchOptions) => Promise<unknown>;
+}
+```
+
+</Collapse>
+
+### memoryRoute 选项
+
+传入 `createReactRemote` / `<ReactRemote>` 的 `memoryRoute` 对象支持两种写法：单路径简写 `entryPath` 或完整历史栈 `initialEntries`。
+
+**参数**
+
+| 参数 | 类型 | 必填 / 默认值 | 说明 |
+| :--- | :--- | :--- | :--- |
+| `entryPath` | `string` | 可选 | 单初始路径（如 `'/detail/42?tab=info#top'`），未传 `initialEntries` 时生效 |
+| `initialState` | `unknown` | 可选 | 配合 `entryPath` 附加的初始路由状态 |
+| `initialEntries` | `BridgeMemoryRouteEntry[]` | 可选 | 完整初始历史栈，每项可为路径字符串或 `{ pathname?, search?, hash?, state?, key? }` |
+| `initialIndex` | `number` | 栈尾索引 | 初始激活的历史栈下标 |
+| `basename` | `string` | `'/'` | 内存路由器自身的路径前缀 |
+
+**返回值**
+
+由 `normalizeBridgeMemoryRoute(memoryRoute)` 归一化为 `{ initialEntries, initialIndex, activePath, basename }`。
+
+<Collapse title="完整类型定义">
+
+```ts
+export type BridgeMemoryRouteEntry =
   | string
   | {
       pathname?: string;
@@ -167,7 +294,7 @@ type BridgeMemoryRouteEntry =
       key?: string;
     };
 
-interface BridgeMemoryRouteOptions {
+export interface BridgeMemoryRouteOptions {
   entryPath?: string;
   initialEntries?: BridgeMemoryRouteEntry[];
   initialIndex?: number;
@@ -175,49 +302,713 @@ interface BridgeMemoryRouteOptions {
   basename?: string;
 }
 
-interface ReactRemoteErrorInfo {
-  error: Error;
-  retry: () => void;
-}
-
-interface CreateReactRemoteOptions<Source extends () => unknown = () => unknown> {
-  remote: Source;
-  instance?: ModuleFederation | null;
-  exportName?: string;
-  render?: 'component' | 'bridge';
-  loading?: React.ReactNode;
-  fallback?: (info: ReactRemoteErrorInfo) => React.ReactNode;
-  noSSR?: boolean;
-  dataFetchParams?: DataFetchParams;
-  injectScript?: boolean;
-  injectLink?: boolean;
-  delayLoading?: number;
-  basename?: string;
-  memoryRoute?: BridgeMemoryRouteOptions;
-  navigation?: BridgeNavigation;
+export interface NormalizedBridgeMemoryRoute {
+  initialEntries: BridgeMemoryRouteEntry[];
+  initialIndex: number;
+  activePath: string;
+  basename: string;
 }
 ```
 
 </Collapse>
 
-## 路由与元框架辅助
+## 路由原语
 
-以下 API 从 `@module-federation/bridge-react/base`（服务端亦从 `/server`）导出，供自定义路由或元框架适配器使用，详细接入示例见 [生命周期与路由连接](/guide/bridge/react/framework-adapter/lifecycle-and-routing.html)：
+以下路由原语均同时从 `@module-federation/react` 与 `@module-federation/react/server` 导出，零外部路由库依赖。
 
-| API | 签名 | 作用 |
+### BridgeRouterProvider 与 useHostBridgeRouter
+
+```tsx
+<BridgeRouterProvider value={routerInput}>{children}</BridgeRouterProvider>
+useHostBridgeRouter(): ResolvedHostBridgeRouter | null
+```
+
+**参数**
+
+| 参数 | 类型 | 必填 / 默认值 | 说明 |
+| :--- | :--- | :--- | :--- |
+| `value` | `BridgeHostRouterInput \| null` | 必填 | 宿主路由输入：支持 React Router / TanStack 钩子对象 `{ location, navigate, splat?, basename?, routerBasename? }`、Data Router / TanStack `router` 实例（或 `{ router, splat?, basename? }`），或自定义 `BridgeNavigation` |
+| `children` | `React.ReactNode` | 可选 | 子节点（内部所有 `createReactRemote` / `<ReactRemote>` 自动继承推导出的 `basename` 与 `navigation`） |
+
+**返回值**
+
+`BridgeRouterProvider` 渲染上下文提供器，`useHostBridgeRouter()` 返回当前解析后的 `{ basename?, navigation? }` 或 `null`。
+
+<Collapse title="完整类型定义">
+
+```ts
+export interface ResolvedHostBridgeRouter {
+  basename?: string;
+  navigation?: BridgeNavigation;
+}
+
+export type BridgeHostRouterInput =
+  | BridgeNavigation
+  | BridgeHostDataRouterLike
+  | BridgeHostTanStackRouterLike
+  | BridgeHostRouterHooksInput
+  | BridgeHostRouterInstanceWrapper;
+
+export interface BridgeRouterProviderProps {
+  value: BridgeHostRouterInput | null;
+  children?: React.ReactNode;
+}
+```
+
+</Collapse>
+
+### useBridgeRouter
+
+```ts
+useBridgeRouter(): BridgeRouterContextValue | null
+```
+
+**参数**
+
+无参数。在 `createBridgeComponent` 包装的远程应用内部调用。
+
+**返回值**
+
+返回当前挂载实例的路由上下文（独立运行不在 Bridge 挂载内时返回 `null`），包含：`basename`、`routerBasename`、`memoryRoute`、`normalizedMemoryRoute`、`initialLocation`、`navigation`（`memoryRoute` 模式下为 `undefined`）与 `isSSR`。
+
+<Collapse title="完整类型定义">
+
+```ts
+export interface BridgeRouterContextValue extends ProviderParams {
+  basename: string;
+  routerBasename: string;
+  memoryRoute?: BridgeMemoryRoute;
+  normalizedMemoryRoute?: NormalizedBridgeMemoryRoute;
+  initialLocation: BridgeInitialLocation;
+  navigation?: BridgeNavigation;
+  isSSR: boolean;
+}
+```
+
+</Collapse>
+
+### useBridgeNavigationSync 与 BridgeRouterSync
+
+```ts
+useBridgeNavigationSync(options: UseBridgeNavigationSyncOptions): BridgeNavigationSyncHandle
+<BridgeRouterSync {...options} />
+```
+
+面向声明式路由（如 React Router `<BrowserRouter>`）的双向防循环同步 Hook 与无渲染伴随组件。在 `memoryRoute` 模式、SSR 或无宿主 `navigation` 时自动停用。
+
+**参数**
+
+| 参数 | 类型 | 必填 / 默认值 | 说明 |
+| :--- | :--- | :--- | :--- |
+| `location` | `BridgeLocationLike` | 必填 | 远程路由当前的 location 对象或路径字符串 |
+| `navigate` | `BridgeNavigateFn` | 必填 | 远程路由的导航函数（如 `useNavigate()`） |
+| `locationMode` | `'relative' \| 'full'` | `'relative'` | `location` 是否相对 `basename`（React Router 为 `'relative'`，TanStack 为 `'full'`） |
+| `navigateStyle` | `'positional' \| 'object'` | `'positional'` | `navigate` 调用风格提示 |
+| `basename` | `string` | `useBridgeRouter()?.routerBasename` | 显式覆盖挂载前缀 |
+| `navigation` | `BridgeNavigation` | `useBridgeRouter()?.navigation` | 显式覆盖宿主导航通道 |
+| `disabled` | `boolean` | `false` | 动态禁用同步 |
+
+**返回值**
+
+`useBridgeNavigationSync` 返回 `{ navigateHost, active }`，`<BridgeRouterSync>` 渲染 `null`。
+
+<Collapse title="完整类型定义">
+
+```ts
+export interface UseBridgeNavigationSyncOptions {
+  location: BridgeLocationLike;
+  navigate: BridgeNavigateFn;
+  locationMode?: 'relative' | 'full';
+  navigateStyle?: 'positional' | 'object';
+  basename?: string;
+  navigation?: BridgeNavigation;
+  disabled?: boolean;
+}
+
+export interface BridgeNavigationSyncHandle {
+  navigateHost: (
+    to: string | number,
+    options?: { replace?: boolean },
+  ) => void | Promise<void>;
+  active: boolean;
+}
+```
+
+</Collapse>
+
+### connectBridgeRouter
+
+```ts
+connectBridgeRouter(
+  router: BridgeHostDataRouterLike | BridgeHostTanStackRouterLike | BridgeRouterAdapter,
+  options?: ConnectBridgeRouterOptions,
+): ConnectedBridgeRouter
+```
+
+将命令式路由实例（React Router Data Router、TanStack Router 或自定义 `BridgeRouterAdapter`）连接到宿主 `BridgeNavigation`。
+
+**参数**
+
+| 参数 | 类型 | 必填 / 默认值 | 说明 |
+| :--- | :--- | :--- | :--- |
+| `router` | `BridgeHostDataRouterLike \| BridgeHostTanStackRouterLike \| BridgeRouterAdapter` | 必填 | 生产端路由器实例或自定义底层适配器 |
+| `options.navigation` | `BridgeNavigation` | `undefined` | 宿主导航通道（通常来自 `useBridgeRouter()?.navigation`） |
+| `options.basename` | `string` | 路由自身前缀或 `'/'` | 挂载 `basename` / `basepath` |
+| `options.hashRouter` | `boolean \| (() => boolean)` | `false` | 生产者是否使用 Hash 路由 |
+| `options.onError` | `(error: unknown) => void` | `console.error` | 异步路由同步异常回调 |
+| `options.notifyPeers` | `() => void` | `undefined` | 自定义同屏对等实例通知回调 |
+| `options.window` | `Window` | `window` | 指定源 `Window` 对象 |
+
+**返回值**
+
+返回 `{ setNavigation(next), dispose() }`，供挂载更新时原地重绑导航或卸载时清理订阅。
+
+<Collapse title="完整类型定义">
+
+```ts
+export interface ConnectBridgeRouterOptions {
+  navigation?: BridgeNavigation;
+  basename?: string;
+  hashRouter?: boolean | (() => boolean);
+  onError?: (error: unknown) => void;
+  notifyPeers?: () => void;
+  window?: Window;
+}
+
+export interface ConnectedBridgeRouter {
+  setNavigation: (navigation: BridgeNavigation | undefined) => void;
+  dispose: () => void;
+}
+```
+
+</Collapse>
+
+### 路径与导航辅助函数
+
+```ts
+createBrowserNavigation(options?: CreateBrowserNavigationOptions): BridgeNavigation
+createHostRouterInstanceAdapter(router: BridgeHostDataRouterLike | BridgeHostTanStackRouterLike, options?: { basename?: string; splat?: string }): ResolvedHostBridgeRouter
+normalizeBridgeMemoryRoute(memoryRoute?: BridgeMemoryRouteOptions): NormalizedBridgeMemoryRoute | undefined
+normalizeBasename(value?: string): string
+stripBasename(url: string, basename: string): string | undefined
+joinBasename(url: string, basename?: string): string
+inferBasenameFromSplat(location: BridgeLocationLike, splat?: string): string
+formatBridgeLocation(location: BridgeLocationLike): string
+resolveInitialBridgeLocation(options?: ResolveInitialBridgeLocationOptions): BridgeInitialLocation
+```
+
+**参数与职责**
+
+| 函数 | 参数 | 返回值与用途 |
 | :--- | :--- | :--- |
-| `useBridgeRouter` | `() => ProviderParams \| null` | 在远程组件树内读取宿主传入的 `basename`、`memoryRoute` 与 `navigation` 适配器 |
-| `createBridgeRouterConnector` | `(options: { navigation?: BridgeNavigation; onError?: (err: unknown) => void }) => BridgeRouterConnector` | 创建框架无关的双向路由连接器（`attach` / `setNavigation` / `dispose`） |
-| `normalizeBridgeMemoryRoute` | `(memoryRoute?: BridgeMemoryRouteOptions) => NormalizedBridgeMemoryRoute \| undefined` | 将 `memoryRoute` 规范化为 `{ initialEntries, initialIndex, activePath, basename }`，统一 CSR / SSR / Service App 语义 |
+| `createBrowserNavigation` | `{ window?, hashRouter? }` | 基于原生 `window.history`（或 `location.hash`）创建标准 `BridgeNavigation` |
+| `createHostRouterInstanceAdapter` | `router, { basename?, splat? }` | 将 React Router Data Router 或 TanStack Router 实例转换为 `{ basename, navigation }` |
+| `normalizeBridgeMemoryRoute` | `memoryRoute?` | 跨 CSR / SSR / Service App 统一规范化内存路由配置 |
+| `normalizeBasename` | `value?` | 规范化为无尾斜杠的绝对路径（根路径保留 `'/'`） |
+| `stripBasename` | `url, basename` | 剥离完整前缀，保留 query/hash，不在前缀下时返回 `undefined` |
+| `joinBasename` | `url, basename?` | 将相对路径与规范化后的 `basename` 安全拼接 |
+| `inferBasenameFromSplat` | `location, splat?` | 从当前路径与通配参数（如 `params['*']` / `_splat`）反推挂载 `basename` |
+| `formatBridgeLocation` | `location` | 将字符串或 Router location 对象统一转为 `pathname + search + hash` |
+| `resolveInitialBridgeLocation` | `{ url?, basename?, memoryRoute?, hashRouter? }` | 统一解析 SSR、CSR 或内存路由下的初始逻辑位置 |
 
-## 兼容旧版
+## Service App
 
-`createRemoteAppComponent` 仍保留用于兼容存量 CSR Bridge 项目，新项目请使用 `createReactRemote` / `<ReactRemote>`：
+浏览器、Node 与 Edge 统一从 `@module-federation/react/service` 导入（按 `workerd` / `worker` / `edge-light` / `node` / `browser` 条件自动分流）。若在 Node 进程内显式指定零 `node:*` 的 WinterTC 实现，从 `@module-federation/react/service/edge` 导入。
 
-| 对比项 | `createReactRemote` / `<ReactRemote>` | `createRemoteAppComponent`（旧版） |
+### serviceApp
+
+```ts
+serviceApp(options?: ServiceAppPluginOptions): ReactRemotePlugin
+```
+
+纯内存同步 Service App 插件，传给 `createReactRemote` 或 `createReactRemoteFactory` 的 `plugins`。不污染 `globalThis`，未引入时主入口体积增加 `0 B`。服务端导入时返回同构空操作占位插件。
+
+**参数**
+
+| 参数 | 类型 | 必填 / 默认值 | 说明 |
+| :--- | :--- | :--- | :--- |
+| `ingressPath` | `string \| false` | `undefined` | 同源网关路径前缀（如 `'/_mf/service/'`），使用 `direct: true` 时可省略 |
+| `direct` | `boolean` | `false` | 是否默认允许纯 CSR 浏览器直连生产者端点（需生产者开启 `cors`） |
+| `timeoutMs` | `number` | `30000` | Service SSR 请求默认超时毫秒数 |
+| `ttlMs` | `number` | `15000` | 未认领浏览器端预取流缓存的 TTL 毫秒数 |
+| `credentials` | `RequestCredentials` | `undefined` | 浏览器直连时的 Fetch `credentials` 模式（如 `'include'`） |
+| `headers` | `Record<string, string>` | `undefined` | 附加到浏览器 Service 请求的非机密传输头 |
+| `fetch` | `typeof fetch` | 全局 `fetch` | 自定义浏览器 Fetch 实现 |
+| `services` | `Record<string, BrowserBridgeServicePolicy>` | `undefined` | 按模块 ID 覆盖单服务的浏览器策略 |
+
+**返回值**
+
+返回 `ReactRemotePlugin`，同时提供挂载期流式水合接收与 `.prefetch()` 消费即清预取能力。
+
+<Collapse title="完整类型定义">
+
+```ts
+export interface ServiceAppPluginOptions extends BrowserBridgeServiceOptions {
+  timeoutMs?: number;
+  ttlMs?: number;
+}
+```
+
+</Collapse>
+
+### bridgeServicePlugin
+
+```ts
+// 浏览器端（./service 具名导出，或 ./service/plugin 默认导出）
+bridgeServicePlugin(options?: BrowserBridgeServiceOptions): ModuleFederationRuntimePlugin
+
+// 服务端 Node / Edge（./service、./service/edge 具名导出，或 ./service/plugin 默认导出）
+bridgeServicePlugin(
+  options?: BridgeServices | (() => BridgeServices) | BridgeServicePluginOptions,
+): ModuleFederationRuntimePlugin
+```
+
+注册到 Module Federation 运行时实例上的 Service App 插件。`./service/plugin` 仅提供默认导出（按构建目标条件自动解析浏览器或服务端实现）。
+
+**参数**
+
+| 参数 | 类型 | 必填 / 默认值 | 说明 |
+| :--- | :--- | :--- | :--- |
+| 浏览器 `options` | `BrowserBridgeServiceOptions` | 可选 | 配置 `ingressPath`、`direct`、`credentials`、`headers`、`fetch`、`services` |
+| 服务端 `options` | `BridgeServices \| (() => BridgeServices) \| BridgeServicePluginOptions` | 可选 | 配置服务端私有策略表（支持延迟同步函数）、全局 `fetch` 或按请求动态解析的 `resolveFetch` |
+
+**返回值**
+
+返回 `ModuleFederationRuntimePlugin`。浏览器端会在 `FederationHost` 实例上挂载非枚举能力槽位，无需在每个 `createReactRemote` 上重复配置 `plugins`。
+
+<Collapse title="完整类型定义">
+
+```ts
+export interface BridgeServicePolicy {
+  timeoutMs?: number;
+  direct?: boolean;
+  credentials?: RequestCredentials;
+  headers?: Record<string, string>;
+  forwardHeaders?: string[];
+  allowForwardHeaders?: string[];
+  serviceOrigin?: string;
+  serviceHeaders?: Record<string, string>;
+  fetch?: typeof fetch;
+  resolveFetch?: BridgeServiceFetchResolver;
+}
+
+export interface BridgeServicePluginOptions {
+  services?: BridgeServices | (() => BridgeServices);
+  fetch?: typeof fetch;
+  resolveFetch?: BridgeServiceFetchResolver;
+}
+```
+
+</Collapse>
+
+### createBridgeServiceHandler
+
+```ts
+createBridgeServiceHandler(
+  options: BridgeServiceHandlerOptions,
+): (request: Request, context?: BridgeServiceRequestContext) => Promise<Response>
+```
+
+从 `@module-federation/react/service`（Node / Edge）或 `@module-federation/react/service/edge` 导入，将 Web `Request` 适配为遵循 `module-federation/bridge-ssr/producer/v1` NDJSON 协议的流式 `Response`。
+
+**参数**
+
+| 参数 | 类型 | 必填 / 默认值 | 说明 |
+| :--- | :--- | :--- | :--- |
+| `buildVersion` | `string \| ((requested: string) => string \| Promise<string>)` | 必填 | 当前部署的构建版本标识 |
+| `render` | `(info: BridgeSSRRequest) => Promise<BridgeSSRResult \| BridgeSSRMessageResult>` | 必填 | 调用生产者 `renderStream` 的渲染回调 |
+| `authorize` | `(request: Request) => BridgeServiceAuthorizeOutcome \| Promise<BridgeServiceAuthorizeOutcome>` | 可选 | 每次查询缓存与渲染前执行的鉴权钩子，可返回 `Response` 拒绝或 `{ cacheScope }` 分区缓存 |
+| `validate` | `(info: BridgeSSRRequest, request: Request) => void \| Response \| Promise<void \| Response>` | 可选 | 校验模块名、页面路径与业务约束 |
+| `cors` | `boolean \| string \| string[]` | `false` | 纯静态 CSR 直连模式下的 CORS 策略 |
+| `forwardHeaders` | `readonly string[] \| ((name: string) => boolean)` | 可选 | 允许从外层 HTTP 请求补入 `info.headers` 的白名单头 |
+| `cache` | `BridgeServiceCacheOptions` | 关闭 | 结果缓存配置（开启时 `maxAgeMs` 必填，支持 `maxEntries`、`maxBytes`、`maxEntryBytes`、`runtime`） |
+| `forwardHttpErrors` | `boolean` | `false` | 透明转发层是否在尚未产生流结果前透传上游 HTTP 错误状态码 |
+| `onError` | `(error: Error) => void` | 可选 | 服务端错误观测回调 |
+| `maxFrameBytes` / `maxBufferedBytes` | `number` | 2 MiB / 4 MiB | 单帧体积与队列缓冲上限 |
+
+**返回值**
+
+返回标准 Web `(request: Request, context?) => Promise<Response>` 处理函数。
+
+<Collapse title="完整类型定义">
+
+```ts
+export interface BridgeServiceHandlerOptions {
+  buildVersion: string | ((requested: string) => string | Promise<string>);
+  onError?: (error: Error) => void;
+  authorize?: (
+    request: Request,
+  ) => BridgeServiceAuthorizeOutcome | Promise<BridgeServiceAuthorizeOutcome>;
+  cors?: boolean | string | string[];
+  forwardHeaders?: readonly string[] | ((name: string) => boolean);
+  validate?: (
+    info: BridgeSSRRequest,
+    request: Request,
+  ) => void | Response | Promise<void | Response>;
+  render(
+    info: BridgeSSRRequest,
+  ): Promise<BridgeSSRResult | BridgeSSRMessageResult>;
+  forwardHttpErrors?: boolean;
+  cache?: BridgeServiceCacheOptions;
+  maxFrameBytes?: number;
+  maxBufferedBytes?: number;
+}
+```
+
+</Collapse>
+
+### createBridgeServiceProxyHandler 与 fetchBridgeService
+
+```ts
+createBridgeServiceProxyHandler(options: BridgeServiceProxyOptions): (request: Request) => Promise<Response>
+fetchBridgeService(info: BridgeSSRRequest, options: BridgeServiceFetchOptions): Promise<BridgeSSRMessageResult>
+```
+
+服务端同源网关转发器与底层 Service NDJSON 客户端（从 `@module-federation/react/service` 或 `./service/edge` 服务端导出）。
+
+**参数**
+
+| 函数 | 关键参数 | 说明 |
 | :--- | :--- | :--- |
-| 消费目标 | 统一支持普通组件、Bridge 模块与 Service App | 仅限 Bridge 模块 |
-| 加载入参 | `remote: () => loadRemote(...)` 或 `() => Preloaded` | `loader: () => loadRemote(...)` |
-| 导出名选项 | `exportName` | `export` |
-| `loading` / `fallback` | 可选；`fallback` 为 `({ error, retry }) => ReactNode` | 必填；`fallback` 为 React 组件 |
-| 流式 SSR / Service App | 支持 | 不支持（仅 CSR） |
+| `createBridgeServiceProxyHandler` | `basePath?`、`publicOrigin?`、`trustedOrigins?`、`trustForwardedHeaders?`、`allowForwardHeaders?`、`instance?`、`moduleInfo?`、`remotes?`、`resolveSnapshot?`、`services?`、`serviceOrigin?`、`timeoutMs?`、`fetch?` | 校验浏览器同源请求、依据可信 Snapshot 解析上游并附加服务端 `serviceHeaders` 透传流式响应 |
+| `fetchBridgeService` | `info: BridgeSSRRequest`、`options: { url, timeoutMs?, fetch?, credentials?, headers?, serviceHeaders?, maxFrameBytes?, maxBufferedBytes? }` | 向 Service 端点发起流式 POST，显式拒绝 3xx 重定向并在 EOF 前维持超时保护 |
+
+**返回值**
+
+`createBridgeServiceProxyHandler` 返回 `(request: Request) => Promise<Response>`。`fetchBridgeService` 返回解析出有序 `messages` 流的 `Promise<BridgeSSRMessageResult>`。
+
+<Collapse title="完整类型定义">
+
+```ts
+export interface BridgeServiceProxyOptions {
+  basePath?: string;
+  publicOrigin?: string;
+  trustedOrigins?: readonly string[];
+  trustForwardedHeaders?: boolean;
+  allowForwardHeaders?: readonly string[];
+  instance?: ModuleFederation;
+  moduleInfo?: SlimGlobalModuleInfo | (() => SlimGlobalModuleInfo);
+  remotes?: readonly { name: string; alias?: string }[] | (() => readonly { name: string; alias?: string }[]);
+  resolveSnapshot?: (
+    id: string,
+    remote: { name: string; alias?: string },
+    context: { signal: AbortSignal },
+  ) => Promise<{ remoteSnapshot?: SlimGlobalModuleInfo[string]; expose?: string }>;
+  services?: BridgeServices | (() => BridgeServices);
+  serviceOrigin?: string;
+  timeoutMs?: number;
+  fetch?: typeof fetch;
+}
+
+export interface BridgeServiceFetchOptions {
+  url: string;
+  timeoutMs?: number;
+  fetch?: typeof fetch;
+  credentials?: RequestCredentials;
+  headers?: Record<string, string>;
+  serviceHeaders?: Record<string, string>;
+  maxFrameBytes?: number;
+  maxBufferedBytes?: number;
+}
+```
+
+</Collapse>
+
+### 浏览器端 Service 预取辅助函数
+
+```ts
+prefetchBridgeService(options: BridgeServicePrefetchOptions): BridgeServicePrefetchHandle
+clearPrefetchedBridgeServices(reason?: unknown): void
+adoptEarlyBridgeServicePrefetches(): void
+```
+
+从 `@module-federation/react/service` 导入，用于浏览器端主动预拉取 Service App 流、清理未认领槽位或接管 HTML `<head>` 早期脚本写入的 `window.__MF_BRIDGE_PREFETCH__` 记录。
+
+**参数**
+
+| 参数 | 类型 | 必填 / 默认值 | 说明 |
+| :--- | :--- | :--- | :--- |
+| `url` | `string` | 必填 | 同源网关路径或开启 CORS 的直连 Producer 端点 |
+| `moduleName` | `string` | 必填 | 目标远程模块 ID（如 `'weather/App'`） |
+| `request` | `BridgeServicePrefetchRequest` | 可选 | 包含 `url`、`basename`、`memoryRoute`、`props`、`headers`、`nonce`、`acceptMode` |
+| `props` / `basename` / `memoryRoute` | 同上 | 可选 | `request` 对应字段的顶层简写 |
+| `direct` / `credentials` / `headers` / `fetch` | 传输选项 | 可选 | 控制直连鉴权与自定义 Fetch |
+| `timeoutMs` / `ttlMs` / `signal` | 超时与取消 | 30000 / 15000 / `undefined` | 请求超时、槽位有效期与外部取消信号 |
+
+**返回值**
+
+`prefetchBridgeService` 返回 `{ key, sessionId, session, done, abort }`。
+
+<Collapse title="完整类型定义">
+
+```ts
+export interface BridgeServicePrefetchOptions {
+  url: string;
+  moduleName: string;
+  direct?: boolean;
+  request?: BridgeServicePrefetchRequest;
+  props?: Record<string, unknown>;
+  basename?: string;
+  memoryRoute?: BridgeSSRRequest['memoryRoute'];
+  credentials?: RequestCredentials;
+  headers?: Record<string, string>;
+  timeoutMs?: number;
+  ttlMs?: number;
+  signal?: AbortSignal;
+  fetch?: typeof fetch;
+}
+
+export interface BridgeServicePrefetchHandle {
+  key: string;
+  sessionId: string;
+  session: BridgeSSRBrowserSession;
+  done: Promise<void>;
+  abort(reason?: unknown): void;
+}
+```
+
+</Collapse>
+
+## 流式 SSR 与 RSC
+
+### createBridgeSSRController、BridgeSSRContext 与 normalizeBridgeSSR
+
+```ts
+createBridgeSSRController(options: BridgeSSRControllerOptions): {
+  context: BridgeSSRContextValue;
+  abort(reason?: unknown): void;
+  getBootstrap(): string;
+  createTransformStream(): TransformStream<Uint8Array, Uint8Array>;
+  processReadableStream(input: ReadableStream<Uint8Array>): ReadableStream<Uint8Array>;
+}
+normalizeBridgeSSR(result: BridgeSSRResult | BridgeSSRMessageResult, options?: ...): BridgeSSRMessageResult
+```
+
+均从 `@module-federation/react/ssr` 导入（纯 WinterTC Web Streams，零 `node:*`）。宿主服务端渲染时使用 `<BridgeSSRContext.Provider value={controller.context}>` 包裹应用树（模块通过共享 `React` 上的非枚举 Symbol 保障跨 ESM/CJS 单例）。
+
+**参数**
+
+| 参数 | 类型 | 必填 / 默认值 | 说明 |
+| :--- | :--- | :--- | :--- |
+| `identifierPrefix` | `string` | 必填 | 与宿主客户端水合一致的 React `identifierPrefix` |
+| `request` | `Request` | 可选 | 当前宿主 HTTP 请求（用于读取 URL、headers 与 `signal`） |
+| `signal` | `AbortSignal` | 可选 | 外部请求中止信号 |
+| `nonce` | `string` | 可选 | 注入内联帧 `<script>` 的 CSP `nonce` |
+| `shellEndMarker` | `string` | `undefined` | 宿主外壳结束标记（如 `<template id="bridge-host-shell"></template>`），未传则按完整 HTML 文档解析 |
+| `timeoutMs` | `number` | `30000` | 远程 SSR 任务超时毫秒数 |
+| `work` | `{ track<T>(promise: Promise<T>): Promise<T> }` | 可选 | 服务端在途任务所有权追踪器 |
+| `onError` | `(error: unknown, instanceId: string) => void` | 可选 | 服务端错误日志回调（错误详情不会泄漏到 HTML） |
+
+**返回值**
+
+返回 `{ context, abort, getBootstrap, createTransformStream, processReadableStream }`。
+
+<Collapse title="完整类型定义">
+
+```ts
+export interface BridgeSSRControllerOptions {
+  request?: Request;
+  signal?: AbortSignal;
+  nonce?: string;
+  shellEndMarker?: string;
+  identifierPrefix: string;
+  timeoutMs?: number;
+  work?: { track<T>(promise: Promise<T>): Promise<T> };
+  onError?: (error: unknown, instanceId: string) => void;
+}
+
+export interface BridgeSSRContextValue {
+  reserve(instanceId: string): BridgeSSRReservation;
+  registerStyles(instanceId: string, hrefs: string[]): void;
+  register(
+    instanceId: string,
+    factory: () => BridgeProviderInstance | Promise<BridgeProviderInstance>,
+    params: BridgeSSRRenderParams,
+  ): void;
+}
+```
+
+</Collapse>
+
+### createBridgeRscServerComponent 与 createBridgeRscClientComponent
+
+```ts
+// @module-federation/react/rsc-server（同时导出 BRIDGE_RSC_SNAPSHOT_PROTOCOL、RscShell）
+createBridgeRscServerComponent(options: BridgeRscServerProviderParams): BridgeProvider
+
+// @module-federation/react/rsc-client（同时导出 BRIDGE_RSC_SNAPSHOT_PROTOCOL、RscShell）
+createBridgeRscClientComponent(options: BridgeRscClientProviderParams): BridgeProvider
+```
+
+**参数**
+
+| 函数 | 参数 | 必填 / 默认值 | 说明 |
+| :--- | :--- | :--- | :--- |
+| `createBridgeRscServerComponent` | `renderRscStream` | 必填 | 将 Server Component 渲染为 Flight `ReadableStream<Uint8Array>` |
+| | `decodeRscStream` | 必填 | 将 Flight 流解码为 React 节点（`acceptMode === 'flight'` 时自动跳过） |
+| | `renderHtmlStream` | 必填 | 将解码后的 RSC Shell 渲染为 HTML 流（`acceptMode === 'flight'` 时自动跳过） |
+| | `isService` / `stylesheets` / `maxFrameBytes` / `maxBufferedBytes` | 可选 | Service 声明、样式收集与帧体积上限 |
+| `createBridgeRscClientComponent` | `decodeRscStream` | 必填 | 浏览器端 Flight 解码器（如 `createFromReadableStream`） |
+| | `hydrateRoot` / `createRoot` | 必填 | 生产端 `react-dom/client` 水合与挂载函数 |
+| | `isService` / `defaultRootOptions` / `fetchFlight` | 可选 | Service 声明、Root 选项与自定义纯 Flight 拉取器 |
+
+**返回值**
+
+均返回兼容 Bridge Service 协议的 `BridgeProvider`。
+
+<Collapse title="完整类型定义">
+
+```ts
+export interface BridgeRscServerProviderParams {
+  isService?: boolean;
+  renderRscStream: (
+    info: BridgeSSRRequest,
+  ) => ReadableStream<Uint8Array> | Promise<ReadableStream<Uint8Array>>;
+  decodeRscStream: (
+    stream: ReadableStream<Uint8Array>,
+    info: BridgeSSRRequest,
+  ) => RscPayload;
+  renderHtmlStream: (
+    element: React.ReactElement,
+    info: BridgeRscServerContext,
+  ) => Promise<BridgeRscHtmlRenderResult>;
+  stylesheets?:
+    | string[]
+    | ((info: BridgeSSRRequest) => string[] | Promise<string[]>);
+  maxFrameBytes?: number;
+  maxBufferedBytes?: number;
+}
+
+export interface BridgeRscClientProviderParams {
+  isService?: boolean;
+  decodeRscStream: (
+    stream: ReadableStream<Uint8Array>,
+    info?: RenderParams,
+  ) => RscPayload;
+  hydrateRoot: (
+    container: Element,
+    children: React.ReactNode,
+    options?: CreateRootOptions,
+  ) => Root;
+  createRoot: (container: Element, options?: CreateRootOptions) => Root;
+  defaultRootOptions?: CreateRootOptions;
+  fetchFlight?: (
+    info: RenderParams,
+    signal: AbortSignal,
+  ) => Promise<BridgeRscFlightResponse>;
+}
+```
+
+</Collapse>
+
+## 数据加载与预取
+
+### defineDataLoader 与 canonicalJson
+
+```ts
+// @module-federation/react/data-loader（零 React 依赖）
+defineDataLoader<TParams = void, TData = unknown>(
+  load: (params: TParams, context?: DataLoaderExecuteContext) => Promise<TData>,
+  options?: DefineDataLoaderOptions,
+): DataLoaderCallable<TParams, TData>
+defineDataLoader<TParams = void, TData = unknown>(
+  options: DefineDataLoaderObjectOptions<TParams, TData>,
+): DataLoaderCallable<TParams, TData>
+canonicalJson(value: unknown): string
+```
+
+**参数**
+
+| 参数 | 类型 | 必填 / 默认值 | 说明 |
+| :--- | :--- | :--- | :--- |
+| `load` | `(params, context?: { signal?, isPrefetch?, url? }) => Promise<TData>` | 必填 | 实际异步取数函数 |
+| `ttlMs` | `number` | `15000` | 未被消费的预取槽位自动过期并触发 `abort` 的毫秒数 |
+
+**返回值**
+
+`defineDataLoader` 返回支持一次消费与单飞去重的可调用对象，附带 `.load`、`.prefetch`、`.reload` 与 `.clear` 方法。`canonicalJson` 返回按键名稳定排序的规范化 JSON 字符串。
+
+<Collapse title="完整类型定义">
+
+```ts
+export interface DataLoaderExecuteContext {
+  signal?: AbortSignal;
+  isPrefetch?: boolean;
+  url?: string;
+}
+
+export interface DataLoaderCallable<TParams = void, TData = unknown> {
+  (params?: TParams, context?: DataLoaderExecuteContext): Promise<TData>;
+  load: (params?: TParams, context?: DataLoaderExecuteContext) => Promise<TData>;
+  prefetch: (
+    params?: TParams,
+    context?: Omit<DataLoaderExecuteContext, 'isPrefetch'>,
+  ) => Promise<TData>;
+  reload: (params?: TParams, context?: DataLoaderExecuteContext) => Promise<TData>;
+  clear: () => void;
+  readonly __mfDataLoader: true;
+}
+```
+
+</Collapse>
+
+### prefetch 与 prefetchPlugin
+
+```ts
+// @module-federation/react/prefetch（零 React、零 Service 依赖，prefetchPlugin 同时为默认导出）
+prefetch(options: PrefetchOptions): Promise<unknown>
+prefetchPlugin(): ModuleFederationRuntimePlugin
+```
+
+**参数**
+
+| 参数 | 类型 | 必填 / 默认值 | 说明 |
+| :--- | :--- | :--- | :--- |
+| `id` | `string` | 必填 | 目标远程模块 ID（如 `'shop/App'`） |
+| `instance` | `ModuleFederation \| null \| undefined` | 必填 | Module Federation 运行时实例（通过 `prefetchPlugin()` 调用 `instance.prefetch(...)` 时自动注入） |
+| `dataFetchParams` | `Record<string, unknown>` | 可选 | 传给远程 `.data` / `.data.client` `fetchData` 的入参 |
+| `preloadComponentResource` | `boolean` | `true` | 是否并行预加载目标 expose 的同步 JS 与 CSS 资源 |
+| `url` / `basename` / `props` / `memoryRoute` | 路由与业务上下文 | 可选 | 转发给 `fetchData` 上下文及已启用的 Service App 插件 |
+| `ssr` / `noSSR` / `signal` / `plugins` | 控制项 | 可选 | 跳过 Service SSR 预取、传递取消信号或挂载局部 `serviceApp()` 插件 |
+
+**返回值**
+
+`prefetch` 返回数据加载器或 Service App 预取的结果 Promise。`prefetchPlugin()` 返回向实例挂载 `instance.prefetch()` 的运行时插件。
+
+<Collapse title="完整类型定义">
+
+```ts
+export type PrefetchOptions = {
+  id: string;
+  instance: ModuleFederation | null | undefined;
+  dataFetchParams?: Record<string, unknown>;
+  preloadComponentResource?: boolean;
+  url?: string;
+  basename?: string;
+  props?: Record<string, unknown>;
+  memoryRoute?: BridgeSSRRequest['memoryRoute'];
+  ssr?: boolean;
+  noSSR?: boolean;
+  signal?: AbortSignal;
+  plugins?: readonly ReactRemotePlugin[];
+};
+```
+
+</Collapse>
+
+## 运行时插件
+
+### BridgeReactPlugin 与 federationRuntime
+
+```ts
+// @module-federation/react/plugin（BridgeReactPlugin 为默认导出，federationRuntime 为具名导出）
+import BridgeReactPlugin, { federationRuntime } from '@module-federation/react/plugin';
+```
+
+**参数**
+
+`BridgeReactPlugin()` 无参数。在联邦初始化钩子（`beforeInit`）中记录当前活跃实例至 `federationRuntime.instance`。
+
+**返回值**
+
+返回 `ModuleFederationRuntimePlugin`。

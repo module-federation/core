@@ -8,7 +8,7 @@ In traditional Module Federation setups, remote URLs (`remotes`) and route bindi
 
 `@module-federation/sdk` provides framework-agnostic **`GlobalModuleInfo` snapshot primitives** — manifest-to-snapshot conversion, slim snapshot projection, loaded-instance extraction, and deterministic snapshot merging — so you can build a dynamic micro-frontend control plane on top of your own storage (KV, Redis, Postgres, S3) and HTTP/BFF layer without coupling to a specific deployment protocol or modifying `@module-federation/runtime-core`.
 
-## Compile Manifests into `GlobalModuleInfo` Snapshots
+## Compile Manifests into GlobalModuleInfo Snapshots
 
 At publish time, your deployment control plane fetches each producer's `mf-manifest.json` (or reads it from your internal registry), validates exposed entries, and converts it into a `ProviderModuleInfo` entry via `generateSnapshotFromManifest` + `projectModuleInfoEntry`:
 
@@ -183,7 +183,7 @@ To wire dynamic discovery into React Router, TanStack Router, Next.js, or a cust
 
 1. **Fetch your deployment catalog** from your own BFF/KV/config endpoint.
 2. **Merge `moduleInfo` & register remotes**: Merge returned `moduleInfo` into `globalThis.__FEDERATION__.moduleInfo` with `mergeGlobalModuleInfo` (or `helpers.global.addGlobalSnapshot(...)`) and lazily register active remotes via `registerRemotes(...)`.
-3. **Mount remotes**: Render matched remotes with `@module-federation/bridge-react` (`ReactRemote` / `createReactRemote`), passing `basename` or `memoryRoute`.
+3. **Mount remotes**: Render matched remotes with `@module-federation/react` (`ReactRemote` / `createReactRemote`), passing `basename` or `memoryRoute`.
 4. **SSR hydration**: Extract per-request snapshots with `getLoadedGlobalModuleInfo` and merge on the client via `mergeGlobalModuleInfo`.
 
 ## API

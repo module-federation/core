@@ -11,8 +11,8 @@
   },
   {
     "type": "file",
-    "name": "load-component",
-    "label": "Lazy Load & Prefetch"
+    "name": "prefetch",
+    "label": "Data Loading & Prefetch"
   },
   {
     "type": "file",
