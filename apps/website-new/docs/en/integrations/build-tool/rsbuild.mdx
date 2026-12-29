@@ -46,6 +46,18 @@ export default defineConfig({
 ### Note
 If you need to use the Module Federation runtime capabilities, please install [@module-federation/enhanced](/guide/runtime/index.html)
 
+## Hot updates across remotes
+
+When the host and the remote both run `rsbuild dev`, editing a remote hot-updates the host. No extra option is needed.
+
+The host entry must be an async boundary. A host built for production does not hot-update.
+
+```ts title="host/src/index.ts"
+import('./bootstrap');
+```
+
+Try it: start both apps with `rsbuild dev`, then edit a component the remote exposes. The host updates in place and keeps its state.
+
 ## Configuration
 
 * Type:
