@@ -811,7 +811,20 @@ function normalizeHostRouterResult(
     isDataRouterLike(value) ||
     isTanStackRouterLike(value)
   ) {
-    return { router: value };
+    const extra = value as BridgeHostRouterState & {
+      autoInject?: ReactRemoteAutoInject;
+    };
+    return {
+      router: value,
+      ...(extra.instance !== undefined ? { instance: extra.instance } : {}),
+      ...(extra.basename !== undefined ? { basename: extra.basename } : {}),
+      ...(extra.navigation !== undefined
+        ? { navigation: extra.navigation }
+        : {}),
+      ...(extra.autoInject !== undefined
+        ? { autoInject: extra.autoInject }
+        : {}),
+    } as BridgeHostRouterState;
   }
   if (isHostRouterInstanceWrapper(value)) {
     const state = value as BridgeHostRouterState & {

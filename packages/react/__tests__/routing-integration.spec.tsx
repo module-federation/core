@@ -1017,4 +1017,324 @@ describe('4 integration modes: plain component, bare React+React Router, TanStac
     expect(bridgeSsrHtml).toContain('ssr-dr-bridge-body');
     expect(capturedBasename).toBe('/inventory');
   });
+
+  it('preserves instance and host state when useHostRouter returns direct hooks object or Object.assign(dataRouter, { instance }) in CSR & SSR', async () => {
+    const createMockDataRouter = (initialPath: string, basename?: string) => {
+      const listeners = new Set<() => void>();
+      const subscribe = rs.fn((listener: () => void) => {
+        listeners.add(listener);
+        return () => {
+          listeners.delete(listener);
+        };
+      });
+      const dataRouter = {
+        ...(basename !== undefined ? { basename } : {}),
+        state: {
+          location: {
+            pathname: initialPath,
+            search: '',
+            hash: '',
+          },
+        },
+        subscribe,
+        navigate: rs.fn((to: string | number) => {
+          if (typeof to === 'string') {
+            const parsed = new URL(to, 'http://mf.test');
+            dataRouter.state.location = {
+              pathname: parsed.pathname,
+              search: parsed.search,
+              hash: parsed.hash,
+            };
+            for (const listener of listeners) listener();
+          }
+        }),
+      };
+      return { dataRouter, subscribe };
+    };
+
+    // --- Direct flat hooks object: { location, navigate, instance, basename } ---
+    // 1a. CSR plain component (no subscribe, no remount on basename change)
+    let hooksPlainMounts = 0;
+    function HooksPlainCard({ label }: { label: string }) {
+      const [clicks, setClicks] = React.useState(0);
+      useEffect(() => {
+        hooksPlainMounts += 1;
+      }, []);
+      return (
+        <button
+          data-testid="direct-hooks-plain"
+          onClick={() => setClicks((c) => c + 1)}
+        >
+          {label}:{clicks}
+        </button>
+      );
+    }
+
+    const hooksPlainRt = remoteRuntime({ default: HooksPlainCard });
+    const hooksPlainSubscribe = rs.fn(() => () => {});
+    let hooksBase = '/shop/a';
+    const csrHooksPlainFactory = createReactRemoteFactory({
+      getInstance: () => null,
+      useHostRouter: () => ({
+        location: { pathname: `${hooksBase}/item`, search: '', hash: '' },
+        navigate: rs.fn(),
+        subscribe: hooksPlainSubscribe,
+        instance: hooksPlainRt.instance,
+        basename: hooksBase,
+      }),
+    });
+    const HooksPlain = csrHooksPlainFactory.createReactRemote<{
+      label: string;
+    }>(() => hooksPlainRt.remote());
+    const hooksPlainView = render(<HooksPlain label="h1" />);
+    const hooksPlainBtn =
+      await hooksPlainView.findByTestId('direct-hooks-plain');
+    fireEvent.click(hooksPlainBtn);
+    expect(hooksPlainBtn).toHaveTextContent('h1:1');
+    hooksBase = '/shop/b';
+    hooksPlainView.rerender(<HooksPlain label="h2" />);
+    expect(hooksPlainView.getByTestId('direct-hooks-plain')).toHaveTextContent(
+      'h2:1',
+    );
+    expect(hooksPlainMounts).toBe(1);
+    expect(hooksPlainSubscribe).not.toHaveBeenCalled();
+    hooksPlainView.unmount();
+
+    // 1b. CSR Bridge component
+    let hooksBridgeLoc: string | undefined;
+    const HooksBridgeApp = () => {
+      const bridge = useBridgeRouter();
+      hooksBridgeLoc = bridge?.navigation?.getLocation();
+      return (
+        <div data-testid="direct-hooks-bridge">{bridge?.routerBasename}</div>
+      );
+    };
+    const hooksBridgeRt = createMockBridgeRemote(
+      'hooks/App',
+      createBridgeComponent({ rootComponent: HooksBridgeApp }),
+    );
+    const csrHooksBridgeFactory = createReactRemoteFactory({
+      getInstance: () => null,
+      useHostRouter: () => ({
+        location: { pathname: '/direct-hooks/orders', search: '', hash: '' },
+        navigate: rs.fn(),
+        instance: hooksBridgeRt.instance,
+        basename: '/direct-hooks',
+      }),
+    });
+    const HooksBridge = csrHooksBridgeFactory.createReactRemote(() =>
+      hooksBridgeRt.remote(),
+    );
+    const hooksBridgeView = render(<HooksBridge />);
+    expect(
+      await hooksBridgeView.findByTestId('direct-hooks-bridge'),
+    ).toHaveTextContent('/direct-hooks');
+    expect(hooksBridgeLoc).toBe('/direct-hooks/orders');
+    hooksBridgeView.unmount();
+
+    // 1c. SSR plain component
+    const ssrHooksPlainSubscribe = rs.fn(() => () => {});
+    const ssrHooksPlainRt = remoteRuntime({
+      default: ({ label }: { label: string }) => <span>{label}</span>,
+    });
+    const ssrHooksPlainFactory = createServerReactRemoteFactory({
+      getInstance: () => null,
+      useHostRouter: () => ({
+        location: { pathname: '/hooks-ssr/page', search: '', hash: '' },
+        navigate: rs.fn(),
+        subscribe: ssrHooksPlainSubscribe,
+        instance: ssrHooksPlainRt.instance,
+        basename: '/hooks-ssr',
+      }),
+    });
+    const SsrHooksPlain = ssrHooksPlainFactory.createReactRemote<{
+      label: string;
+    }>(() => ssrHooksPlainRt.remote());
+    const ssrHooksPlainHtml = await streamHost(
+      <SsrHooksPlain label="ssr-direct-hooks-plain" />,
+    ).result;
+    expect(ssrHooksPlainHtml).toContain('ssr-direct-hooks-plain');
+    expect(ssrHooksPlainSubscribe).not.toHaveBeenCalled();
+
+    // 1d. SSR Bridge component
+    const encoder = new TextEncoder();
+    let hooksCapturedBasename: string | undefined;
+    const ssrHooksBridgeRt = remoteRuntime(
+      {
+        default: createServerBridgeComponent({
+          rootComponent: () => null,
+          async renderStream(_app, info) {
+            hooksCapturedBasename = info.basename;
+            return {
+              stream: new ReadableStream({
+                start(controller) {
+                  controller.enqueue(
+                    encoder.encode('<p>ssr-direct-hooks-bridge</p>'),
+                  );
+                  controller.close();
+                },
+              }),
+              snapshot: Promise.resolve({}),
+              abort() {},
+            };
+          },
+        }),
+      },
+      'bridge',
+    );
+    const ssrHooksBridgeFactory = createServerReactRemoteFactory({
+      getInstance: () => null,
+      useHostRouter: () => ({
+        location: { pathname: '/hooks-ssr-bridge/view', search: '', hash: '' },
+        navigate: rs.fn(),
+        instance: ssrHooksBridgeRt.instance,
+        basename: '/hooks-ssr-bridge',
+      }),
+    });
+    const SsrHooksBridge = ssrHooksBridgeFactory.createReactRemote(() =>
+      ssrHooksBridgeRt.remote(),
+    );
+    const ssrHooksBridgeHtml = await streamHost(<SsrHooksBridge />).result;
+    expect(ssrHooksBridgeHtml).toContain('ssr-direct-hooks-bridge');
+    expect(hooksCapturedBasename).toBe('/hooks-ssr-bridge');
+
+    // --- Direct Data Router: Object.assign(dataRouter, { instance }) ---
+    // 2a. CSR plain component (no subscribe, no remount)
+    let drPlainMounts = 0;
+    function DirectDrPlainCard({ label }: { label: string }) {
+      const [clicks, setClicks] = React.useState(0);
+      useEffect(() => {
+        drPlainMounts += 1;
+      }, []);
+      return (
+        <button
+          data-testid="direct-dr-plain"
+          onClick={() => setClicks((c) => c + 1)}
+        >
+          {label}:{clicks}
+        </button>
+      );
+    }
+
+    const drPlainRt = remoteRuntime({ default: DirectDrPlainCard });
+    const drPlainRouter = createMockDataRouter('/dr/a', '/dr');
+    const csrDrPlainFactory = createReactRemoteFactory({
+      getInstance: () => null,
+      useHostRouter: () =>
+        Object.assign(drPlainRouter.dataRouter, {
+          instance: drPlainRt.instance,
+        }),
+    });
+    const DirectDrPlain = csrDrPlainFactory.createReactRemote<{
+      label: string;
+    }>(() => drPlainRt.remote());
+    const drPlainView = render(<DirectDrPlain label="d1" />);
+    const drPlainBtn = await drPlainView.findByTestId('direct-dr-plain');
+    fireEvent.click(drPlainBtn);
+    expect(drPlainBtn).toHaveTextContent('d1:1');
+    drPlainRouter.dataRouter.basename = '/dr-next';
+    drPlainView.rerender(<DirectDrPlain label="d2" />);
+    expect(drPlainView.getByTestId('direct-dr-plain')).toHaveTextContent(
+      'd2:1',
+    );
+    expect(drPlainMounts).toBe(1);
+    expect(drPlainRouter.subscribe).not.toHaveBeenCalled();
+    drPlainView.unmount();
+
+    // 2b. CSR Bridge component
+    let drBridgeLoc: string | undefined;
+    const DirectDrBridgeApp = () => {
+      const bridge = useBridgeRouter();
+      drBridgeLoc = bridge?.navigation?.getLocation();
+      return <div data-testid="direct-dr-bridge">{bridge?.routerBasename}</div>;
+    };
+    const drBridgeRt = createMockBridgeRemote(
+      'dr/App',
+      createBridgeComponent({ rootComponent: DirectDrBridgeApp }),
+    );
+    const drBridgeRouter = createMockDataRouter(
+      '/direct-dr/items',
+      '/direct-dr',
+    );
+    const csrDrBridgeFactory = createReactRemoteFactory({
+      getInstance: () => null,
+      useHostRouter: () =>
+        Object.assign(drBridgeRouter.dataRouter, {
+          instance: drBridgeRt.instance,
+        }),
+    });
+    const DirectDrBridge = csrDrBridgeFactory.createReactRemote(() =>
+      drBridgeRt.remote(),
+    );
+    const drBridgeView = render(<DirectDrBridge />);
+    expect(
+      await drBridgeView.findByTestId('direct-dr-bridge'),
+    ).toHaveTextContent('/direct-dr');
+    expect(drBridgeLoc).toBe('/direct-dr/items');
+    drBridgeView.unmount();
+
+    // 2c. SSR plain component (no subscribe)
+    const ssrDrPlainRouter = createMockDataRouter('/dr-ssr/page');
+    const ssrDrPlainRt = remoteRuntime({
+      default: ({ label }: { label: string }) => <span>{label}</span>,
+    });
+    const ssrDrPlainFactory = createServerReactRemoteFactory({
+      getInstance: () => null,
+      useHostRouter: () =>
+        Object.assign(ssrDrPlainRouter.dataRouter, {
+          instance: ssrDrPlainRt.instance,
+        }),
+    });
+    const SsrDrPlain = ssrDrPlainFactory.createReactRemote<{ label: string }>(
+      () => ssrDrPlainRt.remote(),
+    );
+    const ssrDrPlainHtml = await streamHost(
+      <SsrDrPlain label="ssr-direct-dr-plain" />,
+    ).result;
+    expect(ssrDrPlainHtml).toContain('ssr-direct-dr-plain');
+    expect(ssrDrPlainRouter.subscribe).not.toHaveBeenCalled();
+
+    // 2d. SSR Bridge component
+    const ssrDrBridgeRouter = createMockDataRouter(
+      '/dr-ssr-bridge/view',
+      '/dr-ssr-bridge',
+    );
+    let drCapturedBasename: string | undefined;
+    const ssrDrBridgeRt = remoteRuntime(
+      {
+        default: createServerBridgeComponent({
+          rootComponent: () => null,
+          async renderStream(_app, info) {
+            drCapturedBasename = info.basename;
+            return {
+              stream: new ReadableStream({
+                start(controller) {
+                  controller.enqueue(
+                    encoder.encode('<p>ssr-direct-dr-bridge</p>'),
+                  );
+                  controller.close();
+                },
+              }),
+              snapshot: Promise.resolve({}),
+              abort() {},
+            };
+          },
+        }),
+      },
+      'bridge',
+    );
+    const ssrDrBridgeFactory = createServerReactRemoteFactory({
+      getInstance: () => null,
+      useHostRouter: () =>
+        Object.assign(ssrDrBridgeRouter.dataRouter, {
+          instance: ssrDrBridgeRt.instance,
+        }),
+    });
+    const SsrDrBridge = ssrDrBridgeFactory.createReactRemote(() =>
+      ssrDrBridgeRt.remote(),
+    );
+    const ssrDrBridgeHtml = await streamHost(<SsrDrBridge />).result;
+    expect(ssrDrBridgeHtml).toContain('ssr-direct-dr-bridge');
+    expect(drCapturedBasename).toBe('/dr-ssr-bridge');
+  });
 });

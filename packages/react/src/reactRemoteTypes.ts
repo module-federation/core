@@ -264,7 +264,12 @@ export interface CreateReactRemoteFactoryConfig {
    */
   useHostRouter?: (
     context: BridgeHostRouterHookContext,
-  ) => BridgeHostRouterState | BridgeHostRouterInput | null | undefined;
+  ) =>
+    | BridgeHostRouterState
+    | BridgeHostRouterInput
+    | (BridgeHostRouterInput & BridgeHostRouterState)
+    | null
+    | undefined;
   /** Optional default MF runtime instance resolver for the meta-framework. */
   getInstance?: () => ModuleFederation | null | undefined;
   /** Optional remote-by-id loader when `ReactRemote` is rendered with `id` instead of `remote`. */
