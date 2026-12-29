@@ -34,6 +34,7 @@ export interface BridgeNavigation {
     to: string | number,
     options?: { replace?: boolean; state?: unknown },
   ) => void | Promise<void>;
+  go?: (delta: number) => void | Promise<void>;
   createHref?: (to: string) => string;
 }
 

@@ -33,6 +33,9 @@ function WraperRouter(props: Record<string, unknown>) {
     | (() => {
         action?: string;
         replace: (to: string, state?: unknown) => void;
+        go?: (delta: number) => void;
+        goBack?: () => void;
+        goForward?: () => void;
       })
     | undefined;
   const hasNavigation = Boolean(navigation);

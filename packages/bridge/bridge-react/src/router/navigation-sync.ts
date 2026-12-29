@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import React, { useContext, useEffect, useMemo, useRef } from 'react';
 import type { BridgeNavigation } from '../types';
 
 function normalizeBasename(basename?: string): string {
@@ -99,10 +99,152 @@ export function readHostHistoryState(win?: Window): unknown {
   const targetWindow =
     win ?? (typeof window !== 'undefined' ? window : undefined);
   const raw = targetWindow?.history?.state;
-  if (raw && typeof raw === 'object' && 'usr' in raw) {
+  if (raw && typeof raw === 'object' && ('usr' in raw || 'idx' in raw)) {
     return (raw as { usr?: unknown }).usr;
   }
   return raw ?? undefined;
+}
+
+function readHostHistoryKey(win?: Window): string | undefined {
+  const targetWindow =
+    win ?? (typeof window !== 'undefined' ? window : undefined);
+  const raw = targetWindow?.history?.state;
+  if (raw && typeof raw === 'object' && 'key' in raw) {
+    const key = (raw as { key?: unknown }).key;
+    return typeof key === 'string' ? key : undefined;
+  }
+  return undefined;
+}
+
+function isSameState(a: unknown, b: unknown): boolean {
+  if (a == null && b == null) return true;
+  return Object.is(a, b);
+}
+
+interface SyncTarget {
+  relative: string;
+  state: unknown;
+}
+
+function isSameTarget(a: SyncTarget | undefined, b: SyncTarget): boolean {
+  return Boolean(
+    a && a.relative === b.relative && isSameState(a.state, b.state),
+  );
+}
+
+interface HostHistorySnapshot {
+  url: string;
+  state: unknown;
+  key?: string;
+}
+
+function readHostSnapshot(
+  navigation: BridgeNavigation,
+  win?: Window,
+): HostHistorySnapshot {
+  return {
+    url: navigation.getLocation(),
+    state: readHostHistoryState(win),
+    key: readHostHistoryKey(win),
+  };
+}
+
+function isSameHostSnapshot(
+  a: HostHistorySnapshot | undefined,
+  b: HostHistorySnapshot,
+): boolean {
+  return Boolean(
+    a && a.url === b.url && a.key === b.key && isSameState(a.state, b.state),
+  );
+}
+
+interface ForwardedChildNavigation {
+  url: string;
+  state: unknown;
+  hostKeyBefore?: string;
+  hostStateBefore: unknown;
+}
+
+function isEchoOfChildForward(
+  forwarded: ForwardedChildNavigation | undefined,
+  hostSnap: HostHistorySnapshot,
+): boolean {
+  if (!forwarded || forwarded.url !== hostSnap.url) return false;
+  if (isSameState(hostSnap.state, forwarded.state)) return true;
+  return (
+    hostSnap.key === forwarded.hostKeyBefore &&
+    isSameState(hostSnap.state, forwarded.hostStateBefore)
+  );
+}
+
+/**
+ * Delegate a relative history delta (`navigate(-1)`, `history.go(-1)`,
+ * `history.goBack()`) to the host `BridgeNavigation` channel, falling back to
+ * `window.history.go(delta)` in browsers when a custom channel omits `go`.
+ */
+export function invokeHostHistoryGo(
+  navigation: BridgeNavigation,
+  delta: number,
+  hostWindow?: Window,
+): void | Promise<void> {
+  if (typeof navigation.go === 'function') {
+    return navigation.go(delta);
+  }
+  const win =
+    hostWindow ?? (typeof window !== 'undefined' ? window : undefined);
+  if (win) {
+    win.history.go(delta);
+  }
+}
+
+/**
+ * Wrap React Router's `UNSAFE_NavigationContext` inside a host-synced
+ * `<MemoryRouter>` so child `navigate(delta)` calls execute against the host
+ * history instead of the child's single-entry memory stack.
+ */
+export function BridgeHostNavigationDeltaProvider({
+  navigation,
+  NavigationContext,
+  hostWindow,
+  children,
+}: {
+  navigation: BridgeNavigation;
+  NavigationContext: React.Context<any>;
+  hostWindow?: Window;
+  children?: React.ReactNode;
+}): React.ReactElement {
+  const parentContext = useContext(NavigationContext);
+  const navigationRef = useRef(navigation);
+  navigationRef.current = navigation;
+  const hostWindowRef = useRef(hostWindow);
+  hostWindowRef.current = hostWindow;
+
+  const wrappedValue = useMemo(() => {
+    if (!parentContext || !parentContext.navigator) return parentContext;
+    const wrappedNavigator = Object.create(parentContext.navigator);
+    wrappedNavigator.go = (delta: number) => {
+      void Promise.resolve(
+        invokeHostHistoryGo(
+          navigationRef.current,
+          delta,
+          hostWindowRef.current,
+        ),
+      ).catch(() => {});
+    };
+    return {
+      ...parentContext,
+      navigator: wrappedNavigator,
+    };
+  }, [parentContext]);
+
+  if (!parentContext) {
+    return React.createElement(React.Fragment, null, children);
+  }
+  return React.createElement(
+    NavigationContext.Provider,
+    { value: wrappedValue },
+    children,
+  );
 }
 
 /**
@@ -175,7 +317,7 @@ export interface DataRouterLike {
   window?: Window;
   subscribe?: (listener: (state: DataRouterStateLike) => void) => () => void;
   navigate: (
-    to: string,
+    to: string | number,
     options?: { replace?: boolean; state?: unknown },
   ) => void | Promise<void>;
 }
@@ -188,7 +330,8 @@ export interface DataRouterLike {
  * - Host -> Child: immediately forwards latest host PUSH/REPLACE/POP target
  *   (interrupting stale slow loaders cleanly) and preserves host history `state`.
  * - Child -> Host: forwards child-initiated PUSH/REPLACE transitions back to
- *   the host channel with full path, `replace`, and `state`, without loops.
+ *   the host channel with full path, `replace`, and `state`, and delegates
+ *   numeric `navigate(delta)` calls to the host history without loops.
  */
 export function useBridgeDataRouterSync(
   routerInstance: DataRouterLike | null | undefined,
@@ -202,8 +345,28 @@ export function useBridgeDataRouterSync(
     let active = true;
     let syncSeq = 0;
     let inHostSyncCall = false;
-    let pendingHostTarget: string | undefined;
-    let lastObservedHostLocation: string | undefined;
+    let pendingHostTarget: SyncTarget | undefined;
+    let lastObservedHost: HostHistorySnapshot | undefined;
+    let forwardedByChild: ForwardedChildNavigation | undefined;
+
+    const targetWindow = hostWindow ?? routerInstance.window;
+    const originalNavigate = routerInstance.navigate;
+    const invokeChildNavigate = (
+      to: string,
+      options?: { replace?: boolean; state?: unknown },
+    ) => originalNavigate.call(routerInstance, to, options);
+
+    if (typeof originalNavigate === 'function') {
+      routerInstance.navigate = ((
+        to: string | number,
+        options?: { replace?: boolean; state?: unknown },
+      ) => {
+        if (typeof to === 'number') {
+          return invokeHostHistoryGo(navigation, to, targetWindow);
+        }
+        return originalNavigate.call(routerInstance, to, options);
+      }) as DataRouterLike['navigate'];
+    }
 
     const getRelative = (
       loc: DataRouterLocationLike | undefined,
@@ -213,46 +376,65 @@ export function useBridgeDataRouterSync(
       return resolveRelativeBridgeLocation(raw, basename) ?? raw;
     };
 
-    let lastCommittedRelative = getRelative(routerInstance.state?.location);
-    let lastCommittedKey = routerInstance.state?.location?.key;
+    let lastCommitted: {
+      relative: string | undefined;
+      state: unknown;
+      key?: string;
+    } = {
+      relative: getRelative(routerInstance.state?.location),
+      state: routerInstance.state?.location?.state,
+      key: routerInstance.state?.location?.key,
+    };
 
     const syncFromHost = (force = false) => {
       if (!active) return;
-      const rawHostLocation = navigation.getLocation();
-      if (!force && rawHostLocation === lastObservedHostLocation) {
+      const hostSnap = readHostSnapshot(navigation, targetWindow);
+      if (!force && isSameHostSnapshot(lastObservedHost, hostSnap)) {
         return;
       }
-      lastObservedHostLocation = rawHostLocation;
+      if (!force && isEchoOfChildForward(forwardedByChild, hostSnap)) {
+        forwardedByChild = undefined;
+        lastObservedHost = hostSnap;
+        return;
+      }
+      forwardedByChild = undefined;
+      lastObservedHost = hostSnap;
+
       const nextRelative = resolveRelativeBridgeLocation(
-        rawHostLocation,
+        hostSnap.url,
         basename,
       );
       if (!nextRelative) return;
+      const nextTarget: SyncTarget = {
+        relative: nextRelative,
+        state: hostSnap.state,
+      };
 
       const effectiveLoc =
         routerInstance.state?.navigation?.location ??
         routerInstance.state?.location;
-      const effectiveRelative = getRelative(effectiveLoc);
-      if (effectiveRelative === nextRelative) {
-        if (pendingHostTarget === nextRelative) {
-          pendingHostTarget = undefined;
-        }
+      const effectiveTarget: SyncTarget | undefined =
+        pendingHostTarget ??
+        (effectiveLoc
+          ? {
+              relative: getRelative(effectiveLoc) ?? '/',
+              state: effectiveLoc.state,
+            }
+          : undefined);
+      if (isSameTarget(effectiveTarget, nextTarget)) {
         return;
       }
 
-      const nextState = readHostHistoryState(
-        hostWindow ?? routerInstance.window,
-      );
       const seq = ++syncSeq;
-      pendingHostTarget = nextRelative;
+      pendingHostTarget = nextTarget;
       inHostSyncCall = true;
       let navResult: void | Promise<void>;
       try {
         const navOpts: { replace: true; state?: unknown } = { replace: true };
-        if (nextState !== undefined) {
-          navOpts.state = nextState;
+        if (hostSnap.state !== undefined) {
+          navOpts.state = hostSnap.state;
         }
-        navResult = routerInstance.navigate(nextRelative, navOpts);
+        navResult = invokeChildNavigate(nextRelative, navOpts);
       } catch {
         inHostSyncCall = false;
         if (seq === syncSeq) {
@@ -267,16 +449,27 @@ export function useBridgeDataRouterSync(
         .finally(() => {
           if (!active || seq !== syncSeq) return;
           pendingHostTarget = undefined;
-          const latestHostLoc = navigation.getLocation();
+          const latestSnap = readHostSnapshot(navigation, targetWindow);
           const latestHostRel = resolveRelativeBridgeLocation(
-            latestHostLoc,
+            latestSnap.url,
             basename,
           );
-          const currentEffectiveRel = getRelative(
+          if (!latestHostRel) return;
+          const currentLoc =
             routerInstance.state?.navigation?.location ??
-              routerInstance.state?.location,
-          );
-          if (latestHostRel && latestHostRel !== currentEffectiveRel) {
+            routerInstance.state?.location;
+          const currentTarget: SyncTarget | undefined = currentLoc
+            ? {
+                relative: getRelative(currentLoc) ?? '/',
+                state: currentLoc.state,
+              }
+            : undefined;
+          if (
+            !isSameTarget(currentTarget, {
+              relative: latestHostRel,
+              state: latestSnap.state,
+            })
+          ) {
             syncFromHost(true);
           }
         });
@@ -292,29 +485,38 @@ export function useBridgeDataRouterSync(
             const nextRelative = getRelative(loc);
             if (!nextRelative) return;
             const nextKey = loc.key;
+            const nextTarget: SyncTarget = {
+              relative: nextRelative,
+              state: loc.state,
+            };
 
             if (
-              nextRelative === lastCommittedRelative &&
-              nextKey === lastCommittedKey
+              nextRelative === lastCommitted.relative &&
+              nextKey === lastCommitted.key &&
+              isSameState(loc.state, lastCommitted.state)
             ) {
               return;
             }
-            lastCommittedRelative = nextRelative;
-            lastCommittedKey = nextKey;
+            lastCommitted = {
+              relative: nextRelative,
+              state: loc.state,
+              key: nextKey,
+            };
 
             if (inHostSyncCall) {
+              if (isSameTarget(pendingHostTarget, nextTarget)) {
+                pendingHostTarget = undefined;
+              }
               return;
             }
-            if (pendingHostTarget === nextRelative) {
-              pendingHostTarget = undefined;
-              return;
-            }
-            const currentHostRel = resolveRelativeBridgeLocation(
-              navigation.getLocation(),
-              basename,
-            );
-            if (currentHostRel === nextRelative) {
-              return;
+            if (pendingHostTarget) {
+              if (isSameTarget(pendingHostTarget, nextTarget)) {
+                pendingHostTarget = undefined;
+                return;
+              }
+              if (state?.historyAction === 'REPLACE') {
+                return;
+              }
             }
 
             const action = state?.historyAction;
@@ -323,13 +525,22 @@ export function useBridgeDataRouterSync(
             }
 
             const fullHostPath = joinBridgeBasename(nextRelative, basename);
+            const beforeSnap = readHostSnapshot(navigation, targetWindow);
             const navOpts: { replace?: boolean; state?: unknown } = {
               replace: action === 'REPLACE',
             };
-            if (loc.state !== undefined && loc.state !== null) {
-              navOpts.state = loc.state;
+            if (
+              (loc.state !== undefined && loc.state !== null) ||
+              beforeSnap.state != null
+            ) {
+              navOpts.state = loc.state ?? null;
             }
-            lastObservedHostLocation = fullHostPath;
+            forwardedByChild = {
+              url: fullHostPath,
+              state: loc.state,
+              hostKeyBefore: beforeSnap.key,
+              hostStateBefore: beforeSnap.state,
+            };
             try {
               void Promise.resolve(
                 navigation.navigate(fullHostPath, navOpts),
@@ -346,6 +557,9 @@ export function useBridgeDataRouterSync(
       active = false;
       unsubscribeHost();
       unsubscribeChild?.();
+      if (typeof originalNavigate === 'function') {
+        routerInstance.navigate = originalNavigate;
+      }
     };
   }, [routerInstance, navigation, basename, disabled, hostWindow]);
 }
@@ -386,10 +600,20 @@ export function BridgeBrowserRouterSync({
   locationRef.current = location;
   const navigateRef = useRef(navigate);
   navigateRef.current = navigate;
-  const pendingHostTargetRef = useRef<string | undefined>(undefined);
-  const lastObservedHostLocationRef = useRef<string | undefined>(undefined);
-  const lastCommittedRef = useRef<{ relative: string; key?: string }>({
+  const pendingHostTargetRef = useRef<SyncTarget | undefined>(undefined);
+  const lastObservedHostRef = useRef<HostHistorySnapshot | undefined>(
+    undefined,
+  );
+  const forwardedByChildRef = useRef<ForwardedChildNavigation | undefined>(
+    undefined,
+  );
+  const lastCommittedRef = useRef<{
+    relative: string;
+    state: unknown;
+    key?: string;
+  }>({
     relative: formatLocationLike(location),
+    state: location.state,
     key: location.key,
   });
 
@@ -397,28 +621,41 @@ export function BridgeBrowserRouterSync({
     let active = true;
     const syncFromHost = (force = false) => {
       if (!active) return;
-      const rawHostLocation = navigation.getLocation();
-      if (!force && rawHostLocation === lastObservedHostLocationRef.current) {
+      const hostSnap = readHostSnapshot(navigation, hostWindow);
+      if (!force && isSameHostSnapshot(lastObservedHostRef.current, hostSnap)) {
         return;
       }
-      lastObservedHostLocationRef.current = rawHostLocation;
+      if (
+        !force &&
+        isEchoOfChildForward(forwardedByChildRef.current, hostSnap)
+      ) {
+        forwardedByChildRef.current = undefined;
+        lastObservedHostRef.current = hostSnap;
+        return;
+      }
+      forwardedByChildRef.current = undefined;
+      lastObservedHostRef.current = hostSnap;
+
       const nextRelative = resolveRelativeBridgeLocation(
-        rawHostLocation,
+        hostSnap.url,
         basename,
       );
       if (!nextRelative) return;
-      const currentRelative = formatLocationLike(locationRef.current);
-      if (currentRelative === nextRelative) {
-        if (pendingHostTargetRef.current === nextRelative) {
-          pendingHostTargetRef.current = undefined;
-        }
+      const nextTarget: SyncTarget = {
+        relative: nextRelative,
+        state: hostSnap.state,
+      };
+      const effectiveTarget: SyncTarget = pendingHostTargetRef.current ?? {
+        relative: formatLocationLike(locationRef.current),
+        state: locationRef.current.state,
+      };
+      if (isSameTarget(effectiveTarget, nextTarget)) {
         return;
       }
-      pendingHostTargetRef.current = nextRelative;
-      const nextState = readHostHistoryState(hostWindow);
+      pendingHostTargetRef.current = nextTarget;
       const navOpts: { replace: true; state?: unknown } = { replace: true };
-      if (nextState !== undefined) {
-        navOpts.state = nextState;
+      if (hostSnap.state !== undefined) {
+        navOpts.state = hostSnap.state;
       }
       navigateRef.current(nextRelative, navOpts);
     };
@@ -432,21 +669,39 @@ export function BridgeBrowserRouterSync({
 
   useEffect(() => {
     const currentRelative = formatLocationLike(location);
-    const prev = lastCommittedRef.current;
-    if (prev.relative === currentRelative && prev.key === location.key) {
-      return;
-    }
-    lastCommittedRef.current = { relative: currentRelative, key: location.key };
+    const currentTarget: SyncTarget = {
+      relative: currentRelative,
+      state: location.state,
+    };
 
-    if (pendingHostTargetRef.current === currentRelative) {
+    if (
+      pendingHostTargetRef.current &&
+      isSameTarget(pendingHostTargetRef.current, currentTarget)
+    ) {
       pendingHostTargetRef.current = undefined;
+      lastCommittedRef.current = {
+        relative: currentRelative,
+        state: location.state,
+        key: location.key,
+      };
       return;
     }
-    const currentHostRel = resolveRelativeBridgeLocation(
-      navigation.getLocation(),
-      basename,
-    );
-    if (currentHostRel === currentRelative) {
+
+    const prev = lastCommittedRef.current;
+    if (
+      prev.relative === currentRelative &&
+      prev.key === location.key &&
+      isSameState(prev.state, location.state)
+    ) {
+      return;
+    }
+    lastCommittedRef.current = {
+      relative: currentRelative,
+      state: location.state,
+      key: location.key,
+    };
+
+    if (pendingHostTargetRef.current && navigationType === 'REPLACE') {
       return;
     }
     if (navigationType !== 'PUSH' && navigationType !== 'REPLACE') {
@@ -454,13 +709,22 @@ export function BridgeBrowserRouterSync({
     }
 
     const fullHostPath = joinBridgeBasename(currentRelative, basename);
+    const beforeSnap = readHostSnapshot(navigation, hostWindow);
     const navOpts: { replace?: boolean; state?: unknown } = {
       replace: navigationType === 'REPLACE',
     };
-    if (location.state !== undefined && location.state !== null) {
-      navOpts.state = location.state;
+    if (
+      (location.state !== undefined && location.state !== null) ||
+      beforeSnap.state != null
+    ) {
+      navOpts.state = location.state ?? null;
     }
-    lastObservedHostLocationRef.current = fullHostPath;
+    forwardedByChildRef.current = {
+      url: fullHostPath,
+      state: location.state,
+      hostKeyBefore: beforeSnap.key,
+      hostStateBefore: beforeSnap.state,
+    };
     try {
       void Promise.resolve(navigation.navigate(fullHostPath, navOpts)).catch(
         () => {},
@@ -477,6 +741,7 @@ export function BridgeBrowserRouterSync({
     navigationType,
     navigation,
     basename,
+    hostWindow,
   ]);
 
   return null;
@@ -505,6 +770,9 @@ export function BridgeBrowserRouterV5Sync({
   useHistory: () => {
     action?: string;
     replace: (to: string, state?: unknown) => void;
+    go?: (delta: number) => void;
+    goBack?: () => void;
+    goForward?: () => void;
   };
   hostWindow?: Window;
 }) {
@@ -514,38 +782,78 @@ export function BridgeBrowserRouterV5Sync({
   locationRef.current = location;
   const historyRef = useRef(history);
   historyRef.current = history;
-  const pendingHostTargetRef = useRef<string | undefined>(undefined);
-  const lastObservedHostLocationRef = useRef<string | undefined>(undefined);
-  const lastCommittedRef = useRef<{ relative: string; key?: string }>({
+  const pendingHostTargetRef = useRef<SyncTarget | undefined>(undefined);
+  const lastObservedHostRef = useRef<HostHistorySnapshot | undefined>(
+    undefined,
+  );
+  const forwardedByChildRef = useRef<ForwardedChildNavigation | undefined>(
+    undefined,
+  );
+  const lastCommittedRef = useRef<{
+    relative: string;
+    state: unknown;
+    key?: string;
+  }>({
     relative: formatLocationLike(location),
+    state: location.state,
     key: location.key,
   });
 
   useEffect(() => {
     let active = true;
+    const targetHistory = historyRef.current;
+    const hadGo = 'go' in targetHistory;
+    const hadGoBack = 'goBack' in targetHistory;
+    const hadGoForward = 'goForward' in targetHistory;
+    const originalGo = targetHistory.go;
+    const originalGoBack = targetHistory.goBack;
+    const originalGoForward = targetHistory.goForward;
+
+    const delegateGo = (delta: number) => {
+      void Promise.resolve(
+        invokeHostHistoryGo(navigation, delta, hostWindow),
+      ).catch(() => {});
+    };
+    targetHistory.go = delegateGo;
+    targetHistory.goBack = () => delegateGo(-1);
+    targetHistory.goForward = () => delegateGo(1);
+
     const syncFromHost = (force = false) => {
       if (!active) return;
-      const rawHostLocation = navigation.getLocation();
-      if (!force && rawHostLocation === lastObservedHostLocationRef.current) {
+      const hostSnap = readHostSnapshot(navigation, hostWindow);
+      if (!force && isSameHostSnapshot(lastObservedHostRef.current, hostSnap)) {
         return;
       }
-      lastObservedHostLocationRef.current = rawHostLocation;
+      if (
+        !force &&
+        isEchoOfChildForward(forwardedByChildRef.current, hostSnap)
+      ) {
+        forwardedByChildRef.current = undefined;
+        lastObservedHostRef.current = hostSnap;
+        return;
+      }
+      forwardedByChildRef.current = undefined;
+      lastObservedHostRef.current = hostSnap;
+
       const nextRelative = resolveRelativeBridgeLocation(
-        rawHostLocation,
+        hostSnap.url,
         basename,
       );
       if (!nextRelative) return;
-      const currentRelative = formatLocationLike(locationRef.current);
-      if (currentRelative === nextRelative) {
-        if (pendingHostTargetRef.current === nextRelative) {
-          pendingHostTargetRef.current = undefined;
-        }
+      const nextTarget: SyncTarget = {
+        relative: nextRelative,
+        state: hostSnap.state,
+      };
+      const effectiveTarget: SyncTarget = pendingHostTargetRef.current ?? {
+        relative: formatLocationLike(locationRef.current),
+        state: locationRef.current.state,
+      };
+      if (isSameTarget(effectiveTarget, nextTarget)) {
         return;
       }
-      pendingHostTargetRef.current = nextRelative;
-      const nextState = readHostHistoryState(hostWindow);
-      if (nextState !== undefined) {
-        historyRef.current.replace(nextRelative, nextState);
+      pendingHostTargetRef.current = nextTarget;
+      if (hostSnap.state !== undefined) {
+        historyRef.current.replace(nextRelative, hostSnap.state);
       } else {
         historyRef.current.replace(nextRelative);
       }
@@ -555,41 +863,83 @@ export function BridgeBrowserRouterV5Sync({
     return () => {
       active = false;
       unsubscribe();
+      if (hadGo) {
+        targetHistory.go = originalGo;
+      } else {
+        delete targetHistory.go;
+      }
+      if (hadGoBack) {
+        targetHistory.goBack = originalGoBack;
+      } else {
+        delete targetHistory.goBack;
+      }
+      if (hadGoForward) {
+        targetHistory.goForward = originalGoForward;
+      } else {
+        delete targetHistory.goForward;
+      }
     };
   }, [navigation, basename, hostWindow]);
 
   useEffect(() => {
     const currentRelative = formatLocationLike(location);
-    const prev = lastCommittedRef.current;
-    if (prev.relative === currentRelative && prev.key === location.key) {
-      return;
-    }
-    lastCommittedRef.current = { relative: currentRelative, key: location.key };
+    const currentTarget: SyncTarget = {
+      relative: currentRelative,
+      state: location.state,
+    };
 
-    if (pendingHostTargetRef.current === currentRelative) {
+    if (
+      pendingHostTargetRef.current &&
+      isSameTarget(pendingHostTargetRef.current, currentTarget)
+    ) {
       pendingHostTargetRef.current = undefined;
+      lastCommittedRef.current = {
+        relative: currentRelative,
+        state: location.state,
+        key: location.key,
+      };
       return;
     }
-    const currentHostRel = resolveRelativeBridgeLocation(
-      navigation.getLocation(),
-      basename,
-    );
-    if (currentHostRel === currentRelative) {
+
+    const prev = lastCommittedRef.current;
+    if (
+      prev.relative === currentRelative &&
+      prev.key === location.key &&
+      isSameState(prev.state, location.state)
+    ) {
       return;
     }
+    lastCommittedRef.current = {
+      relative: currentRelative,
+      state: location.state,
+      key: location.key,
+    };
+
     const action = historyRef.current.action;
+    if (pendingHostTargetRef.current && action === 'REPLACE') {
+      return;
+    }
     if (action !== 'PUSH' && action !== 'REPLACE') {
       return;
     }
 
     const fullHostPath = joinBridgeBasename(currentRelative, basename);
+    const beforeSnap = readHostSnapshot(navigation, hostWindow);
     const navOpts: { replace?: boolean; state?: unknown } = {
       replace: action === 'REPLACE',
     };
-    if (location.state !== undefined && location.state !== null) {
-      navOpts.state = location.state;
+    if (
+      (location.state !== undefined && location.state !== null) ||
+      beforeSnap.state != null
+    ) {
+      navOpts.state = location.state ?? null;
     }
-    lastObservedHostLocationRef.current = fullHostPath;
+    forwardedByChildRef.current = {
+      url: fullHostPath,
+      state: location.state,
+      hostKeyBefore: beforeSnap.key,
+      hostStateBefore: beforeSnap.state,
+    };
     try {
       void Promise.resolve(navigation.navigate(fullHostPath, navOpts)).catch(
         () => {},
@@ -605,6 +955,7 @@ export function BridgeBrowserRouterV5Sync({
     location.state,
     navigation,
     basename,
+    hostWindow,
   ]);
 
   return null;

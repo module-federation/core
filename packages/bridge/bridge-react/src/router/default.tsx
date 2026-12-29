@@ -5,6 +5,7 @@ import { RouterContext } from '../provider/context';
 import { LoggerInstance } from '../utils';
 import {
   BridgeBrowserRouterSync,
+  BridgeHostNavigationDeltaProvider,
   resolveInitialHostMemoryEntry,
   useBridgeDataRouterSync,
 } from './navigation-sync';
@@ -52,12 +53,10 @@ function WrapperRouter(
     );
   }
   if (navigation && hostInitialEntries) {
-    return (
-      <ReactRouterDom.MemoryRouter
-        {...propsRes}
-        basename={effectiveBasename}
-        initialEntries={hostInitialEntries}
-      >
+    const NavigationContext = (ReactRouterDom as Record<string, unknown>)
+      .UNSAFE_NavigationContext as React.Context<any> | undefined;
+    const content = (
+      <>
         <BridgeBrowserRouterSync
           navigation={navigation}
           basename={effectiveBasename}
@@ -67,6 +66,25 @@ function WrapperRouter(
           hostWindow={propWindow}
         />
         {children}
+      </>
+    );
+    return (
+      <ReactRouterDom.MemoryRouter
+        {...propsRes}
+        basename={effectiveBasename}
+        initialEntries={hostInitialEntries}
+      >
+        {NavigationContext ? (
+          <BridgeHostNavigationDeltaProvider
+            navigation={navigation}
+            NavigationContext={NavigationContext}
+            hostWindow={propWindow}
+          >
+            {content}
+          </BridgeHostNavigationDeltaProvider>
+        ) : (
+          content
+        )}
       </ReactRouterDom.MemoryRouter>
     );
   }

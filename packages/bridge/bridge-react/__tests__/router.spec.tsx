@@ -2,6 +2,7 @@
 import { act, fireEvent, render, waitFor } from '@testing-library/react';
 import React from 'react';
 import {
+  BrowserRouter as RawV6BrowserRouter,
   Link,
   Routes,
   Route,
@@ -9,6 +10,7 @@ import {
   createBrowserRouter,
   useLocation,
   useNavigate,
+  useParams,
 } from 'react-router-dom';
 import {
   createBrowserRouter as createV7BrowserRouter,
@@ -17,6 +19,11 @@ import {
   useLocation as useV7Location,
   useNavigate as useV7Navigate,
 } from 'react-router';
+import {
+  BridgeRouterProvider,
+  useHostBridgeRouter,
+} from '../../../react/src/routing/host-context';
+import { createHostRouterInstanceAdapter } from '../../../react/src/routing/navigation';
 import { BrowserRouter, RouterProvider } from '../src/router/default';
 import { RouterProvider as V7RouterProvider } from '../src/router/v7';
 import { BridgeBrowserRouterV5Sync } from '../src/router/navigation-sync';
@@ -652,6 +659,617 @@ describe('react router proxy', () => {
     expect(window.history.state?.usr).toEqual({ from: 'v5-push' });
 
     v5View.unmount();
+    window.history.replaceState(null, '', '/');
+  });
+
+  it('syncs same-URL state changes (Host PUSH {n:1} -> Host REPLACE {n:2} -> Child PUSH {n:3}) without swallowing or echoing in Data Router and declarative BrowserRouter', async () => {
+    const basename = '/shop';
+    window.history.replaceState(null, '', `${basename}/a`);
+
+    let hostNavigateCalls = 0;
+    const hostV7Router = createV7BrowserRouter([
+      { path: '/shop/*', element: <div>host</div> },
+    ]);
+    const hostNav: BridgeNavigation = {
+      getLocation: () => {
+        const loc = hostV7Router.state.location;
+        return `${loc.pathname}${loc.search}${loc.hash}`;
+      },
+      subscribe: (listener) => hostV7Router.subscribe(() => listener()),
+      navigate: (to, options) => {
+        hostNavigateCalls += 1;
+        return typeof to === 'number'
+          ? hostV7Router.navigate(to)
+          : hostV7Router.navigate(to, options);
+      },
+      go: (delta) => hostV7Router.navigate(delta),
+    };
+
+    // 1. Data Router (v7)
+    function ChildV7StateLayout() {
+      const location = useV7Location();
+      const navigate = useV7Navigate();
+      return (
+        <div>
+          <output data-testid="same-url-dr-loc">{location.pathname}</output>
+          <output data-testid="same-url-dr-state">
+            {JSON.stringify(location.state ?? null)}
+          </output>
+          <button
+            data-testid="same-url-dr-push-3"
+            onClick={() => navigate('/a', { state: { n: 3 } })}
+          >
+            Push 3
+          </button>
+          <V7Outlet />
+        </div>
+      );
+    }
+
+    const childV7Router = createV7BrowserRouter([
+      {
+        path: '/',
+        element: <ChildV7StateLayout />,
+        children: [{ path: 'a', element: <div>dr-a</div> }],
+      },
+    ]);
+
+    const drView = render(
+      <RouterContext.Provider value={{ basename, navigation: hostNav }}>
+        <V7RouterProvider router={childV7Router} />
+      </RouterContext.Provider>,
+    );
+
+    await waitFor(() => {
+      expect(drView.getByTestId('same-url-dr-loc').textContent).toBe('/a');
+    });
+
+    await act(async () => {
+      await hostV7Router.navigate('/shop/a', { state: { n: 1 } });
+    });
+    await waitFor(() => {
+      expect(drView.getByTestId('same-url-dr-state').textContent).toBe(
+        JSON.stringify({ n: 1 }),
+      );
+    });
+    expect(hostNavigateCalls).toBe(0);
+
+    await act(async () => {
+      await hostV7Router.navigate('/shop/a', {
+        replace: true,
+        state: { n: 2 },
+      });
+    });
+    await waitFor(() => {
+      expect(drView.getByTestId('same-url-dr-state').textContent).toBe(
+        JSON.stringify({ n: 2 }),
+      );
+    });
+    expect(hostNavigateCalls).toBe(0);
+
+    const historyLenBeforeDrPush = window.history.length;
+    await act(async () => {
+      fireEvent.click(drView.getByTestId('same-url-dr-push-3'));
+    });
+    await waitFor(() => {
+      expect(hostV7Router.state.location.state).toEqual({ n: 3 });
+      expect(window.history.state?.usr).toEqual({ n: 3 });
+    });
+    expect(hostV7Router.state.historyAction).toBe('PUSH');
+    expect(window.history.length).toBe(historyLenBeforeDrPush + 1);
+    expect(hostNavigateCalls).toBe(1);
+    expect(drView.getByTestId('same-url-dr-state').textContent).toBe(
+      JSON.stringify({ n: 3 }),
+    );
+    drView.unmount();
+
+    // 2. Declarative BrowserRouter (v6 MemoryRouter-backed)
+    hostNavigateCalls = 0;
+    function ChildV6StateView() {
+      const location = useLocation();
+      const navigate = useNavigate();
+      return (
+        <div>
+          <output data-testid="same-url-v6-loc">{location.pathname}</output>
+          <output data-testid="same-url-v6-state">
+            {JSON.stringify(location.state ?? null)}
+          </output>
+          <button
+            data-testid="same-url-v6-push-3"
+            onClick={() => navigate('/a', { state: { n: 3 } })}
+          >
+            Push 3
+          </button>
+        </div>
+      );
+    }
+
+    const v6View = render(
+      <RouterContext.Provider value={{ basename, navigation: hostNav }}>
+        <BrowserRouter basename="/">
+          <ChildV6StateView />
+          <Routes>
+            <Route path="/a" element={<div>v6-a</div>} />
+          </Routes>
+        </BrowserRouter>
+      </RouterContext.Provider>,
+    );
+
+    await act(async () => {
+      await hostV7Router.navigate('/shop/a', { state: { n: 1 } });
+    });
+    await waitFor(() => {
+      expect(v6View.getByTestId('same-url-v6-state').textContent).toBe(
+        JSON.stringify({ n: 1 }),
+      );
+    });
+    expect(hostNavigateCalls).toBe(0);
+
+    await act(async () => {
+      await hostV7Router.navigate('/shop/a', {
+        replace: true,
+        state: { n: 2 },
+      });
+    });
+    await waitFor(() => {
+      expect(v6View.getByTestId('same-url-v6-state').textContent).toBe(
+        JSON.stringify({ n: 2 }),
+      );
+    });
+    expect(hostNavigateCalls).toBe(0);
+
+    const historyLenBeforeV6Push = window.history.length;
+    await act(async () => {
+      fireEvent.click(v6View.getByTestId('same-url-v6-push-3'));
+    });
+    await waitFor(() => {
+      expect(hostV7Router.state.location.state).toEqual({ n: 3 });
+      expect(window.history.state?.usr).toEqual({ n: 3 });
+    });
+    expect(hostV7Router.state.historyAction).toBe('PUSH');
+    expect(window.history.length).toBe(historyLenBeforeV6Push + 1);
+    expect(hostNavigateCalls).toBe(1);
+    expect(v6View.getByTestId('same-url-v6-state').textContent).toBe(
+      JSON.stringify({ n: 3 }),
+    );
+
+    v6View.unmount();
+    hostV7Router.dispose();
+    window.history.replaceState(null, '', '/');
+  });
+
+  it('does not drop the final target when Host performs consecutive PUSH /shop/b -> /shop/a within the same React batch', async () => {
+    const basename = '/shop';
+    window.history.replaceState(null, '', `${basename}/a`);
+
+    const hostNav = createMockHostNavigation(`${basename}/a`);
+
+    function ChildBatchView() {
+      const loc = useLocation();
+      return <output data-testid="batch-v6-loc">{loc.pathname}</output>;
+    }
+
+    const v6View = render(
+      <RouterContext.Provider
+        value={{ basename, navigation: hostNav.navigation }}
+      >
+        <BrowserRouter basename="/">
+          <ChildBatchView />
+          <Routes>
+            <Route path="/a" element={<div>batch-a</div>} />
+            <Route path="/b" element={<div>batch-b</div>} />
+          </Routes>
+        </BrowserRouter>
+      </RouterContext.Provider>,
+    );
+    expect(v6View.getByTestId('batch-v6-loc').textContent).toBe('/a');
+
+    // Consecutive synchronous PUSH /shop/b then /shop/a within one React batch
+    await act(async () => {
+      hostNav.pushFromHost(`${basename}/b`);
+      hostNav.pushFromHost(`${basename}/a`);
+    });
+
+    await waitFor(() => {
+      expect(v6View.getByTestId('batch-v6-loc').textContent).toBe('/a');
+      expect(v6View.getByText('batch-a')).toBeTruthy();
+    });
+    expect(hostNav.navigation.navigate).not.toHaveBeenCalled();
+
+    // Subsequent host PUSH still syncs normally after pending target cleared
+    await act(async () => {
+      hostNav.pushFromHost(`${basename}/b`);
+    });
+    await waitFor(() => {
+      expect(v6View.getByTestId('batch-v6-loc').textContent).toBe('/b');
+    });
+    expect(hostNav.navigation.navigate).not.toHaveBeenCalled();
+
+    v6View.unmount();
+    window.history.replaceState(null, '', '/');
+  });
+
+  it('delegates child navigate(-1) / history.goBack() to Host history across Data Router, declarative BrowserRouter, and v5 adapter', async () => {
+    const basename = '/shop';
+    window.history.replaceState(null, '', `${basename}/a`);
+
+    const hostV7Router = createV7BrowserRouter([
+      { path: '/shop/*', element: <div>host</div> },
+    ]);
+    const hostNav: BridgeNavigation = {
+      getLocation: () => {
+        const loc = hostV7Router.state.location;
+        return `${loc.pathname}${loc.search}${loc.hash}`;
+      },
+      subscribe: (listener) => hostV7Router.subscribe(() => listener()),
+      navigate: (to, options) =>
+        typeof to === 'number'
+          ? hostV7Router.navigate(to)
+          : hostV7Router.navigate(to, options),
+      go: (delta) => hostV7Router.navigate(delta),
+    };
+
+    // 1. v7 Data Router: child PUSH /b -> child navigate(-1) -> both return to /shop/a
+    function DrBackLayout() {
+      const loc = useV7Location();
+      const nav = useV7Navigate();
+      return (
+        <div>
+          <output data-testid="dr-back-loc">{loc.pathname}</output>
+          <button data-testid="dr-go-b" onClick={() => nav('/b')}>
+            Go B
+          </button>
+          <button data-testid="dr-back" onClick={() => nav(-1)}>
+            Back
+          </button>
+          <V7Outlet />
+        </div>
+      );
+    }
+    const childDr = createV7BrowserRouter([
+      {
+        path: '/',
+        element: <DrBackLayout />,
+        children: [
+          { path: 'a', element: <div>dr-a</div> },
+          { path: 'b', element: <div>dr-b</div> },
+        ],
+      },
+    ]);
+    const drView = render(
+      <RouterContext.Provider value={{ basename, navigation: hostNav }}>
+        <V7RouterProvider router={childDr} />
+      </RouterContext.Provider>,
+    );
+    await waitFor(() => {
+      expect(drView.getByTestId('dr-back-loc').textContent).toBe('/a');
+    });
+
+    await act(async () => {
+      fireEvent.click(drView.getByTestId('dr-go-b'));
+    });
+    await waitFor(() => {
+      expect(hostV7Router.state.location.pathname).toBe('/shop/b');
+      expect(window.location.pathname).toBe('/shop/b');
+      expect(drView.getByTestId('dr-back-loc').textContent).toBe('/b');
+    });
+
+    await act(async () => {
+      fireEvent.click(drView.getByTestId('dr-back'));
+    });
+    await waitFor(() => {
+      expect(hostV7Router.state.location.pathname).toBe('/shop/a');
+      expect(window.location.pathname).toBe('/shop/a');
+      expect(drView.getByTestId('dr-back-loc').textContent).toBe('/a');
+    });
+    drView.unmount();
+
+    // 2. Declarative v6 BrowserRouter: child PUSH /b -> child navigate(-1) -> both return to /shop/a
+    function V6BackView() {
+      const loc = useLocation();
+      const nav = useNavigate();
+      return (
+        <div>
+          <output data-testid="v6-back-loc">{loc.pathname}</output>
+          <button data-testid="v6-go-b" onClick={() => nav('/b')}>
+            Go B
+          </button>
+          <button data-testid="v6-back" onClick={() => nav(-1)}>
+            Back
+          </button>
+        </div>
+      );
+    }
+    const v6View = render(
+      <RouterContext.Provider value={{ basename, navigation: hostNav }}>
+        <BrowserRouter basename="/">
+          <V6BackView />
+          <Routes>
+            <Route path="/a" element={<div>v6-a</div>} />
+            <Route path="/b" element={<div>v6-b</div>} />
+          </Routes>
+        </BrowserRouter>
+      </RouterContext.Provider>,
+    );
+    expect(v6View.getByTestId('v6-back-loc').textContent).toBe('/a');
+
+    await act(async () => {
+      fireEvent.click(v6View.getByTestId('v6-go-b'));
+    });
+    await waitFor(() => {
+      expect(hostV7Router.state.location.pathname).toBe('/shop/b');
+      expect(window.location.pathname).toBe('/shop/b');
+      expect(v6View.getByTestId('v6-back-loc').textContent).toBe('/b');
+    });
+
+    await act(async () => {
+      fireEvent.click(v6View.getByTestId('v6-back'));
+    });
+    await waitFor(() => {
+      expect(hostV7Router.state.location.pathname).toBe('/shop/a');
+      expect(window.location.pathname).toBe('/shop/a');
+      expect(v6View.getByTestId('v6-back-loc').textContent).toBe('/a');
+    });
+    v6View.unmount();
+
+    // 3. v5 adapter: history.goBack() & history.go(-1) delegate to host history
+    await act(async () => {
+      await hostV7Router.navigate('/shop/b');
+    });
+    let v5Loc = {
+      pathname: '/b',
+      search: '',
+      hash: '',
+      state: undefined as unknown,
+      key: 'v5-b',
+    };
+    const v5History: {
+      action: string;
+      replace: jest.Mock;
+      go: jest.Mock;
+      goBack: jest.Mock;
+      goForward: jest.Mock;
+    } = {
+      action: 'POP',
+      replace: jest.fn((to: string, state?: unknown) => {
+        v5History.action = 'REPLACE';
+        v5Loc = { pathname: to, search: '', hash: '', state, key: `r-${to}` };
+      }),
+      go: jest.fn(),
+      goBack: jest.fn(),
+      goForward: jest.fn(),
+    };
+    const v5View = render(
+      <BridgeBrowserRouterV5Sync
+        navigation={hostNav}
+        basename={basename}
+        useLocation={() => v5Loc}
+        useHistory={() => v5History}
+      />,
+    );
+    await act(async () => {
+      v5History.goBack();
+    });
+    await waitFor(() => {
+      expect(hostV7Router.state.location.pathname).toBe('/shop/a');
+      expect(window.location.pathname).toBe('/shop/a');
+      expect(v5History.replace).toHaveBeenCalledWith('/a');
+    });
+    v5View.unmount();
+
+    hostV7Router.dispose();
+    window.history.replaceState(null, '', '/');
+  });
+
+  it('wires real @module-federation/react host routing channels (BridgeRouterProvider hooks & Data Router adapter) end-to-end with bridge-react child state and navigate(-1)', async () => {
+    const basename = '/shop';
+    window.history.replaceState(null, '', `${basename}/a`);
+
+    // 1. Real @module-federation/react createHostRouterInstanceAdapter + v7 host Data Router -> bridge-react v7 RouterProvider
+    const hostV7Router = createV7BrowserRouter([
+      { path: '/shop/*', element: <div>host-dr</div> },
+    ]);
+    const hostAdapter = createHostRouterInstanceAdapter(hostV7Router, {
+      basename,
+    });
+
+    function E2EChildDr() {
+      const loc = useV7Location();
+      const nav = useV7Navigate();
+      return (
+        <div>
+          <output data-testid="e2e-dr-loc">{loc.pathname}</output>
+          <output data-testid="e2e-dr-state">
+            {JSON.stringify(loc.state ?? null)}
+          </output>
+          <button
+            data-testid="e2e-dr-push"
+            onClick={() => nav('/b', { state: { source: 'child-dr' } })}
+          >
+            Push B
+          </button>
+          <button data-testid="e2e-dr-back" onClick={() => nav(-1)}>
+            Back
+          </button>
+          <V7Outlet />
+        </div>
+      );
+    }
+    const childDr = createV7BrowserRouter([
+      {
+        path: '/',
+        element: <E2EChildDr />,
+        children: [
+          { path: 'a', element: <div>e2e-a</div> },
+          { path: 'b', element: <div>e2e-b</div> },
+        ],
+      },
+    ]);
+    const drView = render(
+      <RouterContext.Provider
+        value={{
+          basename: hostAdapter.getBasename(),
+          navigation: hostAdapter.navigation,
+        }}
+      >
+        <V7RouterProvider router={childDr} />
+      </RouterContext.Provider>,
+    );
+
+    await waitFor(() => {
+      expect(drView.getByTestId('e2e-dr-loc').textContent).toBe('/a');
+    });
+
+    await act(async () => {
+      fireEvent.click(drView.getByTestId('e2e-dr-push'));
+    });
+    await waitFor(() => {
+      expect(hostV7Router.state.location.pathname).toBe('/shop/b');
+      expect(hostV7Router.state.location.state).toEqual({ source: 'child-dr' });
+      expect(window.history.state?.usr).toEqual({ source: 'child-dr' });
+    });
+
+    await act(async () => {
+      fireEvent.click(drView.getByTestId('e2e-dr-back'));
+    });
+    await waitFor(() => {
+      expect(hostV7Router.state.location.pathname).toBe('/shop/a');
+      expect(window.location.pathname).toBe('/shop/a');
+      expect(drView.getByTestId('e2e-dr-loc').textContent).toBe('/a');
+    });
+    drView.unmount();
+    hostV7Router.dispose();
+
+    // 2. Real @module-federation/react <BridgeRouterProvider> hooks host -> bridge-react declarative <BrowserRouter> (mounted via createBridgeComponent root boundary)
+    window.history.replaceState(null, '', `${basename}/a`);
+    let latestHostLoc: { pathname: string; state: unknown } = {
+      pathname: '',
+      state: null,
+    };
+    let capturedHooksBridge: {
+      basename?: string;
+      navigation?: BridgeNavigation;
+    } | null = null;
+
+    function E2EChildV6() {
+      const loc = useLocation();
+      const nav = useNavigate();
+      return (
+        <div>
+          <output data-testid="e2e-v6-loc">{loc.pathname}</output>
+          <output data-testid="e2e-v6-state">
+            {JSON.stringify(loc.state ?? null)}
+          </output>
+          <button
+            data-testid="e2e-v6-push"
+            onClick={() => nav('/b', { state: { source: 'child-hooks' } })}
+          >
+            Push B
+          </button>
+          <button data-testid="e2e-v6-back" onClick={() => nav(-1)}>
+            Back
+          </button>
+        </div>
+      );
+    }
+
+    function BridgeHostChannelCapture() {
+      capturedHooksBridge = useHostBridgeRouter();
+      return null;
+    }
+
+    function RealHooksHostRoute() {
+      const location = useLocation();
+      const navigate = useNavigate();
+      const params = useParams();
+      latestHostLoc = { pathname: location.pathname, state: location.state };
+      return (
+        <BridgeRouterProvider
+          value={{ location, navigate, splat: params['*'] }}
+        >
+          <BridgeHostChannelCapture />
+        </BridgeRouterProvider>
+      );
+    }
+
+    const hooksHostView = render(
+      <RawV6BrowserRouter>
+        <Routes>
+          <Route path="/shop/*" element={<RealHooksHostRoute />} />
+        </Routes>
+      </RawV6BrowserRouter>,
+    );
+    expect(capturedHooksBridge?.navigation).toBeDefined();
+
+    const childV6Provider = createBridgeComponent({
+      rootComponent: () => (
+        <BrowserRouter basename="/">
+          <E2EChildV6 />
+          <Routes>
+            <Route path="/a" element={<div>hooks-a</div>} />
+            <Route path="/b" element={<div>hooks-b</div>} />
+          </Routes>
+        </BrowserRouter>
+      ),
+    })();
+    const mountEl = document.createElement('div');
+    document.body.appendChild(mountEl);
+    const BRIDGE_ROUTING = Symbol.for('mf_bridge_routing');
+    await act(async () => {
+      await childV6Provider.render({
+        dom: mountEl,
+        moduleName: 'shop/v6-hooks-app',
+        basename: capturedHooksBridge?.basename,
+        [BRIDGE_ROUTING]: {
+          basename: capturedHooksBridge?.basename,
+          navigation: capturedHooksBridge?.navigation,
+        },
+      } as any);
+    });
+
+    await waitFor(() => {
+      expect(
+        mountEl.querySelector('[data-testid="e2e-v6-loc"]')?.textContent,
+      ).toBe('/a');
+    });
+
+    await act(async () => {
+      fireEvent.click(
+        mountEl.querySelector(
+          '[data-testid="e2e-v6-push"]',
+        ) as HTMLButtonElement,
+      );
+    });
+    await waitFor(() => {
+      expect(latestHostLoc.pathname).toBe('/shop/b');
+      expect(latestHostLoc.state).toEqual({ source: 'child-hooks' });
+      expect(window.location.pathname).toBe('/shop/b');
+      expect(window.history.state?.usr).toEqual({ source: 'child-hooks' });
+    });
+
+    await act(async () => {
+      fireEvent.click(
+        mountEl.querySelector(
+          '[data-testid="e2e-v6-back"]',
+        ) as HTMLButtonElement,
+      );
+    });
+    await waitFor(() => {
+      expect(latestHostLoc.pathname).toBe('/shop/a');
+      expect(window.location.pathname).toBe('/shop/a');
+      expect(
+        mountEl.querySelector('[data-testid="e2e-v6-loc"]')?.textContent,
+      ).toBe('/a');
+    });
+
+    await act(async () => {
+      childV6Provider.destroy({
+        moduleName: 'shop/v6-hooks-app',
+        dom: mountEl,
+      });
+    });
+    mountEl.remove();
+    hooksHostView.unmount();
     window.history.replaceState(null, '', '/');
   });
 });
