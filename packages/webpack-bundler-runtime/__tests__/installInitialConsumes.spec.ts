@@ -283,3 +283,50 @@ test('preserves generated provider layers during initial consume registration', 
     }),
   ).toBe(false);
 });
+
+test('resolves an eager consume share once and reuses it on later requires (#5371)', () => {
+  const actualInstallInitialConsumes = jest.requireActual(
+    '../src/installInitialConsumes',
+  ).installInitialConsumes as typeof installInitialConsumes;
+  const moduleId = 'eager-shared';
+  const sharedExports = { shared: true };
+  const factory = jest.fn(() => sharedExports);
+  const loadShareSync = jest.fn(() => factory);
+  const webpackRequire: any = {
+    m: {},
+    c: {},
+    federation: { instance: { loadShareSync } },
+  };
+
+  actualInstallInitialConsumes({
+    moduleToHandlerMapping: {
+      [moduleId]: {
+        shareKey: 'eager-share',
+        getter: jest.fn(),
+        shareInfo: {
+          scope: ['default'],
+          shareConfig: { singleton: true, requiredVersion: '*' },
+        },
+      },
+    },
+    webpackRequire,
+    installedModules: {},
+    initialConsumes: [moduleId],
+  } as InstallInitialConsumesOptions);
+
+  // Simulate webpack: the module is cached before its factory runs, and the
+  // eager consume factory deletes that cache entry again.
+  const requireModule = () => {
+    if (webpackRequire.c[moduleId]) return webpackRequire.c[moduleId].exports;
+    const module = { exports: undefined as unknown };
+    webpackRequire.c[moduleId] = module;
+    webpackRequire.m[moduleId](module);
+    return module.exports;
+  };
+
+  expect(requireModule()).toBe(sharedExports);
+  expect(requireModule()).toBe(sharedExports);
+  expect(requireModule()).toBe(sharedExports);
+  expect(loadShareSync).toHaveBeenCalledTimes(1);
+  expect(factory).toHaveBeenCalledTimes(1);
+});
