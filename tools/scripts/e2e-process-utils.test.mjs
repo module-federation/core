@@ -169,7 +169,8 @@ test('fails a guarded command when the serve process exits early', async (t) => 
     guarded,
     /Serve process exited while running tests: code 1/,
   );
-  await assert.rejects(command.promise, /signal SIGINT/);
+  await assert.rejects(command.promise);
+  assert.equal(command.child.signalCode, 'SIGINT');
 });
 
 test('preserves a test command failure through an expected wrapper shutdown', async (t) => {

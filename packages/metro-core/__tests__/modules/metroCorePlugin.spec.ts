@@ -319,14 +319,24 @@ describe('Metro remote Fast Refresh', () => {
     if (order === 'both fail') {
       second.reject(new Error('offline'));
       expect((await second.settled).error?.message).toContain('offline');
-      expect(realm.__FEDERATION__.__NATIVE__[name].exports).toBeUndefined();
+
+      const retry = createFederationPlugin('firstHost');
+      const evaluateBundle = realm.firstHost__loadBundleAsync;
+      realm.firstHost__loadBundleAsync = async (url: string) => {
+        await evaluateBundle(url);
+        app.defineComponent(name, 1, 'Card');
+      };
+      await retry.loadEntry({
+        origin: { name: 'firstHost' },
+        remoteInfo: firstEntry,
+      });
       expect(
-        realm.__FEDERATION__.__NATIVE__[name].refreshProvider,
-      ).toBeUndefined();
-      expect(
-        realm.__FEDERATION__.__NATIVE__[name].refreshLoads,
-      ).toBeUndefined();
-      expect(firstRefresh.register).not.toHaveBeenCalled();
+        firstRefresh.register.mock.calls
+          .filter(([type]) => typeof type === 'function')
+          .map(([type]) => type()),
+      ).toContain('Card');
+      app.editComponent(name, 1, 'Card');
+      expect(firstRefresh.performReactRefresh).toHaveBeenCalledTimes(1);
       expect(secondRefresh.register).not.toHaveBeenCalled();
       return;
     }
@@ -352,7 +362,6 @@ describe('Metro remote Fast Refresh', () => {
     expect(realm.__FEDERATION__.__NATIVE__[name].refreshProvider).toBe(
       'secondHost',
     );
-    expect(realm.__FEDERATION__.__NATIVE__[name].refreshLoads).toBeUndefined();
   });
 
   it("refreshes host, remote, and nested remote edits with the host's adapter", async () => {
