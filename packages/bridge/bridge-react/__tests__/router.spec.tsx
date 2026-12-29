@@ -1500,7 +1500,16 @@ describe('react router proxy', () => {
       });
     });
     await waitFor(() => {
-      expect(window.history.state).toEqual({ idx: 17, n: 4 });
+      expect(window.history.state).toEqual({
+        usr: { idx: 17, n: 4 },
+        key: expect.any(String),
+        idx: 0,
+      });
+      expect(browserNav.getSnapshot?.()).toEqual({
+        url: `${basename}/a`,
+        state: { idx: 17, n: 4 },
+        key: window.history.state.key,
+      });
       expect(view.getByTestId('browser-idx-state').textContent).toBe(
         JSON.stringify({ idx: 17, n: 4 }),
       );
