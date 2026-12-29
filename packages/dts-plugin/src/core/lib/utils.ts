@@ -1,5 +1,6 @@
 import fs from 'fs';
 import path from 'path';
+import { fileURLToPath } from 'url';
 import { styleText } from 'node:util';
 import { moduleFederationPlugin, getProcessEnv } from '@module-federation/sdk';
 import { Agent } from 'undici';
@@ -153,6 +154,47 @@ export function cloneDeepOptions<T extends DTSManagerOptions>(options: T): T {
 
   return structuredClone(sanitize(options)) as T;
 }
+
+const FILE_URL_PATTERN = /^file:/i;
+
+export const withDefaultProtocol = (url: string) =>
+  url.startsWith('//') ? `https:${url}` : url;
+
+export type TypesSource = string | { path: string };
+
+export const getTypesSource = (
+  hostOptions: Required<HostOptions>,
+  remoteName: string,
+  field: 'zip' | 'api',
+  source: string,
+): TypesSource => {
+  const { remoteTypeUrls } = hostOptions;
+  if (
+    typeof remoteTypeUrls === 'object' &&
+    remoteTypeUrls?.[remoteName]?.[field] === source &&
+    isLocalTypesSource(source)
+  ) {
+    return { path: source };
+  }
+  return withDefaultProtocol(source);
+};
+
+export const isLocalTypesSource = (source: string): boolean => {
+  if (source.startsWith('//')) return false;
+  if (FILE_URL_PATTERN.test(source) || path.isAbsolute(source)) {
+    return true;
+  }
+  try {
+    return new URL(source, 'file:').protocol === 'file:';
+  } catch {
+    return false;
+  }
+};
+
+export const resolveLocalTypesPath = (source: string, context: string) =>
+  FILE_URL_PATTERN.test(source)
+    ? fileURLToPath(source)
+    : path.resolve(context, source);
 
 const getEnvHeaders = (): Record<string, string> => {
   const headersStr = getProcessEnv()['MF_ENV_HEADERS'];

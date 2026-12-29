@@ -232,6 +232,76 @@ describe('hostPlugin', () => {
       });
     });
 
+    it('keeps each override-only remote under its default alias', () => {
+      const { mapRemotesToDownload } = retrieveHostConfig({
+        moduleFederationConfig: { ...moduleFederationConfig, remotes: {} },
+        remoteTypeUrls: {
+          alpha: { zip: './alpha.zip', api: '' },
+          beta: { zip: './beta.zip', api: '' },
+        },
+      });
+
+      expect(mapRemotesToDownload).toMatchObject({
+        alpha: { name: 'alpha', alias: 'alpha', zipUrl: './alpha.zip' },
+        beta: { name: 'beta', alias: 'beta', zipUrl: './beta.zip' },
+      });
+    });
+
+    it.each([
+      'remote@//cdn.example.com/static/remoteEntry.js',
+      '@scope/remote@//cdn.example.com/static/remoteEntry.js',
+      '//cdn.example.com/static/remoteEntry.js',
+    ])('infers HTTPS declaration URLs for %s', (entry) => {
+      const { mapRemotesToDownload } = retrieveHostConfig({
+        moduleFederationConfig: {
+          ...moduleFederationConfig,
+          remotes: { app: entry },
+        },
+      });
+
+      expect(mapRemotesToDownload.app).toMatchObject({
+        zipUrl: 'https://cdn.example.com/static/@mf-types.zip',
+        apiTypeUrl: 'https://cdn.example.com/static/@mf-types.d.ts',
+      });
+    });
+
+    it('uses the federation alias for an override without its own alias', () => {
+      const { mapRemotesToDownload } = retrieveHostConfig({
+        moduleFederationConfig: {
+          ...moduleFederationConfig,
+          remotes: { app: 'remote@https://example.com/remoteEntry.js' },
+        },
+        remoteTypeUrls: { remote: { zip: '', api: './apis.d.ts' } },
+      });
+
+      expect(mapRemotesToDownload).toStrictEqual({
+        app: {
+          name: 'remote',
+          alias: 'app',
+          url: 'https://example.com/remoteEntry.js',
+          zipUrl: 'https://example.com/@mf-types.zip',
+          apiTypeUrl: './apis.d.ts',
+        },
+      });
+    });
+
+    it('uses the inferred archive when an override sets only the API', () => {
+      const { mapRemotesToDownload } = retrieveHostConfig({
+        moduleFederationConfig: {
+          ...moduleFederationConfig,
+          remotes: { app: 'remote@https://example.com/remoteEntry.js' },
+        },
+        remoteTypeUrls: {
+          remote: { alias: 'app', zip: '', api: './apis.d.ts' },
+        },
+      });
+
+      expect(mapRemotesToDownload.app).toMatchObject({
+        zipUrl: 'https://example.com/@mf-types.zip',
+        apiTypeUrl: './apis.d.ts',
+      });
+    });
+
     it('throw error if typeof remoteTypeUrls is not object', () => {
       const options = {
         moduleFederationConfig,
