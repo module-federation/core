@@ -1430,6 +1430,40 @@ describe('react router proxy', () => {
       `${basename}/a`,
     );
     expect(readHostHistoryState(window)).toEqual({ from: 'rr' });
+    // RR v7 wrapper with valid masked Path object unwraps usr
+    window.history.replaceState(
+      {
+        usr: { from: 'rr-v7' },
+        key: 'k2',
+        idx: 2,
+        masked: { pathname: '/masked/a', search: '?x=1', hash: '#h' },
+      },
+      '',
+      `${basename}/a`,
+    );
+    expect(readHostHistoryState(window)).toEqual({ from: 'rr-v7' });
+    // Business state colliding with usr/idx/masked is preserved verbatim
+    window.history.replaceState(
+      { usr: 'alice', idx: 17, masked: true },
+      '',
+      `${basename}/a`,
+    );
+    expect(readHostHistoryState(window)).toEqual({
+      usr: 'alice',
+      idx: 17,
+      masked: true,
+    });
+    window.history.replaceState(
+      { usr: 'alice', key: 'k3', idx: 17, masked: true },
+      '',
+      `${basename}/a`,
+    );
+    expect(readHostHistoryState(window)).toEqual({
+      usr: 'alice',
+      key: 'k3',
+      idx: 17,
+      masked: true,
+    });
     window.history.replaceState({ idx: 17, n: 4 }, '', `${basename}/a`);
     expect(readHostHistoryState(window)).toEqual({ idx: 17, n: 4 });
 

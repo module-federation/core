@@ -91,26 +91,73 @@ export function joinBridgeBasename(
   return `${normalizedBase}${normalizedPath}${suffix}`;
 }
 
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    return false;
+  }
+  const proto = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+}
+
 function isReactRouterHistoryStateKey(key: string): boolean {
   return key === 'usr' || key === 'key' || key === 'idx' || key === 'masked';
 }
 
+function isReactRouterPathKey(key: string): boolean {
+  return key === 'pathname' || key === 'search' || key === 'hash';
+}
+
+function isReactRouterMaskedValue(value: unknown): boolean {
+  if (value === undefined || value === null) return true;
+  if (!isPlainObject(value)) return false;
+  if (typeof value.pathname !== 'string') return false;
+  if (
+    Object.prototype.hasOwnProperty.call(value, 'search') &&
+    value.search !== undefined &&
+    typeof value.search !== 'string'
+  ) {
+    return false;
+  }
+  if (
+    Object.prototype.hasOwnProperty.call(value, 'hash') &&
+    value.hash !== undefined &&
+    typeof value.hash !== 'string'
+  ) {
+    return false;
+  }
+  return Object.keys(value).every(isReactRouterPathKey);
+}
+
 function isReactRouterHistoryWrapper(
   raw: unknown,
-): raw is { usr?: unknown; key?: unknown; idx?: unknown } {
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return false;
-  if (!Object.prototype.hasOwnProperty.call(raw, 'usr')) return false;
-  return Object.keys(raw).every(isReactRouterHistoryStateKey);
+): raw is { usr?: unknown; key: string; idx: number; masked?: unknown } {
+  if (!isPlainObject(raw)) return false;
+  if (
+    !Object.prototype.hasOwnProperty.call(raw, 'usr') ||
+    !Object.prototype.hasOwnProperty.call(raw, 'key') ||
+    !Object.prototype.hasOwnProperty.call(raw, 'idx')
+  ) {
+    return false;
+  }
+  if (typeof raw.key !== 'string' || !Number.isInteger(raw.idx)) {
+    return false;
+  }
+  if (!Object.keys(raw).every(isReactRouterHistoryStateKey)) {
+    return false;
+  }
+  if (
+    Object.prototype.hasOwnProperty.call(raw, 'masked') &&
+    !isReactRouterMaskedValue(raw.masked)
+  ) {
+    return false;
+  }
+  return true;
 }
 
 function isIsolatedInitialIdxStub(raw: unknown): boolean {
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return false;
+  if (!isPlainObject(raw)) return false;
   const keys = Object.keys(raw);
-  return (
-    keys.length === 1 &&
-    keys[0] === 'idx' &&
-    (raw as { idx?: unknown }).idx === 0
-  );
+  return keys.length === 1 && keys[0] === 'idx' && raw.idx === 0;
 }
 
 /**
