@@ -1,0 +1,330 @@
+{
+  "name": "@module-federation/react",
+  "version": "2.9.7",
+  "engines": {
+    "node": ">=20.19.0"
+  },
+  "sideEffects": false,
+  "publishConfig": {
+    "access": "public"
+  },
+  "description": "Modern React 18/19 Module Federation consumer, provider, streaming SSR, Service App, RSC, and router-agnostic navigation primitives.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/module-federation/core.git",
+    "directory": "packages/react"
+  },
+  "files": [
+    "dist/",
+    "README.md",
+    "SERVICE-APPS.md"
+  ],
+  "main": "./dist/index.cjs",
+  "module": "./dist/index.mjs",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "workerd": {
+        "import": {
+          "types": "./dist/index.d.mts",
+          "default": "./dist/index.edge.mjs"
+        }
+      },
+      "worker": {
+        "import": {
+          "types": "./dist/index.d.mts",
+          "default": "./dist/index.edge.mjs"
+        }
+      },
+      "edge-light": {
+        "import": {
+          "types": "./dist/index.d.mts",
+          "default": "./dist/index.edge.mjs"
+        }
+      },
+      "node": {
+        "import": {
+          "types": "./dist/index.d.mts",
+          "default": "./dist/index.node.mjs"
+        },
+        "require": {
+          "types": "./dist/index.d.ts",
+          "default": "./dist/index.node.cjs"
+        }
+      },
+      "module": {
+        "types": "./dist/index.d.mts",
+        "default": "./dist/index.mjs"
+      },
+      "import": {
+        "types": "./dist/index.d.mts",
+        "default": "./dist/index.mjs"
+      },
+      "require": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.cjs"
+      }
+    },
+    "./ssr": {
+      "import": {
+        "types": "./dist/ssr.d.mts",
+        "default": "./dist/ssr.mjs"
+      },
+      "require": {
+        "types": "./dist/ssr.d.ts",
+        "default": "./dist/ssr.cjs"
+      }
+    },
+    "./server": {
+      "workerd": {
+        "import": {
+          "types": "./dist/server.edge.d.mts",
+          "default": "./dist/server.edge.mjs"
+        }
+      },
+      "worker": {
+        "import": {
+          "types": "./dist/server.edge.d.mts",
+          "default": "./dist/server.edge.mjs"
+        }
+      },
+      "edge-light": {
+        "import": {
+          "types": "./dist/server.edge.d.mts",
+          "default": "./dist/server.edge.mjs"
+        }
+      },
+      "import": {
+        "types": "./dist/server.d.mts",
+        "default": "./dist/server.mjs"
+      },
+      "require": {
+        "types": "./dist/server.d.ts",
+        "default": "./dist/server.cjs"
+      }
+    },
+    "./service": {
+      "workerd": {
+        "import": {
+          "types": "./dist/service.edge.d.mts",
+          "default": "./dist/service.edge.mjs"
+        }
+      },
+      "worker": {
+        "import": {
+          "types": "./dist/service.edge.d.mts",
+          "default": "./dist/service.edge.mjs"
+        }
+      },
+      "edge-light": {
+        "import": {
+          "types": "./dist/service.edge.d.mts",
+          "default": "./dist/service.edge.mjs"
+        }
+      },
+      "node": {
+        "import": {
+          "types": "./dist/service.node.d.mts",
+          "default": "./dist/service.node.mjs"
+        },
+        "require": {
+          "types": "./dist/service.node.d.ts",
+          "default": "./dist/service.node.cjs"
+        }
+      },
+      "browser": {
+        "import": {
+          "types": "./dist/service.d.mts",
+          "default": "./dist/service.mjs"
+        },
+        "require": {
+          "types": "./dist/service.d.ts",
+          "default": "./dist/service.cjs"
+        }
+      },
+      "module": {
+        "types": "./dist/service.d.mts",
+        "default": "./dist/service.mjs"
+      },
+      "import": {
+        "types": "./dist/service.d.mts",
+        "default": "./dist/service.mjs"
+      },
+      "require": {
+        "types": "./dist/service.d.ts",
+        "default": "./dist/service.cjs"
+      }
+    },
+    "./service/edge": {
+      "import": {
+        "types": "./dist/service.edge.d.mts",
+        "default": "./dist/service.edge.mjs"
+      },
+      "require": {
+        "types": "./dist/service.edge.d.ts",
+        "default": "./dist/service.edge.cjs"
+      }
+    },
+    "./service/plugin": {
+      "workerd": {
+        "import": {
+          "types": "./dist/service-plugin.node.d.mts",
+          "default": "./dist/service-plugin.node.mjs"
+        }
+      },
+      "worker": {
+        "import": {
+          "types": "./dist/service-plugin.node.d.mts",
+          "default": "./dist/service-plugin.node.mjs"
+        }
+      },
+      "edge-light": {
+        "import": {
+          "types": "./dist/service-plugin.node.d.mts",
+          "default": "./dist/service-plugin.node.mjs"
+        }
+      },
+      "node": {
+        "import": {
+          "types": "./dist/service-plugin.node.d.mts",
+          "default": "./dist/service-plugin.node.mjs"
+        },
+        "require": {
+          "types": "./dist/service-plugin.node.d.ts",
+          "default": "./dist/service-plugin.node.cjs"
+        }
+      },
+      "browser": {
+        "import": {
+          "types": "./dist/service-plugin.d.mts",
+          "default": "./dist/service-plugin.mjs"
+        },
+        "require": {
+          "types": "./dist/service-plugin.d.ts",
+          "default": "./dist/service-plugin.cjs"
+        }
+      },
+      "module": {
+        "types": "./dist/service-plugin.types.d.mts",
+        "default": "./dist/service-plugin.mjs"
+      },
+      "import": {
+        "types": "./dist/service-plugin.types.d.mts",
+        "default": "./dist/service-plugin.mjs"
+      },
+      "require": {
+        "types": "./dist/service-plugin.types.d.ts",
+        "default": "./dist/service-plugin.cjs"
+      }
+    },
+    "./rsc-server": {
+      "import": {
+        "types": "./dist/rsc-server.d.mts",
+        "default": "./dist/rsc-server.mjs"
+      },
+      "require": {
+        "types": "./dist/rsc-server.d.ts",
+        "default": "./dist/rsc-server.cjs"
+      }
+    },
+    "./rsc-client": {
+      "import": {
+        "types": "./dist/rsc-client.d.mts",
+        "default": "./dist/rsc-client.mjs"
+      },
+      "require": {
+        "types": "./dist/rsc-client.d.ts",
+        "default": "./dist/rsc-client.cjs"
+      }
+    },
+    "./data-loader": {
+      "module": {
+        "types": "./dist/data-loader.d.mts",
+        "default": "./dist/data-loader.mjs"
+      },
+      "import": {
+        "types": "./dist/data-loader.d.mts",
+        "default": "./dist/data-loader.mjs"
+      },
+      "require": {
+        "types": "./dist/data-loader.d.ts",
+        "default": "./dist/data-loader.cjs"
+      }
+    },
+    "./prefetch": {
+      "module": {
+        "types": "./dist/prefetch.d.mts",
+        "default": "./dist/prefetch.mjs"
+      },
+      "import": {
+        "types": "./dist/prefetch.d.mts",
+        "default": "./dist/prefetch.mjs"
+      },
+      "require": {
+        "types": "./dist/prefetch.d.ts",
+        "default": "./dist/prefetch.cjs"
+      }
+    },
+    "./plugin": {
+      "module": {
+        "types": "./dist/plugin.d.mts",
+        "default": "./dist/plugin.mjs"
+      },
+      "import": {
+        "types": "./dist/plugin.d.mts",
+        "default": "./dist/plugin.mjs"
+      },
+      "require": {
+        "types": "./dist/plugin.d.ts",
+        "default": "./dist/plugin.cjs"
+      }
+    },
+    "./package.json": "./package.json"
+  },
+  "scripts": {
+    "dev": "rslib build --watch",
+    "build": "rslib build",
+    "test": "pnpm run test:rstest && pnpm run test:types && pnpm run test:ssr-entries && pnpm run test:boundaries",
+    "test:rstest": "pnpm exec rstest run",
+    "test:types": "node scripts/check-react-remote-types.mjs",
+    "test:ssr-entries": "node scripts/check-bridge-ssr-entries.mjs",
+    "test:boundaries": "node scripts/check-runtime-boundaries.mjs"
+  },
+  "dependencies": {
+    "@module-federation/bridge-shared": "workspace:*",
+    "@module-federation/sdk": "workspace:*",
+    "acorn": "8.15.0"
+  },
+  "peerDependencies": {
+    "react": "^18.0.0 || ^19.0.0",
+    "react-dom": "^18.0.0 || ^19.0.0",
+    "@module-federation/enhanced": "workspace:^"
+  },
+  "peerDependenciesMeta": {
+    "@module-federation/enhanced": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@module-federation/enhanced": "workspace:*",
+    "@rsbuild/plugin-react": "2.1.0",
+    "@rslib/core": "^1.0.2",
+    "@rstest/core": "^0.10.6",
+    "@swc/core": "1.7.26",
+    "@testing-library/jest-dom": "6.6.3",
+    "@testing-library/react": "15.0.7",
+    "@types/jsdom": "20.0.1",
+    "@types/react": "18.2.79",
+    "@types/react-dom": "18.3.0",
+    "hono": "4.13.5",
+    "htmlparser2": "10.0.0",
+    "jsdom": "20.0.3",
+    "react": "18.3.1",
+    "react-dom": "18.3.1",
+    "react-router": "7.18.2",
+    "react-router-dom": "6.30.3",
+    "rsbuild-plugin-publint": "^0.2.1",
+    "typescript": "7.0.2"
+  }
+}

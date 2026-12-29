@@ -1,0 +1,617 @@
+import { PackageManagerTabs, Tab, Tabs } from '@theme';
+
+# 从 bridge-react 迁移
+
+> 本指南帮助现有 `@module-federation/bridge-react` 项目评估迁移时机，并平滑切换至零路由耦合的 `@module-federation/react`（React 18 / 19）。
+
+## 适用人群与迁移时机
+
+在动手调整依赖前，请先确认你的项目当前属于哪一类版本：
+
+| 当前项目状态 | 是否需要立即迁移 | 处理建议 |
+| :--- | :--- | :--- |
+| **使用已发布稳定版 `@module-federation/bridge-react`（2.9.x）** | **非强制** | 旧包继续保留维护。若应用锁定在 React 16 / 17、React Router v5，或仅运行稳定 CSR 子应用且暂不引入新能力，**可继续使用旧包，无需改动**；当升级至 React 18 / 19 并需要统一组件与子应用消费、多路由框架支持（如 TanStack Router）、流式 SSR、Service App 或脱离构建期路由别名时再按需迁移。 |
+| **使用集成分支预览版 `@module-federation/bridge-react`**（曾接入 `createReactRemote`、`/base`、`/ssr`、`/server*`、`/service*`、`/rsc-*`） | **必须迁移** | 集成分支在 `bridge-react` 上试验的统一消费、流式 SSR、Service App 与 RSC 子路径**从未随主干 2.9.x 正式发布**，现已统一收敛至新包 `@module-federation/react`，旧包将回退至 2.9.x 兼容面以避免双包重复维护。 |
+
+:::tip 支持渐进式单侧迁移
+
+`@module-federation/react` 与 `@module-federation/bridge-react` 遵循相同的底层 Bridge 挂载协议（`render` / `destroy`）。生产端与消费端**无需同时升级**——你可以先将宿主切换为 `@module-federation/react` 的 `createReactRemote` 加载存量 `bridge-react` 子应用，或先迁移单个远程子应用供存量宿主消费。
+
+:::
+
+## 环境与依赖要求
+
+- **Node.js 版本**：要求 `Node >= 20.19.0`（直接基于原生 ESM/CJS `exports` 解析与全局 WinterTC Web Streams，不再保留旧版 Node 兼容垫片与 `node10` `typesVersions`）；若在服务端部署 Service App 流式 SSR，生产环境推荐使用 `Node >= 22 LTS`。
+- **React 版本**：要求 `react` 与 `react-dom` 均为 `^18.0.0 || ^19.0.0`（统一基于 `react-dom/client` 的 `createRoot` / `hydrateRoot` 与标准 Web Streams 构建，不再区分 `/v18` 与 `/v19` 子路径）。锁定在 React 16 / 17 的存量应用请继续使用 `@module-federation/bridge-react`。
+- **零内置路由依赖**：新包不依赖 `react-router-dom`、`@tanstack/react-router` 或任何特定元框架，不会在构建期改写业务路由包。
+- **共享配置约定**：若宿主与远程模块共享同一份 React 单例，请在 Module Federation `shared` 配置中使用带尾部斜杠的 `'react-dom/'`，确保 `react-dom/client` 一并纳入共享作用域：
+
+```ts
+shared: {
+  react: { singleton: true },
+  'react-dom/': { singleton: true },
+}
+```
+
+安装新包并替换旧依赖：
+
+<PackageManagerTabs
+  command={{
+    npm: 'npm install @module-federation/react @module-federation/enhanced',
+    yarn: 'yarn add @module-federation/react @module-federation/enhanced',
+    pnpm: 'pnpm add @module-federation/react @module-federation/enhanced',
+  }}
+/>
+
+## 子路径与导出对照
+
+### 核心生产与消费接口
+
+| 旧版来源（`bridge-react`） | 新版来源（`@module-federation/react`） | 迁移变化说明 |
+| :--- | :--- | :--- |
+| `@module-federation/bridge-react/v18`、`/v19`（`createBridgeComponent`） | `@module-federation/react`（`createBridgeComponent`） | 合并为单一 React 18 / 19 同构浏览器入口，无需按版本切换子路径 |
+| `@module-federation/bridge-react`（`createRemoteAppComponent` / `createRemoteComponent` / `createLazyComponent`） | `@module-federation/react`（`createReactRemote` / `<ReactRemote>`） | Component 与 Bridge 合并为单一 `createReactRemote` 内核：普通远程 React 组件内联直出（零额外 DOM 容器、共享宿主 Context、保留精确 Props 推导、不启动路由监听），`createBridgeComponent` 子应用自动走独立容器生命周期与按需路由同步；支持 `createReactRemote(loader, options)`、`ssr: false` 与 `App.prefetch(...)` |
+| `@module-federation/bridge-react/base`（预览版无路由消费与路由原语） | `@module-federation/react` | 主入口本身已彻底移除 `react-router` 依赖，原 `/base` 子路径直接合并入根入口 `.` |
+| `@module-federation/bridge-react`（`prefetch`、`lazyLoadComponentPlugin`、`autoFetchDataPlugin`、`cache`、`callDataFetch` 等旧版数据获取） | `@module-federation/react/data-loader`、`@module-federation/react/prefetch` | 旧版 v2 `lazy/data-fetch` 与全局 LRU `cache` 已从主入口彻底移除；统一改用零 React 依赖的 `defineDataLoader` 与 `prefetch` / `prefetchPlugin`，或使用 `App.prefetch(...)` / `factory.prefetch(...)` |
+| `@module-federation/bridge-react/plugin` | `@module-federation/react/plugin` | 默认导出 Bridge 运行时插件，路径后缀保持一致 |
+
+### 服务端与扩展子路径
+
+主要面向集成分支预览用户与自研元框架适配层：
+
+| 旧版预览子路径（`bridge-react`） | 新版子路径（`@module-federation/react`） | 条件导出与职责说明 |
+| :--- | :--- | :--- |
+| `@module-federation/bridge-react/ssr` | `@module-federation/react/ssr` | 导出 `BridgeSSRContext`、`createBridgeSSRController`、`normalizeBridgeSSR` |
+| `@module-federation/bridge-react/server`、`/server-edge` | `@module-federation/react/server` | 统一为 `./server`，按 `workerd` / `worker` / `edge-light` 条件自动分流至零 `node:*` 的 WinterTC Edge 实现 |
+| `@module-federation/bridge-react/service`、`/service-node`、`/service-edge` | `@module-federation/react/service`、`@module-federation/react/service/edge` | `./service` 按 `workerd` / `node` / `browser` 条件自动分流：浏览器侧提供纯内存同步插件 `serviceApp()` 与 `prefetchBridgeService` / `clearPrefetchedBridgeServices`（不含服务端 `proxy`），服务端提供 `createBridgeServiceHandler`、`createBridgeServiceProxyHandler`、`fetchBridgeService`；在 Node 进程中显式调用纯 WinterTC 实现时用 `./service/edge` |
+| `@module-federation/bridge-react/service-runtime-plugin`、`/service-runtime-plugin.node` | `@module-federation/react/service/plugin` | 统一为 `./service/plugin`，浏览器侧通过 `FederationHost` 实例上的非枚举槽位自动挂载 Service 渲染与预取能力（不碰 `globalThis` 注册表） |
+| `@module-federation/bridge-react/rsc-server`、`/rsc-client` | `@module-federation/react/rsc-server`、`@module-federation/react/rsc-client` | 导出 `createBridgeRscServerComponent` 与 `createBridgeRscClientComponent` |
+| `@module-federation/bridge-react/data-loader`、`/prefetch` | `@module-federation/react/data-loader`、`@module-federation/react/prefetch` | 零 React 依赖、零 Service 耦合的 `defineDataLoader`、`prefetch` 与默认导出的 `prefetchPlugin` |
+
+### 已移除且无直接等价替代的能力
+
+以下旧版入口或隐式机制在 `@module-federation/react` 中**已彻底移除**，迁移时需按对应方案调整：
+
+| 已移除项 | 移除原因 | 替代方案 |
+| :--- | :--- | :--- |
+| 根入口 React 16 / 17 `ReactDOM.render` 适配器 | React 18+ 并发水合与流式 SSR 均依赖 `react-dom/client` | 升级至 React 18 / 19；无法升级 React 的旧项目保留使用 `@module-federation/bridge-react` |
+| `/router`、`/router-v5`、`/router-v6`、`/router-v7` 及构建期 `bridge.enableBridgeRouter` 别名劫持 | 构建期替换 `react-router-dom` 强绑定特定打包器与单一路由库，易在 SSR 或多路由并存时引发隐式冲突 | 改用显式路由原语：消费端用 `<BridgeRouterProvider>` 或 `basename`，生产端用 `useBridgeRouter` + `<BridgeRouterSync>` / `connectBridgeRouter`；React Router v5 项目建议保留 `bridge-react` |
+| 旧版 v2 `createLazyComponent`、`lazyLoadComponentPlugin`、`autoFetchDataPlugin`、`ERROR_TYPE`、`cache`、`configureCache`、`CacheSize`、`CacheTime`、`generateKey`、`revalidateTag`、`clearStore`、`callDataFetch`、`collectSSRAssets`、`setSSREnv` | Component 与 Bridge 已统一到单一 `createReactRemote` 内核，移除全局单例缓存与静默插件注入可消除顶层副作用并显著压缩首屏体积 | 组件消费统一改用 `createReactRemote` / `<ReactRemote>`；数据加载与预取改用 `@module-federation/react/data-loader`（`defineDataLoader`）与 `@module-federation/react/prefetch`（`prefetch` / `prefetchPlugin`） |
+| 主入口中的 Service 预取与内部辅助符号（`prefetchBridgeService`、`clearPrefetchedBridgeServices`、`sliceRawPathnameBase`、`bridgeMemoryEntryToPath`、`createBridgeMountWindow`、`createBridgeRouterConnector`）及内部裸子路径 | 保持主入口 100% 零 Service 残留、可干净 Tree-shaking 且公共契约最小化 | Service 渲染与预取统一通过 `@module-federation/react/service`（`serviceApp()` / `prefetchBridgeService` / `clearPrefetchedBridgeServices`）按需引入；路由绑定统一使用 `connectBridgeRouter` |
+
+## 哪些改动不是简单替换导入路径
+
+若你的模块只是**无路由的纯组件**，将 `@module-federation/bridge-react/v18`（或 `/v19`）替换为 `@module-federation/react`，并把消费侧 `createRemoteAppComponent` 换为 `createReactRemote` 即可完成迁移。
+
+但只要涉及**子应用路由同步**、**构建配置**或**自定义错误回退组件**，以下三处改动**不是简单替换 import**，必须显式改造：
+
+### 移除构建期路由别名
+
+在旧版 `bridge-react` 中，MF 构建插件默认开启 `bridge.enableBridgeRouter: true`，在编译期把生产端代码里的 `react-router-dom` 悄悄别名改写到 `@module-federation/bridge-react/router` 代理层。
+
+`@module-federation/react` 完全基于运行期显式上下文协同，**不再触发也不需要任何 `react-router-dom` 构建期别名**：
+
+1. 删除构建插件中针对旧版路由代理配置的 `bridge.enableBridgeRouter`；
+2. 在生产端 MF 插件（Rsbuild / Rspack / Webpack）中开启 `manifest: { collectBridgeMetadata: true }`，让构建器在 `mf-manifest.json` 中自动标记 `render: 'bridge'`，供消费端 `createReactRemote` 自动识别挂载协议（Modern.js 已内置自动开启；若生产端使用暂未开启静态扫描的 Vite 插件，可在消费端 `createReactRemote` 显式传入 `render: 'bridge'`）。
+
+<Tabs>
+  <Tab label="Rsbuild">
+
+```ts title="rsbuild.config.ts（生产端）"
+import { defineConfig } from '@rsbuild/core';
+import { pluginModuleFederation } from '@module-federation/rsbuild-plugin';
+
+export default defineConfig({
+  plugins: [
+    pluginModuleFederation({
+      name: 'shop',
+      exposes: {
+        './App': './src/export-app.tsx',
+      },
+      manifest: {
+        collectBridgeMetadata: true,
+      },
+      shared: {
+        react: { singleton: true },
+        'react-dom/': { singleton: true },
+      },
+    }),
+  ],
+});
+```
+
+  </Tab>
+  <Tab label="Rspack">
+
+```ts title="rspack.config.ts（生产端）"
+import { ModuleFederationPlugin } from '@module-federation/enhanced/rspack';
+
+export default {
+  plugins: [
+    new ModuleFederationPlugin({
+      name: 'shop',
+      exposes: {
+        './App': './src/export-app.tsx',
+      },
+      manifest: {
+        collectBridgeMetadata: true,
+      },
+      shared: {
+        react: { singleton: true },
+        'react-dom/': { singleton: true },
+      },
+    }),
+  ],
+};
+```
+
+  </Tab>
+  <Tab label="Webpack">
+
+```js title="webpack.config.js（生产端）"
+const { ModuleFederationPlugin } = require('@module-federation/enhanced/webpack');
+
+module.exports = {
+  plugins: [
+    new ModuleFederationPlugin({
+      name: 'shop',
+      exposes: {
+        './App': './src/export-app.tsx',
+      },
+      manifest: {
+        collectBridgeMetadata: true,
+      },
+      shared: {
+        react: { singleton: true },
+        'react-dom/': { singleton: true },
+      },
+    }),
+  ],
+};
+```
+
+  </Tab>
+  <Tab label="Vite">
+
+```ts title="vite.config.ts（生产端）"
+import { defineConfig } from 'vite';
+import react from '@vitejs/plugin-react';
+import { federation } from '@module-federation/vite';
+
+export default defineConfig({
+  plugins: [
+    react(),
+    federation({
+      name: 'shop',
+      exposes: {
+        './App': './src/export-app.tsx',
+      },
+      shared: {
+        react: { singleton: true },
+        'react-dom/': { singleton: true },
+      },
+    }),
+  ],
+});
+```
+
+  </Tab>
+</Tabs>
+
+### 生产端显式接入路由上下文
+
+去掉 `react-router-dom` 构建期别名后，生产端代码里裸写的 `<BrowserRouter>` **不会再被自动注入 `basename` 或切换为内存路由**。
+
+迁移带路由的子应用时，生产端根组件必须通过 `useBridgeRouter()` 读取宿主下发的 `routerBasename`、`normalizedMemoryRoute` 与 `navigation`，并挂载 `<BridgeRouterSync>`（React Router）或 `connectBridgeRouter`（TanStack Router）：
+
+```tsx
+// 旧版（依赖构建期别名暗中劫持 BrowserRouter，仅换 import 会导致子路由 basename 失效）
+import { BrowserRouter } from 'react-router-dom';
+import { createBridgeComponent } from '@module-federation/bridge-react/v18';
+
+export default createBridgeComponent({
+  rootComponent: () => (
+    <BrowserRouter>
+      <ShopRoutes />
+    </BrowserRouter>
+  ),
+});
+```
+
+```tsx
+// 新版（无构建期魔法，显式读取 useBridgeRouter 并同步双向导航）
+import {
+  BrowserRouter,
+  MemoryRouter,
+  useLocation,
+  useNavigate,
+} from 'react-router-dom';
+import {
+  BridgeRouterSync,
+  createBridgeComponent,
+  useBridgeRouter,
+} from '@module-federation/react';
+
+function HostNavigationSync() {
+  const location = useLocation();
+  const navigate = useNavigate();
+  return <BridgeRouterSync location={location} navigate={navigate} />;
+}
+
+function ShopRoot() {
+  const bridge = useBridgeRouter();
+
+  // 宿主传入 memoryRoute 时切至独立内存历史栈，且避免双层 basename 叠加
+  if (bridge?.normalizedMemoryRoute) {
+    return (
+      <MemoryRouter
+        basename={bridge.routerBasename}
+        initialEntries={bridge.normalizedMemoryRoute.initialEntries}
+        initialIndex={bridge.normalizedMemoryRoute.initialIndex}
+      >
+        <ShopRoutes />
+      </MemoryRouter>
+    );
+  }
+
+  return (
+    <BrowserRouter basename={bridge?.routerBasename}>
+      <HostNavigationSync />
+      <ShopRoutes />
+    </BrowserRouter>
+  );
+}
+
+export default createBridgeComponent({ rootComponent: ShopRoot });
+```
+
+### 消费端显式提供路由上下文与错误回退
+
+消费端有两项高频行为差异需要注意：
+
+1. **宿主路由联动不再隐式调用 `useLocation`**：由于 `@module-federation/react` 不内置 `react-router-dom`，在裸 React Router 宿主的 `<Route path="/shop/*" />` 内直接渲染远程子应用时，需外包一层 `<BridgeRouterProvider value={{ location, navigate, splat: params['*'] }}>` 以自动推导 `basename` 并保持客户端无刷新双向跳转；若宿主没有使用路由库，也可直接在 `createReactRemote(loader, { basename: '/shop' })` 中显式指定 `basename`（自动启用内置的原生 `History` + `popstate` 导航同步）。
+2. **`createRemoteAppComponent` 参数签名升级**：`loader` 改为 `remote`，`export` 改为 `exportName`，`loading` 变为可选的 `ReactNode`，`fallback` 由 React 组件类/函数变更为接收 `{ error, retry }` 的渲染函数：
+
+```tsx
+// 旧版 createRemoteAppComponent
+import { createRemoteAppComponent } from '@module-federation/bridge-react';
+import { loadRemote } from '@module-federation/enhanced/runtime';
+
+const RemoteShop = createRemoteAppComponent({
+  loader: () => loadRemote('shop/App'),
+  loading: <div>Loading...</div>,
+  fallback: ({ error }) => <div>Failed: {error?.message}</div>,
+});
+```
+
+```tsx
+// 新版 createReactRemote（支持直接传 loader 简写与 retry 重试）
+import { createReactRemote } from '@module-federation/react';
+import { loadRemote } from '@module-federation/enhanced/runtime';
+
+const RemoteShop = createReactRemote(() => loadRemote('shop/App'), {
+  loading: <div>Loading...</div>,
+  fallback: ({ error, retry }) => (
+    <div>
+      <p>加载失败：{error.message}</p>
+      <button onClick={retry}>重试</button>
+    </div>
+  ),
+});
+```
+
+### 按需启用 Service App 纯内存插件
+
+`@module-federation/react` 默认主入口不包含任何 Service App 代码（未启用时同步体积与异步 chunk 均为 `0 B`）。当宿主需要消费 Service App 的流式 SSR 水合与预取能力时，从 `@module-federation/react/service` 静态引入 `serviceApp()` 插件即可（静态同步打入主包，零额外异步 chunk、零瀑布流，且不向 `globalThis` 挂载能力注册表）：
+
+```tsx
+import { loadRemote } from '@module-federation/enhanced/runtime';
+import { createReactRemote, createReactRemoteFactory } from '@module-federation/react';
+import { serviceApp } from '@module-federation/react/service';
+
+// 1. 组件闭包级：App.prefetch() 与组件挂载共享同一份惰性消费即删预取缓存
+const WeatherApp = createReactRemote(() => loadRemote('weather/App'), {
+  id: 'weather/App',
+  basename: '/weather',
+  plugins: [serviceApp({ ingressPath: '/_modern/mf/service' })],
+});
+
+// 路由切换或悬停前预拉取流式 SSR
+WeatherApp.prefetch({ props: { city: 'Tokyo' } });
+
+// 2. 工厂闭包级：多个远程组件与 factory.prefetch() 共享同一插件列表与预取缓存
+const mf = createReactRemoteFactory({
+  plugins: [serviceApp({ ingressPath: '/_modern/mf/service' })],
+});
+
+mf.prefetch({ id: 'orders/App', basename: '/orders' });
+```
+
+若宿主已在 MF 运行时实例上注册了 `@module-federation/react/service/plugin`（如 Modern.js 在显式启用 Service 配置时自动注入），该插件会在 `init({ origin })` 中通过 `FederationHost` 实例上的非枚举槽位自动挂载 Service 渲染与预取适配器，无需在每个 `createReactRemote` 重复传入 `plugins: [serviceApp()]`。
+
+## 分场景完整迁移示例
+
+### 裸 React 与 React Router
+
+适用于使用 Rsbuild、Rspack、Webpack 或 Vite 直接搭配 React Router v6 / v7（无上层元框架封装）的主子应用。宿主通过 `<BridgeRouterProvider>` 传入当前路由状态与通配符 `splat`，即可自动推导挂载前缀（例如 `/shop/*` 自动推导出 `/shop`）并完成主子应用双向无刷新跳转：
+
+<Tabs>
+  <Tab label="生产端（导出子应用）">
+
+```tsx title="shop/src/export-app.tsx"
+import {
+  BrowserRouter,
+  Link,
+  MemoryRouter,
+  Route,
+  Routes,
+  useLocation,
+  useNavigate,
+} from 'react-router-dom';
+import {
+  BridgeRouterSync,
+  createBridgeComponent,
+  useBridgeNavigationSync,
+  useBridgeRouter,
+} from '@module-federation/react';
+
+function ShopContent() {
+  const location = useLocation();
+  const navigate = useNavigate();
+  // 需要从子应用主动跳出当前 basename 到宿主其它路由时可使用 navigateHost
+  const { navigateHost } = useBridgeNavigationSync({ location, navigate });
+
+  return (
+    <div>
+      <BridgeRouterSync location={location} navigate={navigate} />
+      <nav>
+        <Link to="/">商品列表</Link>
+        <Link to="/orders/42">订单详情</Link>
+        <button onClick={() => navigateHost('/account')}>返回宿主账户页</button>
+      </nav>
+      <Routes>
+        <Route path="/" element={<div>Catalog</div>} />
+        <Route path="/orders/:id" element={<div>Order Detail</div>} />
+      </Routes>
+    </div>
+  );
+}
+
+function ShopApp() {
+  const bridge = useBridgeRouter();
+
+  if (bridge?.normalizedMemoryRoute) {
+    return (
+      <MemoryRouter
+        basename={bridge.routerBasename}
+        initialEntries={bridge.normalizedMemoryRoute.initialEntries}
+        initialIndex={bridge.normalizedMemoryRoute.initialIndex}
+      >
+        <ShopContent />
+      </MemoryRouter>
+    );
+  }
+
+  return (
+    <BrowserRouter basename={bridge?.routerBasename}>
+      <ShopContent />
+    </BrowserRouter>
+  );
+}
+
+export default createBridgeComponent({
+  rootComponent: ShopApp,
+});
+```
+
+  </Tab>
+  <Tab label="消费端（宿主双向路由联动）">
+
+```tsx title="host/src/App.tsx"
+import {
+  BrowserRouter,
+  Link,
+  Route,
+  Routes,
+  useLocation,
+  useNavigate,
+  useParams,
+} from 'react-router-dom';
+import { loadRemote } from '@module-federation/enhanced/runtime';
+import {
+  BridgeRouterProvider,
+  createReactRemote,
+} from '@module-federation/react';
+
+const RemoteShop = createReactRemote(() => loadRemote('shop/App'), {
+  loading: <div>Loading shop...</div>,
+});
+
+function ShopMountRoute() {
+  const location = useLocation();
+  const navigate = useNavigate();
+  const params = useParams();
+
+  // 根据当前 pathname 与通配符 params['*'] 自动推导 basename="/shop" 并建立双向导航同步
+  return (
+    <BridgeRouterProvider value={{ location, navigate, splat: params['*'] }}>
+      <RemoteShop />
+    </BridgeRouterProvider>
+  );
+}
+
+export function HostApp() {
+  return (
+    <BrowserRouter>
+      <nav>
+        <Link to="/">首页</Link>
+        <Link to="/shop/orders/42">订单详情</Link>
+      </nav>
+      <Routes>
+        <Route path="/" element={<div>Host Home</div>} />
+        <Route path="/account" element={<div>Host Account</div>} />
+        <Route path="/shop/*" element={<ShopMountRoute />} />
+      </Routes>
+    </BrowserRouter>
+  );
+}
+```
+
+  </Tab>
+  <Tab label="消费端（极简原生 History 模式）">
+
+```tsx title="host/src/MinimalHost.tsx"
+import { loadRemote } from '@module-federation/enhanced/runtime';
+import { createReactRemote } from '@module-federation/react';
+
+// 宿主未使用 React Router 时，显式传入 basename 即可自动启用内置 createBrowserNavigation()
+export const RemoteShop = createReactRemote(() => loadRemote('shop/App'), {
+  basename: '/shop',
+  loading: <div>Loading shop...</div>,
+});
+```
+
+  </Tab>
+</Tabs>
+
+### Modern.js 应用
+
+Modern.js 已基于 `@module-federation/react` 的 `createReactRemoteFactory`、流式 SSR 与 Service App 协议完成了内置集成。业务应用**无需手写 `<BridgeRouterProvider>` 或 `<BridgeRouterSync>`**，直接从 `@modern-js/runtime/mf` 导入即可自动获得通配路由 `basename` 推导、双向路由同步与渐进式流式 SSR：
+
+<Tabs>
+  <Tab label="生产端（Modern.js 导出应用）">
+
+```tsx title="remote/src/export-App.tsx"
+import '@modern-js/runtime/registry/index';
+import { createRoot } from '@modern-js/runtime/react';
+import { createModernBridgeComponent } from '@modern-js/runtime/mf';
+
+const ModernRoot = createRoot();
+
+export default createModernBridgeComponent({
+  rootComponent: ModernRoot,
+});
+```
+
+  </Tab>
+  <Tab label="消费端（Modern.js 加载远程模块）">
+
+```tsx title="host/src/routes/shop/$.tsx"
+import { loadRemote } from '@module-federation/enhanced/runtime';
+import { createReactRemote } from '@modern-js/runtime/mf';
+
+// 在通配路由 routes/shop/$.tsx 下自动推导 basename="/shop" 并与宿主路由双向同步
+const RemoteShop = createReactRemote(() => loadRemote('shop/App'), {
+  loading: <div>Loading...</div>,
+  fallback: ({ error, retry }) => (
+    <div>
+      <p>{error.message}</p>
+      <button onClick={retry}>重试</button>
+    </div>
+  ),
+});
+
+export default function ShopPage() {
+  return <RemoteShop />;
+}
+```
+
+  </Tab>
+</Tabs>
+
+完整配置与 Service App 用法请直接参考 [Modern.js Module Federation 指南](https://modernjs.dev/zh/guides/advanced-features/module-federation/introduce.html)。若你正在为团队自研元框架编写类似的零样板封装层，可参阅 [元框架适配指南](/guide/bridge/react/framework-adapter/overview.html)。
+
+### TanStack Router 应用
+
+`@module-federation/react` 原生内置对 TanStack Router 实例的双向适配。消费端将 `useRouter()` 实例与通配参数 `_splat` 传给 `<BridgeRouterProvider>`，生产端使用 `connectBridgeRouter` 即可绑定子应用的 `router` 实例：
+
+<Tabs>
+  <Tab label="生产端（TanStack Router 子应用）">
+
+```tsx title="shop/src/export-app.tsx"
+import { useEffect, useMemo } from 'react';
+import {
+  createMemoryHistory,
+  createRouter,
+  RouterProvider,
+} from '@tanstack/react-router';
+import {
+  connectBridgeRouter,
+  createBridgeComponent,
+  useBridgeRouter,
+} from '@module-federation/react';
+import { routeTree } from './routeTree.gen';
+
+function TanStackShopApp() {
+  const bridge = useBridgeRouter();
+  const memoryRoute = bridge?.normalizedMemoryRoute;
+
+  const router = useMemo(() => {
+    const history = memoryRoute
+      ? createMemoryHistory({
+          initialEntries: memoryRoute.initialEntries.map((entry) =>
+            typeof entry === 'string'
+              ? entry
+              : `${entry.pathname ?? '/'}${entry.search ?? ''}${entry.hash ?? ''}`,
+          ),
+          initialIndex: memoryRoute.initialIndex,
+        })
+      : undefined;
+
+    return createRouter({
+      routeTree,
+      basepath: bridge?.routerBasename,
+      ...(history ? { history } : {}),
+    });
+  }, [bridge?.routerBasename, memoryRoute]);
+
+  useEffect(() => {
+    if (!bridge?.navigation) return;
+    const connection = connectBridgeRouter(router, {
+      navigation: bridge.navigation,
+      basename: bridge.routerBasename,
+    });
+    return () => connection.dispose();
+  }, [router, bridge?.navigation, bridge?.routerBasename]);
+
+  return <RouterProvider router={router} />;
+}
+
+export default createBridgeComponent({
+  rootComponent: TanStackShopApp,
+});
+```
+
+  </Tab>
+  <Tab label="消费端（TanStack Router 宿主）">
+
+```tsx title="host/src/routes/shop.$.tsx"
+import { createFileRoute, useParams, useRouter } from '@tanstack/react-router';
+import { loadRemote } from '@module-federation/enhanced/runtime';
+import {
+  BridgeRouterProvider,
+  createReactRemote,
+} from '@module-federation/react';
+
+const RemoteShop = createReactRemote(() => loadRemote('shop/App'), {
+  loading: <div>Loading shop...</div>,
+});
+
+export const Route = createFileRoute('/shop/$')({
+  component: ShopSplatRoute,
+});
+
+function ShopSplatRoute() {
+  const router = useRouter();
+  const { _splat } = useParams({ strict: false });
+
+  return (
+    <BridgeRouterProvider value={{ router, splat: _splat }}>
+      <RemoteShop />
+    </BridgeRouterProvider>
+  );
+}
+```
+
+  </Tab>
+</Tabs>

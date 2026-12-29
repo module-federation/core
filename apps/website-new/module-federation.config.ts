@@ -59,6 +59,7 @@ const exposes = {
   [`./bridge-load-app-${LANGUAGE}`]: `./docs/${LANGUAGE}/guide/bridge/react/load-app.mdx`,
   [`./bridge-load-component-${LANGUAGE}`]: `./docs/${LANGUAGE}/guide/bridge/react/load-component.mdx`,
   [`./bridge-react-api-${LANGUAGE}`]: `./docs/${LANGUAGE}/guide/bridge/react/api.mdx`,
+  [`./bridge-react-migration-${LANGUAGE}`]: `./docs/${LANGUAGE}/guide/bridge/react/migration.mdx`,
   [`./bridge-framework-adapter-overview-${LANGUAGE}`]: `./docs/${LANGUAGE}/guide/bridge/react/framework-adapter/overview.mdx`,
   [`./bridge-framework-adapter-lifecycle-${LANGUAGE}`]: `./docs/${LANGUAGE}/guide/bridge/react/framework-adapter/lifecycle-and-routing.mdx`,
   [`./bridge-framework-adapter-ssr-${LANGUAGE}`]: `./docs/${LANGUAGE}/guide/bridge/react/framework-adapter/ssr.mdx`,
