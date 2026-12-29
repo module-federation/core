@@ -328,6 +328,7 @@ export class SnapshotHandler {
       initiator: ResourceLoadInitiator;
       id: string;
     },
+    onFailure?: () => void,
   ): Promise<Manifest> {
     const getManifest = async (): Promise<Manifest> => {
       const remoteInfo = getRemoteInfo(moduleInfo);
@@ -389,7 +390,7 @@ export class SnapshotHandler {
           )) as Manifest | undefined;
 
         if (!manifestJson) {
-          delete this.manifestLoading[manifestUrl];
+          onFailure?.();
           await this.hooks.lifecycle.afterLoadManifest.emit({
             manifestUrl,
             moduleInfo,
@@ -425,6 +426,7 @@ export class SnapshotHandler {
             )
           : undefined;
       if (validationError) {
+        onFailure?.();
         await this.HostInstance.remoteHandler.hooks.lifecycle.errorLoadRemote.emit(
           {
             id: manifestUrl,
@@ -479,31 +481,43 @@ export class SnapshotHandler {
       id: string;
     },
   ): Promise<ModuleInfo> {
-    const asyncLoadProcess = async () => {
-      const manifestJson = await this.getManifestJson(
-        manifestUrl,
-        moduleInfo,
-        extraOptions,
-        resourceOptions,
-      );
-      const remoteSnapshot = generateSnapshotFromManifest(manifestJson, {
-        version: manifestUrl,
-      });
-
-      const { remoteSnapshot: remoteSnapshotRes } =
-        await this.hooks.lifecycle.loadRemoteSnapshot.emit({
-          options: this.HostInstance.options,
-          moduleInfo,
-          manifestJson,
-          remoteSnapshot,
-          manifestUrl,
-          from: 'manifest',
-        });
-      return remoteSnapshotRes;
-    };
-
     if (!this.manifestLoading[manifestUrl]) {
-      this.manifestLoading[manifestUrl] = asyncLoadProcess().then((res) => res);
+      let loading: Promise<ModuleInfo> | undefined;
+      const clearManifestLoading = () => {
+        if (loading && this.manifestLoading[manifestUrl] === loading) {
+          delete this.manifestLoading[manifestUrl];
+        }
+      };
+
+      const asyncLoadProcess = async () => {
+        const manifestJson = await this.getManifestJson(
+          manifestUrl,
+          moduleInfo,
+          extraOptions,
+          resourceOptions,
+          clearManifestLoading,
+        );
+        const remoteSnapshot = generateSnapshotFromManifest(manifestJson, {
+          version: manifestUrl,
+        });
+
+        const { remoteSnapshot: remoteSnapshotRes } =
+          await this.hooks.lifecycle.loadRemoteSnapshot.emit({
+            options: this.HostInstance.options,
+            moduleInfo,
+            manifestJson,
+            remoteSnapshot,
+            manifestUrl,
+            from: 'manifest',
+          });
+        return remoteSnapshotRes;
+      };
+
+      loading = asyncLoadProcess().then((res) => res);
+      this.manifestLoading[manifestUrl] = loading;
+      // Clear rejected entries so a later call can retry. Keep the original
+      // promise identity in the cache and guard against stale deletions.
+      loading.then(undefined, clearManifestLoading);
     }
     return this.manifestLoading[manifestUrl];
   }
