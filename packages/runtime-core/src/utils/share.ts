@@ -352,9 +352,21 @@ function findSingletonVersionOrderByVersion(
       if (!versions[cur].treeShaking) {
         return false;
       }
-      return !isLoaded(versions[prev].treeShaking) && versionLt(prev, cur);
+      if (isLoaded(versions[prev].treeShaking)) {
+        return false;
+      }
+      if (isLoaded(versions[cur].treeShaking)) {
+        return true;
+      }
+      return versionLt(prev, cur);
     }
-    return !isLoaded(versions[prev]) && versionLt(prev, cur);
+    if (isLoaded(versions[prev])) {
+      return false;
+    }
+    if (isLoaded(versions[cur])) {
+      return true;
+    }
+    return versionLt(prev, cur);
   };
 
   if (useTreesShaking) {
@@ -533,6 +545,7 @@ export function getRegisteredShare(
 
           const _usedTreeShaking = shouldUseTreeShaking(treeShaking);
           if (_usedTreeShaking) {
+            const matchingTreeShakingVersions: SharedVersions = {};
             for (const [versionKey, versionValue] of Object.entries(versions)) {
               if (
                 !shouldUseTreeShaking(
@@ -544,20 +557,33 @@ export function getRegisteredShare(
               }
 
               if (satisfy(versionKey, requiredVersion)) {
-                return {
-                  shared: versionValue,
-                  useTreesShaking: _usedTreeShaking,
-                };
+                matchingTreeShakingVersions[versionKey] = versionValue;
               }
             }
-          }
-          for (const [versionKey, versionValue] of Object.entries(versions)) {
-            if (satisfy(versionKey, requiredVersion)) {
+            if (Object.keys(matchingTreeShakingVersions).length) {
+              const { version: bestVersion } = findShareFunction(
+                matchingTreeShakingVersions,
+                treeShaking,
+              );
               return {
-                shared: versionValue,
-                useTreesShaking: false,
+                shared: matchingTreeShakingVersions[bestVersion],
+                useTreesShaking: _usedTreeShaking,
               };
             }
+          }
+          const matchingVersions: SharedVersions = {};
+          for (const [versionKey, versionValue] of Object.entries(versions)) {
+            if (satisfy(versionKey, requiredVersion)) {
+              matchingVersions[versionKey] = versionValue;
+            }
+          }
+          if (Object.keys(matchingVersions).length) {
+            const { version: bestVersion } =
+              findShareFunction(matchingVersions);
+            return {
+              shared: matchingVersions[bestVersion],
+              useTreesShaking: false,
+            };
           }
         }
         return;
@@ -579,7 +605,10 @@ export function getRegisteredShare(
         loadContext,
       };
       const resolveShared = resolveShare.emit(params) || params;
-      return resolveShared.resolver();
+      const resolved = resolveShared.resolver();
+      if (resolved || resolveShared.resolver !== defaultResolver) {
+        return resolved;
+      }
     }
   }
 }
@@ -603,10 +632,14 @@ export function getTargetSharedOptions(options: {
       shareVersionMap[shared.version] = shared;
     });
     const callback = function (prev: string, cur: string): boolean {
-      return (
-        // TODO: consider multiple treeShaking shared scenes
-        !isLoaded(shareVersionMap[prev]) && versionLt(prev, cur)
-      );
+      // TODO: consider multiple treeShaking shared scenes
+      if (isLoaded(shareVersionMap[prev])) {
+        return false;
+      }
+      if (isLoaded(shareVersionMap[cur])) {
+        return true;
+      }
+      return versionLt(prev, cur);
     };
 
     const maxVersion = findVersion(shareVersionMap, callback);
