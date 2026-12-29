@@ -38,7 +38,10 @@ export const shouldKeepBundledForFederation = (
     return true;
   }
 
-  if (request.startsWith('@module-federation/')) {
+  if (
+    request.startsWith('@module-federation/') ||
+    /[\\/]node_modules[\\/]@module-federation[\\/]/.test(request)
+  ) {
     return true;
   }
 

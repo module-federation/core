@@ -284,6 +284,17 @@ describe('shouldKeepBundledForFederation', () => {
     );
   });
 
+  it.each([
+    '/repo/node_modules/@module-federation/webpack-bundler-runtime/dist/index.cjs',
+    '/repo/node_modules/.pnpm/@module-federation+webpack-bundler-runtime@2.9.7/node_modules/@module-federation/webpack-bundler-runtime/dist/index.cjs',
+    'C:\\repo\\node_modules\\@module-federation\\webpack-bundler-runtime\\dist\\index.cjs',
+  ])(
+    'keeps the federation bundler runtime resolved by path bundled: %s',
+    (request) => {
+      expect(shouldKeepBundledForFederation(request)).toBe(true);
+    },
+  );
+
   it('keeps the resolved node runtime plugin path bundled', () => {
     expect(
       shouldKeepBundledForFederation(
