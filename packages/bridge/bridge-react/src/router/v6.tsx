@@ -1,10 +1,11 @@
-import React, { useContext, useMemo } from 'react';
+import React, { useContext, useMemo, useRef } from 'react';
 // The upper alias react-router-dom$ into this file avoids the loop
 import * as ReactRouterDom from 'react-router-dom/dist/index.js';
 import { RouterContext } from '../provider/context';
 import { LoggerInstance } from '../utils';
 import {
   BridgeBrowserRouterSync,
+  resolveInitialHostMemoryEntry,
   useBridgeDataRouterSync,
 } from './navigation-sync';
 
@@ -13,10 +14,28 @@ function WraperRouter(
     | Parameters<typeof ReactRouterDom.BrowserRouter>[0]
     | Parameters<typeof ReactRouterDom.MemoryRouter>[0],
 ) {
-  const { basename, children, ...propsRes } = props;
+  const {
+    basename,
+    children,
+    window: propWindow,
+    ...propsRes
+  } = props as Parameters<typeof ReactRouterDom.BrowserRouter>[0];
   const routerContextProps = useContext(RouterContext) || {};
   const effectiveBasename = routerContextProps?.basename || basename;
   const navigation = routerContextProps?.navigation;
+  const hasNavigation = Boolean(navigation);
+  const initialNavigationRef = useRef(navigation);
+  initialNavigationRef.current = navigation;
+  const hostInitialEntries = useMemo(() => {
+    if (!hasNavigation || !initialNavigationRef.current) return undefined;
+    return [
+      resolveInitialHostMemoryEntry(
+        initialNavigationRef.current,
+        effectiveBasename,
+        propWindow,
+      ),
+    ];
+  }, [hasNavigation, effectiveBasename, propWindow]);
 
   LoggerInstance.debug(`WraperRouter info >>>`, {
     ...routerContextProps,
@@ -32,16 +51,31 @@ function WraperRouter(
       />
     );
   }
-  return (
-    <ReactRouterDom.BrowserRouter {...propsRes} basename={effectiveBasename}>
-      {navigation ? (
+  if (navigation && hostInitialEntries) {
+    return (
+      <ReactRouterDom.MemoryRouter
+        {...propsRes}
+        basename={effectiveBasename}
+        initialEntries={hostInitialEntries}
+      >
         <BridgeBrowserRouterSync
           navigation={navigation}
           basename={effectiveBasename}
           useLocation={ReactRouterDom.useLocation}
           useNavigate={ReactRouterDom.useNavigate}
+          useNavigationType={ReactRouterDom.useNavigationType}
+          hostWindow={propWindow}
         />
-      ) : null}
+        {children}
+      </ReactRouterDom.MemoryRouter>
+    );
+  }
+  return (
+    <ReactRouterDom.BrowserRouter
+      {...propsRes}
+      window={propWindow}
+      basename={effectiveBasename}
+    >
       {children}
     </ReactRouterDom.BrowserRouter>
   );
@@ -56,6 +90,10 @@ function WraperRouterProvider(
   const effectiveBasename = routerContextProps.basename || router.basename;
   const memoryEntryPath = routerContextProps.memoryRoute?.entryPath;
   const isMemoryRoute = Boolean(routerContextProps.memoryRoute);
+  const navigation = routerContextProps.navigation;
+  const hasNavigation = Boolean(navigation);
+  const initialNavigationRef = useRef(navigation);
+  initialNavigationRef.current = navigation;
   LoggerInstance.debug(`WraperRouterProvider info >>>`, {
     ...routerContextProps,
     routerContextProps,
@@ -74,6 +112,19 @@ function WraperRouterProvider(
         initialEntries: [memoryEntryPath],
       });
     }
+    if (hasNavigation && initialNavigationRef.current) {
+      return createMemoryRouter(routers, {
+        basename: effectiveBasename,
+        future: router.future,
+        initialEntries: [
+          resolveInitialHostMemoryEntry(
+            initialNavigationRef.current,
+            effectiveBasename,
+            router.window,
+          ),
+        ],
+      });
+    }
     return createBrowserRouter(routers, {
       // In host app, the routerContextProps is {}, so we should use router.basename as fallback
       basename: effectiveBasename,
@@ -82,6 +133,7 @@ function WraperRouterProvider(
     });
   }, [
     isMemoryRoute,
+    hasNavigation,
     memoryEntryPath,
     routers,
     effectiveBasename,
@@ -93,9 +145,10 @@ function WraperRouterProvider(
 
   useBridgeDataRouterSync(
     routerInstance,
-    routerContextProps.navigation,
+    navigation,
     effectiveBasename,
     isMemoryRoute,
+    router.window,
   );
 
   if (isMemoryRoute) {

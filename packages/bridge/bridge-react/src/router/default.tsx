@@ -1,10 +1,11 @@
-import React, { useContext, useMemo } from 'react';
+import React, { useContext, useMemo, useRef } from 'react';
 // The upper alias react-router-dom$ into this file avoids the loop
 import * as ReactRouterDom from 'react-router-dom/';
 import { RouterContext } from '../provider/context';
 import { LoggerInstance } from '../utils';
 import {
   BridgeBrowserRouterSync,
+  resolveInitialHostMemoryEntry,
   useBridgeDataRouterSync,
 } from './navigation-sync';
 
@@ -13,10 +14,28 @@ function WrapperRouter(
     | Parameters<typeof ReactRouterDom.BrowserRouter>[0]
     | Parameters<typeof ReactRouterDom.MemoryRouter>[0],
 ) {
-  const { basename, children, ...propsRes } = props;
+  const {
+    basename,
+    children,
+    window: propWindow,
+    ...propsRes
+  } = props as Parameters<typeof ReactRouterDom.BrowserRouter>[0];
   const routerContextProps = useContext(RouterContext) || {};
   const effectiveBasename = routerContextProps?.basename || basename;
   const navigation = routerContextProps?.navigation;
+  const hasNavigation = Boolean(navigation);
+  const initialNavigationRef = useRef(navigation);
+  initialNavigationRef.current = navigation;
+  const hostInitialEntries = useMemo(() => {
+    if (!hasNavigation || !initialNavigationRef.current) return undefined;
+    return [
+      resolveInitialHostMemoryEntry(
+        initialNavigationRef.current,
+        effectiveBasename,
+        propWindow,
+      ),
+    ];
+  }, [hasNavigation, effectiveBasename, propWindow]);
 
   LoggerInstance.debug(`WrapperRouter info >>>`, {
     ...routerContextProps,
@@ -32,16 +51,31 @@ function WrapperRouter(
       />
     );
   }
-  return (
-    <ReactRouterDom.BrowserRouter {...propsRes} basename={effectiveBasename}>
-      {navigation ? (
+  if (navigation && hostInitialEntries) {
+    return (
+      <ReactRouterDom.MemoryRouter
+        {...propsRes}
+        basename={effectiveBasename}
+        initialEntries={hostInitialEntries}
+      >
         <BridgeBrowserRouterSync
           navigation={navigation}
           basename={effectiveBasename}
           useLocation={ReactRouterDom.useLocation}
           useNavigate={ReactRouterDom.useNavigate}
+          useNavigationType={ReactRouterDom.useNavigationType}
+          hostWindow={propWindow}
         />
-      ) : null}
+        {children}
+      </ReactRouterDom.MemoryRouter>
+    );
+  }
+  return (
+    <ReactRouterDom.BrowserRouter
+      {...propsRes}
+      window={propWindow}
+      basename={effectiveBasename}
+    >
       {children}
     </ReactRouterDom.BrowserRouter>
   );
@@ -56,6 +90,10 @@ function WrapperRouterProvider(
   const effectiveBasename = routerContextProps.basename || router?.basename;
   const memoryEntryPath = routerContextProps.memoryRoute?.entryPath;
   const isMemoryRoute = Boolean(routerContextProps.memoryRoute);
+  const navigation = routerContextProps.navigation;
+  const hasNavigation = Boolean(navigation);
+  const initialNavigationRef = useRef(navigation);
+  initialNavigationRef.current = navigation;
   LoggerInstance.debug(`WrapperRouterProvider info >>>`, {
     ...routerContextProps,
     routerContextProps,
@@ -74,6 +112,19 @@ function WrapperRouterProvider(
         initialEntries: [memoryEntryPath],
       });
     }
+    if (hasNavigation && initialNavigationRef.current) {
+      return createMemoryRouter(routers, {
+        basename: effectiveBasename,
+        future: router.future,
+        initialEntries: [
+          resolveInitialHostMemoryEntry(
+            initialNavigationRef.current,
+            effectiveBasename,
+            router.window,
+          ),
+        ],
+      });
+    }
     return createBrowserRouter(routers, {
       basename: effectiveBasename,
       future: router.future,
@@ -81,6 +132,7 @@ function WrapperRouterProvider(
     });
   }, [
     isMemoryRoute,
+    hasNavigation,
     memoryEntryPath,
     routers,
     effectiveBasename,
@@ -92,9 +144,10 @@ function WrapperRouterProvider(
 
   useBridgeDataRouterSync(
     routerInstance,
-    routerContextProps.navigation,
+    navigation,
     effectiveBasename,
     isMemoryRoute,
+    router.window,
   );
 
   if (isMemoryRoute) {

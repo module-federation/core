@@ -32,7 +32,7 @@ export interface BridgeNavigation {
   subscribe: (listener: () => void) => () => void;
   navigate: (
     to: string | number,
-    options?: { replace?: boolean },
+    options?: { replace?: boolean; state?: unknown },
   ) => void | Promise<void>;
   createHref?: (to: string) => string;
 }
