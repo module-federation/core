@@ -49,7 +49,7 @@ export interface BridgeNavigationSyncHandle {
   /** Navigate the host router directly (supports jumping outside this remote's mount basename). */
   navigateHost: (
     to: string | number,
-    options?: { replace?: boolean },
+    options?: { replace?: boolean; state?: unknown },
   ) => void | Promise<void>;
   /** True when bidirectional host URL synchronization is currently active. */
   active: boolean;
@@ -137,7 +137,10 @@ export function useBridgeNavigationSync(
   }, [active, navigation, basename, navigateStyle]);
 
   const navigateHost = useCallback(
-    (to: string | number, navOptions?: { replace?: boolean }) => {
+    (
+      to: string | number,
+      navOptions?: { replace?: boolean; state?: unknown },
+    ) => {
       if (!navigation) return;
       return navigation.navigate(to, navOptions);
     },

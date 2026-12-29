@@ -28,8 +28,10 @@ export interface BridgeNavigation {
   subscribe: (listener: () => void) => () => void;
   navigate: (
     to: string | number,
-    options?: { replace?: boolean },
+    options?: { replace?: boolean; state?: unknown },
   ) => void | Promise<void>;
+  /** Navigate host history by a relative delta (e.g. `-1` for back). */
+  go?: (delta: number) => void | Promise<void>;
 }
 
 /**

@@ -17,14 +17,21 @@ export interface CreateBrowserNavigationOptions {
 
 export type BridgeNavigateFn =
   | {
-      (to: string, options?: { replace?: boolean }): void | Promise<void>;
+      (
+        to: string,
+        options?: { replace?: boolean; state?: unknown },
+      ): void | Promise<void>;
       (delta: number): void | Promise<void>;
     }
   | ((
       to: string | number,
-      options?: { replace?: boolean },
+      options?: { replace?: boolean; state?: unknown },
     ) => void | Promise<void>)
-  | ((options: { to: string; replace?: boolean }) => void | Promise<void>);
+  | ((options: {
+      to: string;
+      replace?: boolean;
+      state?: unknown;
+    }) => void | Promise<void>);
 
 /** Structural shape matching React Router v6/v7 Data Router (`createBrowserRouter` / `createMemoryRouter`). */
 export interface BridgeHostDataRouterLike {
@@ -50,7 +57,10 @@ export interface BridgeHostDataRouterLike {
   subscribe: (listener: (...args: any[]) => void) => () => void;
   navigate: {
     (to: number): void | Promise<void>;
-    (to: string, options?: { replace?: boolean }): void | Promise<void>;
+    (
+      to: string,
+      options?: { replace?: boolean; state?: unknown },
+    ): void | Promise<void>;
   };
   createHref?: (to: any) => string;
   window?: Window;
@@ -91,6 +101,7 @@ export interface BridgeHostTanStackRouterLike {
   navigate: (options: {
     to: string;
     replace?: boolean;
+    state?: unknown;
   }) => void | Promise<void>;
   buildLocation?: (...args: any[]) => any;
 }
@@ -101,6 +112,8 @@ export interface BridgeHostRouterHooksInput {
   location: BridgeLocationLike;
   /** Host router navigate function (`useNavigate()`). */
   navigate: BridgeNavigateFn;
+  /** Optional relative history traversal handler (`navigator.go(delta)` / `router.navigate(delta)`). */
+  go?: (delta: number) => void | Promise<void>;
   /** Host router's own root basename/basepath (defaults to `'/'`). */
   routerBasename?: string;
   /** Explicit remote mount basename. Takes precedence over `splat`. */
@@ -180,7 +193,10 @@ export function createBrowserNavigation(
         }
       };
     },
-    navigate(to: string | number, navOptions?: { replace?: boolean }): void {
+    navigate(
+      to: string | number,
+      navOptions?: { replace?: boolean; state?: unknown },
+    ): void {
       const win = getWindow();
       if (!win) return;
       if (typeof to === 'number') {
@@ -193,16 +209,30 @@ export function createBrowserNavigation(
         );
       }
       const current = readBrowserLogicalLocation(win.location, hashRouter);
-      if (current === to) return;
+      const hasState = Boolean(navOptions && 'state' in navOptions);
+      if (current === to && !hasState) return;
       const targetHref = hashRouter ? `#${to}` : to;
       if (navOptions?.replace) {
-        win.history.replaceState(win.history.state, '', targetHref);
+        win.history.replaceState(
+          hasState ? navOptions!.state : win.history.state,
+          '',
+          targetHref,
+        );
       } else {
-        win.history.pushState(null, '', targetHref);
+        win.history.pushState(
+          hasState ? navOptions!.state : null,
+          '',
+          targetHref,
+        );
       }
       win.dispatchEvent(
         new PopStateEvent('popstate', { state: win.history.state }),
       );
+    },
+    go(delta: number): void {
+      const win = getWindow();
+      if (!win) return;
+      win.history.go(delta);
     },
   };
 }
@@ -382,7 +412,11 @@ export function isHostRouterHooksInput(
 export function invokeBridgeNavigate(
   navigate: BridgeNavigateFn,
   to: string | number,
-  options?: { replace?: boolean; style?: 'positional' | 'object' },
+  options?: {
+    replace?: boolean;
+    state?: unknown;
+    style?: 'positional' | 'object';
+  },
 ): void | Promise<void> {
   if (typeof to === 'number') {
     if (options?.style === 'object') {
@@ -393,25 +427,35 @@ export function invokeBridgeNavigate(
     }
     return (navigate as (delta: number) => void | Promise<void>)(to);
   }
+  const hasState = Boolean(options && 'state' in options);
   if (options?.style === 'object') {
     return (
       navigate as (opts: {
         to: string;
         replace?: boolean;
+        state?: unknown;
       }) => void | Promise<void>
     )({
       to,
       ...(options.replace !== undefined ? { replace: options.replace } : {}),
+      ...(hasState ? { state: options!.state } : {}),
     });
+  }
+  const positionalOptions: { replace?: boolean; state?: unknown } = {};
+  if (options?.replace !== undefined) {
+    positionalOptions.replace = options.replace;
+  }
+  if (hasState) {
+    positionalOptions.state = options!.state;
   }
   return (
     navigate as (
       target: string,
-      opts?: { replace?: boolean },
+      opts?: { replace?: boolean; state?: unknown },
     ) => void | Promise<void>
   )(
     to,
-    options?.replace !== undefined ? { replace: options.replace } : undefined,
+    Object.keys(positionalOptions).length > 0 ? positionalOptions : undefined,
   );
 }
 
@@ -477,7 +521,10 @@ export function createHostRouterInstanceAdapter(
           for (const unsub of unsubs) unsub();
         };
       },
-      navigate(to: string | number, navOptions?: { replace?: boolean }) {
+      navigate(
+        to: string | number,
+        navOptions?: { replace?: boolean; state?: unknown },
+      ) {
         if (typeof to === 'number') {
           if (router.history?.go) {
             router.history.go(to);
@@ -497,7 +544,17 @@ export function createHostRouterInstanceAdapter(
           ...(navOptions?.replace !== undefined
             ? { replace: navOptions.replace }
             : {}),
+          ...(navOptions && 'state' in navOptions
+            ? { state: navOptions.state }
+            : {}),
         });
+      },
+      go(delta: number) {
+        if (router.history?.go) {
+          router.history.go(delta);
+        } else if (typeof window !== 'undefined') {
+          window.history.go(delta);
+        }
       },
     };
     const getBasename = () => {
@@ -532,7 +589,10 @@ export function createHostRouterInstanceAdapter(
     subscribe(listener: () => void): () => void {
       return router.subscribe(() => listener());
     },
-    navigate(to: string | number, navOptions?: { replace?: boolean }) {
+    navigate(
+      to: string | number,
+      navOptions?: { replace?: boolean; state?: unknown },
+    ) {
       if (typeof to === 'number') {
         return router.navigate(to);
       }
@@ -543,6 +603,9 @@ export function createHostRouterInstanceAdapter(
         );
       }
       return router.navigate(target, navOptions);
+    },
+    go(delta: number) {
+      return router.navigate(delta);
     },
   };
   const getBasename = () => {

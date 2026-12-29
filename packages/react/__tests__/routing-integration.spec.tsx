@@ -8,6 +8,7 @@ import {
 } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import {
+  createMemoryRouter,
   MemoryRouter,
   Route,
   Routes,
@@ -712,6 +713,212 @@ describe('4 integration modes: plain component, bare React+React Router, TanStac
     expect(subscribeSpy).not.toHaveBeenCalled();
     expect(useHostRouterSpy).not.toHaveBeenCalled();
     factoryView.unmount();
+  });
+
+  it('forwards navigation state and supports go(delta) across real hooks, Data Router, and object-style host adapters', async () => {
+    // 1. Real React Router declarative hooks host (<MemoryRouter> + useLocation/useNavigate)
+    let hooksNav: BridgeNavigation | undefined;
+    let latestHostState: unknown;
+    let latestHostPath = '';
+    const HooksRemoteProbe = () => {
+      const bridge = useBridgeRouter();
+      hooksNav = bridge?.navigation;
+      return (
+        <span data-testid="hooks-state-probe">{bridge?.routerBasename}</span>
+      );
+    };
+    const hooksRt = createMockBridgeRemote(
+      'hooks/StateApp',
+      createBridgeComponent({ rootComponent: HooksRemoteProbe }),
+    );
+    const HooksRemote = createReactRemote(() => hooksRt.remote(), {
+      instance: hooksRt.instance,
+    });
+    function DeclarativeHostRoute() {
+      const location = useLocation();
+      const navigate = useNavigate();
+      const params = useParams();
+      latestHostPath = location.pathname;
+      latestHostState = location.state;
+      return (
+        <BridgeRouterProvider
+          value={{ location, navigate, splat: params['*'] }}
+        >
+          <HooksRemote />
+        </BridgeRouterProvider>
+      );
+    }
+
+    const hooksView = render(
+      <MemoryRouter initialEntries={['/shop/start']}>
+        <Routes>
+          <Route path="/shop/*" element={<DeclarativeHostRoute />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+    await hooksView.findByTestId('hooks-state-probe');
+    expect(hooksNav).toBeDefined();
+    expect(typeof hooksNav?.go).toBe('function');
+
+    const listener = rs.fn();
+    const unsub = hooksNav!.subscribe(listener);
+
+    await act(async () => {
+      await hooksNav!.navigate('/shop/detail', { state: { n: 1 } });
+    });
+    await waitFor(() => {
+      expect(latestHostPath).toBe('/shop/detail');
+      expect(latestHostState).toEqual({ n: 1 });
+    });
+
+    const callsBeforeReplace = listener.mock.calls.length;
+    await act(async () => {
+      await hooksNav!.navigate('/shop/detail', {
+        replace: true,
+        state: { n: 2 },
+      });
+    });
+    await waitFor(() => {
+      expect(latestHostPath).toBe('/shop/detail');
+      expect(latestHostState).toEqual({ n: 2 });
+    });
+    expect(listener.mock.calls.length).toBeGreaterThan(callsBeforeReplace);
+
+    await act(async () => {
+      await hooksNav!.go!(-1);
+    });
+    await waitFor(() => {
+      expect(latestHostPath).toBe('/shop/start');
+    });
+    unsub();
+    hooksView.unmount();
+
+    // 2. Real React Router Data Router host (createMemoryRouter)
+    let drNav: BridgeNavigation | undefined;
+    const DrRemoteProbe = () => {
+      const bridge = useBridgeRouter();
+      drNav = bridge?.navigation;
+      return <span data-testid="dr-state-probe">{bridge?.routerBasename}</span>;
+    };
+    const drRt = createMockBridgeRemote(
+      'dr/StateApp',
+      createBridgeComponent({ rootComponent: DrRemoteProbe }),
+    );
+    const DrRemote = createReactRemote(() => drRt.remote(), {
+      instance: drRt.instance,
+    });
+    const hostDataRouter = createMemoryRouter(
+      [{ path: '/shop/*', element: <div>host</div> }],
+      { initialEntries: ['/shop/start'] },
+    );
+    const drView = render(
+      <BridgeRouterProvider
+        value={{ router: hostDataRouter, basename: '/shop' }}
+      >
+        <DrRemote />
+      </BridgeRouterProvider>,
+    );
+    await drView.findByTestId('dr-state-probe');
+    expect(drNav).toBeDefined();
+    expect(typeof drNav?.go).toBe('function');
+
+    await act(async () => {
+      await drNav!.navigate('/shop/next', { state: { from: 'dr-push' } });
+    });
+    expect(hostDataRouter.state.location.pathname).toBe('/shop/next');
+    expect(hostDataRouter.state.location.state).toEqual({ from: 'dr-push' });
+
+    await act(async () => {
+      await drNav!.navigate('/shop/next', {
+        replace: true,
+        state: { from: 'dr-replace' },
+      });
+    });
+    expect(hostDataRouter.state.location.pathname).toBe('/shop/next');
+    expect(hostDataRouter.state.location.state).toEqual({
+      from: 'dr-replace',
+    });
+
+    await act(async () => {
+      await drNav!.go!(-1);
+    });
+    expect(hostDataRouter.state.location.pathname).toBe('/shop/start');
+    drView.unmount();
+    hostDataRouter.dispose();
+
+    // 3. Object-style hooks host (e.g. TanStack-style) preserves state & falls back to window.history.go
+    const objectNavigate = rs.fn();
+    const explicitGo = rs.fn();
+    const historyGoSpy = rs
+      .spyOn(window.history, 'go')
+      .mockImplementation(() => {});
+    let objNav: BridgeNavigation | undefined;
+    let explicitGoNav: BridgeNavigation | undefined;
+    const ObjProbe = () => {
+      objNav = useBridgeRouter()?.navigation;
+      return <span data-testid="obj-state-probe">ok</span>;
+    };
+    const ExplicitGoProbe = () => {
+      explicitGoNav = useBridgeRouter()?.navigation;
+      return <span data-testid="explicit-go-probe">ok</span>;
+    };
+    const objRt = createMockBridgeRemote(
+      'obj/StateApp',
+      createBridgeComponent({ rootComponent: ObjProbe }),
+    );
+    const explicitGoRt = createMockBridgeRemote(
+      'obj/ExplicitGoApp',
+      createBridgeComponent({ rootComponent: ExplicitGoProbe }),
+    );
+    const ObjRemote = createReactRemote(() => objRt.remote(), {
+      instance: objRt.instance,
+    });
+    const ExplicitGoRemote = createReactRemote(() => explicitGoRt.remote(), {
+      instance: explicitGoRt.instance,
+    });
+
+    const objView = render(
+      <>
+        <BridgeRouterProvider
+          value={{
+            location: { pathname: '/shop/a' },
+            navigate: objectNavigate,
+            navigateStyle: 'object',
+            basename: '/shop',
+          }}
+        >
+          <ObjRemote />
+        </BridgeRouterProvider>
+        <BridgeRouterProvider
+          value={{
+            location: { pathname: '/shop/a' },
+            navigate: objectNavigate,
+            go: explicitGo,
+            navigateStyle: 'object',
+            basename: '/shop',
+          }}
+        >
+          <ExplicitGoRemote />
+        </BridgeRouterProvider>
+      </>,
+    );
+    await objView.findByTestId('obj-state-probe');
+    await objView.findByTestId('explicit-go-probe');
+
+    objNav!.navigate('/shop/b', { replace: true, state: { tag: 'obj' } });
+    expect(objectNavigate).toHaveBeenCalledWith({
+      to: '/shop/b',
+      replace: true,
+      state: { tag: 'obj' },
+    });
+    objNav!.go!(-1);
+    expect(historyGoSpy).toHaveBeenCalledWith(-1);
+
+    explicitGoNav!.go!(-2);
+    expect(explicitGo).toHaveBeenCalledWith(-2);
+
+    historyGoSpy.mockRestore();
+    objView.unmount();
   });
 
   it('supports getInstance: () => null + useHostRouter providing instance in CSR & SSR while keeping plain components unsubscribed and unremounted', async () => {

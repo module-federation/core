@@ -44,10 +44,15 @@ function useHooksHostRouterAdapter(
     input && typeof input.location === 'object'
       ? input.location.key
       : undefined;
+  const locationState =
+    input && typeof input.location === 'object'
+      ? input.location.state
+      : undefined;
 
   const currentRef = useRef({
     fullLocation,
     navigate: input?.navigate,
+    go: input?.go,
     routerBase,
     createHref: input?.createHref,
     navigateStyle: input?.navigateStyle,
@@ -55,6 +60,7 @@ function useHooksHostRouterAdapter(
   currentRef.current = {
     fullLocation,
     navigate: input?.navigate,
+    go: input?.go,
     routerBase,
     createHref: input?.createHref,
     navigateStyle: input?.navigateStyle,
@@ -72,7 +78,10 @@ function useHooksHostRouterAdapter(
           listeners.delete(listener);
         };
       },
-      navigate: (to: string | number, navOptions?: { replace?: boolean }) => {
+      navigate: (
+        to: string | number,
+        navOptions?: { replace?: boolean; state?: unknown },
+      ) => {
         const nav = currentRef.current.navigate;
         if (!nav) return;
         if (typeof to === 'number') {
@@ -88,8 +97,25 @@ function useHooksHostRouterAdapter(
         }
         return invokeBridgeNavigate(nav, target, {
           replace: navOptions?.replace,
+          ...(navOptions && 'state' in navOptions
+            ? { state: navOptions.state }
+            : {}),
           style: currentRef.current.navigateStyle,
         });
+      },
+      go: (delta: number) => {
+        if (currentRef.current.go) {
+          return currentRef.current.go(delta);
+        }
+        const nav = currentRef.current.navigate;
+        if (nav && currentRef.current.navigateStyle !== 'object') {
+          return invokeBridgeNavigate(nav, delta, {
+            style: currentRef.current.navigateStyle,
+          });
+        }
+        if (typeof window !== 'undefined') {
+          window.history.go(delta);
+        }
       },
     };
     return { adapter, listeners };
@@ -99,7 +125,7 @@ function useHooksHostRouterAdapter(
   useEffect(() => {
     if (!input) return;
     for (const listener of state.listeners) listener();
-  }, [Boolean(input), state, fullLocation, locationKey]);
+  }, [Boolean(input), state, fullLocation, locationKey, locationState]);
 
   useEffect(() => {
     if (!externalSubscribe) return;

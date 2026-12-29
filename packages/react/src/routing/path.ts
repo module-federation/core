@@ -11,6 +11,7 @@ export interface BridgeLocationObject {
   hash?: string;
   href?: string;
   key?: string;
+  state?: unknown;
 }
 
 export type BridgeLocationLike = string | BridgeLocationObject;
