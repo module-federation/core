@@ -15,7 +15,11 @@ import { matchRemote } from './manifest';
 import { assert } from './logger';
 import { ModuleFederation } from '../core';
 import { getRemoteEntry, isEsmRemoteType } from './load';
-import { getPreloadedAsset, setPreloadedAsset } from '../global';
+import {
+  deletePreloadedAsset,
+  getPreloadedAsset,
+  setPreloadedAsset,
+} from '../global';
 
 export function defaultPreloadArgs(
   preloadConfig: PreloadRemoteArgs | depsPreloadArg,
@@ -106,7 +110,18 @@ function preloadAssetOnce(
   }
 
   setPreloadedAsset(url);
-  return preload();
+  return preload().then(
+    (result) => {
+      if (result.status === 'error' || result.status === 'timeout') {
+        deletePreloadedAsset(url);
+      }
+      return result;
+    },
+    (err) => {
+      deletePreloadedAsset(url);
+      throw err;
+    },
+  );
 }
 
 async function waitForRemoteEntryPreload(

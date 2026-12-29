@@ -117,6 +117,7 @@ export function resetFederationGlobalInfo(): void {
   CurrentGlobal.__FEDERATION__.moduleInfo = {};
   CurrentGlobal.__FEDERATION__.__SHARE__ = {};
   CurrentGlobal.__FEDERATION__.__MANIFEST_LOADING__ = {};
+  CurrentGlobal.__FEDERATION__.__PRELOADED_MAP__.clear();
   CurrentGlobal.__FEDERATION__.__PRELOADED_ASSETS__.clear();
 
   Object.keys(globalLoading).forEach((key) => {
@@ -298,8 +299,14 @@ export const getPreloaded = (id: string) =>
 export const setPreloaded = (id: string) =>
   CurrentGlobal.__FEDERATION__.__PRELOADED_MAP__.set(id, true);
 
+export const deletePreloaded = (id: string) =>
+  CurrentGlobal.__FEDERATION__.__PRELOADED_MAP__.delete(id);
+
 export const getPreloadedAsset = (url: string) =>
   CurrentGlobal.__FEDERATION__.__PRELOADED_ASSETS__.has(url);
+
+export const deletePreloadedAsset = (url: string) =>
+  CurrentGlobal.__FEDERATION__.__PRELOADED_ASSETS__.delete(url);
 
 export const setPreloadedAsset = (url: string): void => {
   const preloadedAssets = CurrentGlobal.__FEDERATION__.__PRELOADED_ASSETS__;

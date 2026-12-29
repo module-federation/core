@@ -11,6 +11,7 @@ import {
   getInfoWithoutType,
   globalLoading,
   CurrentGlobal,
+  deletePreloaded,
 } from '../global';
 import {
   Options,
@@ -47,7 +48,11 @@ import {
 } from '../utils';
 import { DEFAULT_REMOTE_TYPE, DEFAULT_SCOPE } from '../constant';
 import { Module, ModuleOptions } from '../module';
-import { formatPreloadArgs, preloadAssets } from '../utils/preload';
+import {
+  formatPreloadArgs,
+  normalizePreloadExposes,
+  preloadAssets,
+} from '../utils/preload';
 import {
   getAllSharedVersions,
   getGlobalShareScope,
@@ -456,6 +461,25 @@ export class RemoteHandler {
             },
             preloadConfig.recordPreloadedAssets,
           );
+          const hasFailedChunkAsset = results.some(
+            (result) =>
+              (result.resourceType === 'css' || result.resourceType === 'js') &&
+              (result.status === 'error' || result.status === 'timeout'),
+          );
+          if (hasFailedChunkAsset) {
+            const normalizedExposes = normalizePreloadExposes(
+              preloadConfig.exposes,
+            );
+            const failedExposeNames = normalizedExposes.length
+              ? normalizedExposes
+              : 'modules' in remoteSnapshot &&
+                  Array.isArray(remoteSnapshot.modules)
+                ? remoteSnapshot.modules.map((m) => m.moduleName)
+                : [];
+            failedExposeNames.forEach((exposeName) => {
+              deletePreloaded(`${remote.name}/${exposeName}`);
+            });
+          }
           preloadResults.push({
             remote,
             remoteInfo,
