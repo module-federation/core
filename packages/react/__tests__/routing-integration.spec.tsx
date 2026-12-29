@@ -1632,7 +1632,7 @@ describe('4 integration modes: plain component, bare React+React Router, TanStac
       basename: '/admin',
       state: {
         location: {
-          pathname: '/shop/item',
+          pathname: '/admin/shop/item',
           search: '',
           hash: '',
           state: { idx: 17, n: 4 } as unknown,
@@ -1714,6 +1714,226 @@ describe('4 integration modes: plain component, bare React+React Router, TanStac
     browserNav.navigate('/shop/a', { replace: true, state: { idx: 0 } });
     expect(window.history.state).toEqual({ idx: 0 });
     expect(browserNav.getSnapshot?.()).toEqual({
+      url: '/shop/a',
+      state: { idx: 0 },
+    });
+
+    window.history.replaceState(null, '', '/');
+  });
+
+  it('preserves repeated leading basename segments (/admin/admin/item) without prefix guessing across hooks and Data Router', async () => {
+    // 1. Declarative React Router hooks (<MemoryRouter basename="/admin">)
+    let hooksResolved: {
+      basename?: string;
+      navigation?: BridgeNavigation;
+    } | null = null;
+    let latestLocalPath = '';
+    function CaptureHooks() {
+      hooksResolved = useHostBridgeRouter();
+      return null;
+    }
+    function HooksAdminRoute() {
+      const location = useLocation();
+      const navigate = useNavigate();
+      const params = useParams();
+      latestLocalPath = location.pathname;
+      return (
+        <BridgeRouterProvider
+          value={{
+            location,
+            navigate,
+            routerBasename: '/admin',
+            splat: params['*'],
+          }}
+        >
+          <CaptureHooks />
+        </BridgeRouterProvider>
+      );
+    }
+
+    const hooksView = render(
+      <MemoryRouter
+        basename="/admin"
+        initialEntries={[
+          { pathname: '/admin/admin/item', state: { tag: 'hooks-init' } },
+        ]}
+      >
+        <Routes>
+          <Route path="/admin/*" element={<HooksAdminRoute />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+    expect(latestLocalPath).toBe('/admin/item');
+    expect(hooksResolved?.basename).toBe('/admin/admin');
+    expect(hooksResolved?.navigation?.getLocation()).toBe('/admin/admin/item');
+    expect(hooksResolved?.navigation?.getSnapshot?.()).toMatchObject({
+      url: '/admin/admin/item',
+      state: { tag: 'hooks-init' },
+    });
+
+    await act(async () => {
+      await hooksResolved?.navigation?.navigate('/admin/admin/next', {
+        state: { tag: 'hooks-next' },
+      });
+    });
+    await waitFor(() => {
+      expect(latestLocalPath).toBe('/admin/next');
+      expect(hooksResolved?.basename).toBe('/admin/admin');
+      expect(hooksResolved?.navigation?.getSnapshot?.()).toMatchObject({
+        url: '/admin/admin/next',
+        state: { tag: 'hooks-next' },
+      });
+    });
+    hooksView.unmount();
+
+    // 2. React Router Data Router (createMemoryRouter with basename="/admin")
+    const hostDataRouter = createMemoryRouter(
+      [{ path: '/admin/*', element: <div>dr-admin</div> }],
+      {
+        basename: '/admin',
+        initialEntries: [
+          { pathname: '/admin/admin/item', state: { tag: 'dr-init' } },
+        ],
+      },
+    );
+    const drAdapter = createHostRouterInstanceAdapter(hostDataRouter, {
+      splat: 'item',
+    });
+    expect(drAdapter.getBasename()).toBe('/admin/admin');
+    expect(drAdapter.navigation.getLocation()).toBe('/admin/admin/item');
+    expect(drAdapter.navigation.getSnapshot?.()).toEqual({
+      url: '/admin/admin/item',
+      state: { tag: 'dr-init' },
+      key: hostDataRouter.state.location.key,
+    });
+
+    await act(async () => {
+      await drAdapter.navigation.navigate('/admin/admin/next', {
+        state: { tag: 'dr-next' },
+      });
+    });
+    expect(hostDataRouter.state.location.pathname).toBe('/admin/admin/next');
+    expect(drAdapter.navigation.getSnapshot?.()).toEqual({
+      url: '/admin/admin/next',
+      state: { tag: 'dr-next' },
+      key: hostDataRouter.state.location.key,
+    });
+    hostDataRouter.dispose();
+  });
+
+  it('strictly validates React Router history wrapper shapes and preserves explicit { idx: 0 } across PUSH -> PUSH -> POP', async () => {
+    window.history.replaceState({ idx: 0 }, '', '/shop/init');
+    const browserNav = createBrowserNavigation();
+
+    // Unoverwritten initial { idx: 0 } stub is suppressed on first read
+    expect(browserNav.getSnapshot?.()).toEqual({
+      url: '/shop/init',
+      state: undefined,
+    });
+
+    // Business state colliding with usr/idx/masked is preserved verbatim (NOT unwrapped)
+    const collidingBusinessState = { usr: 'alice', idx: 17, masked: true };
+    window.history.replaceState(collidingBusinessState, '', '/shop/init');
+    expect(browserNav.getSnapshot?.()).toEqual({
+      url: '/shop/init',
+      state: collidingBusinessState,
+    });
+
+    // Business state with valid key/idx but invalid masked boolean is preserved verbatim
+    const badMaskedState = {
+      usr: 'alice',
+      key: 'k1',
+      idx: 17,
+      masked: true,
+    };
+    window.history.replaceState(badMaskedState, '', '/shop/init');
+    expect(browserNav.getSnapshot?.()).toEqual({
+      url: '/shop/init',
+      state: badMaskedState,
+    });
+
+    // Legitimate RR v7 wrapper with masked Path object unwraps usr + key cleanly
+    window.history.replaceState(
+      {
+        usr: { from: 'rr-v7' },
+        key: 'rr-v7-k1',
+        idx: 2,
+        masked: { pathname: '/masked/path', search: '?a=1', hash: '#top' },
+      },
+      '',
+      '/shop/init',
+    );
+    expect(browserNav.getSnapshot?.()).toEqual({
+      url: '/shop/init',
+      state: { from: 'rr-v7' },
+      key: 'rr-v7-k1',
+    });
+
+    // Reset to an unoverwritten initial { idx: 0 } stub on /shop/start, then
+    // PUSH /shop/a with explicit { idx: 0 } -> PUSH /shop/b -> POP back to /shop/a -> POP back to /shop/start
+    window.history.replaceState({ idx: 0 }, '', '/shop/start');
+    const roundtripNav = createBrowserNavigation();
+    expect(roundtripNav.getSnapshot?.()).toEqual({
+      url: '/shop/start',
+      state: undefined,
+    });
+
+    roundtripNav.navigate('/shop/a', { state: { idx: 0 } });
+    expect(window.history.state).toEqual({ idx: 0 });
+    expect(roundtripNav.getSnapshot?.()).toEqual({
+      url: '/shop/a',
+      state: { idx: 0 },
+    });
+
+    roundtripNav.navigate('/shop/b', { state: { step: 2 } });
+    expect(roundtripNav.getSnapshot?.()).toEqual({
+      url: '/shop/b',
+      state: { step: 2 },
+    });
+
+    const waitForPopstate = () =>
+      new Promise<void>((resolve) => {
+        window.addEventListener('popstate', () => resolve(), { once: true });
+      });
+
+    const popToA = waitForPopstate();
+    roundtripNav.go!(-1);
+    await popToA;
+    expect(window.location.pathname).toBe('/shop/a');
+    expect(window.history.state).toEqual({ idx: 0 });
+    expect(roundtripNav.getSnapshot?.()).toEqual({
+      url: '/shop/a',
+      state: { idx: 0 },
+    });
+
+    const popToStart = waitForPopstate();
+    roundtripNav.go!(-1);
+    await popToStart;
+    expect(window.location.pathname).toBe('/shop/start');
+    expect(window.history.state).toEqual({ idx: 0 });
+    expect(roundtripNav.getSnapshot?.()).toEqual({
+      url: '/shop/start',
+      state: undefined,
+    });
+
+    // Also verify replaceState explicit { idx: 0 } at /shop/a -> PUSH /shop/b -> POP back to /shop/a
+    window.history.replaceState({ idx: 0 }, '', '/shop/a');
+    const replaceNav = createBrowserNavigation();
+    expect(replaceNav.getSnapshot?.()).toEqual({
+      url: '/shop/a',
+      state: undefined,
+    });
+    replaceNav.navigate('/shop/a', { replace: true, state: { idx: 0 } });
+    expect(replaceNav.getSnapshot?.()).toEqual({
+      url: '/shop/a',
+      state: { idx: 0 },
+    });
+    replaceNav.navigate('/shop/b');
+    const popBackA = waitForPopstate();
+    replaceNav.go!(-1);
+    await popBackA;
+    expect(window.location.pathname).toBe('/shop/a');
+    expect(replaceNav.getSnapshot?.()).toEqual({
       url: '/shop/a',
       state: { idx: 0 },
     });

@@ -162,29 +162,87 @@ export function readBrowserLogicalLocation(
   return value.startsWith('/') || value.startsWith('.') ? value : `/${value}`;
 }
 
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    return false;
+  }
+  const proto = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+}
+
 function isReactRouterHistoryStateKey(key: string): boolean {
   return key === 'usr' || key === 'key' || key === 'idx' || key === 'masked';
+}
+
+function isReactRouterPathKey(key: string): boolean {
+  return key === 'pathname' || key === 'search' || key === 'hash';
+}
+
+function isReactRouterMaskedValue(value: unknown): boolean {
+  if (value === undefined || value === null) return true;
+  if (!isPlainObject(value)) return false;
+  if (typeof value.pathname !== 'string') return false;
+  if (
+    Object.prototype.hasOwnProperty.call(value, 'search') &&
+    value.search !== undefined &&
+    typeof value.search !== 'string'
+  ) {
+    return false;
+  }
+  if (
+    Object.prototype.hasOwnProperty.call(value, 'hash') &&
+    value.hash !== undefined &&
+    typeof value.hash !== 'string'
+  ) {
+    return false;
+  }
+  return Object.keys(value).every(isReactRouterPathKey);
+}
+
+function isReactRouterHistoryWrapper(
+  raw: unknown,
+): raw is { usr?: unknown; key: string; idx: number; masked?: unknown } {
+  if (!isPlainObject(raw)) return false;
+  if (
+    !Object.prototype.hasOwnProperty.call(raw, 'usr') ||
+    !Object.prototype.hasOwnProperty.call(raw, 'key') ||
+    !Object.prototype.hasOwnProperty.call(raw, 'idx')
+  ) {
+    return false;
+  }
+  if (typeof raw.key !== 'string' || !Number.isInteger(raw.idx)) {
+    return false;
+  }
+  if (!Object.keys(raw).every(isReactRouterHistoryStateKey)) {
+    return false;
+  }
+  if (
+    Object.prototype.hasOwnProperty.call(raw, 'masked') &&
+    !isReactRouterMaskedValue(raw.masked)
+  ) {
+    return false;
+  }
+  return true;
+}
+
+function isIsolatedInitialIdxStub(raw: unknown): boolean {
+  if (!isPlainObject(raw)) return false;
+  const keys = Object.keys(raw);
+  return keys.length === 1 && keys[0] === 'idx' && raw.idx === 0;
 }
 
 function unwrapBrowserHistoryState(raw: unknown): {
   state: unknown;
   key?: string;
 } {
-  if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
-    const record = raw as Record<string, unknown>;
-    const keys = Object.keys(record);
-    if (
-      Object.prototype.hasOwnProperty.call(record, 'usr') &&
-      keys.every(isReactRouterHistoryStateKey)
-    ) {
-      return {
-        state: record.usr ?? null,
-        key: typeof record.key === 'string' ? record.key : undefined,
-      };
-    }
-    if (keys.length === 1 && keys[0] === 'idx' && record.idx === 0) {
-      return { state: undefined };
-    }
+  if (isReactRouterHistoryWrapper(raw)) {
+    return {
+      state: raw.usr ?? null,
+      key: raw.key,
+    };
+  }
+  if (isIsolatedInitialIdxStub(raw)) {
+    return { state: undefined };
   }
   return { state: raw ?? undefined };
 }
@@ -199,9 +257,13 @@ export function createBrowserNavigation(
   const hashRouter = Boolean(options.hashRouter);
   const getWindow = (): Window | undefined =>
     options.window ?? (typeof window !== 'undefined' ? window : undefined);
-  let lastOwnWrite:
-    | { url: string; rawState: unknown; writtenState: unknown }
-    | undefined;
+  const ownWrittenStates = new WeakMap<object, unknown>();
+  const externalInitialStubs = new WeakSet<object>();
+  const explicitIdxZeroUrls = new Set<string>();
+  const initialWin = getWindow();
+  if (initialWin && isIsolatedInitialIdxStub(initialWin.history.state)) {
+    externalInitialStubs.add(initialWin.history.state as object);
+  }
 
   return {
     createHref(to: string): string {
@@ -218,12 +280,20 @@ export function createBrowserNavigation(
       if (!win) return { url: '/' };
       const url = readBrowserLogicalLocation(win.location, hashRouter);
       const raw = win.history.state;
-      if (
-        lastOwnWrite &&
-        lastOwnWrite.url === url &&
-        Object.is(lastOwnWrite.rawState, raw)
-      ) {
-        return { url, state: lastOwnWrite.writtenState };
+      if (raw && typeof raw === 'object') {
+        if (ownWrittenStates.has(raw)) {
+          return { url, state: ownWrittenStates.get(raw) };
+        }
+        if (externalInitialStubs.has(raw)) {
+          return { url, state: undefined };
+        }
+        if (isIsolatedInitialIdxStub(raw)) {
+          if (explicitIdxZeroUrls.has(url)) {
+            return { url, state: raw };
+          }
+          externalInitialStubs.add(raw);
+          return { url, state: undefined };
+        }
       }
       const unwrapped = unwrapBrowserHistoryState(raw);
       return {
@@ -266,38 +336,55 @@ export function createBrowserNavigation(
       if (current === to && !hasState) return;
       const targetHref = hashRouter ? `#${to}` : to;
       const prevRawState = win.history.state;
+      const prevWasOwnIdxZero =
+        Boolean(prevRawState && typeof prevRawState === 'object') &&
+        isIsolatedInitialIdxStub(prevRawState) &&
+        (ownWrittenStates.has(prevRawState as object) ||
+          (!externalInitialStubs.has(prevRawState as object) &&
+            explicitIdxZeroUrls.has(current)));
       if (navOptions?.replace) {
-        win.history.replaceState(
-          hasState ? navOptions!.state : prevRawState,
-          '',
-          targetHref,
-        );
+        const nextState = hasState ? navOptions!.state : prevRawState;
+        win.history.replaceState(nextState, '', targetHref);
+        const storedRaw = win.history.state;
         if (hasState) {
-          lastOwnWrite = {
-            url: to,
-            rawState: win.history.state,
-            writtenState: navOptions!.state,
-          };
-        } else if (
-          lastOwnWrite &&
-          Object.is(lastOwnWrite.rawState, prevRawState)
-        ) {
-          lastOwnWrite = {
-            url: to,
-            rawState: win.history.state,
-            writtenState: lastOwnWrite.writtenState,
-          };
-        } else {
-          lastOwnWrite = undefined;
+          if (storedRaw && typeof storedRaw === 'object') {
+            ownWrittenStates.set(storedRaw, nextState);
+          }
+          if (isIsolatedInitialIdxStub(nextState)) {
+            explicitIdxZeroUrls.add(to);
+          } else if (prevWasOwnIdxZero) {
+            explicitIdxZeroUrls.delete(current);
+          }
+        } else if (prevRawState && typeof prevRawState === 'object') {
+          if (ownWrittenStates.has(prevRawState)) {
+            if (storedRaw && typeof storedRaw === 'object') {
+              ownWrittenStates.set(
+                storedRaw,
+                ownWrittenStates.get(prevRawState),
+              );
+            }
+            if (prevWasOwnIdxZero) {
+              explicitIdxZeroUrls.add(to);
+            }
+          } else if (
+            externalInitialStubs.has(prevRawState) ||
+            (isIsolatedInitialIdxStub(prevRawState) && !prevWasOwnIdxZero)
+          ) {
+            if (storedRaw && typeof storedRaw === 'object') {
+              externalInitialStubs.add(storedRaw);
+            }
+          }
         }
       } else {
         const nextState = hasState ? navOptions!.state : null;
         win.history.pushState(nextState, '', targetHref);
-        lastOwnWrite = {
-          url: to,
-          rawState: win.history.state,
-          writtenState: nextState,
-        };
+        const storedRaw = win.history.state;
+        if (storedRaw && typeof storedRaw === 'object') {
+          ownWrittenStates.set(storedRaw, nextState);
+        }
+        if (hasState && isIsolatedInitialIdxStub(nextState)) {
+          explicitIdxZeroUrls.add(to);
+        }
       }
       win.dispatchEvent(
         new PopStateEvent('popstate', { state: win.history.state }),
@@ -661,13 +748,7 @@ export function createHostRouterInstanceAdapter(
   const routerBase = normalizeBasename(
     options?.routerBasename ?? router.basename ?? '/',
   );
-  const getFullLocation = () => {
-    const raw = formatBridgeLocation(router.state.location);
-    if (routerBase !== '/' && stripBasename(raw, routerBase) === undefined) {
-      return joinBasename(raw, routerBase);
-    }
-    return raw;
-  };
+  const getFullLocation = () => formatBridgeLocation(router.state.location);
   const navigation: BridgeNavigation = {
     createHref: router.createHref
       ? (to: string) => router.createHref!(to)

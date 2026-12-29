@@ -35,8 +35,7 @@ function useHooksHostRouterAdapter(
   const routerBase = normalizeBasename(input?.routerBasename);
   const localLocation = input ? formatBridgeLocation(input.location) : '/';
   const fullLocation = input
-    ? routerBase !== '/' &&
-      stripBasename(localLocation, routerBase) === undefined
+    ? routerBase !== '/'
       ? joinBasename(localLocation, routerBase)
       : localLocation
     : '/';
@@ -160,8 +159,7 @@ function useHooksHostRouterAdapter(
     }
     if (input.splat !== undefined) {
       const localBase = inferBasenameFromSplat(localLocation, input.splat);
-      return routerBase !== '/' &&
-        stripBasename(localBase, routerBase) === undefined
+      return routerBase !== '/'
         ? normalizeBasename(joinBasename(localBase, routerBase))
         : normalizeBasename(localBase);
     }
