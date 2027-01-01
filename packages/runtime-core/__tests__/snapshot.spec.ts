@@ -1,4 +1,5 @@
 import { assert, describe, it } from '@rstest/core';
+import { generatePreloadAssets } from '../src/plugins/generate-preload-assets';
 import { ModuleFederation } from '../src';
 import { getGlobalSnapshot, resetFederationGlobalInfo } from '../src/global';
 
@@ -6,6 +7,56 @@ describe('snapshot', () => {
   beforeEach(() => {
     resetFederationGlobalInfo();
   });
+
+  it.each([false, true])(
+    'reads child snapshots only with depsRemote=%s',
+    (depsRemote) => {
+      const host = new ModuleFederation({ name: 'host', remotes: [] });
+      const remote = {
+        name: 'shop',
+        entry: 'https://shop.test/mf-manifest.json',
+      };
+      const snapshot = {
+        version: '1',
+        buildVersion: '1',
+        globalName: 'shop',
+        publicPath: 'https://shop.test/',
+        remoteEntry: 'entry.js',
+        remoteEntryType: 'module' as const,
+        remoteTypes: '',
+        remoteTypesZip: '',
+        shared: [],
+        modules: [],
+        remotesInfo: { cart: { matchedVersion: '1' } },
+      };
+      let visited = false;
+      const { entryAssets } = generatePreloadAssets(
+        host,
+        {
+          remote,
+          preloadConfig: { nameOrAlias: remote.name, depsRemote },
+        },
+        remote,
+        {
+          get 'cart:1'() {
+            visited = true;
+            return {
+              ...snapshot,
+              publicPath: 'https://cart.test/',
+              remotesInfo: {},
+            };
+          },
+        },
+        snapshot,
+      );
+      expect(visited).toBe(depsRemote);
+      expect(entryAssets.map((asset) => asset.url)).toEqual(
+        depsRemote
+          ? ['https://shop.test/entry.js', 'https://cart.test/entry.js']
+          : ['https://shop.test/entry.js'],
+      );
+    },
+  );
 
   it('The host snapshot is automatically completed', async () => {
     const Remote1Entry =

@@ -70,15 +70,15 @@ function traverseModuleInfo(
     isRoot: boolean,
   ) => void,
   isRoot: boolean,
-  memo: Record<string, boolean> = {},
+  memo?: Record<string, boolean>,
   remoteSnapshot?: ModuleInfo,
 ): void {
-  const id = getFMId(remoteInfo);
-  const { value: snapshotValue } = getInfoWithoutType(globalSnapshot, id);
-  const effectiveRemoteSnapshot = remoteSnapshot || snapshotValue;
+  const effectiveRemoteSnapshot =
+    remoteSnapshot ||
+    getInfoWithoutType(globalSnapshot, getFMId(remoteInfo)).value;
   if (effectiveRemoteSnapshot && !isManifestProvider(effectiveRemoteSnapshot)) {
     traverse(effectiveRemoteSnapshot, remoteInfo, isRoot);
-    if (effectiveRemoteSnapshot.remotesInfo) {
+    if (memo && effectiveRemoteSnapshot.remotesInfo) {
       const remoteKeys = Object.keys(effectiveRemoteSnapshot.remotesInfo);
       for (const key of remoteKeys) {
         if (memo[key]) {
@@ -126,7 +126,8 @@ export function generatePreloadAssets(
 
   const { preloadConfig: rootPreloadConfig } = preloadOptions;
   const { depsRemote } = rootPreloadConfig;
-  const memo = {};
+  // Automatic loadRemote preloads only the requested expose. Skip its whole dependency graph.
+  const memo = depsRemote === false ? undefined : {};
   traverseModuleInfo(
     globalSnapshot,
     remote,
