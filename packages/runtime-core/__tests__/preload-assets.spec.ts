@@ -349,6 +349,7 @@ describe('preloadAssets', () => {
       attrs: {
         rel: 'preload',
         as: 'script',
+        crossorigin: 'anonymous',
       },
       resourceContext: {
         initiator: 'preloadRemote',
@@ -357,6 +358,53 @@ describe('preloadAssets', () => {
         url: scriptUrl,
       },
     });
+  });
+
+  it.each(['esm', 'global'] as const)(
+    'matches explicit %s preload credentials',
+    async (type) => {
+      const calls = await runPreload({
+        type,
+        jsAssetsWithoutEntry: ['https://remote.test/chunk.js'],
+        useLinkPreload: true,
+        initiator: 'preloadRemote',
+      });
+      expect(calls.links[0].attrs['crossorigin']).toBe(
+        type === 'global' ? undefined : 'anonymous',
+      );
+    },
+  );
+
+  it('keeps classic chunks usable in a mixed preload batch', async () => {
+    const calls = createResourceCalls();
+    const host = createHost(calls);
+    host.registerPlugins([
+      {
+        name: 'stub-classic-entry',
+        loadEntry: () => ({
+          init() {},
+          get: () => () => Promise.resolve('classic'),
+        }),
+      },
+    ]);
+    const child = {
+      ...createRemoteInfo('global'),
+      name: 'classic',
+      entry: 'https://classic.test/entry.js',
+    };
+    const url = 'https://classic.test/chunk.js';
+
+    await preloadAssets(createRemoteInfo('module'), host, {
+      cssAssets: [],
+      jsAssetsWithoutEntry: [url],
+      entryAssets: [{ name: child.name, url: child.entry, moduleInfo: child }],
+    });
+
+    expect(calls.links[0]).toMatchObject({
+      url,
+      attrs: { rel: 'preload', as: 'script' },
+    });
+    expect(calls.links[0].attrs).not.toHaveProperty('crossorigin');
   });
 
   it('skips loading and loaded preload asset URLs without changing tag cleanup', async () => {
