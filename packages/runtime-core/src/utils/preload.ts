@@ -346,6 +346,14 @@ export function preloadAssets(
         rel: 'preload',
         as: 'script',
       };
+      // Match import() credentials so the browser can reuse this response.
+      // A mixed batch can also contain classic scripts that do not support CORS.
+      if (
+        isEsmRemoteType(remoteInfo.type) &&
+        entryAssets.every(({ moduleInfo }) => isEsmRemoteType(moduleInfo.type))
+      ) {
+        defaultAttrs['crossorigin'] = 'anonymous';
+      }
     } else if (isEsmRemoteType(remoteInfo.type)) {
       preloadJsAsset = waitForLinkPreload;
       defaultAttrs = {
