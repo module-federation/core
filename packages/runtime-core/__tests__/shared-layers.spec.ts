@@ -28,6 +28,24 @@ const host = (shared: ShareArgs[], name = 'layer-host') =>
   new ModuleFederation({ name, remotes: [], shared: { pkg: shared } });
 
 describe('shared layer selection', () => {
+  it('resolves the current provider even when the version and range repeat', () => {
+    const mf = host(
+      [provider('fallback', undefined, '2.0.0')],
+      'changing-scope',
+    );
+    const load = () =>
+      mf.loadShareSync(
+        'pkg',
+        consume(undefined, { requiredVersion: '^1.0.0' }),
+      )();
+    for (const name of ['first', 'second']) {
+      const remote = host([provider(name)], name);
+      mf.initShareScopeMap('default', remote.shareScopeMap.default);
+      expect(load()).toBe(name);
+      expect(load()).toBe(name);
+    }
+  });
+
   it('creates an own version map instead of reusing an inherited package', () => {
     const parent = { pkg: {} };
     const scope = Object.create(parent);

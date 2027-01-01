@@ -9,8 +9,10 @@
 
 import { comparator } from './constants';
 
+// Only the fixed, non-global patterns from constants.ts are used here.
+const patterns: Record<string, RegExp> = Object.create(null);
 export function parseRegex(source: string): RegExp {
-  return new RegExp(source);
+  return (patterns[source] ??= new RegExp(source));
 }
 
 export function isXVersion(version: string): boolean {

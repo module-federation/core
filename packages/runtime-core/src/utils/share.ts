@@ -16,7 +16,7 @@ import {
   SharedLoadContext,
 } from '../type';
 import { warn, error } from './logger';
-import { satisfy } from './semver';
+import { satisfy as checkVersion } from './semver';
 import { SyncWaterfallHook } from './hooks';
 import { addUniqueItem, arrayOptions } from './tool';
 
@@ -245,6 +245,25 @@ export function shouldUseTreeShaking(
   }
 
   return false;
+}
+
+// Cache only the version comparison. Providers and their load state can change on every lookup.
+const comparisons = new Map<string, boolean>();
+function satisfy(version: string, range: string): boolean {
+  if (
+    typeof version !== 'string' ||
+    typeof range !== 'string' ||
+    version.length + range.length > 256
+  ) {
+    return checkVersion(version, range);
+  }
+  const key = `${version.length}:${version}${range}`;
+  const cached = comparisons.get(key);
+  if (cached !== undefined) return cached;
+  const result = checkVersion(version, range);
+  if (comparisons.size >= 128) comparisons.clear();
+  comparisons.set(key, result);
+  return result;
 }
 
 /**
