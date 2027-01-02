@@ -503,7 +503,7 @@ export class ModuleFederationDevServer {
 
   private _exit(): void {
     this._reconnect = false;
-    if (this._publishWebSocket) {
+    if (this._publishWebSocket?.readyState === WebSocket.OPEN) {
       const exitPublisher = new ExitPublisherAction({
         name: this._name,
         ip: this._ip,
